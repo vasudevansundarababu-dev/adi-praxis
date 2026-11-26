@@ -185,3 +185,54 @@ describe('A4: the policy library export (C1)', () => {
     expect((await api(pmCookie).put(`/projects/${projectId}/policy/documents/${docs.federal!.documentId}/library`, { kind: 'bank_policy', jurisdiction: 'California' })).json()).toMatchObject({ kind: 'bank_policy', jurisdiction: 'US-CA' });
   });
 });
+
+/**
+ * A scenario-only version (C1 `effective.mode: scenario_only`, e.g. RC-1…RC-4) is never in force at the start of a case:
+ * only a scenario event publishes it. So the project rule set, and the task snapshots built from it, keep the rule's
+ * version in force before it, whether the scenario-only version is a draft or approved (coordinator, 26 Nov 2026).
+ */
+describe('A4: a scenario-only version never becomes the version in force', () => {
+  const GB_COND = { all: [OPENING, { fact: 'party_role', op: 'eq', value: 'minor' }] };
+  const GB_LIB = { ...LIB, kind: 'business_rule', issuer: 'bank' };
+  const preview = async () => (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
+  const publish = async (expected: number | null) => {
+    const r = await api(pmCookie).post(`/projects/${projectId}/policy/rule-set`, { expectedLatestVersion: expected });
+    expect([200, 201], r.body).toContain(r.statusCode);
+    return db.projectRuleSet.findUniqueOrThrow({ where: { id: r.json().id } });
+  };
+  const edit = (ruleId: string, contentHash: string, library: Record<string, unknown>) =>
+    api(pmCookie).put(`/projects/${projectId}/policy/rules/${ruleId}`, { expectedContentHash: contentHash, body: { ...BASE, title: 'GB-03', requirement: line(BANK, 2), condition: GB_COND, library }, citations: [{ documentVersionId: docs.bank!.versionId, fieldPath: 'requirement', role: 'supports', quote: line(BANK, 2) }] });
+
+  it('a scenario-only draft leaves version 1 applied; approving it still publishes version 1', async () => {
+    const gb = await rule('GB-03', 'bank', line(BANK, 1), { condition: GB_COND, library: GB_LIB });
+    const v1 = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: gb.ruleId, version: 1 } });
+    const first = await publish(null);
+    expect(first.ruleVersionIds).toEqual([v1.id]);
+
+    const v2 = await edit(gb.ruleId, gb.contentHash, { ...GB_LIB, effect: 'withdrawn', effectiveMode: 'scenario_only', change: { kind: 'withdraws', summary: 'Withdrawn mid-case.' } });
+    expect(v2.statusCode, v2.body).toBe(200);
+    const draft = await preview();
+    expect(draft.included).toEqual([expect.objectContaining({ ruleKey: 'R-GB-03', version: 1, ruleVersionId: v1.id })]);
+    expect(draft.notApplied).toEqual([]);
+    expect(draft.blocking).toEqual([]);
+
+    expect((await api(pmCookie).put(`/projects/${projectId}/policy/rules/${gb.ruleId}/applied`, { applied: true, expectedContentHash: v2.json().contentHash })).statusCode).toBe(200);
+    const approved = await preview();
+    expect(approved.included).toEqual([expect.objectContaining({ ruleKey: 'R-GB-03', version: 1, ruleVersionId: v1.id })]);
+    // Nothing in force changed, so publishing returns the same set.
+    const again = await publish(1);
+    expect(again.id).toBe(first.id);
+    // The C1 export still carries both versions (unchanged behaviour).
+    const lib = (await api(pmCookie).post(`/projects/${projectId}/policy/library-exports`, {})).json().library;
+    expect(lib.rules[0].versions.map((v: { version: number; effective: { mode: string } }) => [v.version, v.effective.mode])).toEqual([[1, 'from_date'], [2, 'scenario_only']]);
+  });
+
+  it('a version in force from a date still replaces the one before it (unchanged)', async () => {
+    const gb = await rule('GB-03', 'bank', line(BANK, 1), { condition: GB_COND, library: GB_LIB });
+    const v2 = await edit(gb.ruleId, gb.contentHash, { ...GB_LIB, change: { kind: 'clarifies', summary: 'Reworded.' } });
+    expect(v2.statusCode, v2.body).toBe(200);
+    expect((await preview()).notApplied).toEqual([expect.objectContaining({ ruleKey: 'R-GB-03' })]);
+    expect((await api(pmCookie).put(`/projects/${projectId}/policy/rules/${gb.ruleId}/applied`, { applied: true, expectedContentHash: v2.json().contentHash })).statusCode).toBe(200);
+    expect((await preview()).included).toEqual([expect.objectContaining({ ruleKey: 'R-GB-03', version: 2, ruleVersionId: v2.json().versionId })]);
+  });
+});

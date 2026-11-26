@@ -4,9 +4,9 @@ import type { Db, Tx } from '../db';
 import { sha256, stableStringify } from '../lib/crypto';
 import { AppError, conflict } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
-import { currentVersions, definitionProblems } from './rules';
+import { definitionProblems, inForceVersions } from './rules';
 
-type Current = Awaited<ReturnType<typeof currentVersions>>[number];
+type Current = Awaited<ReturnType<typeof inForceVersions>>[number];
 
 export interface Conflict {
   kind: 'same_rule_id_different_content' | 'same_source_different_visibility' | 'precedence_cycle' | 'unknown_precedence_target';
@@ -117,7 +117,7 @@ export const NOT_APPLIED = 'Not applied to this project';
  * when it involves an applied rule.
  */
 export async function previewRuleSet(tx: Db | Tx, clientId: string, projectId: string): Promise<Preview> {
-  const items = await currentVersions(tx, clientId, projectId);
+  const items = await inForceVersions(tx, clientId, projectId);
   const counts = { DRAFT: 0, NEEDS_DEFINITION: 0, REVIEWED: 0, EXCLUDED: 0 } as Record<string, number>;
   for (const i of items) counts[i.version.state] = (counts[i.version.state] ?? 0) + 1;
   const blocking: string[] = [];
@@ -172,7 +172,7 @@ export async function previewRuleSet(tx: Db | Tx, clientId: string, projectId: s
  */
 export async function publishRuleSet(tx: Tx, input: { clientId: string; projectId: string; actorId: string; expectedLatestVersion: number | null }, audit: (a: AuditInput) => Promise<void>) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-ruleset:' + input.projectId}))`;
-  const items = await currentVersions(tx, input.clientId, input.projectId);
+  const items = await inForceVersions(tx, input.clientId, input.projectId);
   const preview = await previewRuleSet(tx, input.clientId, input.projectId);
   if (preview.blocking.length) throw new AppError(422, 'PUBLICATION_BLOCKED', `Publication is blocked: ${preview.blocking.join(' ')}`);
   const content = setContent(items);

@@ -65,6 +65,27 @@ export async function currentVersions(tx: Db | Tx, clientId: string, projectId: 
   return rules.filter((r) => r.versions[0]).map((r) => ({ rule: r, version: r.versions[0]! }));
 }
 
+/** C1 `effective.mode: scenario_only`: a version only a scenario event publishes (e.g. a mid-case rule change). */
+export function isScenarioOnly(body: unknown): boolean {
+  const lib = (body as { library?: { effectiveMode?: unknown } } | null)?.library;
+  return lib?.effectiveMode === 'scenario_only';
+}
+
+/**
+ * The version of each rule in force at the start of a case: its latest version that is not scenario-only (coordinator,
+ * 26 Nov 2026). A scenario-only version, draft or approved, never replaces the version before it in the project rule
+ * set or the task snapshots built from it; the C1 library export carries it in the rule's chain. A rule whose every
+ * version is scenario-only has nothing in force and is left out.
+ */
+export async function inForceVersions(tx: Db | Tx, clientId: string, projectId: string) {
+  const rules = await tx.policyRule.findMany({ where: { clientId, projectId }, orderBy: { ruleKey: 'asc' }, include: { versions: { orderBy: { version: 'desc' }, include: { citations: { include: { documentVersion: { include: { document: true } } } } } } } });
+  return rules.flatMap((r) => {
+    const version = r.versions.find((v) => !isScenarioOnly(v.body));
+    const { versions: _all, ...rule } = r;
+    return version ? [{ rule, version }] : [];
+  });
+}
+
 export interface CitationEdit {
   documentVersionId: string;
   fieldPath: string;

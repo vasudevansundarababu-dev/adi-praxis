@@ -82,3 +82,27 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await panel.getByRole('button', { name: 'Exclude this rule' }).click();
   expect((await excluded).status()).toBe(200);
 });
+
+test('"What the AI understood": the AI pass (test stand-in) gives plain lines and an open question, only found words are kept', async ({ page }) => {
+  test.setTimeout(240_000);
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
+  // The pass on this test project only, with the deterministic stand-in (never a live model in tests).
+  const env = { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL ?? 'postgresql://praxis:praxis@localhost:5442/praxis_e2e', EVIDENCE_BUCKET: 'praxis-evidence', GCS_EMULATOR_HOST: 'http://localhost:4443', GCS_PROJECT_ID: 'praxis-local', VERTEX_PROJECT_ID: '', REDIS_URL: process.env.E2E_REDIS_URL ?? 'redis://localhost:6389/7', NODE_ENV: 'test' };
+  const applied = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/understanding-pass.ts', '--stub', fx.projectId], { encoding: 'utf8', env }).trim().split('\n').pop()!) as { failed: string[]; questions: number };
+  expect(applied.failed).toEqual([]);
+  expect(applied.questions).toBeGreaterThan(0);
+  await page.goto(`${WEB}/login`);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(fx.pm.email);
+  await page.getByLabel('Password').fill(fx.pm.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy/review?rule=${fx.flaggedRuleId}`);
+  const lines = page.locator('[data-understood]');
+  await expect(lines).toContainText('Synthetic bank policy (e2e)', { timeout: 30_000 }); // the AI's "Where" line
+  await expect(lines).toContainText('Each applicant must give a taxpayer ID.');
+  // The invented applicability words were not found, so they were never added as a quote.
+  await expect(page.locator('[data-source]')).not.toContainText('words that are not in the document');
+  await expect(page.locator('[data-question]').filter({ hasText: 'Does this apply to remote openings too?' })).toHaveCount(1);
+});

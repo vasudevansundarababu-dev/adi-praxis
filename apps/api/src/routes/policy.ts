@@ -29,6 +29,12 @@ import { BULK_EXCLUDE_LIMIT, planBulkExclude } from '../policy/bulk-exclude';
 import { currentExclusions, suggestedReason } from '../policy/exclusion';
 import type { Tx } from '../db';
 
+/** "What the AI understood" for this exact rule version (one-rule review screen), or null. */
+async function currentUnderstanding(db: Db, projectId: string, versionId: string, contentHash: string) {
+  const s = await db.policyRuleSuggestion.findFirst({ where: { projectId, ruleVersionId: versionId, contentHash, source: 'understanding' }, orderBy: { createdAt: 'desc' } });
+  return s ? { ...(s.content as object), model: s.model, at: s.createdAt.toISOString() } : null;
+}
+
 /** The AI's current exclusion suggestion for a rule version (model, time, reason), or null. */
 async function aiExclusionFor(tx: Tx, projectId: string, versionId: string) {
   const v = await tx.policyRuleVersion.findUnique({ where: { id: versionId }, select: { id: true, contentHash: true } });
@@ -322,7 +328,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     return {
       library,
       // Owner, 27 Nov 2026: the rule page's aids (field links, the answer box and "Fill from my answer") and the answers.
-      ...(route === 'review_queue' ? { aids: await ruleAids(db, config, clientId), answers: await answersFor(db, clientId, v.ruleId) } : {}),
+      ...(route === 'review_queue' ? { aids: await ruleAids(db, config, clientId), answers: await answersFor(db, clientId, v.ruleId), understanding: await currentUnderstanding(db, projectId, v.id, v.contentHash) } : {}),
       ...ann,
       approvalRoute: route,
       queueFlags,

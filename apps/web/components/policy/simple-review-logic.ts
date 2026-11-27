@@ -66,8 +66,21 @@ export interface Understood {
 }
 
 /** "What the AI understood": the rule's lines in plain words, each with the colour of the quote that backs it. */
-export function understood(d: Pick<RuleDetailData, 'body' | 'citations' | 'library'>): Understood[] {
+export function understood(d: Pick<RuleDetailData, 'body' | 'citations' | 'library'> & { understanding?: RuleDetailData['understanding'] }): Understood[] {
   const found = (c: 1 | 2 | 3) => d.citations.some((x) => quoteColour(x.fieldPath) === c && x.resolution === 'RESOLVED');
+  // The AI's own plain lines when its pass ran for this version; each is coloured, and "backed", only by quotes the
+  // server found word for word in the document.
+  const u = d.understanding;
+  if (u) {
+    const always = u.always || d.body.condition === null;
+    const noExceptions = /^none/i.test(u.lines.exceptions.trim());
+    return [
+      { label: 'Applies to', text: u.lines.appliesTo || (always ? 'Every application (always applies)' : 'Not set yet'), colour: always ? 0 : 1, backed: always || found(1) },
+      { label: 'Requires', text: u.lines.requires || d.body.requirement, colour: 2, backed: found(2) },
+      { label: 'Exceptions', text: u.lines.exceptions || 'None stated', colour: noExceptions ? 0 : 3, backed: noExceptions || found(3) },
+      { label: 'Where', text: u.lines.where || 'Not set yet', colour: 0, backed: !!u.lines.where },
+    ];
+  }
   const b = d.body;
   const always = b.condition === null || (b.applicability?.universal && !b.applicability?.conditionText);
   const applies = always ? 'Every application (always applies)' : d.library?.conditionSet && d.library.conditionText ? d.library.conditionText : (b.applicability?.conditionText ?? 'Not set yet');

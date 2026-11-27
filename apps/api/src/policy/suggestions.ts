@@ -12,7 +12,7 @@ export interface SuggestionInput {
   ruleId: string;
   ruleVersionId: string;
   contentHash: string;
-  source: 'disposition' | 'enrichment' | 'exclusion' | 'exclusion_kept';
+  source: 'disposition' | 'enrichment' | 'exclusion' | 'exclusion_kept' | 'understanding';
   model: string;
   promptVersion: string;
   content: Record<string, unknown>;

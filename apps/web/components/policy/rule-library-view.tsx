@@ -248,7 +248,7 @@ export function LibraryRuleDetail({ projectId, d }: { projectId: string; d: Rule
           <summary className="cursor-pointer font-semibold">Edit the text, the in-force date and the quotes</summary>
           <p className="mt-1 text-xs text-fg-muted">{d.applied ? 'This rule is approved; saving an edit creates a new draft that goes back to the review queue.' : 'Save your changes; the review queue then shows what is left, or “Ready to confirm”. To back the condition with the source, add a quote that supports “When it applies”.'}</p>
           <div className="mt-3">
-            <RuleReview key={d.versionId} projectId={projectId} versionId={d.versionId} editOnly library fixes={fixes} />
+            <RuleReview key={d.versionId} projectId={projectId} versionId={d.versionId} contentHash={d.contentHash} editOnly library fixes={fixes} />
           </div>
         </details>
       )}

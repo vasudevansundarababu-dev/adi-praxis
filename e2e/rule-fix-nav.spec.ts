@@ -77,6 +77,47 @@ test('the rule page lists what to fix, takes you to each field, and says when th
   await shot(page, 'after-4-ready');
 });
 
+test('a quote edit after a Library details save is saved (no "rule changed" refusal); a quote not found word for word saves with ⚠ and keeps its hint', async ({ page }) => {
+  test.setTimeout(180_000);
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
+  await page.goto(`${WEB}/login`);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(fx.pm.email);
+  await page.getByLabel('Password').fill(fx.pm.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy/rules/${fx.flaggedRuleId}`);
+  // Open the edit form first (it loads its own copy of the rule), then save Library details.
+  await page.getByText('Edit the text, the in-force date and the quotes').click();
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeVisible({ timeout: 30_000 });
+  await page.locator('#lib-jurisdiction').fill('US');
+  const lib = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
+  const reloaded = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().includes('/policy/rule-versions/'));
+  await page.getByRole('button', { name: 'Save library details' }).click();
+  expect((await lib).status()).toBe(200);
+  // The edit form reloads its copy of the rule after the other save.
+  await reloaded;
+  // Now a second quote for "When it applies", in the edit form, then Save changes.
+  const form = page.locator('details[data-edit-form]');
+  await form.getByRole('button', { name: /Add another quote/ }).click();
+  const quotes = form.getByRole('textbox', { name: /^Quote \d+$/ });
+  await quotes.last().fill('When an account is opened.');
+  await form.getByRole('combobox', { name: 'Field this quote supports' }).last().selectOption('applicability.conditionText');
+  const put = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  expect((await put).status(), 'the edit form must not hold a stale copy after another save on the page').toBe(200);
+  await expect(form.getByText('Saved.')).toBeVisible();
+  // A quote that is not in the document: saved, marked ⚠, the hint stays.
+  await quotes.last().fill('Words that are not in the policy.');
+  const put2 = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  expect((await put2).status()).toBe(200);
+  await expect(form.getByText('Quote NOT found in this version — check it').first()).toBeVisible({ timeout: 15_000 });
+  // The page's own quote list and its hint say the same once the page refreshes.
+  await expect(page.locator('[data-fix-list]')).toContainText('“Where it applies” has no source quote', { timeout: 15_000 });
+});
+
 test('an open question is answered in a text box, saved verbatim; "Fill from my answer" proposes changes that save only when accepted', async ({ page }) => {
   test.setTimeout(180_000);
   const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;

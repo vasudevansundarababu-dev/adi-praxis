@@ -2,7 +2,7 @@
 
 import type { PolicyRuleBody } from '@praxis/shared';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { mutate } from '@/lib/client-api';
 import type { FixField, FixItem } from './fix-logic';
 import { FIX_OUTLINE, FixHint, fixOpen } from './fix-nav';
@@ -54,7 +54,7 @@ const RESOLUTION: Record<Citation['resolution'], string> = { RESOLVED: 'Quote fo
 export const QUOTE_FOR: Record<string, string> = { requirement: 'The requirement', applicability: 'When it applies', exceptions: 'Exceptions', effective: 'In-force date', precedence: 'Precedence' };
 export const quoteKey = (fieldPath: string) => fieldPath.split('.')[0]!.replace(/^condition$/, 'applicability');
 
-export function RuleReview({ projectId, versionId, editOnly = false, library = false, fixes = [] }: { projectId: string; versionId: string; editOnly?: boolean; library?: boolean; fixes?: readonly FixItem[] }) {
+export function RuleReview({ projectId, versionId, contentHash, editOnly = false, library = false, fixes = [] }: { projectId: string; versionId: string; contentHash?: string; editOnly?: boolean; library?: boolean; fixes?: readonly FixItem[] }) {
   const router = useRouter();
   const [d, setD] = useState<Detail | null>(null);
   const [body, setBody] = useState<PolicyRuleBody | null>(null);
@@ -72,10 +72,18 @@ export function RuleReview({ projectId, versionId, editOnly = false, library = f
     setBody(x.body);
     setCites(x.citations);
   }
+  // Owner, 27 Nov 2026 (409 "This rule changed since you opened it"): the form reloads its copy whenever the rule changes
+  // elsewhere on the page (for example a Library details save), so its next save is never refused as out of date.
+  const seenHash = useRef(contentHash);
+  const edited = useRef(false);
   useEffect(() => {
+    const elsewhere = seenHash.current !== undefined && contentHash !== undefined && seenHash.current !== contentHash && d?.contentHash !== contentHash;
+    seenHash.current = contentHash;
+    if (elsewhere && edited.current) setMsg({ kind: 'error', text: 'This rule was saved elsewhere on the page, so this form was reloaded with the latest version. Make your change here again, then Save changes.' });
+    if (d?.contentHash === contentHash) return;
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [versionId]);
+  }, [versionId, contentHash]);
 
   if (loadError) return <p role="alert" className="text-error">{loadError}</p>;
   if (!d || !body) return <p className="text-sm text-fg-muted">Loading…</p>;
@@ -94,6 +102,7 @@ export function RuleReview({ projectId, versionId, editOnly = false, library = f
   const fx = (k: FixField) => (library && fixOpen(fixes, k, valueOf(k)) ? FIX_OUTLINE : '');
   const hint = (k: FixField) => (library ? <FixHint fixes={fixes} field={k} value={valueOf(k)} /> : null);
   const dirty = JSON.stringify(body) !== JSON.stringify(d.body) || JSON.stringify(cites.map((c) => [c.fieldPath, c.role, c.quote])) !== JSON.stringify(d.citations.map((c) => [c.fieldPath, c.role, c.quote]));
+  edited.current = dirty;
 
   async function save() {
     setPending(true);
@@ -104,8 +113,9 @@ export function RuleReview({ projectId, versionId, editOnly = false, library = f
     });
     setPending(false);
     if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Could not save.' });
-    setMsg({ kind: 'ok', text: r.data!.version !== d!.version ? `Saved as new draft version ${r.data!.version}. The reviewed version is unchanged.` : 'Saved.' });
+    // "Saved." only once the form shows the saved version, so typing right after it is never overwritten by the reload.
     await load(r.data!.versionId);
+    setMsg({ kind: 'ok', text: r.data!.version !== d!.version ? `Saved as new draft version ${r.data!.version}. The reviewed version is unchanged.` : 'Saved.' });
     router.refresh();
   }
   async function decide(kind: 'review' | 'exclude') {

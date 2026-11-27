@@ -33,6 +33,9 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
   const [panel, setPanel] = useState<'change' | 'exclude' | null>(null);
   const [reason, setReason] = useState<string>(EXCLUDE_REASONS[0]);
   const [detail, setDetail] = useState('');
+  // "Duplicate of another rule…": the rule it duplicates, picked from a searchable list.
+  const [dupOf, setDupOf] = useState('');
+  const [dupQ, setDupQ] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -51,6 +54,8 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
   useEffect(() => {
     setPanel(null);
     setDetail('');
+    setDupOf('');
+    setDupQ('');
   }, [rule?.ruleId]);
 
   async function approve() {
@@ -66,8 +71,10 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
   }
   async function exclude() {
     if (!rule) return;
-    const why = reason === 'Other' || reason === 'Duplicate of another rule' ? `${reason === 'Other' ? '' : 'Duplicate of '}${detail.trim()}` : reason;
-    if (!why.trim() || (reason !== EXCLUDE_REASONS[0] && reason !== EXCLUDE_REASONS[1] && !detail.trim())) return setMsg({ kind: 'error', text: reason === 'Other' ? 'Type the reason.' : 'Name the rule it duplicates.' });
+    // Each choice checks only its own field (owner bug, 27 Nov 2026: "Other" showed the duplicate's error).
+    if (reason === 'Other' && !detail.trim()) return setMsg({ kind: 'error', text: 'Type the reason.' });
+    if (reason === 'Duplicate of another rule' && !dupOf) return setMsg({ kind: 'error', text: 'Choose the rule it duplicates.' });
+    const why = reason === 'Other' ? detail.trim() : reason === 'Duplicate of another rule' ? `Duplicate of ${dupOf}` : reason;
     setBusy(true);
     setMsg(null);
     const r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${rule.versionId}/exclude`, { expectedContentHash: rule.contentHash, reason: why });
@@ -278,13 +285,53 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
               <div className="mt-3 rounded border border-dashed border-line p-3" data-exclude-panel>
                 <label className="flex flex-col gap-0.5">
                   <span className="font-medium">Why doesn’t this rule belong?</span>
-                  <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+                  <select
+                    className="input"
+                    value={reason}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      setMsg(null);
+                    }}
+                  >
                     {EXCLUDE_REASONS.map((r) => (
-                      <option key={r}>{r === 'Duplicate of another rule' ? 'Duplicate of another rule…' : r === 'Other' ? 'Other (type a reason)' : r}</option>
+                      <option key={r} value={r}>
+                        {r === 'Duplicate of another rule' ? 'Duplicate of another rule…' : r === 'Other' ? 'Other (type a reason)' : r}
+                      </option>
                     ))}
                   </select>
                 </label>
-                {(reason === 'Other' || reason === 'Duplicate of another rule') && <input className="input mt-1" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder={reason === 'Other' ? 'Type the reason' : 'Which rule, for example R-HUMAN-FINAL-DECISION'} aria-label="Reason detail" />}
+                {reason === 'Other' && (
+                  <label className="mt-2 flex flex-col gap-0.5">
+                    <span className="font-medium">
+                      Your reason <span className="text-error">*</span>
+                    </span>
+                    <input className="input" required value={detail} onChange={(e) => setDetail(e.target.value)} placeholder="Not relevant to retail onboarding" />
+                  </label>
+                )}
+                {reason === 'Duplicate of another rule' && (
+                  <div className="mt-2 flex flex-col gap-1" data-dup-picker>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="font-medium">Find the rule it duplicates</span>
+                      <input className="input" value={dupQ} onChange={(e) => setDupQ(e.target.value)} placeholder="Rule key or title, for example HUMAN-FINAL-DECISION" />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      <span className="font-medium">
+                        Rule it duplicates <span className="text-error">*</span>
+                      </span>
+                      <select className="input" size={6} value={dupOf} onChange={(e) => setDupOf(e.target.value)}>
+                        {items
+                          .filter((i) => i.ruleId !== rule.ruleId && i.group !== 'excluded' && matchesQuery([i.ruleKey, i.title], dupQ))
+                          .slice(0, 50)
+                          .map((i) => (
+                            <option key={i.ruleId} value={i.ruleKey}>
+                              {i.ruleKey} — {i.title}
+                              {i.group === 'approved' ? ' (approved)' : ''}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
                 <button type="button" className="btn btn-primary mt-2 disabled:opacity-50" disabled={busy} onClick={() => void exclude()}>
                   Exclude this rule
                 </button>

@@ -82,3 +82,5 @@ if (args[0] === '--estimate') {
   console.log('Usage: --estimate <projectId> | --dry-run <projectId> --out <file> [--compare <list.md>] [--stop-usd 0.5] | --apply-from <file> [projectId] | --stub <projectId>');
 }
 await db.$disconnect();
+// Exit even if a client library left a handle open (a test fixture must never hang the run).
+process.stdout.write("", () => process.exit(0));

@@ -15,7 +15,7 @@ interface Fixture {
 }
 
 function fixture(): Fixture {
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-forge-validate.ts'], { encoding: 'utf8' });
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-forge-validate.ts'], { encoding: 'utf8', timeout: 180_000 });
   return JSON.parse(out.trim().split('\n').pop()!) as Fixture;
 }
 

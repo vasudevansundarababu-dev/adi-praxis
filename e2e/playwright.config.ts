@@ -24,6 +24,8 @@ export default defineConfig({
   // Compiles every page on the local `next dev` servers before the tests start (no-op against a deployed environment).
   globalSetup: './warm-up.ts',
   timeout: 60_000,
+  // 27 Nov 2026: a run never hangs: the whole run stops at 45 minutes, and the servers get SIGTERM (then a kill) at the end.
+  globalTimeout: 45 * 60_000,
   retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   use: {
@@ -39,6 +41,7 @@ export default defineConfig({
       url: 'http://localhost:4300/healthz',
       env: { ...env, ...storage, DATABASE_URL: E2E_DB, REDIS_URL: REDIS, API_PORT: '4300', CANDIDATE_APP_URL: 'http://localhost:3301', CORS_ORIGINS: 'http://localhost:3300,http://localhost:3301', LOGIN_RATE_LIMIT_PER_MINUTE: '1000', SME_SUPPLY_ENABLED: 'true', TEMPLATE_EDITING_ENABLED: 'true', AI_ANSWER_ENABLED: 'true', VERTEX_PROJECT_ID: '' },
       reuseExistingServer: false,
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       timeout: 240_000,
     },
     {
@@ -47,6 +50,7 @@ export default defineConfig({
       url: 'http://localhost:4301/healthz',
       env: { ...env, ...storage, DATABASE_URL: E2E_DB, REDIS_URL: REDIS, WORKER_HEALTH_PORT: '4301', CANDIDATE_APP_URL: 'http://localhost:3301', SME_SUPPLY_ENABLED: 'true', DATASET_VERIFY_CRON: 'off', TEMPLATE_EDITING_ENABLED: 'true' },
       reuseExistingServer: false,
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       timeout: 240_000,
     },
     {
@@ -54,6 +58,7 @@ export default defineConfig({
       url: 'http://localhost:3300/login',
       env: { ...env, API_BASE_URL: 'http://localhost:4300', NEXT_DIST_DIR: '.next-e2e', SME_SUPPLY_ENABLED: 'true' },
       reuseExistingServer: false,
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       timeout: 240_000,
     },
     {
@@ -61,6 +66,7 @@ export default defineConfig({
       url: 'http://localhost:3301/sign-in',
       env: { ...env, API_BASE_URL: 'http://localhost:4300', NEXT_DIST_DIR: '.next-e2e', SME_SUPPLY_ENABLED: 'true' },
       reuseExistingServer: false,
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 },
       timeout: 240_000,
     },
   ],

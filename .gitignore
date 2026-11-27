@@ -7,6 +7,8 @@ dist/
 .next-e2e/
 .next-video/
 .next-prod/
+.next-prod.old/
+.next-build/
 .next-clickthrough/
 test-results/
 playwright-report/

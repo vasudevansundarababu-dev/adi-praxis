@@ -10,7 +10,7 @@ test.skip(!!process.env.E2E_WEB_URL, 'Runs against the local e2e servers only (i
 
 test('select three rules in the review queue and exclude them with one reason', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
   await page.goto(`${WEB}/login`);
   await page.waitForLoadState('networkidle');
@@ -40,7 +40,7 @@ test('select three rules in the review queue and exclude them with one reason', 
 
 test('strict quote check: a stray quote not found word for word stops "Ready to confirm"; one click removes it', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; readyRuleId: string; pm: { email: string; password: string } };
   await page.goto(`${WEB}/login`);
   await page.waitForLoadState('networkidle');

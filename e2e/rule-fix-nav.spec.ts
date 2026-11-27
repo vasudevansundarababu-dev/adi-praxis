@@ -20,7 +20,7 @@ const shot = async (page: Page, name: string) => {
 
 test('the rule page lists what to fix, takes you to each field, and says when the rule is ready', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; readyRuleId: string; pm: { email: string; password: string } };
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${WEB}/login`);
@@ -79,7 +79,7 @@ test('the rule page lists what to fix, takes you to each field, and says when th
 
 test('a quote edit after a Library details save is saved (no "rule changed" refusal); a quote not found word for word saves with ⚠ and keeps its hint', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
   await page.goto(`${WEB}/login`);
   await page.waitForLoadState('networkidle');
@@ -120,7 +120,7 @@ test('a quote edit after a Library details save is saved (no "rule changed" refu
 
 test('a rule with no quote at all opens without a crash; the reviewer chooses the document and adds the first quote', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -157,7 +157,7 @@ test('a rule with no quote at all opens without a crash; the reviewer chooses th
 
 test('an open question is answered in a text box, saved verbatim; "Fill from my answer" proposes changes that save only when accepted', async ({ page }) => {
   test.setTimeout(180_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${WEB}/login`);

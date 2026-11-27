@@ -7,7 +7,7 @@ async function workbench(page: Page) {
   const base = 'http://localhost:3301';
   const token = await (await page.request.post(base + '/api/v1/auth/dev/google-token', { data: { email: `phone.${randomUUID()}@example.test`, name: 'Phone UI fixture' } })).json();
   const signed = await (await page.request.post(base + '/api/v1/auth/google', { data: { credential: token.credential, adultAttested: true } })).json();
-  const fixture = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'workbench', signed.id], { encoding: 'utf8' }).trim().split('\n').pop()!);
+  const fixture = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'workbench', signed.id], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!);
   return { base, ...fixture };
 }
 

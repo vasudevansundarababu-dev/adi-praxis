@@ -10,7 +10,7 @@ test.skip(!!process.env.E2E_WEB_URL, 'Runs against the local e2e servers only (i
 
 test('Exclude panel: each of the four reasons works, and each choice shows only its own error', async ({ page }) => {
   test.setTimeout(240_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
   await page.goto(`${WEB}/login`);
   await page.waitForLoadState('networkidle');

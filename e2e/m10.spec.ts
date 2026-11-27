@@ -23,7 +23,7 @@ Any person who holds 25% or more of the customer, directly or through other enti
 First check the company registry for the customer. Then resolve the ownership structure. Next screen every controller against sanctions lists. Then rate the risk of the relationship. Finally escalate or recommend the decision.
 `;
 
-const fixture = (...args: string[]) => JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', ...args], { encoding: 'utf8' }).trim().split('\n').pop()!);
+const fixture = (...args: string[]) => JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', ...args], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!);
 
 const apiContexts: APIRequestContext[] = [];
 const manualPages: Page[] = [];

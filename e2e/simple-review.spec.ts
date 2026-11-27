@@ -11,7 +11,7 @@ test.skip(!!process.env.E2E_WEB_URL, 'Runs against the local e2e servers only (i
 
 test('one rule at a time: approve, change something, exclude', async ({ page }) => {
   test.setTimeout(240_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
   await page.goto(`${WEB}/login`);
   await page.waitForLoadState('networkidle');
@@ -85,11 +85,11 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
 
 test('"What the AI understood": the AI pass (test stand-in) gives plain lines and an open question, only found words are kept', async ({ page }) => {
   test.setTimeout(240_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
   // The pass on this test project only, with the deterministic stand-in (never a live model in tests).
   const env = { ...process.env, DATABASE_URL: process.env.E2E_DATABASE_URL ?? 'postgresql://praxis:praxis@localhost:5442/praxis_e2e', EVIDENCE_BUCKET: 'praxis-evidence', GCS_EMULATOR_HOST: 'http://localhost:4443', GCS_PROJECT_ID: 'praxis-local', VERTEX_PROJECT_ID: '', REDIS_URL: process.env.E2E_REDIS_URL ?? 'redis://localhost:6389/7', NODE_ENV: 'test' };
-  const applied = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/understanding-pass.ts', '--stub', fx.projectId], { encoding: 'utf8', env }).trim().split('\n').pop()!) as { failed: string[]; questions: number };
+  const applied = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/understanding-pass.ts', '--stub', fx.projectId], { encoding: 'utf8', env, timeout: 180_000 }).trim().split('\n').pop()!) as { failed: string[]; questions: number };
   expect(applied.failed).toEqual([]);
   expect(applied.questions).toBeGreaterThan(0);
   await page.goto(`${WEB}/login`);

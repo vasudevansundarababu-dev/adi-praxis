@@ -85,7 +85,7 @@ test('console: every page, as Admin, PM, Validator and Finance (e2e fixtures)', 
 
 test('console: the new-flow project of the multi-select fixture, as its PM', async ({ page }) => {
   test.setTimeout(10 * 60_000);
-  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-forge-validate.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-forge-validate.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
   const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
   await consoleLogin(page, fx.pm);
   for (const r of ['/', '/projects', '/templates', '/tutorials']) await visit(page, 'console', 'PM (new flow)', WEB + r);
@@ -106,7 +106,7 @@ test('SME app: every page, as a signed-in SME (mock Google sign-in)', async ({ p
   for (const o of (opps.items ?? []).slice(0, 1) as { id: string }[]) await visit(page, 'sme', 'SME', `${CANDIDATE}/opportunities/${o.id}`);
   // An SME with an authoring task (the authoring fixture): the task page.
   const me = (await signed.json()) as { id: string };
-  const fx = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'wave1', me.id, 'KYC onboarding and refresh'], { encoding: 'utf8' }).trim().split('\n').pop()!) as { taskId: string };
+  const fx = JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'wave1', me.id, 'KYC onboarding and refresh'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!) as { taskId: string };
   // The fixture SME has not finished onboarding, so the task's gated calls are served in-test, as the authoring
   // journeys do (authoring-fixtures.ts); the page itself and everything else is real.
   await gatedBackend(page, fx.taskId);

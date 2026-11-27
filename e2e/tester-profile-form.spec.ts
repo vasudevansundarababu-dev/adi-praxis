@@ -92,7 +92,7 @@ test('manual answers redact sensitive identifiers and cleared answers cannot be 
   await expect(page.getByRole('heading', { name: 'Profile submitted', exact: true })).toBeVisible();
   await expect(page.getByText(/was submitted on \d{1,2} [A-Z][a-z]{2,3} \d{4} \(UTC\)/)).toBeVisible();
   // The existing guarded e2e-only fixture supplies the unrelated selection precondition.
-  execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'select', signed.id], { encoding: 'utf8' });
+  execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'select', signed.id], { encoding: 'utf8', timeout: 180_000 });
   await page.goto(path + '/onboarding');
   await page.getByRole('button', { name: /Work preferences/ }).click();
   await page.getByLabel('Country you work from', { exact: false }).selectOption('GB');

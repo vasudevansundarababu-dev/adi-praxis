@@ -63,6 +63,10 @@ const ready = await call('POST', `/projects/${projectId}/policy/rules`, {
     { fieldPath: 'applicability.conditionText', role: 'qualifies', quote: line(2) },
   ],
 });
+// Two more drafts for the bulk exclude journey.
+for (const k of ['R-E2E-SAR-FILING', 'R-E2E-CTR-REPORT']) {
+  await call('POST', `/projects/${projectId}/policy/rules`, { documentVersionId, ruleKey: k, body: { ...BASE, title: k, requirement: line(3), effective: { from: null, to: null, conditionText: null } }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: line(3) }] });
+}
 // An open question from the AI suggestions on the flagged rule (the answer box journey).
 const fv = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: flagged.ruleId }, orderBy: { version: 'desc' } });
 await db.policyRuleSuggestion.create({ data: { clientId: client.id, projectId, ruleId: flagged.ruleId, ruleVersionId: fv.id, contentHash: fv.contentHash, source: 'enrichment', model: 'e2e', promptVersion: 'enrichment/1', content: { question: 'Should the rule cover remote openings?' }, problems: [], createdById: pm.id } });

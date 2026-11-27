@@ -183,13 +183,21 @@ export function definitionProblems(body: unknown, opts: { inheritedFrom?: string
 }
 
 /** Evidence gaps: claims not linked to a quote found word for word in the source document. Empty = verified. */
-export function evidenceProblems(v: { body: unknown; citations: Array<{ fieldPath: string; resolution: string }> }): string[] {
+export function evidenceProblems(v: { body: unknown; citations: Array<{ fieldPath: string; resolution: string; quote?: string }> }): string[] {
   const b = PolicyRuleBody.parse(v.body);
   const p: string[] = [];
   const ok = (path: string) => v.citations.some((c) => c.resolution === 'RESOLVED' && (c.fieldPath === path || c.fieldPath.startsWith(`${path}.`)));
   if (!ok('requirement')) p.push('Link the requirement to a quote found in the source document.');
   if (b.applicability.conditionText && !ok('applicability')) p.push('Link the applicability condition to a source quote.');
   if (b.exceptions.kind === 'listed' && !ok('exceptions')) p.push('Link the listed exceptions to a source quote.');
+  // Owner, 27 Nov 2026 ("Yes, tighten the quote check"): every quote on a rule must be found word for word, even when
+  // another quote backs the same field. Stricter only: new approvals; approved versions stay as they are.
+  v.citations.forEach((c, i) => {
+    if (c.resolution !== 'RESOLVED') {
+      const words = (c as { quote?: string }).quote?.trim() ?? '';
+      p.push(`Quote ${i + 1}${words ? ` (“${words.length > 40 ? `${words.slice(0, 40)}…` : words}”)` : ''} isn't in the document word for word. Fix the words or remove the quote.`);
+    }
+  });
   return p;
 }
 

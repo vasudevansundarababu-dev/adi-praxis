@@ -72,6 +72,8 @@ export interface FixItem {
   hint: string;
   /** An open question shown next to its field (answered by changing the field and saving). */
   question?: string;
+  /** A quote not found word for word (owner, 27 Nov 2026: strict quote check): its index, for the one-click Remove. */
+  quoteIndex?: number;
 }
 
 const LIBRARY_PART_FIX: Record<'kind' | 'issuer' | 'jurisdiction' | 'subject' | 'process', { label: string; hint: string }> = {
@@ -121,7 +123,7 @@ export interface FixInput {
 /** Every open problem as a "To fix" item, in page order (top to bottom), each pointing at its field. */
 export function fixItems(d: FixInput): FixItem[] {
   const out: FixItem[] = [];
-  const add = (flag: string, field: FixField, label: string, hint: string, question?: string) => out.push({ id: `${flag}:${field}:${out.length}`, flag, field, label, hint, ...(question ? { question } : {}) });
+  const add = (flag: string, field: FixField, label: string, hint: string, question?: string, quoteIndex?: number) => out.push({ id: `${flag}:${field}:${out.length}`, flag, field, label, hint, ...(question ? { question } : {}), ...(quoteIndex !== undefined ? { quoteIndex } : {}) });
   for (const f of d.queueFlags ?? []) {
     if (f.code === 'condition_not_set') add(f.code, 'condition', 'When it applies is not set', 'When the rule applies is not set. Tick “Applies always within its process”, or write the condition, for example {"fact":"us_person","op":"eq","value":true}.');
     else if (f.code === 'condition_invalid') add(f.code, 'condition', 'The condition has a problem', `${f.message} Fix the condition, for example {"fact":"product","op":"eq","value":"teen_joint_account"}.`);
@@ -141,6 +143,11 @@ export function fixItems(d: FixInput): FixItem[] {
       const checks = [...(d.definitionProblems ?? []), ...(d.evidenceProblems ?? [])];
       const messages = checks.length ? checks : [f.message];
       for (const m of messages) {
+        const q = /^Quote (\d+)/.exec(m);
+        if (q) {
+          add(f.code, 'quotes', `Quote ${q[1]} isn’t in the document word for word`, `${m} Copy the exact words from the source, or remove the quote.`, undefined, Number(q[1]) - 1);
+          continue;
+        }
         const c = CHECK_FIX.find((x) => x.match.test(m));
         if (c) add(f.code, c.field, c.label, c.hint);
         else add(f.code, 'status', m, m);

@@ -40,6 +40,22 @@ export function LibraryRuleDetail({ projectId, d }: { projectId: string; d: Rule
   // Field links on unless switched off; the AI answer only when switched on (RULE_FIELD_LINKS_ENABLED, AI_ANSWER_ENABLED).
   const aids = d.aids ?? { fieldLinks: true, aiAnswer: false, aiPaused: false };
   const fixes = draft && aids.fieldLinks ? fixItems(d) : [];
+  // Owner, 27 Nov 2026: a quote that isn't in the document word for word can be removed in one click from "To fix".
+  async function removeQuoteAt(i: number) {
+    setPending(true);
+    setMsg(null);
+    const citations = d.citations.filter((_, j) => j !== i).map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role, quote: c.quote, section: c.locator.section ?? null }));
+    const r = await mutate('PUT', `/projects/${projectId}/policy/rules/${d.ruleId}`, { expectedContentHash: d.contentHash, body: b, citations });
+    setPending(false);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.status === 409 ? 'This rule was changed elsewhere. Reload to see the latest, then redo your change.' : (r.error ?? 'Could not remove the quote.') });
+    setMsg({ kind: 'ok', text: 'Quote removed.' });
+    router.refresh();
+  }
+  const removeQuote = (i: number) => (
+    <button type="button" className="ml-2 text-xs text-error hover:underline disabled:opacity-50" disabled={pending} onClick={() => void removeQuoteAt(i)} data-remove-quote={i}>
+      Remove this quote (“{d.citations[i]!.quote.slice(0, 40)}{d.citations[i]!.quote.length > 40 ? '…' : ''}”)
+    </button>
+  );
   const answerBox = (question: string) => <AnswerBox projectId={projectId} ruleId={d.ruleId} contentHash={d.contentHash} question={question} answers={d.answers ?? []} aids={aids} />;
 
   async function act(kind: 'exclude' | 'restore') {
@@ -103,7 +119,7 @@ export function LibraryRuleDetail({ projectId, d }: { projectId: string; d: Rule
               </p>
               <div data-focus="question" tabIndex={-1}>
                 {aids.fieldLinks ? (
-                  <FixList fixes={fixes} under={(f) => (f.question ? answerBox(f.question) : null)} />
+                  <FixList fixes={fixes} under={(f) => (f.question ? answerBox(f.question) : f.quoteIndex !== undefined && d.citations[f.quoteIndex] ? removeQuote(f.quoteIndex) : null)} />
                 ) : (
                   // Field links switched off: the server's messages as before, each open question with its answer box.
                   <ul className="mt-1 list-disc pl-5 text-xs text-warning" aria-label="Still to do">

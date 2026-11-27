@@ -152,13 +152,53 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
   const [asking, setAsking] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const data = initial ?? { items: [], flagged: 0, total: 0, studioConnected: false };
-  const rows = useMemo(() => tableRows(data.items), [data.items]);
+  // Rules just excluded leave the table at once (the page refresh then confirms it from the server).
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const rows = useMemo(() => tableRows(data.items).filter((r) => !gone.has(r.ruleId)), [data.items, gone]);
   const options = useMemo(() => filterOptions(rows), [rows]);
   const shown = useMemo(() => filterQueue(rows, filters), [rows, filters]);
   const ready = readyRows(shown);
   const paged = usePagedRows(shown, { param: 'queuePage', resetKey: JSON.stringify(filters) });
   const set = (k: keyof QueueFilters, v: string) => setFilters((f) => ({ ...f, [k]: v }));
   const filtered = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
+  // Owner, 27 Nov 2026: bulk exclude. Select rows (this page, or every rule matching the filters), give one reason,
+  // and exclude them together; approved rules are never excluded (the server skips and names them).
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [excluding, setExcluding] = useState(false);
+  const [reason, setReason] = useState('');
+  // Paste a list of rule keys (one per line, or separated by commas or spaces) to select them.
+  const [pasted, setPasted] = useState('');
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  function selectPasted() {
+    const keys = [...new Set(pasted.split(/[\s,;]+/).map((k) => k.trim()).filter(Boolean))];
+    const byKey = new Map(rows.map((r) => [r.ruleKey.toUpperCase(), r.ruleId]));
+    const found = keys.filter((k) => byKey.has(k.toUpperCase()));
+    const missing = keys.filter((k) => !byKey.has(k.toUpperCase()));
+    setSelected((s) => new Set([...s, ...found.map((k) => byKey.get(k.toUpperCase())!)]));
+    setPasteNote(`Selected ${found.length} of ${keys.length}.${missing.length ? ` Not in the review queue (approved, excluded or not found): ${missing.join(', ')}.` : ''}`);
+  }
+  const byId = useMemo(() => new Map(rows.map((r) => [r.ruleId, r])), [rows]);
+  const chosen = [...selected].map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const pageIds = paged.items.map((r) => r.ruleId);
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  async function excludeSelected() {
+    setBusy('exclude');
+    setMsg(null);
+    const r = await mutate<{ excluded: string[]; skipped: { ruleKey: string; why: string }[] }>('POST', `/projects/${projectId}/policy/rules/exclude-batch`, { reason, items: chosen.map((x) => ({ ruleId: x.ruleId, expectedContentHash: x.contentHash })) });
+    setBusy(null);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Nothing was excluded.' });
+    const n = r.data!.excluded.length;
+    const skipped = r.data!.skipped.length ? ` Not excluded: ${r.data!.skipped.map((s) => `${s.ruleKey} (${s.why})`).join(', ')}.` : '';
+    setMsg({ kind: 'ok', text: `Excluded ${n} rule${n === 1 ? '' : 's'}. Bring any back from its rule page.${skipped}` });
+    const ids = new Set(chosen.filter((x) => r.data!.excluded.includes(x.ruleKey)).map((x) => x.ruleId));
+    setGone((g) => new Set([...g, ...ids]));
+    setSelected(new Set());
+    setExcluding(false);
+    setReason('');
+    if (paged.page !== 1) paged.setPage(1);
+    router.refresh();
+  }
 
   async function run(kind: string, path: string, body: unknown, ok: (d: Record<string, unknown>) => string) {
     setBusy(kind);
@@ -241,6 +281,11 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
         <button type="button" className="btn btn-secondary" disabled={!!busy || !data.studioConnected} onClick={() => void run('coverage', `/projects/${projectId}/policy/review-queue/coverage`, {}, (d) => `Studio checked ${String(d.checked ?? 0)} conditions.`)}>
           {busy === 'coverage' ? 'Checking…' : 'Check coverage with Studio'}
         </button>
+        {data.approvalRoute === 'review_queue' && (
+          <button type="button" className="btn btn-secondary" disabled={!chosen.length || !!busy} onClick={() => setExcluding(true)} data-exclude-selected>
+            Exclude selected ({chosen.length})
+          </button>
+        )}
         {filters.fact && (
           <span className="rounded border border-line px-2 py-0.5 text-sm" data-fact-filter={filters.fact}>
             Fact: <span className="font-mono">{filters.fact}</span>{' '}
@@ -255,10 +300,65 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
           </button>
         )}
       </div>
+      {excluding && chosen.length > 0 && (
+        <div role="group" aria-label="Exclude the selected rules" className="mt-3 rounded border border-warning p-3 text-sm" data-exclude-confirm>
+          <p className="font-semibold">Exclude {chosen.length} rule{chosen.length === 1 ? '' : 's'}?</p>
+          <p className="text-xs text-fg-muted">They leave the review queue and the policy library. Each keeps its history, and you can bring any back from its rule page. Approved rules are never excluded.</p>
+          <label className="mt-2 flex flex-col gap-0.5">
+            <span className="font-medium">Reason (required)</span>
+            <input className="input" value={reason} maxLength={500} placeholder="For example: AML, not account opening" onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <p className="mt-2 text-xs font-medium">Rules to exclude</p>
+          <ul className="mt-1 max-h-40 overflow-y-auto font-mono text-xs" data-exclude-list>
+            {chosen.map((x) => (
+              <li key={x.ruleId}>{x.ruleKey}</li>
+            ))}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => setExcluding(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary disabled:opacity-50" disabled={!reason.trim() || !!busy} onClick={() => void excludeSelected()}>
+              {busy === 'exclude' ? 'Excluding…' : `Exclude ${chosen.length} rule${chosen.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        </div>
+      )}
       {msg && (
         <p role={msg.kind === 'error' ? 'alert' : 'status'} className={`mt-2 text-sm ${msg.kind === 'error' ? 'text-error' : 'text-success'}`}>
           {msg.text}
         </p>
+      )}
+      {rows.length > 0 && data.approvalRoute === 'review_queue' && (
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm" data-select-bar>
+          <label className="inline-flex items-center gap-1">
+            <input type="checkbox" checked={allOnPage} onChange={() => setSelected((s) => { const n = new Set(s); for (const id of pageIds) { if (allOnPage) n.delete(id); else n.add(id); } return n; })} />
+            Select all on this page
+          </label>
+          <button type="button" className="text-link hover:underline" onClick={() => setSelected(new Set(shown.map((r) => r.ruleId)))}>
+            Select all {shown.length} matching the filters
+          </button>
+          {selected.size > 0 && (
+            <button type="button" className="text-link hover:underline" onClick={() => setSelected(new Set())}>
+              Clear selection ({chosen.length})
+            </button>
+          )}
+          <details className="w-full" data-paste-keys>
+            <summary className="cursor-pointer text-link">Paste rule keys</summary>
+            <label className="mt-1 flex flex-col gap-0.5">
+              <span className="text-xs text-fg-muted">One rule key per line (or separated by commas). For example: R-SAR-FILING-DEADLINE</span>
+              <textarea rows={3} className="input font-mono text-xs" value={pasted} onChange={(e) => setPasted(e.target.value)} aria-label="Rule keys to select" />
+            </label>
+            <button type="button" className="btn btn-secondary mt-1" disabled={!pasted.trim()} onClick={selectPasted}>
+              Select these rules
+            </button>
+            {pasteNote && (
+              <p role="status" className="mt-1 text-xs">
+                {pasteNote}
+              </p>
+            )}
+          </details>
+        </div>
       )}
       {rows.length > 0 && (
         <>
@@ -266,6 +366,11 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
             <caption className="sr-only">Draft rules to review</caption>
             <thead className="text-xs text-fg-muted">
               <tr>
+                {data.approvalRoute === 'review_queue' && (
+                  <th scope="col" className="w-6 py-1">
+                    <span className="sr-only">Select</span>
+                  </th>
+                )}
                 <th scope="col" className="py-1">
                   Rule
                 </th>
@@ -278,6 +383,11 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
             <tbody>
               {paged.items.map((r) => (
                 <tr key={r.ruleId} className="border-t border-line align-top" data-next-action={r.nextAction.code}>
+                  {data.approvalRoute === 'review_queue' && (
+                    <td className="py-1.5 pr-1">
+                      <input type="checkbox" aria-label={`Select ${r.ruleKey}`} checked={selected.has(r.ruleId)} onChange={() => toggle(r.ruleId)} />
+                    </td>
+                  )}
                   <td className="py-1.5 pr-2">
                     <Link className="font-mono text-xs text-link hover:underline" href={`/projects/${projectId}/policy/rules/${r.ruleId}`}>
                       {r.ruleKey}

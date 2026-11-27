@@ -64,6 +64,14 @@ describe('flag → field map', () => {
     expect(items.map((i) => i.field).sort()).toEqual(['applies', 'effective', 'quotes', 'quotes', 'quotes', 'requirement', 'type'].sort());
   });
 
+  it('strict quote check: each quote not found word for word is its own item, with its index for Remove', () => {
+    const items = fixItems({ queueFlags: [flag('not_ready', 'x')], evidenceProblems: ['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word. Fix the words or remove the quote.', 'Quote 3 (“x”) isn\'t in the document word for word. Fix the words or remove the quote.'], body: { library: {} } });
+    expect(items.map((i) => [i.field, i.label, i.quoteIndex])).toEqual([
+      ['quotes', 'Quote 2 isn’t in the document word for word', 1],
+      ['quotes', 'Quote 3 isn’t in the document word for word', 2],
+    ]);
+  });
+
   it('a problem reported by both a flag and a server check is listed once', () => {
     const items = fixItems({ queueFlags: [flag('no_effective_date'), flag('not_ready', 'x')], definitionProblems: ['Set the effective scope (a date, or "always" in the condition).'], body: { library: {} } });
     expect(items.filter((i) => i.field === 'effective')).toHaveLength(1);

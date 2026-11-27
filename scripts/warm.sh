@@ -8,3 +8,5 @@ done
 for u in / /sign-in /home; do
   printf '%-60s %s\n' "sme $u" "$(curl -s -o /dev/null -w '%{http_code} %{time_total}' "http://localhost:3101$u")"
 done
+# The post-deploy smoke check (health, and the database client against every column).
+bash "$(dirname "$0")/post-deploy-check.sh"

@@ -63,6 +63,8 @@ export interface RuleDetailData {
   /** Owner, 27 Nov 2026: the rule page's aids (switches) and the answers to its open questions (review_queue projects). */
   aids?: import('./answer-logic').RuleAids;
   answers?: import('./answer-logic').AnswerDto[];
+  /** What backs each line of an approved version (owner, 27 Nov 2026). */
+  backing?: Record<string, { basis: string; byName?: string; at?: string; clarification?: string }> | null;
   /** Owner, 27 Nov 2026: "What the AI understood" for this exact version (one-rule review screen), when the AI pass ran. */
   understanding?: { lines: { appliesTo: string; requires: string; exceptions: string; where: string }; spans: { field: string; quote: string; found: boolean }[]; always: boolean; questions: string[]; model: string; at: string } | null;
 }

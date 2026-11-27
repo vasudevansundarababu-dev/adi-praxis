@@ -12,13 +12,13 @@ const stray = { fieldPath: 'requirement', resolution: 'QUOTE_MISMATCH', quote: '
 
 describe('strict quote check', () => {
   it('a stray mismatched quote next to a good one blocks approval, in plain words', () => {
-    expect(evidenceProblems({ body, citations: [good, stray] })).toEqual(['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word. Fix the words or remove the quote.']);
+    expect(evidenceProblems({ body, citations: [good, stray] })).toEqual(['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word: remove it.']);
     expect(reviewProblems({ body, citations: [good, stray] as never })).toHaveLength(1);
   });
 
   it('an unlinked quote blocks too; a long quote is shortened in the message', () => {
     const long = { fieldPath: 'applicability.conditionText', resolution: 'UNRESOLVED', quote: 'For persons under age 18 who open a joint teen account at a branch' };
-    expect(evidenceProblems({ body, citations: [good, long] })[0]).toBe('Quote 2 (“For persons under age 18 who open a join…”) isn\'t in the document word for word. Fix the words or remove the quote.');
+    expect(evidenceProblems({ body, citations: [good, long] })[0]).toBe('Quote 2 (“For persons under age 18 who open a join…”) isn\'t in the document word for word: remove it.');
   });
 
   it('every quote found word for word: nothing blocks (the check is only stricter)', () => {

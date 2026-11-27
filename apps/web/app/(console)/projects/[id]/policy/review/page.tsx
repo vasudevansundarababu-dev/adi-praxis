@@ -20,7 +20,7 @@ export default async function SimpleReviewPage({ params, searchParams }: { param
   if (!project) notFound();
   const items = list.data?.items ?? [];
   const show = (['decide', 'exclude', 'approved', 'excluded'].includes(sp.show ?? '') ? sp.show : 'decide') as SimpleGroup;
-  const ruleId = sp.rule && items.some((i) => i.ruleId === sp.rule) ? sp.rule : (items.find((i) => i.group === show)?.ruleId ?? null);
+  const ruleId = sp.rule === 'none' ? null : sp.rule && items.some((i) => i.ruleId === sp.rule) ? sp.rule : (items.find((i) => i.group === show)?.ruleId ?? null);
   const rule = ruleId ? (await apiGet<RuleDetailData>(`/projects/${id}/policy/rules/${ruleId}`)).data : null;
   return (
     <div>

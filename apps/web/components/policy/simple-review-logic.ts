@@ -83,7 +83,8 @@ export function understood(d: Pick<RuleDetailData, 'body' | 'citations' | 'libra
   }
   const b = d.body;
   const always = b.condition === null || (b.applicability?.universal && !b.applicability?.conditionText);
-  const applies = always ? 'Every application (always applies)' : d.library?.conditionSet && d.library.conditionText ? d.library.conditionText : (b.applicability?.conditionText ?? 'Not set yet');
+  // Words for who or when it applies (the document's, or the expert's clarification) are shown as they are.
+  const applies = b.applicability?.conditionText ? b.applicability.conditionText : always ? 'Every application (always applies)' : d.library?.conditionSet && d.library.conditionText ? d.library.conditionText : 'Not set yet';
   const lib = b.library ?? {};
   const where = [lib.jurisdiction, lib.issuer, lib.scope?.process?.replace(/_/g, ' '), lib.scope?.channels?.join(' and ')].filter(Boolean).join(' · ');
   const out: Understood[] = [
@@ -107,12 +108,33 @@ export function doneForYou(d: Pick<RuleDetailData, 'body' | 'citations' | 'libra
   return out;
 }
 
+/**
+ * Owner, 27 Nov 2026: a line with no words from the document is backed by the expert's "✓ Correct, approve" (recorded
+ * per line), so a missing quote never blocks. The same messages the server lets through (backing.ts isBackable).
+ */
+export const isBackable = (m: string) => /^Link the (requirement to a quote|applicability condition to a source quote|listed exceptions to a source quote)/.test(m) || /^No quote from the source says when this rule applies/.test(m);
+
+export type LineBasis = 'document_quote' | 'expert_confirmed' | 'expert_clarified';
+const LINE_PATH: Record<string, string[]> = { 'Applies to': ['applicability', 'condition'], Requires: ['requirement'], Exceptions: ['exceptions'], Where: ['library'] };
+const LINE_FIELDS: Record<string, string[]> = { 'Applies to': ['applies_to', 'condition'], Requires: ['requirement'], Exceptions: ['exceptions'], Where: ['kind', 'issuer', 'jurisdiction', 'subject', 'process', 'customer_types', 'product_lines', 'channels', 'effective_from'] };
+const BACKING_KEY: Record<string, string> = { 'Applies to': 'applies', Requires: 'requires', Exceptions: 'exceptions', Where: 'where' };
+
+/** What backs a line: the approved version's record, else what approving now would record. */
+export function lineBasis(d: Pick<RuleDetailData, 'citations' | 'answers' | 'backing'>, label: string): LineBasis {
+  const stored = d.backing?.[BACKING_KEY[label] ?? '']?.basis;
+  if (stored === 'document_quote' || stored === 'expert_confirmed' || stored === 'expert_clarified') return stored;
+  if ((d.answers ?? []).some((a) => a.accepted.some((f) => (LINE_FIELDS[label] ?? []).includes(f)))) return 'expert_clarified';
+  if (d.citations.some((c) => c.resolution === 'RESOLVED' && (LINE_PATH[label] ?? []).some((p) => c.fieldPath.startsWith(p)))) return 'document_quote';
+  return 'expert_confirmed';
+}
+export const BASIS_TAG: Record<LineBasis, string> = { document_quote: 'document quote ✓', expert_confirmed: 'confirmed by you', expert_clarified: 'clarified by you' };
+
 /** Why "Correct, approve" is not possible yet, in plain words (empty = it is). The server checks again on approve. */
 export function approveBlockers(d: Pick<RuleDetailData, 'state' | 'queueFlags' | 'evidenceProblems' | 'definitionProblems'>): string[] {
   if (d.state === 'REVIEWED') return ['Already approved.'];
-  if (d.state === 'EXCLUDED') return ['Excluded. Bring it back from its full rule page first.'];
+  if (d.state === 'EXCLUDED') return ['Excluded. Bring it back for review first (below).'];
   const msgs = [...(d.queueFlags ?? []).map((f) => f.message), ...(d.definitionProblems ?? []), ...(d.evidenceProblems ?? [])];
-  return [...new Set(msgs.flatMap((m) => m.split(/(?<=\.)\s+(?=[A-Z“"])/)).map((m) => m.trim()).filter(Boolean))];
+  return [...new Set(msgs.flatMap((m) => m.split(/(?<=\.)\s+(?=[A-Z“"])/)).map((m) => m.trim()).filter((m) => m && !isBackable(m)))];
 }
 
 export const EXCLUDE_REASONS = ['AML, not account opening', 'Business customers only (we review individuals)', 'Duplicate of another rule', 'Other'] as const;

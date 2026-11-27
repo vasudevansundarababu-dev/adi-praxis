@@ -74,6 +74,8 @@ export interface FixItem {
   question?: string;
   /** A quote not found word for word (owner, 27 Nov 2026: strict quote check): its index, for the one-click Remove. */
   quoteIndex?: number;
+  /** A missing quote: which line it must back (the one-rule screen's "Use for" picker). */
+  target?: 'requirement' | 'applicability' | 'exceptions';
 }
 
 const LIBRARY_PART_FIX: Record<'kind' | 'issuer' | 'jurisdiction' | 'subject' | 'process', { label: string; hint: string }> = {
@@ -86,14 +88,14 @@ const LIBRARY_PART_FIX: Record<'kind' | 'issuer' | 'jurisdiction' | 'subject' | 
 const LIBRARY_PARTS = Object.keys(LIBRARY_PART_FIX) as (keyof typeof LIBRARY_PART_FIX)[];
 
 /** Each server check message (definitionProblems, evidenceProblems) and the field that fixes it. */
-const CHECK_FIX: { match: RegExp; field: FixField; label: string; hint: string }[] = [
+const CHECK_FIX: { match: RegExp; field: FixField; label: string; hint: string; target?: FixItem['target'] }[] = [
   { match: /^Add the requirement/, field: 'requirement', label: 'Requirement text is missing', hint: 'The rule has no requirement text. Write what the rule requires in one sentence, for example “The minor must be 16 or younger.”' },
   { match: /^Choose whether this is an obligation/, field: 'type', label: 'Type is missing', hint: 'The type is not set. Choose Obligation when the rule says “must”, Prohibition for “must not”, Permission for “may”, or Definition when it defines a term.' },
   { match: /^Define where the rule applies/, field: 'applies', label: 'Where it applies is missing', hint: 'Where the rule applies is not set. Tick “Applies everywhere in the project”, or fill in who and what it applies to, for example actors: agent.' },
   { match: /^Set the effective scope/, field: 'effective', label: 'In-force date is missing', hint: 'There is no in-force date. Enter the date the rule is in force from, for example 2026-01-01, or set the date on its document on the Policy page.' },
-  { match: /^Link the requirement to a quote/, field: 'quotes', label: 'Requirement has no source quote', hint: 'No quote from the source backs the requirement. Add a quote copied word for word from the document and choose “The requirement” for it.' },
-  { match: /^Link the applicability condition/, field: 'quotes', label: '“Where it applies” has no source quote', hint: 'No quote backs where the rule applies. Add the sentence from the source that says so and choose “When it applies” for it.' },
-  { match: /^Link the listed exceptions/, field: 'quotes', label: 'Exceptions have no source quote', hint: 'No quote backs the listed exceptions. Add the sentence from the source that lists them and choose “The exceptions” for it.' },
+  { match: /^Link the requirement to a quote/, field: 'quotes', target: 'requirement', label: 'Requirement has no source quote', hint: 'No quote from the source backs the requirement. Add a quote copied word for word from the document and choose “The requirement” for it.' },
+  { match: /^Link the applicability condition/, field: 'quotes', target: 'applicability', label: '“Where it applies” has no source quote', hint: 'No quote backs where the rule applies. Add the sentence from the source that says so and choose “When it applies” for it.' },
+  { match: /^Link the listed exceptions/, field: 'quotes', target: 'exceptions', label: 'Exceptions have no source quote', hint: 'No quote backs the listed exceptions. Add the sentence from the source that lists them and choose “The exceptions” for it.' },
 ];
 
 /** The field an open question is about, from its words; the status card when it names no field. */
@@ -123,11 +125,11 @@ export interface FixInput {
 /** Every open problem as a "To fix" item, in page order (top to bottom), each pointing at its field. */
 export function fixItems(d: FixInput): FixItem[] {
   const out: FixItem[] = [];
-  const add = (flag: string, field: FixField, label: string, hint: string, question?: string, quoteIndex?: number) => out.push({ id: `${flag}:${field}:${out.length}`, flag, field, label, hint, ...(question ? { question } : {}), ...(quoteIndex !== undefined ? { quoteIndex } : {}) });
+  const add = (flag: string, field: FixField, label: string, hint: string, question?: string, quoteIndex?: number, target?: FixItem['target']) => out.push({ id: `${flag}:${field}:${out.length}`, flag, field, label, hint, ...(question ? { question } : {}), ...(quoteIndex !== undefined ? { quoteIndex } : {}), ...(target ? { target } : {}) });
   for (const f of d.queueFlags ?? []) {
     if (f.code === 'condition_not_set') add(f.code, 'condition', 'When it applies is not set', 'When the rule applies is not set. Tick “Applies always within its process”, or write the condition, for example {"fact":"us_person","op":"eq","value":true}.');
     else if (f.code === 'condition_invalid') add(f.code, 'condition', 'The condition has a problem', `${f.message} Fix the condition, for example {"fact":"product","op":"eq","value":"teen_joint_account"}.`);
-    else if (f.code === 'condition_not_quoted') add(f.code, 'quotes', 'No source quote says when it applies', 'No source quote says when this rule applies. In the quotes, add the sentence from the source that says when the rule applies and choose “When it applies” for it, or tick “Applies always within its process” in Library details.');
+    else if (f.code === 'condition_not_quoted') add(f.code, 'quotes', 'No source quote says when it applies', 'No source quote says when this rule applies. In the quotes, add the sentence from the source that says when the rule applies and choose “When it applies” for it, or tick “Applies always within its process” in Library details.', undefined, undefined, 'applicability');
     else if (f.code === 'library_incomplete') {
       const lib = d.body.library ?? {};
       // The server's own list ("Missing for the policy library: issuer, scope."); the body only when the message has none.
@@ -149,7 +151,7 @@ export function fixItems(d: FixInput): FixItem[] {
           continue;
         }
         const c = CHECK_FIX.find((x) => x.match.test(m));
-        if (c) add(f.code, c.field, c.label, c.hint);
+        if (c) add(f.code, c.field, c.label, c.hint, undefined, undefined, c.target);
         else add(f.code, 'status', m, m);
       }
     } else if (f.code === 'change_missing') add(f.code, 'change', 'Say how it changes the version before', 'This is a new version of an approved rule. Under “Change from the version before”, choose how it changes it (for example tightens) and write a short summary, for example “Age limit lowered from 17 to 16.”');

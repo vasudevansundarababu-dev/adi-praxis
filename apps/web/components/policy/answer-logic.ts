@@ -41,6 +41,9 @@ export const ANSWER_FIELD_LABEL: Record<string, string> = {
   channels: 'Channels',
   condition: 'When it applies',
   effective_from: 'In force from',
+  requirement: 'Requires',
+  applies_to: 'Applies to',
+  exceptions: 'Exceptions',
 };
 
 /** The rule-page field a proposed change is shown at ("Show field"). */
@@ -55,6 +58,9 @@ export const ANSWER_FIELD_TARGET: Record<string, FixField> = {
   channels: 'process',
   condition: 'condition',
   effective_from: 'effective',
+  requirement: 'requirement',
+  applies_to: 'applies',
+  exceptions: 'quotes',
 };
 
 /** The answers given to one question (newest first). */

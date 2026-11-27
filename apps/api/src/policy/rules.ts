@@ -8,6 +8,7 @@ import { AppError, conflict, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import { needsDefinition, resolveCitation } from './extraction/normalise';
 import { prepareAnnotation, recordRevision, type AnnotationSave } from './annotations';
+import { backingFor, blockingProblems, isBackable } from './backing';
 
 export const contentHash = (body: PolicyRuleBody, citations: Array<{ documentVersionId: string; fieldPath: string; quote: string }>) =>
   sha256(stableStringify({ body, citations: citations.map((c) => [c.documentVersionId, c.fieldPath, c.quote]).sort() }));
@@ -195,7 +196,7 @@ export function evidenceProblems(v: { body: unknown; citations: Array<{ fieldPat
   v.citations.forEach((c, i) => {
     if (c.resolution !== 'RESOLVED') {
       const words = (c as { quote?: string }).quote?.trim() ?? '';
-      p.push(`Quote ${i + 1}${words ? ` (“${words.length > 40 ? `${words.slice(0, 40)}…` : words}”)` : ''} isn't in the document word for word. Fix the words or remove the quote.`);
+      p.push(`Quote ${i + 1}${words ? ` (“${words.length > 40 ? `${words.slice(0, 40)}…` : words}”)` : ''} isn't in the document word for word: remove it.`);
     }
   });
   return p;
@@ -219,10 +220,13 @@ export async function markReviewed(tx: Tx, input: { clientId: string; projectId:
   if (v.state === 'EXCLUDED') throw conflict('An excluded rule cannot be reviewed. Edit it to create a new draft first.');
   const latest = await tx.policyRuleVersion.findFirst({ where: { ruleId: v.ruleId }, orderBy: { version: 'desc' }, select: { id: true } });
   if (latest?.id !== v.id) throw conflict('A newer version of this rule exists. Review the latest version.');
-  const problems = reviewProblems(v);
+  // Owner, 27 Nov 2026: a line with no words from the document is backed by the expert's approval (recorded per line).
+  const problems = blockingProblems(reviewProblems(v));
   if (problems.length) throw new AppError(422, 'NOT_REVIEWABLE', `This rule is not ready to review: ${problems.join(' ')}`);
-  const out = await tx.policyRuleVersion.update({ where: { id: v.id }, data: { state: 'REVIEWED', reviewedById: input.actorId, reviewedAt: new Date() } });
-  await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_reviewed', after: { contentHash: v.contentHash, version: v.version, ruleKey: v.rule.ruleKey } });
+  const at = new Date();
+  const backing = await backingFor(tx, { clientId: input.clientId, ruleId: v.ruleId, actorId: input.actorId, at, citations: v.citations });
+  const out = await tx.policyRuleVersion.update({ where: { id: v.id }, data: { state: 'REVIEWED', reviewedById: input.actorId, reviewedAt: at, backing: backing as unknown as Prisma.InputJsonValue } });
+  await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_reviewed', after: { contentHash: v.contentHash, version: v.version, ruleKey: v.rule.ruleKey, backing } });
   return out;
 }
 
@@ -299,10 +303,13 @@ export async function setApplied(
   const definition = definitionProblems(v.body, { inheritedFrom: inheritedEffectiveFrom(v.citations) });
   if (!PolicyRuleBody.parse(v.body).requirement.trim()) throw new AppError(422, 'NOT_DEFINED', 'Add the requirement before applying this rule.');
   const evidence = evidenceProblems(v);
-  if (evidence.length && !input.acceptUnverifiedEvidence) throw new AppError(422, 'EVIDENCE_UNVERIFIED', `The source evidence is not verified: ${evidence.join(' ')} Check the source, then confirm to apply anyway.`);
+  // Owner, 27 Nov 2026: a missing quote is backed by the expert (recorded); a stored quote not in the document still asks.
+  if (evidence.some((e) => !isBackable(e)) && !input.acceptUnverifiedEvidence) throw new AppError(422, 'EVIDENCE_UNVERIFIED', `The source evidence is not verified: ${evidence.join(' ')} Check the source, then confirm to apply anyway.`);
   const target = v.state === 'EXCLUDED' ? await copyVersion(tx, v, 'DRAFT', input.actorId, 'reapplied') : v;
-  const out = await tx.policyRuleVersion.update({ where: { id: target.id }, data: { state: 'REVIEWED', reviewedById: input.actorId, reviewedAt: new Date() } });
-  const warnings = [...definition, ...evidence];
+  const appliedAt = new Date();
+  const backing = await backingFor(tx, { clientId: input.clientId, ruleId: rule.id, actorId: input.actorId, at: appliedAt, citations: v.citations });
+  const out = await tx.policyRuleVersion.update({ where: { id: target.id }, data: { state: 'REVIEWED', reviewedById: input.actorId, reviewedAt: appliedAt, backing: backing as unknown as Prisma.InputJsonValue } });
+  const warnings = [...definition, ...evidence.filter((e) => !isBackable(e))];
   await audit({
     entityType: 'PolicyRuleVersion',
     entityId: out.id,

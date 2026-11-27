@@ -8,10 +8,9 @@ const cite = (fieldPath: string, resolution = 'RESOLVED', quote = 'words') => ({
 describe('one-rule review screen', () => {
   it('approve is refused while any check fails, and says what is missing in plain words', () => {
     expect(approveBlockers({ state: 'DRAFT', queueFlags: [], evidenceProblems: [], definitionProblems: [] })).toEqual([]);
-    expect(approveBlockers({ state: 'DRAFT', queueFlags: [{ code: 'library_incomplete', message: 'Missing for the policy library: jurisdiction.' }], evidenceProblems: ['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word. Fix the words or remove the quote.'], definitionProblems: [] })).toEqual([
+    expect(approveBlockers({ state: 'DRAFT', queueFlags: [{ code: 'library_incomplete', message: 'Missing for the policy library: jurisdiction.' }], evidenceProblems: ['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word: remove it.'], definitionProblems: [] })).toEqual([
       'Missing for the policy library: jurisdiction.',
-      'Quote 2 (“rules.14.requirement”) isn\'t in the document word for word.',
-      'Fix the words or remove the quote.',
+      'Quote 2 (“rules.14.requirement”) isn\'t in the document word for word: remove it.',
     ]);
     expect(approveBlockers({ state: 'REVIEWED', queueFlags: [], evidenceProblems: [], definitionProblems: [] })).toEqual(['Already approved.']);
   });

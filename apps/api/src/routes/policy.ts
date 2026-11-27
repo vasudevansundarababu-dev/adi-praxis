@@ -355,6 +355,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       problems: v.state === 'REVIEWED' || v.state === 'EXCLUDED' ? [] : reviewProblems(v),
       definitionProblems: definitionProblems(v.body, { inheritedFrom: inheritedEffectiveFrom(v.citations) }),
       evidenceProblems: evidenceProblems(v),
+      backing: v.backing ?? null,
       citations: v.citations.map((c) => ({ id: c.id, fieldPath: c.fieldPath, role: c.role, quote: c.quote, locator: c.locator, resolution: c.resolution, documentVersionId: c.documentVersionId, documentId: c.documentVersion.documentId, document: c.documentVersion.document.title, documentVersion: c.documentVersion.version, sha256: c.documentVersion.sha256, format: c.documentVersion.format })),
       history,
     };

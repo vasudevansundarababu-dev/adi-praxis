@@ -2,10 +2,11 @@
 
 import { usePagedRows } from '@praxis/shared/ui/use-page';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
+import { replaceUrlParam } from './back-link';
 import { filterOptions, filterQueue, NO_FILTERS, readyRows, ruleHref, STATUS_LABEL, type QueueFilters, type QueueNextAction } from './queue-logic';
 
 /**
@@ -147,7 +148,43 @@ export function AiSuggestions({ projectId, documentId, documentTitle, initialRun
 
 export function ReviewQueuePanel({ projectId, initial, enrichment = null, initialFact = '' }: { projectId: string; initial: QueueData | null; enrichment?: EnrichmentRun | null; initialFact?: string }) {
   const router = useRouter();
-  const [filters, setFilters] = useState<QueueFilters>({ ...NO_FILTERS, fact: initialFact });
+  const pathname = usePathname();
+  const search = useSearchParams();
+  // Owner, 27 Nov 2026: the filters live in the URL, so Back (the screen's or the browser's) returns to the same rows.
+  const [filters, setFilters] = useState<QueueFilters>(() => {
+    try {
+      const saved = JSON.parse(search.get('qf') ?? 'null') as Partial<QueueFilters> | null;
+      return { ...NO_FILTERS, fact: initialFact, ...(saved ?? {}) };
+    } catch {
+      return { ...NO_FILTERS, fact: initialFact };
+    }
+  });
+  useEffect(() => {
+    const set = Object.fromEntries(Object.entries(filters).filter(([, v]) => v));
+    replaceUrlParam('qf', Object.keys(set).length ? JSON.stringify(set) : null);
+  }, [filters]);
+  // The row the reviewer came back from: highlighted and in view.
+  const hl = search.get('hl');
+  useEffect(() => {
+    if (hl) document.querySelector(`[data-queue-row="${hl}"]`)?.scrollIntoView({ block: 'center' });
+  }, [hl]);
+  // The URL as it is now (the filters are written with the History API, which useSearchParams may not see at once).
+  const [here, setHere] = useState(search.toString());
+  useEffect(() => {
+    const f = () => setHere(window.location.search.replace(/^\?/, ''));
+    f();
+    window.addEventListener('forge:urlchange', f);
+    window.addEventListener('popstate', f);
+    return () => {
+      window.removeEventListener('forge:urlchange', f);
+      window.removeEventListener('popstate', f);
+    };
+  }, [filters]);
+  const backTo = (ruleId: string) => {
+    const u = new URLSearchParams(here);
+    u.set('hl', ruleId);
+    return `${pathname}?${u.toString()}#review-queue`;
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -382,14 +419,14 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
             </thead>
             <tbody>
               {paged.items.map((r) => (
-                <tr key={r.ruleId} className="border-t border-line align-top" data-next-action={r.nextAction.code}>
+                <tr key={r.ruleId} className={`border-t border-line align-top ${hl === r.ruleId ? 'bg-success/10 outline outline-2 outline-success' : ''}`} data-next-action={r.nextAction.code} data-queue-row={r.ruleId}>
                   {data.approvalRoute === 'review_queue' && (
                     <td className="py-1.5 pr-1">
                       <input type="checkbox" aria-label={`Select ${r.ruleKey}`} checked={selected.has(r.ruleId)} onChange={() => toggle(r.ruleId)} />
                     </td>
                   )}
                   <td className="py-1.5 pr-2">
-                    <Link className="font-mono text-xs text-link hover:underline" href={data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}` : `/projects/${projectId}/policy/rules/${r.ruleId}`}>
+                    <Link className="font-mono text-xs text-link hover:underline" href={`${data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}&` : `/projects/${projectId}/policy/rules/${r.ruleId}?`}from=${encodeURIComponent(backTo(r.ruleId))}`}>
                       {r.ruleKey}
                     </Link>
                     <span className="block">{r.title}</span>
@@ -401,7 +438,7 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
                     {r.nextAction.code === 'ready' ? (
                       <span className="text-success">Ready to confirm</span>
                     ) : (
-                      <Link className="text-link hover:underline" href={data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}` : ruleHref(projectId, r)} title={r.flags.map((f) => f.message).join(' ')}>
+                      <Link className="text-link hover:underline" href={data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}&from=${encodeURIComponent(backTo(r.ruleId))}` : `${ruleHref(projectId, r)}${ruleHref(projectId, r).includes('?') ? '&' : '?'}from=${encodeURIComponent(backTo(r.ruleId))}`} title={r.flags.map((f) => f.message).join(' ')}>
                         {r.nextAction.label}
                       </Link>
                     )}

@@ -13,7 +13,12 @@ import { normaliseJurisdiction } from './enrich';
 export const ANSWER_PROMPT_VERSION = 'answer-fill/1';
 
 /** The fields a proposal may change: the library details, the condition ("always applies" included) and the date. */
-export const ANSWER_FIELDS = ['kind', 'issuer', 'jurisdiction', 'subject', 'process', 'customer_types', 'product_lines', 'channels', 'condition', 'effective_from'] as const;
+export const ANSWER_FIELDS = ['kind', 'issuer', 'jurisdiction', 'subject', 'process', 'customer_types', 'product_lines', 'channels', 'condition', 'effective_from', 'requirement', 'applies_to', 'exceptions'] as const;
+/**
+ * Owner, 27 Nov 2026: "Change something means he clarifies how the rule is to be interpreted." A clarification may also
+ * rewrite the rule's own lines: what it requires, who or when it applies to (in words), and its exceptions ([] = none).
+ */
+export const CLARIFY_QUESTION = 'What should change in this rule?';
 export type AnswerField = (typeof ANSWER_FIELDS)[number];
 
 export interface ProposedChange {
@@ -31,7 +36,7 @@ export interface ProposedChange {
 export interface AnswerFillInput {
   question: string;
   answer: string;
-  rule: { ruleKey: string; title: string; requirement: string; library: PolicyRuleBody['library'] | null; condition: unknown; effectiveFrom: string | null };
+  rule: { ruleKey: string; title: string; requirement: string; library: PolicyRuleBody['library'] | null; condition: unknown; effectiveFrom: string | null; appliesTo?: string | null; exceptions?: string[] | null };
   catalog: FactCatalog | null;
 }
 export interface AnswerFillOutput {
@@ -60,6 +65,12 @@ export class StubAnswerFiller implements AnswerFiller {
     if (t.includes('account opening')) changes.push({ field: 'process', value: 'account_opening', reason: 'The answer names account opening.' });
     const ch = (['branch', 'remote'] as const).filter((c) => t.includes(c));
     if (ch.length) changes.push({ field: 'channels', value: ch, reason: 'The answer names the channels.' });
+    // A clarification: "It applies to teens 16 and under, and only for joint accounts." → the "applies to" line.
+    const appliesTo = /\bapplies (?:only )?to ([^.]+)/i.exec(answer)?.[1]?.trim();
+    if (appliesTo) changes.push({ field: 'applies_to', value: appliesTo, reason: 'The answer says who it applies to.' });
+    if (/\bno exceptions\b/.test(t)) changes.push({ field: 'exceptions', value: [], reason: 'The answer says there are no exceptions.' });
+    const requires = /\b(?:it )?(?:requires|must) ([^.]+)/i.exec(answer)?.[0]?.trim();
+    if (requires && !appliesTo) changes.push({ field: 'requirement', value: requires.replace(/^it /i, ''), reason: 'The answer says what it requires.' });
     return { raw: changes.length ? { changes } : { changes: [], cannot: 'I couldn’t tell which field your answer is about.' }, inputTokens: 0, outputTokens: 0 };
   }
 }
@@ -76,6 +87,9 @@ Fields you may change, with their allowed values:
 - "channels": any of ${LIBRARY_CHANNELS.join(', ')}
 - "condition": when the rule applies, as a predicate over the listed facts ONLY: {"fact","op","value"} or {"all":[...]}, {"any":[...]}, {"not":...}; operators eq, ne, in, not_in, lt, lte, gt, gte, between, present, absent. null means it always applies within its process.
 - "effective_from": the date it is in force from, YYYY-MM-DD.
+- "requirement": what the rule requires, rewritten in one plain sentence (only when the answer clarifies it).
+- "applies_to": who or when the rule applies to, in plain words (only when the answer clarifies it).
+- "exceptions": the exceptions as a list of short plain sentences, or [] when the answer says there are none.
 Change only what the answer says. Never invent a fact that is not in the list. Never write or change a source quote. If part of the answer cannot be mapped to a field, say so in "cannot" in one short plain sentence for the reviewer (for example "I couldn't tell which channel you meant").
 Return JSON only: {"changes":[{"field":...,"value":...,"reason":"short"}],"cannot":null or "sentence"}.`;
 
@@ -120,7 +134,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const words = (v: unknown) => (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? 'not set' : Array.isArray(v) ? v.map((x) => String(x).replace(/_/g, ' ')).join(', ') : String(v).replace(/_/g, ' '));
 
 /** The checked proposal: only valid changes to fields the answer is about, each with before → after in plain words. */
-export function checkedProposal(raw: unknown, body: Pick<PolicyRuleBody, 'library' | 'condition' | 'effective'>, catalog: FactCatalog | null, conditionText: (c: unknown) => string): { changes: ProposedChange[]; message: string | null } {
+export function checkedProposal(raw: unknown, body: Pick<PolicyRuleBody, 'library' | 'condition' | 'effective'> & Partial<Pick<PolicyRuleBody, 'requirement' | 'applicability' | 'exceptions'>>, catalog: FactCatalog | null, conditionText: (c: unknown) => string): { changes: ProposedChange[]; message: string | null } {
   const lib = body.library ?? {};
   const scope = lib.scope ?? ({} as NonNullable<typeof lib.scope>);
   const out: ProposedChange[] = [];
@@ -150,6 +164,15 @@ export function checkedProposal(raw: unknown, body: Pick<PolicyRuleBody, 'librar
     } else if (field === 'effective_from') {
       const v = typeof item.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.value) && !Number.isNaN(Date.parse(item.value)) ? item.value : null;
       v ? push(body.effective?.from ?? null, v) : dropped.push('the in-force date');
+    } else if (field === 'requirement' || field === 'applies_to') {
+      const v = typeof item.value === 'string' && item.value.trim() ? item.value.trim().slice(0, 2000) : null;
+      const before = field === 'requirement' ? (body.requirement ?? '') : (body.applicability?.conditionText ?? null);
+      v ? push(before, v) : dropped.push(field === 'requirement' ? 'what it requires' : 'who it applies to');
+    } else if (field === 'exceptions') {
+      const v = Array.isArray(item.value) && item.value.every((x) => typeof x === 'string') ? (item.value as string[]).map((x) => x.trim()).filter(Boolean).slice(0, 20) : null;
+      const before = body.exceptions?.kind === 'listed' ? body.exceptions.items.map((e) => e.statement) : [];
+      if (!v) dropped.push('the exceptions');
+      else if (JSON.stringify(before) !== JSON.stringify(v) || body.exceptions?.kind !== (v.length ? 'listed' : 'none')) out.push({ field, before: before.length ? before.join('; ') : body.exceptions?.kind === 'none' ? 'none' : 'not stated', after: v.length ? v.join('; ') : 'none', value: v, reason });
     } else if (field === 'condition') {
       // "Not set" (undefined) and "always applies" (null) differ: only an existing "always applies" is no change.
       if (item.value === null) {
@@ -186,14 +209,18 @@ export function applyChanges(body: PolicyRuleBody, changes: Pick<ProposedChange,
   const scope = { ...((library.scope as Record<string, unknown>) ?? {}) };
   let condition: unknown = body.condition;
   let effective = body.effective;
+  let out: PolicyRuleBody = body;
   for (const c of changes) {
+    if (c.field === 'requirement') { out = { ...out, requirement: String(c.value) }; continue; }
+    if (c.field === 'applies_to') { out = { ...out, applicability: { ...out.applicability, conditionText: String(c.value) } }; continue; }
+    if (c.field === 'exceptions') { const items = (c.value as string[]) ?? []; out = { ...out, exceptions: items.length ? { kind: 'listed', items: items.map((statement) => ({ statement, conditions: null })) } : { kind: 'none', items: [] } }; continue; }
     if (c.field === 'process' || c.field === 'customer_types' || c.field === 'product_lines' || c.field === 'channels') scope[c.field] = c.value;
     else if (c.field === 'condition') condition = c.value;
     else if (c.field === 'effective_from') effective = { ...effective, from: c.value as string };
     else library[c.field] = c.value;
   }
   if (Object.keys(scope).length) library.scope = scope;
-  return { ...body, library: library as PolicyRuleBody['library'], condition: condition as PolicyRuleBody['condition'], effective };
+  return { ...out, library: library as PolicyRuleBody['library'], condition: condition as PolicyRuleBody['condition'], effective };
 }
 
 /** The start of today in the owner's time zone (US Central), for the daily budget. */

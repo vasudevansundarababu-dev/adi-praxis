@@ -48,6 +48,8 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
     await page.goto(`${WEB}/projects/${fx.projectId}/policy/review?show=decide`);
     await page.locator(`[data-rule="${key}"]`).click();
     await expect(page.locator('[data-simple-rule] .font-mono').first()).toHaveText(key, { timeout: 30_000 });
+    // The system fills in what it can first (the document's words, "always applies", library defaults).
+    await expect(page.locator('[data-simple-rule]')).toHaveAttribute('data-ready-state', 'ready', { timeout: 30_000 });
   };
   const saved = () => page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
 
@@ -57,34 +59,27 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   await page.getByRole('button', { name: '✓ Correct, approve' }).click();
   expect((await approve1).status()).toBe(200);
 
-  // 2b. Answer the open question (saved verbatim), change something, then the one-click fixes incl. "it always applies".
+  // 2b. Answer the open question (saved verbatim), change something; the system has already set "it always applies" and
+  // the library details from the document (owner, 27 Nov 2026), so nothing is left to fix by hand.
   await openRule('R-E2E-TAXPAYER-ID');
   const question = page.locator('[data-question]').first();
   await question.getByLabel('Your answer').fill('Yes, for every applicant at opening.');
   await question.getByRole('button', { name: 'Save answer' }).click();
-  await expect(question.locator('[data-answer]').first()).toContainText('✓ Answered by', { timeout: 15_000 });
+  // A saved answer settles the question (owner, 27 Nov 2026): the box goes, the answer is kept with who and when.
+  const saved1 = page.waitForResponse((r) => r.url().includes('/answers') && r.request().method() === 'POST');
+  expect((await saved1).status()).toBe(201);
+  await expect(page.locator('[data-question]')).toHaveCount(0, { timeout: 30_000 });
   await page.getByRole('button', { name: '✎ Change something' }).click();
   const change = page.locator('[data-change-panel]');
   await change.getByLabel('Your answer').fill('For account opening, it covers both branch and remote.');
   await change.getByRole('button', { name: 'Fill from my answer (AI)' }).click();
   const accepted = page.waitForResponse((r) => r.url().includes('/accept'));
-  await change.getByRole('button', { name: /Accept all/ }).click();
+  await change.getByRole('button', { name: /^Accept( all.*)?$/ }).first().click();
   expect((await accepted).status()).toBe(200);
   await openRule('R-E2E-TAXPAYER-ID');
-  const fixes = page.locator('[data-quick-fixes]');
-  let s = saved();
-  await fixes.locator('[data-quick-fix="condition"]').getByRole('button', { name: 'It always applies' }).click();
-  expect((await s).status()).toBe(200);
   await expect(page.locator('[data-understood]')).toContainText('Every application (always applies)', { timeout: 30_000 });
-  await fixes.locator('[data-quick-fix="issuer"]').getByRole('combobox').selectOption('bank');
-  s = saved();
-  await fixes.locator('[data-quick-fix="issuer"]').getByRole('button', { name: 'Save' }).click();
-  expect((await s).status()).toBe(200);
-  await fixes.locator('[data-quick-fix="jurisdiction"]').getByLabel('Jurisdiction').fill('US');
-  s = saved();
-  await fixes.locator('[data-quick-fix="jurisdiction"]').getByRole('button', { name: 'Save' }).click();
-  expect((await s).status()).toBe(200);
   await expect(page.locator('[data-quick-fixes]')).toHaveCount(0, { timeout: 30_000 });
+  void saved;
   const approve2 = page.waitForResponse((r) => r.url().endsWith('/review') && r.request().method() === 'POST');
   await page.getByRole('button', { name: '✓ Correct, approve' }).click();
   expect((await approve2).status()).toBe(200);

@@ -2,6 +2,7 @@ import { conditionFacts, conditionLabel, conditionProblems, jurisdictionProblem,
 import type { Db, Tx } from '../db';
 import { conditionCatalog, templateBoundFacts } from './fact-catalog';
 import { currentVersions, definitionProblems, evidenceProblems, inheritedEffectiveFrom, reviewProblems } from './rules';
+import { blockingProblems } from './backing';
 import { currentExclusions, suggestedReason, unsure } from './exclusion';
 
 /**
@@ -57,6 +58,8 @@ interface Context {
    * keep them as before.
    */
   annotationQuestions: boolean;
+  /** Questions answered on each rule (owner, 27 Nov 2026): an answered question no longer blocks. */
+  answered?: Map<string, Set<string>>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -67,14 +70,13 @@ export function queueFlags(item: Current, ctx: Context): QueueFlag[] {
   const v = item.version;
   const body = PolicyRuleBody.parse(v.body);
   const flags: QueueFlag[] = [];
-  const ready = reviewProblems(v);
+  // Owner, 27 Nov 2026: a missing quote is not a flag; the expert's approval backs the line (recorded on approval).
+  const ready = blockingProblems(reviewProblems(v));
   if (ready.length) flags.push({ code: 'not_ready', message: ready.join(' ') });
   if (body.condition === undefined) flags.push({ code: 'condition_not_set', message: 'Set when the rule applies (a condition), or that it always applies within its process.' });
   else if (body.condition !== null) {
     const problems = conditionProblems(body.condition, ctx.catalog);
     if (problems.length) flags.push({ code: 'condition_invalid', message: problems.join(' ') });
-    // The condition must come from the source: a resolved quote for when the rule applies.
-    if (!v.citations.some((c) => c.resolution === 'RESOLVED' && (c.fieldPath.startsWith('applicability') || c.fieldPath.startsWith('condition')))) flags.push({ code: 'condition_not_quoted', message: 'No quote from the source says when this rule applies. Link the condition to the source text.' });
   }
   const lib = body.library ?? {};
   const missing = LIBRARY_PARTS.filter((k) => lib[k] === undefined);
@@ -93,9 +95,11 @@ export function queueFlags(item: Current, ctx: Context): QueueFlag[] {
   }
   const sugg = ctx.suggestions.get(`${v.id}:${v.contentHash}`) ?? [];
   const disposition = sugg.find((s) => s.source === 'disposition' && isObj(s.content) && (s.content.disposition === 'needs_review' || s.content.disposition === 'outside_scope'));
-  if (disposition && isObj(disposition.content)) flags.push({ code: String(disposition.content.disposition), message: String(disposition.content.question ?? (isObj(disposition.content.mismatch) ? disposition.content.mismatch.reason : '') ?? 'The suggestion asks for a careful read.') });
+  const isAnswered = (q: string) => ctx.answered?.get(item.rule.id)?.has(q.trim()) ?? false;
+  if (disposition && isObj(disposition.content) && !(typeof disposition.content.question === 'string' && isAnswered(disposition.content.question))) flags.push({ code: String(disposition.content.disposition), message: String(disposition.content.question ?? (isObj(disposition.content.mismatch) ? disposition.content.mismatch.reason : '') ?? 'The suggestion asks for a careful read.') });
   const questions = [...sugg.filter((s) => s.source === 'enrichment' && isObj(s.content) && typeof s.content.question === 'string').map((s) => (s.content as { question: string }).question), ...(ctx.annotationQuestions ? (body.annotation?.openQuestions ?? []) : [])];
-  if (questions.length) flags.push({ code: 'open_question', message: questions.join(' ') });
+  const open = questions.filter((q) => !isAnswered(q));
+  if (open.length) flags.push({ code: 'open_question', message: open.join(' ') });
   return flags;
 }
 
@@ -109,7 +113,7 @@ export function nextAction(item: Current, flags: QueueFlag[]): NextAction {
   const body = PolicyRuleBody.parse(v.body);
   const has = (code: string) => flags.some((f) => f.code === code || f.code.startsWith(code));
   const definition = definitionProblems(body, { inheritedFrom: inheritedEffectiveFrom(v.citations) });
-  const evidence = evidenceProblems(v);
+  const evidence = blockingProblems(evidenceProblems(v));
   const dateMissing = has('no_effective_date') || definition.some((p) => p.startsWith('Set the effective scope'));
   const quoteMissing = evidence.length > 0 || has('condition_not_quoted');
   const mismatched = v.citations.some((c) => c.resolution !== 'RESOLVED');
@@ -181,14 +185,18 @@ export async function projectFlags(tx: Db | Tx, projectId: string): Promise<(Que
 async function context(tx: Db | Tx, projectId: string, items: Current[]): Promise<Context> {
   const ids = items.map((i) => i.version.id);
   const ruleIds = items.map((i) => i.rule.id);
-  const [catalog, approved, coverage, suggestions, defs, project] = await Promise.all([
+  const [catalog, approved, coverage, suggestions, defs, project, answers] = await Promise.all([
     conditionCatalog(tx, projectId),
     tx.policyRuleVersion.findMany({ where: { ruleId: { in: ruleIds }, state: 'REVIEWED' }, select: { ruleId: true, id: true } }),
     tx.policyCoverageResult.findMany({ where: { ruleVersionId: { in: ids } }, orderBy: { createdAt: 'asc' } }),
     tx.policyRuleSuggestion.findMany({ where: { ruleVersionId: { in: ids } }, orderBy: { createdAt: 'asc' } }),
     definitions(tx, projectId),
     tx.project.findUnique({ where: { id: projectId }, select: { template: { select: { anvilSpec: true } } } }),
+    tx.policyQuestionAnswer.findMany({ where: { ruleId: { in: ruleIds } }, select: { ruleId: true, question: true } }),
   ]);
+  // Owner, 27 Nov 2026: answering a question settles it (the answer is kept verbatim, with who and when).
+  const answered = new Map<string, Set<string>>();
+  for (const a of answers) answered.set(a.ruleId, new Set([...(answered.get(a.ruleId) ?? []), a.question.trim()]));
   // The same test as approvalRoute (D-091): the template binds the environment's facts.
   const libraryProject = (templateBoundFacts(project?.template?.anvilSpec ?? null)?.facts.length ?? 0) > 0;
   const latestIds = new Set(ids);
@@ -196,7 +204,7 @@ async function context(tx: Db | Tx, projectId: string, items: Current[]): Promis
   for (const c of coverage) cov.set(`${c.ruleVersionId}:${c.contentHash}`, { status: c.status, gaps: c.gaps, environmentVersionId: c.environmentVersionId, checkedAt: c.checkedAt });
   const sugg = new Map<string, { source: string; content: unknown }[]>();
   for (const s of suggestions) sugg.set(`${s.ruleVersionId}:${s.contentHash}`, [...(sugg.get(`${s.ruleVersionId}:${s.contentHash}`) ?? []), { source: s.source, content: s.content }]);
-  return { approvedDefinitions: defs.approved, derivedIds: defs.all, catalog, approvedBefore: new Set(approved.filter((a) => !latestIds.has(a.id)).map((a) => a.ruleId)), coverage: cov, suggestions: sugg, annotationQuestions: !libraryProject };
+  return { approvedDefinitions: defs.approved, derivedIds: defs.all, catalog, approvedBefore: new Set(approved.filter((a) => !latestIds.has(a.id)).map((a) => a.ruleId)), coverage: cov, suggestions: sugg, annotationQuestions: !libraryProject, answered };
 }
 
 /** The flags of one rule's current version, whatever its state (the approval gate, D-091). */

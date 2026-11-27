@@ -4,7 +4,7 @@ import { filterFacts, originText, queueForFact, typeText, undescribed, type Fact
 import { filterQueue, NO_FILTERS, type QueueTableRow } from '@/components/policy/queue-logic';
 
 // The Policy page's fact list (owner, 26 Nov 2026): read-only table, search, 10 a page (D-120), "Used by" links to the queue's fact filter.
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, replace: () => undefined, refresh: () => undefined }), notFound: () => { throw new Error('NOT_FOUND'); }, redirect: () => undefined }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, replace: () => undefined, refresh: () => undefined }), notFound: () => { throw new Error('NOT_FOUND'); }, redirect: () => undefined, usePathname: () => '/projects/p/policy', useSearchParams: () => new URLSearchParams() }));
 const api = vi.hoisted(() => ({ routes: {} as Record<string, unknown> }));
 vi.mock('@/lib/api', () => ({
   apiGet: async (path: string) => (path in api.routes ? { status: 200, data: api.routes[path] } : { status: 404, data: null }),

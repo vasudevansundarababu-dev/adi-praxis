@@ -33,13 +33,14 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await expect(page.locator('[data-understood]')).toContainText('Requires');
 
   // Change something, in your own words: the stub proposes, you accept, it is saved as an ordinary edit.
+  await expect(page.locator('[data-simple-rule]')).toHaveAttribute('data-ready-state', 'ready', { timeout: 30_000 });
   await page.keyboard.press('c');
   const change = page.locator('[data-change-panel]');
   await change.getByLabel('Your answer').fill('For account opening, it covers both branch and remote.');
   await change.getByRole('button', { name: 'Fill from my answer (AI)' }).click();
   await expect(change.locator('[data-change="channels"]')).toContainText('branch, remote', { timeout: 15_000 });
   const accepted = page.waitForResponse((r) => r.url().includes('/accept') && r.request().method() === 'POST');
-  await change.getByRole('button', { name: /Accept all/ }).click();
+  await change.getByRole('button', { name: /^Accept( all.*)?$/ }).first().click();
   expect((await accepted).status()).toBe(200);
 
   // A ready rule: Correct, approve (key A), and the next rule opens.
@@ -47,6 +48,7 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await expect(page.locator('[data-simple-rule] h2')).toHaveText('Keep records', { timeout: 30_000 });
   await expect(page.locator('[data-approve]')).toBeEnabled();
   const approved = page.waitForResponse((r) => r.url().includes('/review') && r.request().method() === 'POST');
+  await expect(page.locator('[data-simple-rule]')).toHaveAttribute('data-ready-state', 'ready', { timeout: 30_000 });
   await page.keyboard.press('a');
   expect((await approved).status()).toBe(200);
   await expect(page.locator('[data-simple-rule] h2')).not.toHaveText('Keep records', { timeout: 30_000 });
@@ -75,6 +77,7 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await screen.getByLabel('Show').selectOption('decide');
   await screen.locator('[data-rule="R-E2E-CTR-REPORT"]').click();
   await expect(page.locator('[data-simple-rule] h2')).toHaveText('R-E2E-CTR-REPORT', { timeout: 30_000 });
+  await expect(page.locator('[data-simple-rule]')).toHaveAttribute('data-ready-state', 'ready', { timeout: 30_000 });
   await page.keyboard.press('x');
   const panel = page.locator('[data-exclude-panel]');
   await panel.getByLabel('Why doesn’t this rule belong?').selectOption('AML, not account opening');

@@ -6,6 +6,7 @@ import { sourceLocation } from './anvil-project-policy';
 import { sourcePassage } from './source-text';
 import { textSha256 } from './text-hash';
 import { inheritedEffectiveFrom } from './rules';
+import { exportBacking, lineBacking, type Backing } from './backing';
 
 /**
  * KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1 policy-library.v1 at Studio 1ba841d): the project's policy library
@@ -69,6 +70,8 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
   const checkCatalog = catalog ? { ...catalog, facts: [...catalog.facts, ...[...defined.values()].filter((d) => !catalog.facts.some((f) => f.id === d.fact.id)).map((d) => derivedAsFact(d.fact))] } : null;
 
   const documents = new Map<string, Version['citations'][number]['documentVersion']>();
+  const reviewers = [...new Set(included.flatMap(({ chain }) => chain.map((v) => v.reviewedById).filter((x): x is string => !!x && /^[0-9a-f-]{36}$/.test(x))))];
+  const names = new Map((await tx.user.findMany({ where: { id: { in: reviewers } }, select: { id: true, name: true } })).map((u) => [u.id, u.name ?? 'Unknown']));
   let versionCount = 0;
   const out = [];
   for (const { rule, chain } of included) {
@@ -83,8 +86,12 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       const body = PolicyRuleBody.parse(v.body);
       const at = `${rule.ruleKey} v${v.version}`;
       const meta = body.library ?? {};
-      const src = v.citations.find((c) => c.fieldPath === 'requirement' && c.resolution === 'RESOLVED' && c.role === 'supports') ?? v.citations.find((c) => c.fieldPath.startsWith('requirement') && c.resolution === 'RESOLVED');
-      if (!src) problems.push(`${at}: no resolved source quote for its text.`);
+      const quoted = v.citations.find((c) => c.fieldPath === 'requirement' && c.resolution === 'RESOLVED' && c.role === 'supports') ?? v.citations.find((c) => c.fieldPath.startsWith('requirement') && c.resolution === 'RESOLVED');
+      // Owner, 27 Nov 2026: each line's backing travels (document quote, or the expert with the date). A rule approved
+      // with no words from the document still names its document; one with no document at all can't be placed.
+      const backing = (v.backing as Backing | null) ?? lineBacking(v.citations, { by: v.reviewedById ?? '', byName: names.get(v.reviewedById ?? '') ?? 'Unknown', at: v.reviewedAt?.toISOString() ?? '' });
+      const src = quoted ?? v.citations.find((c) => c.resolution === 'RESOLVED') ?? v.citations[0];
+      if (!src) problems.push(`${at}: no source document (add a quote, or choose the document it comes from).`);
       else documents.set(`${src.documentVersion.documentId}@${src.documentVersion.version}`, src.documentVersion);
       if (body.condition === undefined) problems.push(`${at}: the condition is not set (set one, or null for "always within its process").`);
       else for (const p of conditionProblems(body.condition, checkCatalog, `${at} condition`)) problems.push(p);
@@ -103,8 +110,8 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       const exceptions = body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => ({ text: e.statement })).filter((e) => e.text) : [];
       // C1 source_text (owner, 25 Nov 2026, spec §16): the verbatim passage with its context; which text the environment
       // serves (requirement or source text) is the environment's setting, so both travel.
-      const full = src ? await docText(src.documentVersion) : null;
-      const sourceText = src ? (full ? sourcePassage(full, src.quote, src.locator) : src.quote.trim()) : '';
+      const full = quoted ? await docText(quoted.documentVersion) : null;
+      const sourceText = quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '';
       versions.push({
         version: v.version,
         ...(i > 0 ? { supersedes: chain[i - 1]!.version, ...(meta.change ? { change: meta.change } : {}) } : {}),
@@ -117,7 +124,8 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
         condition: body.condition ?? null,
         ...(exceptions.length ? { exceptions } : {}),
         effective,
-        source: src ? { document_id: src.documentVersion.documentId, document_version: src.documentVersion.version, locator: sourceLocation(src.documentVersion, src.locator), quote: src.quote } : { document_id: '', document_version: 1, quote: '' },
+        source: src ? { document_id: src.documentVersion.documentId, document_version: src.documentVersion.version, ...(quoted ? { locator: sourceLocation(quoted.documentVersion, quoted.locator), quote: quoted.quote } : { quote: '' }) } : { document_id: '', document_version: 1, quote: '' },
+        backing: exportBacking(backing),
         approval: { state: 'approved', approval_id: v.id, approved_by: v.reviewedById ?? '', approved_at: v.reviewedAt?.toISOString() ?? '' },
       });
     }

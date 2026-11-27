@@ -3225,6 +3225,8 @@ model PolicyRuleVersion {
   reviewedById    String?         @map("reviewed_by_id")
   reviewedAt      DateTime?       @map("reviewed_at")
   excludeReason   String?         @map("exclude_reason")
+  /// What backs each line when approved: document quote, expert-confirmed or expert-clarified (owner, 27 Nov 2026).
+  backing         Json?
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
 

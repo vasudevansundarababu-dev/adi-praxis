@@ -16,6 +16,9 @@ import { simpleReviewList } from '../policy/review-queue';
 import { currentExclusions } from '../policy/exclusion';
 import { storeSuggestion } from '../policy/suggestions';
 import { editRule } from '../policy/rules';
+import { prepareRule } from '../policy/prepare';
+import { CLARIFY_QUESTION } from '../policy/answers';
+import { LINE_OF_FIELD } from '../policy/backing';
 
 /**
  * Owner and Jose, 27 Nov 2026: answer an open question on the rule page. The answer is stored exactly as typed, with
@@ -104,6 +107,38 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   });
 
   // Owner, 27 Nov 2026: the one-rule review screen's list (reads only). Behind RULE_SIMPLE_REVIEW_ENABLED (on).
+  // Owner, 27 Nov 2026: before the expert decides, the system attaches the document's own words, "always applies" where no
+  // condition was set and library defaults from the document (one system edit, audited). Called when a draft opens on
+  // the one-rule screen; nothing happens when nothing can be filled, or when the rule changed since it was opened.
+  app.post('/projects/:projectId/policy/rules/:ruleId/prepare', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: Params, body: z.object({ expectedContentHash: z.string().min(1) }) } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const out = await prepareRule(tx, { loadText }, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, expectedContentHash: req.body.expectedContentHash }, audit);
+      return { status: 200, body: out };
+    });
+    return reply;
+  });
+
+  // Owner, 27 Nov 2026: the experts' clarifications ("Change something") and answers, per project, verbatim, with what
+  // was accepted from each (who, when). Later they can become a bank addendum. ?format=json downloads them.
+  app.get('/projects/:projectId/policy/clarifications', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: z.object({ projectId: z.string().uuid() }), querystring: z.object({ format: z.enum(['json']).optional() }) } }, async (req, reply) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const rows = await db.policyQuestionAnswer.findMany({ where: { clientId: req.actor!.clientId, projectId: p.id }, orderBy: { createdAt: 'asc' }, include: { rule: { select: { ruleKey: true } } } });
+    const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.answeredById))] } }, select: { id: true, name: true } });
+    const events = rows.length ? await db.auditEvent.findMany({ where: { clientId: req.actor!.clientId, action: ANSWER_ACTIONS.accepted, entityType: 'PolicyQuestionAnswer', entityId: { in: rows.map((r) => r.id) } }, select: { entityId: true, after: true, createdAt: true } }) : [];
+    const items = rows.map((r) => {
+      const acc = events.filter((e) => e.entityId === r.id);
+      const fields = acc.flatMap((e) => ((e.after as { fields?: string[] } | null)?.fields ?? []));
+      const changes = ((Array.isArray(r.aiProposal) ? r.aiProposal : []) as unknown as ProposedChange[]).filter((c) => fields.includes(c.field));
+      return { id: r.id, ruleKey: r.rule.ruleKey, ruleId: r.ruleId, kind: r.question === CLARIFY_QUESTION ? 'clarification' : 'answer', question: r.question, text: r.answer, by: users.find((u) => u.id === r.answeredById)?.name ?? 'Unknown', at: r.createdAt.toISOString(), accepted: changes.map((c) => ({ field: c.field, line: LINE_OF_FIELD[c.field] ?? null, before: c.before, after: c.after })), acceptedAt: acc[0]?.createdAt.toISOString() ?? null };
+    });
+    if (req.query.format === 'json') {
+      reply.header('content-disposition', `attachment; filename="expert-clarifications-${p.id.slice(0, 8)}.json"`);
+      return { project_id: p.id, exported_at: new Date().toISOString(), items };
+    }
+    return { items };
+  });
+
   app.get('/projects/:projectId/policy/simple-review', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: z.object({ projectId: z.string().uuid() }) } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     if (!config.RULE_SIMPLE_REVIEW_ENABLED) throw notFound('The one-rule review screen is turned off.');
@@ -125,7 +160,7 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         const catalog = await conditionCatalog(db, p.id);
         const started = Date.now();
         try {
-          const r = await filler.fill({ question: req.body.question, answer: req.body.answer, rule: { ruleKey: latest.rule.ruleKey, title: body.title, requirement: body.requirement, library: body.library ?? null, condition: body.condition ?? null, effectiveFrom: body.effective.from }, catalog });
+          const r = await filler.fill({ question: req.body.question, answer: req.body.answer, rule: { ruleKey: latest.rule.ruleKey, title: body.title, requirement: body.requirement, library: body.library ?? null, condition: body.condition ?? null, effectiveFrom: body.effective.from, appliesTo: body.applicability.conditionText, exceptions: body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => e.statement) : body.exceptions.kind === 'none' ? [] : null }, catalog });
           const cost = answerCostUsd(filler.model, r.inputTokens, r.outputTokens, config.POLICY_AI_PRICE_USD_PER_MTOK);
           const checked = checkedProposal(r.raw, body, catalog, label(catalog));
           ai = { status: checked.changes.length ? 'proposed' : 'unmapped', message: checked.message, changes: checked.changes, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: cost, model: filler.model };

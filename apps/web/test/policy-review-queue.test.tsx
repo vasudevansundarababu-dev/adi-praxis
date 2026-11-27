@@ -4,7 +4,7 @@ import { ReviewQueuePanel, confirmable, tableRows, type QueueRow } from '@/compo
 import { filterOptions, filterQueue, NO_FILTERS, NO_JURISDICTION, readyRows, ruleHref } from '@/components/policy/queue-logic';
 import { a11yProblems } from './a11y';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }), usePathname: () => '/projects/p/policy', useSearchParams: () => new URLSearchParams() }));
 
 /**
  * KYC Judgment v1 A3 (owner, 25 Nov 2026) and D-092 (owner, 26 Nov 2026): the PM's review queue as a table. Each row has
@@ -49,9 +49,9 @@ describe('review queue table (console)', () => {
     for (const h of ['Rule', 'Document', 'Jurisdiction', 'Status', 'Next action']) expect(html).toContain(`<th scope="col"${h === 'Rule' ? ' class="py-1"' : ''}>${h}</th>`);
     expect(t).toContain('Ready to confirm');
     // Owner, 27 Nov 2026: in a policy-library project the row opens the one-rule screen at that rule.
-    expect(html).toContain('href="/projects/p/policy/review?rule=r2"');
+    expect(html).toContain('href="/projects/p/policy/review?rule=r2&amp;from=%2Fprojects%2Fp%2Fpolicy%3Fhl%3Dr2%23review-queue"');
     expect(t).toContain('Fill in library details');
-    expect(html).toContain('href="/projects/p/policy/review?rule=r3"');
+    expect(html).toContain('href="/projects/p/policy/review?rule=r3&amp;from=%2Fprojects%2Fp%2Fpolicy%3Fhl%3Dr3%23review-queue"');
     expect(t).toContain('Needs definition');
     expect(t).toContain('None set');
     // The US-person warning names the rule and links to its page at "defines".

@@ -65,7 +65,7 @@ describe('flag → field map', () => {
   });
 
   it('strict quote check: each quote not found word for word is its own item, with its index for Remove', () => {
-    const items = fixItems({ queueFlags: [flag('not_ready', 'x')], evidenceProblems: ['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word. Fix the words or remove the quote.', 'Quote 3 (“x”) isn\'t in the document word for word. Fix the words or remove the quote.'], body: { library: {} } });
+    const items = fixItems({ queueFlags: [flag('not_ready', 'x')], evidenceProblems: ['Quote 2 (“rules.14.requirement”) isn\'t in the document word for word: remove it.', 'Quote 3 (“x”) isn\'t in the document word for word: remove it.'], body: { library: {} } });
     expect(items.map((i) => [i.field, i.label, i.quoteIndex])).toEqual([
       ['quotes', 'Quote 2 isn’t in the document word for word', 1],
       ['quotes', 'Quote 3 isn’t in the document word for word', 2],

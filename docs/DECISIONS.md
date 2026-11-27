@@ -2926,3 +2926,44 @@ issue"; "you should build everything.. then give me to fix the rules".
   while live keeps serving) → stop the serving tab → `scripts/serve-prod.sh --no-build` (swaps the build in, a few
   seconds) → `scripts/warm.sh`. A migration (`prisma migrate deploy`) goes before the swap. Rollback to next dev: stop the
   tab, `scripts/serve-dev.sh`.
+
+## D-128: one-click Correct, expert-confirmed lines, clarifications, every blocker inline (owner, 27 Nov 2026)
+Owner's words: "To fix anything I need to go back to Details page"; "This is correct rule. Why it should match exact
+quote… I cannot change the rule book or policy"; "All I can say is this is the correct interpretation of rule and it is
+correctly applied when"; "Change something means he clarifies how the rule is to be interpreted"; "Hopefully this fix
+rolling out is final".
+- **"✓ Correct, approve" is the expert's confirmation** (subtitle: "This is the correct interpretation, and it applies
+  when shown above."). A line with no words from the document no longer blocks approval, on the screen, in the review
+  queue (Confirm all ready) or on the server. On approval each line (requires, applies, exceptions, where) is recorded on
+  the version (`PolicyRuleVersion.backing`, migration 20261211000000, additive) as `document_quote`, `expert_confirmed`
+  (who, when, the document version, section/page when known) or `expert_clarified` (the clarification, who, when). The
+  audit row of the approval carries the same; the C1 export gives each version a `backing` object (a rule approved with
+  no requirement quote names its document, with an empty quote). The screen shows a grey tag per line.
+- **Still blocking**: an unanswered question (a saved answer now settles it), a choice the system can't default (the
+  requirement type, a library detail it can't infer, how a changed rule differs), and a stored quote that isn't in the
+  document ("…: remove it", one click). "Fix the words" is gone: the reviewer never edits text to match the document.
+- **The system fills in first** (`policy/prepare.ts`, no AI, no cost): the document's own words for each line
+  (`document-words.ts`: tables, headings, wrapped lines; spacing, case, Markdown and PDF breaks ignored for the match, the
+  document's exact text stored, kept only if the quote check finds it), a stored quote replaced by the document's words
+  when found, field paths left by extraction ("rules.9.requirement") removed, "always applies" where no condition was set,
+  "applies everywhere" where nothing says where, kind/issuer/jurisdiction from the document, the process when the
+  template binds only one, and "clarifies" for a new version whose requirement and condition are unchanged. One system
+  edit per rule (actor `system:prepare`, audited); the AI's suggestions on the rule are carried over to the new version.
+  Runs when a draft opens on the one-rule screen ("To decide" only), and as `scripts/prepare-pass.ts --apply <project>`.
+- **Change something = a clarification**: the answer engine may now also rewrite the requirement, who it applies to (in
+  words) and the exceptions; accepted lines are backed `expert_clarified`. `GET /projects/:id/policy/clarifications`
+  (and `?format=json`, linked on the screen) lists every clarification and answer, verbatim, with what was accepted.
+- **Every remaining blocker has an inline control** on the one-rule screen; an excluded rule comes back with "Bring it
+  back for review" there.
+- Final check on a copy of the live data (backup ~/adi-backups/authoring-20261127-144443-pre-final-check): 119 drafts,
+  all can reach "Ready to approve" on the screen; 103 in one click; 12 after answering their question; 4 after choosing
+  library details; Confirm all ready 102; C1 export 198 rules / 210 versions, 0 problems, every version with its backing.
+- **Same release, owner feedback on the live screen (27 Nov)**: after Correct or Exclude the next rule in the current
+  list opens at once ("Approved: <title>. Rule k of N."; "All done in this list" at the end, with links to Confirm all
+  ready and the export); counts, progress and badges come from the server render after each action; "← Previous rule" /
+  "Next rule →" buttons with the A/C/X/N/P keys shown; Show, search, page, rule and `from` live in the URL, so "← Back to
+  review" on the full rule page, "← Back to the review queue" (the queue's filters are in the URL, the row highlighted)
+  and the browser's Back all return to the same place, refreshed. Accepting a change does not jump on: the rule stays
+  open for "✓ Correct". The R-ACCENT case (condition null, unquoted "when" words, shown as "always applies") is made
+  consistent by prepare (applies everywhere, the words cleared); an `outside_scope` question now shows its answer box,
+  so nothing that blocks is invisible (unit test: every counted "To fix" item renders with words and a control).

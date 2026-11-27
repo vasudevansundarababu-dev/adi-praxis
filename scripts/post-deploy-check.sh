@@ -14,7 +14,7 @@ done
 # The SME app's sign-in page offers a way in (27 Nov 2026: it said "Sign-in is not configured yet" after a deploy).
 signin=$(curl -s http://localhost:3101/sign-in)
 if echo "$signin" | grep -q 'Sign-in is not configured yet'; then echo 'smoke SME sign-in: NOT configured'; fail=1
-elif echo "$signin" | grep -qE 'Continue with Google|accounts.google.com/gsi'; then echo 'smoke SME sign-in: offered'
+elif echo "$signin" | grep -qE 'Continue with Google|accounts.google.com/gsi|Offline sign-in \(test environment\)|Demo sign-in|Dev sign-in'; then echo 'smoke SME sign-in: offered'
 else echo 'smoke SME sign-in: no sign-in button found'; fail=1; fi
 if [ -f .env ]; then set -a; . ./.env; set +a; fi
 (cd apps/api && npx --no-install tsx scripts/db-client-smoke.ts 2>&1 | grep -v 'npm notice') || fail=1

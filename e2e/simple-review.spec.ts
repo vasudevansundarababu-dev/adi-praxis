@@ -53,16 +53,32 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await screen.getByLabel('Show').selectOption('approved');
   await expect(screen.locator('[data-rule="R-E2E-RECORDS"]')).toBeVisible({ timeout: 30_000 });
 
-  // Exclude with a reason.
+  // AI suggests → a person decides. SAR and CTR are suggested (the test stand-in); each shows its source and the AI's reason.
+  await screen.getByLabel('Show').selectOption('exclude');
+  const sar = screen.locator('[data-ai-suggestion="R-E2E-SAR-FILING"]');
+  await expect(sar).toContainText('AI: AML work after the account is open', { timeout: 30_000 });
+  await expect(sar).toContainText('Keep records for five years.');
+  // Keep CTR: it goes back to "Needs my decision"; recorded, nothing else changes.
+  await screen.locator('[data-ai-suggestion="R-E2E-CTR-REPORT"]').getByRole('button', { name: 'Keep (it belongs)' }).click();
+  await expect(screen.locator('[data-ai-suggestion="R-E2E-CTR-REPORT"]')).toHaveCount(0, { timeout: 30_000 });
+  // Agree with SAR: tick, Exclude selected, the reason is pre-filled from the AI and editable, confirm.
+  await screen.getByRole('checkbox', { name: 'Select R-E2E-SAR-FILING' }).check();
+  await screen.getByRole('button', { name: 'Exclude selected (1)' }).click();
+  await expect(screen.getByLabel('Reason for R-E2E-SAR-FILING')).toHaveValue('AML, not account opening');
+  const bulk = page.waitForResponse((r) => r.url().includes('/exclude-batch') && r.request().method() === 'POST');
+  await screen.getByRole('button', { name: 'Exclude 1 rule' }).click();
+  expect((await bulk).status()).toBe(200);
+  await screen.getByLabel('Show').selectOption('excluded');
+  await expect(screen.locator('[data-rule="R-E2E-SAR-FILING"]')).toBeVisible({ timeout: 30_000 });
+
+  // A rule excluded on its own, with a reason from the dropdown (the kept CTR rule, now in "Needs my decision").
   await screen.getByLabel('Show').selectOption('decide');
-  await screen.locator('[data-rule="R-E2E-SAR-FILING"]').click();
-  await expect(page.locator('[data-simple-rule] h2')).toHaveText('R-E2E-SAR-FILING', { timeout: 30_000 });
+  await screen.locator('[data-rule="R-E2E-CTR-REPORT"]').click();
+  await expect(page.locator('[data-simple-rule] h2')).toHaveText('R-E2E-CTR-REPORT', { timeout: 30_000 });
   await page.keyboard.press('x');
   const panel = page.locator('[data-exclude-panel]');
   await panel.getByLabel('Why doesn’t this rule belong?').selectOption('AML, not account opening');
   const excluded = page.waitForResponse((r) => r.url().includes('/exclude') && r.request().method() === 'POST');
   await panel.getByRole('button', { name: 'Exclude this rule' }).click();
   expect((await excluded).status()).toBe(200);
-  await screen.getByLabel('Show').selectOption('excluded');
-  await expect(screen.locator('[data-rule="R-E2E-SAR-FILING"]')).toBeVisible({ timeout: 30_000 });
 });

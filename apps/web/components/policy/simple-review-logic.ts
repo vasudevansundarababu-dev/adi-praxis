@@ -17,6 +17,10 @@ export interface SimpleItem {
   question: boolean;
   suggestsExclude: string | null;
   document: string | null;
+  /** The AI's exclusion suggestion (a suggestion only; a person excludes or keeps). */
+  ai?: { category: string | null; reason: string; duplicateOf: string | null; suggestedReason: string; model: string; at: string } | null;
+  /** The rule's source sentence. */
+  source?: string | null;
 }
 
 export const SHOW_LABEL: Record<SimpleGroup, string> = { decide: 'Needs my decision', exclude: 'AI suggests exclude', approved: 'Approved', excluded: 'Excluded' };

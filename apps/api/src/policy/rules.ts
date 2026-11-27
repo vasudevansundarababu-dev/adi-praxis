@@ -226,7 +226,7 @@ export async function markReviewed(tx: Tx, input: { clientId: string; projectId:
   return out;
 }
 
-export async function markExcluded(tx: Tx, input: { clientId: string; projectId: string; ruleVersionId: string; actorId: string; expectedContentHash: string; reason: string }, audit: (a: AuditInput) => Promise<void>) {
+export async function markExcluded(tx: Tx, input: { clientId: string; projectId: string; ruleVersionId: string; actorId: string; expectedContentHash: string; reason: string; aiSuggestion?: { model: string; at: string; reason: string } | null }, audit: (a: AuditInput) => Promise<void>) {
   const v = await ruleVersionFull(tx, input.clientId, input.ruleVersionId);
   if (v.rule.projectId !== input.projectId) throw notFound('Rule version not found');
   if (v.contentHash !== input.expectedContentHash) throw conflict('This rule changed since you opened it. Reload first.');
@@ -234,7 +234,8 @@ export async function markExcluded(tx: Tx, input: { clientId: string; projectId:
   if (v.state === 'EXCLUDED') return v;
   if (!input.reason.trim()) throw new AppError(422, 'REASON_REQUIRED', 'Give a reason for excluding this rule.');
   const out = await tx.policyRuleVersion.update({ where: { id: v.id }, data: { state: 'EXCLUDED', excludeReason: input.reason.trim(), reviewedById: input.actorId, reviewedAt: new Date() } });
-  await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_excluded', after: { reason: input.reason.trim(), ruleKey: v.rule.ruleKey } });
+  // Owner, 27 Nov 2026: when the AI suggested it, both are kept: the suggestion (model, time, reason) and the person's decision.
+  await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_excluded', after: { reason: input.reason.trim(), ruleKey: v.rule.ruleKey, decidedBy: 'person', ...(input.aiSuggestion ? { suggestedByAi: input.aiSuggestion } : {}) } });
   return out;
 }
 

@@ -26,6 +26,16 @@ import { ENRICHMENT_ACTIONS, enrichmentCalls, enrichmentInputs } from '../policy
 import { approvalRoute, assertApprovable } from '../policy/approval-route';
 import { nextAction, ruleQueueFlags } from '../policy/review-queue';
 import { BULK_EXCLUDE_LIMIT, planBulkExclude } from '../policy/bulk-exclude';
+import { currentExclusions, suggestedReason } from '../policy/exclusion';
+import type { Tx } from '../db';
+
+/** The AI's current exclusion suggestion for a rule version (model, time, reason), or null. */
+async function aiExclusionFor(tx: Tx, projectId: string, versionId: string) {
+  const v = await tx.policyRuleVersion.findUnique({ where: { id: versionId }, select: { id: true, contentHash: true } });
+  if (!v) return null;
+  const s = (await currentExclusions(tx, projectId, [v])).get(v.id);
+  return s ? { model: s.model, at: s.at, reason: `${s.verdict.reason} (${suggestedReason(s.verdict)})` } : null;
+}
 import { estimateUsd, modelPrice } from '../policy/ai-pricing';
 import { policyAiModel } from '../policy/rule-assistant';
 import { conditionFacts, conditionLabel, jurisdictionProblem } from '@praxis/shared';
@@ -625,7 +635,8 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.post('/projects/:projectId/policy/rule-versions/:versionId/exclude', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ versionId: z.string().uuid() }), body: ExcludeBody } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
-      const v = await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason }, audit);
+      const ai = await aiExclusionFor(tx, p.id, req.params.versionId);
+      const v = await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason, aiSuggestion: ai }, audit);
       return { status: 200, body: { versionId: v.id, state: v.state } };
     });
     return reply;
@@ -633,16 +644,19 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
 
   // Owner, 27 Nov 2026: exclude many draft rules at once from the review queue. The same exclusion for each rule, all in
   // one transaction (all or nothing), one audit row per rule; approved rules are skipped and named, never excluded.
-  app.post('/projects/:projectId/policy/rules/exclude-batch', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({ reason: z.string().trim().min(1).max(500), items: z.array(z.object({ ruleId: z.string().uuid(), expectedContentHash: z.string().min(1) })).min(1).max(BULK_EXCLUDE_LIMIT) }) } }, async (req, reply) => {
+  app.post('/projects/:projectId/policy/rules/exclude-batch', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({ reason: z.string().trim().max(500).default(''), items: z.array(z.object({ ruleId: z.string().uuid(), expectedContentHash: z.string().min(1), reason: z.string().trim().max(500).optional() })).min(1).max(BULK_EXCLUDE_LIMIT) }) } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
       const ids = [...new Set(req.body.items.map((i) => i.ruleId))];
       const rules = await tx.policyRule.findMany({ where: { id: { in: ids }, clientId: actor.clientId, projectId: p.id }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
       if (rules.length !== ids.length) throw notFound('One or more rules were not found in this project.');
       const expected = new Map(req.body.items.map((i) => [i.ruleId, i.expectedContentHash]));
+      // A reason per rule (for example "Duplicate of R-X", pre-filled from the AI and edited by the person), else the shared one.
+      const reasonOf = new Map(req.body.items.map((i) => [i.ruleId, (i.reason ?? '').trim() || req.body.reason.trim()]));
+      if ([...reasonOf.values()].some((r) => !r)) throw new AppError(422, 'REASON_REQUIRED', 'Give a reason for excluding each rule.');
       const plan = planBulkExclude(rules.map((r) => ({ ruleId: r.id, ruleKey: r.ruleKey, versionId: r.versions[0]!.id, state: r.versions[0]!.state, contentHash: r.versions[0]!.contentHash })));
       if (!plan.exclude.length) throw new AppError(422, 'NOTHING_TO_EXCLUDE', `Nothing to exclude: ${plan.skipped.map((s) => `${s.ruleKey} (${s.why})`).join(', ')}.`);
-      for (const c of plan.exclude) await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: c.versionId, actorId: actor.userId, expectedContentHash: expected.get(c.ruleId)!, reason: req.body.reason }, audit);
+      for (const c of plan.exclude) await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: c.versionId, actorId: actor.userId, expectedContentHash: expected.get(c.ruleId)!, reason: reasonOf.get(c.ruleId)!, aiSuggestion: await aiExclusionFor(tx, p.id, c.versionId) }, audit);
       return { status: 200, body: { excluded: plan.exclude.map((c) => c.ruleKey), skipped: plan.skipped } };
     });
     return reply;

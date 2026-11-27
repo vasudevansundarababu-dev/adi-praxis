@@ -7,6 +7,7 @@ import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
 import { MemoryEmailSender } from '../src/lib/email';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { runExclusionPass, StubExclusionSuggester } from '../src/policy/exclusion';
 
 /**
  * Fixture for the rule page's "To fix" navigation (owner, 27 Nov 2026), e2e database only. In its own client: a
@@ -70,6 +71,8 @@ for (const k of ['R-E2E-SAR-FILING', 'R-E2E-CTR-REPORT']) {
 // An open question from the AI suggestions on the flagged rule (the answer box journey).
 const fv = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: flagged.ruleId }, orderBy: { version: 'desc' } });
 await db.policyRuleSuggestion.create({ data: { clientId: client.id, projectId, ruleId: flagged.ruleId, ruleVersionId: fv.id, contentHash: fv.contentHash, source: 'enrichment', model: 'e2e', promptVersion: 'enrichment/1', content: { question: 'Should the rule cover remote openings?' }, problems: [], createdById: pm.id } });
+// The AI exclusion suggestions, from the deterministic stand-in (never a live model in tests): SAR and CTR are suggested.
+await runExclusionPass(db, { clientId: client.id, projectId, suggester: new StubExclusionSuggester(), actorId: 'system:exclusion-pass', write: true, stopUsd: 1 });
 await app.close();
 await db.$disconnect();
 console.log(JSON.stringify({ projectId, flaggedRuleId: flagged.ruleId, readyRuleId: ready.ruleId, pm: { email: pmEmail, password: PASSWORD } }));

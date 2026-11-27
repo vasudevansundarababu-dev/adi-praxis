@@ -36,6 +36,9 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  // Owner, 27 Nov 2026: AI suggests → a person decides. Each ticked rule's reason starts as the AI's and can be edited.
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [confirming, setConfirming] = useState(false);
   const list = useMemo(() => items.filter((i) => i.group === show && matchesQuery([i.ruleKey, i.title, i.document], q)), [items, show, q]);
   const paged = usePagedRows(list, { param: 'listPage', resetKey: `${show}|${q}` });
   const p = progress(items);
@@ -74,16 +77,26 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
     goNext();
     router.refresh();
   }
+  const reasonFor = (i: SimpleItem) => reasons[i.ruleId] ?? i.ai?.suggestedReason ?? (i.suggestsExclude ? 'Out of scope' : '');
   async function excludePicked() {
     const chosen = items.filter((i) => picked.has(i.ruleId));
-    const why = reason === 'Other' || reason === 'Duplicate of another rule' ? detail.trim() : reason;
-    if (!why) return setMsg({ kind: 'error', text: 'Choose or type the reason.' });
+    if (chosen.some((c) => !reasonFor(c).trim())) return setMsg({ kind: 'error', text: 'Every rule needs a reason.' });
     setBusy(true);
-    const r = await mutate<{ excluded: string[]; skipped: { ruleKey: string; why: string }[] }>('POST', `/projects/${projectId}/policy/rules/exclude-batch`, { reason: why, items: chosen.map((c) => ({ ruleId: c.ruleId, expectedContentHash: c.contentHash })) });
+    const r = await mutate<{ excluded: string[]; skipped: { ruleKey: string; why: string }[] }>('POST', `/projects/${projectId}/policy/rules/exclude-batch`, { items: chosen.map((c) => ({ ruleId: c.ruleId, expectedContentHash: c.contentHash, reason: reasonFor(c).trim() })) });
     setBusy(false);
     if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Nothing was excluded.' });
     setPicked(new Set());
+    setConfirming(false);
     setMsg({ kind: 'ok', text: `Excluded ${r.data!.excluded.length} rules. Bring any back from its rule page.` });
+    router.refresh();
+  }
+  async function keep(i: SimpleItem) {
+    setBusy(true);
+    const r = await mutate('POST', `/projects/${projectId}/policy/rules/${i.ruleId}/exclusion/keep`, { expectedContentHash: i.contentHash });
+    setBusy(false);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Not saved.' });
+    setPicked((s) => { const n = new Set(s); n.delete(i.ruleId); return n; });
+    setMsg({ kind: 'ok', text: `Kept: ${i.title}. It is back in “Needs my decision”.` });
     router.refresh();
   }
 
@@ -137,10 +150,24 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
             return (
               <li key={i.ruleId} className={`flex items-start gap-2 rounded p-2 ${i.ruleId === rule?.ruleId ? 'bg-success/10 outline outline-2 outline-success' : 'hover:bg-bg'}`}>
                 {show === 'exclude' && <input type="checkbox" aria-label={`Select ${i.ruleKey}`} checked={picked.has(i.ruleId)} onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(i.ruleId)) n.delete(i.ruleId); else n.add(i.ruleId); return n; })} className="mt-1" />}
-                <button type="button" className="flex flex-1 justify-between gap-2 text-left" onClick={() => go(i.ruleId)} data-rule={i.ruleKey}>
-                  <span className="font-medium">{i.title}</span>
-                  <span className={`h-fit whitespace-nowrap rounded-full px-2 text-xs ${TONE[bd.tone]}`}>{bd.text}</span>
-                </button>
+                <div className="flex-1">
+                  <button type="button" className="flex w-full justify-between gap-2 text-left" onClick={() => go(i.ruleId)} data-rule={i.ruleKey}>
+                    <span className="font-medium">{i.title}</span>
+                    <span className={`h-fit whitespace-nowrap rounded-full px-2 text-xs ${TONE[bd.tone]}`}>{bd.text}</span>
+                  </button>
+                  {show === 'exclude' && (
+                    <div className="mt-1 text-xs" data-ai-suggestion={i.ruleKey}>
+                      {i.source && <p className="border-l-2 border-line pl-2 text-fg-muted">“{i.source.length > 140 ? `${i.source.slice(0, 140)}…` : i.source}”</p>}
+                      <p className="mt-0.5">
+                        <span className="font-medium">AI:</span> {i.ai?.reason ?? i.suggestsExclude}
+                        {i.ai?.duplicateOf && <span className="font-mono"> (keep {i.ai.duplicateOf})</span>}
+                      </p>
+                      <button type="button" className="text-link hover:underline disabled:opacity-50" disabled={busy} onClick={() => void keep(i)}>
+                        Keep (it belongs)
+                      </button>
+                    </div>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -149,19 +176,33 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
         <ClientPager paged={paged} noun="rules" singular="rule" />
         {show === 'exclude' && (
           <div className="mt-2 rounded border border-line p-2" data-exclude-picked>
-            <p className="text-xs text-fg-muted">Tick the rules that don’t belong, choose the reason and exclude them together.</p>
+            <p className="text-xs text-fg-muted">Tick the rules you agree should go, then “Exclude selected”. Each reason starts as the AI’s; change any before you confirm. “Keep” puts a rule back in your list.</p>
             <button type="button" className="text-link text-xs hover:underline" onClick={() => setPicked(new Set(list.map((i) => i.ruleId)))}>
-              Select all {list.length}
+              Tick all {list.length}
             </button>
-            <select className="input mt-1" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason">
-              {EXCLUDE_REASONS.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-            {(reason === 'Other' || reason === 'Duplicate of another rule') && <input className="input mt-1" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder={reason === 'Other' ? 'Type the reason' : 'Duplicate of which rule?'} aria-label="Reason detail" />}
-            <button type="button" className="btn btn-secondary mt-1 disabled:opacity-50" disabled={!picked.size || busy} onClick={() => void excludePicked()}>
-              Exclude selected ({picked.size})
-            </button>
+            {!confirming ? (
+              <button type="button" className="btn btn-secondary mt-1 block disabled:opacity-50" disabled={!picked.size || busy} onClick={() => setConfirming(true)}>
+                Exclude selected ({picked.size})
+              </button>
+            ) : (
+              <div className="mt-2 space-y-1" role="group" aria-label="Confirm the exclusions" data-exclude-confirm>
+                <p className="font-medium">Exclude {picked.size} rule{picked.size === 1 ? '' : 's'}? You decide; the AI only suggested.</p>
+                {items.filter((i) => picked.has(i.ruleId)).map((i) => (
+                  <label key={i.ruleId} className="flex flex-col gap-0.5 text-xs">
+                    <span className="font-mono">{i.ruleKey}</span>
+                    <input className="input" value={reasonFor(i)} onChange={(e) => setReasons((r) => ({ ...r, [i.ruleId]: e.target.value }))} aria-label={`Reason for ${i.ruleKey}`} />
+                  </label>
+                ))}
+                <div className="flex gap-2">
+                  <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirming(false)}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-primary disabled:opacity-50" disabled={busy} onClick={() => void excludePicked()}>
+                    Exclude {picked.size} rule{picked.size === 1 ? '' : 's'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
         <p className="mt-2 text-xs text-fg-muted">Rules the AI thinks don’t belong (AML, business customers, duplicates) are in “AI suggests exclude”. Open it, tick them, and exclude them together with one reason.</p>

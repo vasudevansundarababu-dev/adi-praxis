@@ -13,6 +13,8 @@ import { loadVersionText } from '../policy/documents';
 import { conditionCatalog } from '../policy/fact-catalog';
 import { policyAiModel } from '../policy/rule-assistant';
 import { simpleReviewList } from '../policy/review-queue';
+import { currentExclusions } from '../policy/exclusion';
+import { storeSuggestion } from '../policy/suggestions';
 import { editRule } from '../policy/rules';
 
 /**
@@ -82,6 +84,24 @@ const AcceptBody = z.object({ expectedContentHash: z.string().min(1), fields: z.
 export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; filler?: AnswerFiller }> = async (app, { db, config, storage, filler = defaultAnswerFiller(config) }) => {
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
   const label = (catalog: FactCatalog | null) => (c: unknown) => conditionLabel(c as never, catalog);
+
+  // Owner, 27 Nov 2026: "Keep" — a person dismisses the AI's exclusion suggestion for this rule's current content. Recorded
+  // (who and when, with the suggestion it dismissed); the rule goes back to the normal list; a re-run doesn't ask again
+  // until the rule changes. Changes nothing else.
+  app.post('/projects/:projectId/policy/rules/:ruleId/exclusion/keep', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: Params, body: z.object({ expectedContentHash: z.string().min(1) }) } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const latest = await tx.policyRuleVersion.findFirst({ where: { ruleId: req.params.ruleId, clientId: actor.clientId, rule: { projectId: p.id } }, orderBy: { version: 'desc' }, include: { rule: { select: { ruleKey: true } } } });
+      if (!latest) throw notFound('Rule not found');
+      if (latest.contentHash !== req.body.expectedContentHash) throw conflict('This rule changed since you opened it. Reload first.');
+      const s = (await currentExclusions(tx, p.id, [latest])).get(latest.id);
+      if (!s) throw new AppError(422, 'NO_SUGGESTION', 'There is no AI suggestion to exclude this rule.');
+      await storeSuggestion(tx, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, ruleVersionId: latest.id, contentHash: latest.contentHash, source: 'exclusion_kept', model: 'person', promptVersion: 'keep/1', content: { keptBy: actor.userId, at: new Date().toISOString() }, problems: [], createdById: actor.userId });
+      await audit({ entityType: 'PolicyRuleVersion', entityId: latest.id, action: 'policy.exclusion_kept', after: { ruleKey: latest.rule.ruleKey, decidedBy: 'person', suggestedByAi: { model: s.model, at: s.at, reason: s.verdict.reason } } });
+      return { status: 200, body: { kept: true } };
+    });
+    return reply;
+  });
 
   // Owner, 27 Nov 2026: the one-rule review screen's list (reads only). Behind RULE_SIMPLE_REVIEW_ENABLED (on).
   app.get('/projects/:projectId/policy/simple-review', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: z.object({ projectId: z.string().uuid() }) } }, async (req) => {

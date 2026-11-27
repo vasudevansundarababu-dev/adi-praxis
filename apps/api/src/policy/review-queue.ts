@@ -2,6 +2,7 @@ import { conditionFacts, conditionLabel, conditionProblems, jurisdictionProblem,
 import type { Db, Tx } from '../db';
 import { conditionCatalog, templateBoundFacts } from './fact-catalog';
 import { currentVersions, definitionProblems, evidenceProblems, inheritedEffectiveFrom, reviewProblems } from './rules';
+import { currentExclusions, suggestedReason } from './exclusion';
 
 /**
  * KYC Judgment v1 A3 (owner, 25 Nov 2026): the PM's review queue. Every rule whose latest version is a draft, with its
@@ -260,13 +261,17 @@ export async function simpleReviewList(tx: Db | Tx, clientId: string, projectId:
   const items = await currentVersions(tx, clientId, projectId);
   const drafts = items.filter((i) => i.version.state === 'DRAFT' || i.version.state === 'NEEDS_DEFINITION');
   const ctx = await context(tx, projectId, drafts);
+  const ai = await currentExclusions(tx, projectId, drafts.map((d) => d.version));
   return items.map((item) => {
     const v = item.version;
     const body = PolicyRuleBody.parse(v.body);
     const draft = v.state === 'DRAFT' || v.state === 'NEEDS_DEFINITION';
     const flags = draft ? queueFlags(item, ctx) : [];
     const exclude = flags.find((f) => f.code === 'outside_scope') ?? null;
-    const group: SimpleGroup = v.state === 'REVIEWED' ? 'approved' : v.state === 'EXCLUDED' ? 'excluded' : exclude ? 'exclude' : 'decide';
+    // The AI's exclusion suggestion (owner, 27 Nov 2026): a suggestion only; a person excludes or keeps.
+    const sug = draft ? (ai.get(v.id) ?? null) : null;
+    const group: SimpleGroup = v.state === 'REVIEWED' ? 'approved' : v.state === 'EXCLUDED' ? 'excluded' : sug || exclude ? 'exclude' : 'decide';
+    const sourceQuote = v.citations.find((c) => c.fieldPath.startsWith('requirement') && c.resolution === 'RESOLVED')?.quote ?? v.citations[0]?.quote ?? null;
     return {
       ruleId: item.rule.id,
       ruleKey: item.rule.ruleKey,
@@ -277,7 +282,9 @@ export async function simpleReviewList(tx: Db | Tx, clientId: string, projectId:
       group,
       ready: draft && flags.length === 0,
       question: flags.some((f) => f.code === 'open_question' || f.code === 'needs_review'),
-      suggestsExclude: exclude?.message ?? null,
+      suggestsExclude: sug ? sug.verdict.reason : (exclude?.message ?? null),
+      ai: sug ? { category: sug.verdict.category, reason: sug.verdict.reason, duplicateOf: sug.verdict.duplicateOf, suggestedReason: suggestedReason(sug.verdict), model: sug.model, at: sug.at } : null,
+      source: sourceQuote,
       document: v.citations[0]?.documentVersion.document.title ?? null,
     };
   });

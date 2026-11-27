@@ -36,9 +36,9 @@ test('Exclude panel: each of the four reasons works, and each choice shows only 
   let panel = await open('exclude', 'R-E2E-CTR-REPORT');
   await panel.getByLabel('Why doesn’t this rule belong?').selectOption('Duplicate of another rule');
   await panel.getByRole('button', { name: 'Exclude this rule' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Choose the rule it duplicates.');
+  await expect(page.locator('[data-simple-rule] [role="alert"]')).toHaveText('Choose the rule it duplicates.');
   await panel.getByLabel('Find the rule it duplicates').fill('SAR');
-  await panel.getByLabel('Rule it duplicates').selectOption('R-E2E-SAR-FILING');
+  await panel.getByLabel('Rule it duplicates', { exact: false }).last().selectOption('R-E2E-SAR-FILING');
   await doExclude(panel);
 
   // Other (type a reason): a required text box with an example; its own error only (not the duplicate's).
@@ -47,7 +47,7 @@ test('Exclude panel: each of the four reasons works, and each choice shows only 
   const other = panel.getByLabel('Your reason');
   await expect(other).toHaveAttribute('placeholder', 'Not relevant to retail onboarding');
   await panel.getByRole('button', { name: 'Exclude this rule' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Type the reason.');
+  await expect(page.locator('[data-simple-rule] [role="alert"]')).toHaveText('Type the reason.');
   await other.fill('Not relevant to retail onboarding');
   await doExclude(panel);
 

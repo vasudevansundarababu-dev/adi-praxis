@@ -61,6 +61,8 @@ PAYMENTS. You get paid for each task a person accepts. It appears on the Payment
 
 WHEN AN AI HELPER IS UNAVAILABLE. If Help, suggestions or step drafting say the AI is unavailable, you can still do everything by hand, and nothing you wrote is lost. If the message says the AI sign-in has expired, ask your project manager to have it renewed. If it says the service is busy, try again in a few minutes.
 
+THE AGENT'S LIMITS (tool_calls, transitions, output_bytes, wall_seconds). Some tasks show the limits the AI agent works within on one case. tool_calls: the most times the agent may use its tools (read the policy library, look up a document) on one case. A KYC case usually needs 20 to 40, so leave 100 unless you want to test efficiency. transitions: the most steps the agent may move through in the workflow (for example from collecting documents to the decision); 100 is plenty for a normal case. output_bytes: the most text the agent may write in its answer, in bytes (32768 is about 32 KB, several pages); leave it. wall_seconds: the most time the agent has for the case, in seconds (900 is 15 minutes). Lower a limit only when the task is meant to test that the agent works efficiently, and say so in the brief. Example: to test a quick decision, set tool_calls to 30 and wall_seconds to 300 (5 minutes).
+
 WHO DECIDES. People make every decision about your task: the reviewer, the project manager or an admin. The AI helpers only suggest and check.`;
 
 /**

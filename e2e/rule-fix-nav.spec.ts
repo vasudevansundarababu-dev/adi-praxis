@@ -118,6 +118,43 @@ test('a quote edit after a Library details save is saved (no "rule changed" refu
   await expect(page.locator('[data-fix-list]')).toContainText('“Where it applies” has no source quote', { timeout: 15_000 });
 });
 
+test('a rule with no quote at all opens without a crash; the reviewer chooses the document and adds the first quote', async ({ page }) => {
+  test.setTimeout(180_000);
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const fx = JSON.parse(out) as { projectId: string; flaggedRuleId: string; pm: { email: string; password: string } };
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${WEB}/login`);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(fx.pm.email);
+  await page.getByLabel('Password').fill(fx.pm.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy/rules/${fx.flaggedRuleId}`);
+  await page.getByText('Edit the text, the in-force date and the quotes').click();
+  const form = page.locator('details[data-edit-form]');
+  await expect(form).toContainText('R-E2E-TAXPAYER-ID');
+  // Remove the only quote and save: the rule now has no quote.
+  await form.getByRole('button', { name: 'Remove' }).click();
+  const put = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  expect((await put).status()).toBe(200);
+  // Reopen the page: no crash, no broken "Open the source document" link, and a way to add the first quote.
+  await page.reload();
+  await page.getByText('Edit the text, the in-force date and the quotes').click();
+  const add = form.locator('[data-add-first-quote]');
+  await expect(add).toBeVisible({ timeout: 30_000 });
+  await expect(form.getByRole('link', { name: 'Open the source document' })).toHaveCount(0);
+  await add.getByRole('combobox').selectOption({ label: 'Synthetic bank policy (e2e) v1' });
+  await add.getByRole('button', { name: 'Add a quote' }).click();
+  await form.getByRole('textbox', { name: 'Quote 1' }).fill('Each applicant must give a taxpayer ID.');
+  const put2 = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  expect((await put2).status()).toBe(200);
+  await expect(form.getByText('Quote found in this version').first()).toBeVisible({ timeout: 15_000 });
+  expect(errors).toEqual([]);
+});
+
 test('an open question is answered in a text box, saved verbatim; "Fill from my answer" proposes changes that save only when accepted', async ({ page }) => {
   test.setTimeout(180_000);
   const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;

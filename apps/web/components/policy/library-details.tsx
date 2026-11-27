@@ -90,7 +90,10 @@ export function libraryBody(body: PolicyRuleBody, f: LibraryForm): { body: Polic
     ...(defines ? { defines } : {}),
   } as NonNullable<PolicyRuleBody['library']>;
   if (!f.definesId.trim()) delete (library as { defines?: unknown }).defines;
-  const next = { ...body, library, ...(condition === undefined ? {} : { condition }) } as PolicyRuleBody;
+  // Owner, 27 Nov 2026: "Applies always within its process" also clears the older "when it applies" sentence (and marks
+  // the rule as applying everywhere), so the sentence no longer needs a source quote. The checks are unchanged.
+  const applicability = f.always ? { ...body.applicability, universal: true, conditionText: null } : body.applicability;
+  const next = { ...body, library, applicability, ...(condition === undefined ? {} : { condition }) } as PolicyRuleBody;
   return { body: next, problems };
 }
 
@@ -181,6 +184,11 @@ export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, app
           <input type="checkbox" checked={f.always} onChange={(e) => set('always', e.target.checked)} />
           Applies always within its process (no condition)
         </label>
+        {f.always && body.applicability?.conditionText && (
+          <p className="mt-1 text-xs text-warning" data-always-note>
+            This also removes the “when it applies” sentence: “{body.applicability.conditionText}”. Saving makes the rule apply to every case in its process, so that sentence no longer needs a quote.
+          </p>
+        )}
         {!f.always && (
           <label htmlFor="lib-condition" className="mt-2 flex flex-col text-sm">
             <span className="font-medium">Condition over the case’s facts (JSON, for example {'{"fact":"us_person","op":"eq","value":true}'})</span>

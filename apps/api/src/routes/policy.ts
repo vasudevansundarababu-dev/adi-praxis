@@ -25,6 +25,7 @@ import { ANNOTATION_ACTIONS } from '../policy/annotate-job';
 import { ENRICHMENT_ACTIONS, enrichmentCalls, enrichmentInputs } from '../policy/enrich';
 import { approvalRoute, assertApprovable } from '../policy/approval-route';
 import { nextAction, ruleQueueFlags } from '../policy/review-queue';
+import { BULK_EXCLUDE_LIMIT, planBulkExclude } from '../policy/bulk-exclude';
 import { estimateUsd, modelPrice } from '../policy/ai-pricing';
 import { policyAiModel } from '../policy/rule-assistant';
 import { conditionFacts, conditionLabel, jurisdictionProblem } from '@praxis/shared';
@@ -583,6 +584,9 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       assertRuleJurisdiction(req.body.body);
       const annotationSave ={ source: 'AUTHOR_EDIT' as const, editedById: actor.userId, editedRole: editorRole(actor.roles), basedOnRevisionId: req.body.annotationBasedOnRevisionId ?? null };
       const v = await editRule(tx, { loadText }, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, body: req.body.body, citations: req.body.citations as CitationEdit[] | undefined, annotationSave }, audit);
+      // Owner, 27 Nov 2026: a save that changes nothing (for example a quote that resolves to the same words) used to fail
+      // with a 500 because nothing was audited; it now says so in plain words and nothing is written.
+      if (v.contentHash === req.body.expectedContentHash) throw new AppError(422, 'NO_CHANGE', 'Nothing to save: the rule already says exactly this. Change a field or a quote, then save.');
       return { status: 200, body: { versionId: v.id, version: v.version, state: v.state, contentHash: v.contentHash } };
     });
     return reply;
@@ -623,6 +627,23 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       const p = await policyProject(tx, actor, req.params.projectId);
       const v = await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason }, audit);
       return { status: 200, body: { versionId: v.id, state: v.state } };
+    });
+    return reply;
+  });
+
+  // Owner, 27 Nov 2026: exclude many draft rules at once from the review queue. The same exclusion for each rule, all in
+  // one transaction (all or nothing), one audit row per rule; approved rules are skipped and named, never excluded.
+  app.post('/projects/:projectId/policy/rules/exclude-batch', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({ reason: z.string().trim().min(1).max(500), items: z.array(z.object({ ruleId: z.string().uuid(), expectedContentHash: z.string().min(1) })).min(1).max(BULK_EXCLUDE_LIMIT) }) } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const ids = [...new Set(req.body.items.map((i) => i.ruleId))];
+      const rules = await tx.policyRule.findMany({ where: { id: { in: ids }, clientId: actor.clientId, projectId: p.id }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
+      if (rules.length !== ids.length) throw notFound('One or more rules were not found in this project.');
+      const expected = new Map(req.body.items.map((i) => [i.ruleId, i.expectedContentHash]));
+      const plan = planBulkExclude(rules.map((r) => ({ ruleId: r.id, ruleKey: r.ruleKey, versionId: r.versions[0]!.id, state: r.versions[0]!.state, contentHash: r.versions[0]!.contentHash })));
+      if (!plan.exclude.length) throw new AppError(422, 'NOTHING_TO_EXCLUDE', `Nothing to exclude: ${plan.skipped.map((s) => `${s.ruleKey} (${s.why})`).join(', ')}.`);
+      for (const c of plan.exclude) await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: c.versionId, actorId: actor.userId, expectedContentHash: expected.get(c.ruleId)!, reason: req.body.reason }, audit);
+      return { status: 200, body: { excluded: plan.exclude.map((c) => c.ruleKey), skipped: plan.skipped } };
     });
     return reply;
   });

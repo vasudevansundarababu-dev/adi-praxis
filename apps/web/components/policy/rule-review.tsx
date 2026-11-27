@@ -63,6 +63,11 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
   const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Owner, 27 Nov 2026: a save refused as out of date says so, with a Reload button, instead of a bare error.
+  const [stale, setStale] = useState(false);
+  // A rule with no quote at all: the reviewer chooses the document to quote from.
+  const [docs, setDocs] = useState<{ id: string; title: string; versionId: string; version: number; sha256: string }[] | null>(null);
+  const [docPick, setDocPick] = useState('');
 
   async function load(id = versionId) {
     const res = await fetch(`/api/v1/projects/${projectId}/policy/rule-versions/${id}`, { cache: 'no-store' });
@@ -84,6 +89,16 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [versionId, contentHash]);
+
+  useEffect(() => {
+    if (!d || cites.length > 0 || docs) return;
+    void (async () => {
+      const res = await fetch(`/api/v1/projects/${projectId}/policy/documents`, { cache: 'no-store' });
+      const x = res.ok ? ((await res.json()) as { items: { id: string; title: string; versions: { id: string; version: number; sha256: string }[] }[] }) : { items: [] };
+      setDocs(x.items.filter((i) => i.versions[0]).map((i) => ({ id: i.id, title: i.title, versionId: i.versions[0]!.id, version: i.versions[0]!.version, sha256: i.versions[0]!.sha256 })));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, cites.length]);
 
   if (loadError) return <p role="alert" className="text-error">{loadError}</p>;
   if (!d || !body) return <p className="text-sm text-fg-muted">Loading…</p>;
@@ -112,6 +127,10 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
       citations: cites.map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role, quote: c.quote, section: c.locator.section ?? null })),
     });
     setPending(false);
+    if (r.status === 409) {
+      setStale(true);
+      return setMsg({ kind: 'error', text: 'This rule was changed elsewhere. Reload to see the latest, then redo your change.' });
+    }
     if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Could not save.' });
     // "Saved." only once the form shows the saved version, so typing right after it is never overwritten by the reload.
     await load(r.data!.versionId);
@@ -156,6 +175,7 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
                 <textarea aria-label={`Quote ${i + 1}`} data-focus={i === (firstUnresolved < 0 ? 0 : firstUnresolved) ? 'quote' : undefined} className="rounded-md border border-line bg-surface px-2 py-1 text-fg mt-1 w-full text-xs" value={c.quote} onChange={(e) => setCites(cites.map((x, j) => (j === i ? { ...x, quote: e.target.value } : x)))} />
               )}
               <p className={`text-xs ${c.resolution === 'RESOLVED' ? 'text-success' : 'text-warning'}`}>{RESOLUTION[c.resolution]}</p>
+              {c.resolution === 'QUOTE_MISMATCH' && <p className="text-xs text-warning" data-mismatch-hint>These words aren’t in the document exactly. Copy them from the source.</p>}
               {!locked && (
                 <div className="mt-1 flex gap-2 text-xs">
                   <select aria-label="Field this quote supports" className="rounded-md border border-line bg-surface px-2 py-1 text-fg text-xs" value={c.fieldPath} onChange={(e) => setCites(cites.map((x, j) => (j === i ? { ...x, fieldPath: e.target.value } : x)))}>
@@ -178,9 +198,38 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
             Add another quote from {cites[0].document}
           </button>
         )}
-        <a className="mt-2 block text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/document-versions/${cites[0]?.documentVersionId ?? ''}/file`}>
-          Open the source document
-        </a>
+        {!locked && cites.length === 0 && (
+          // A rule with no quote: choose the document, then paste the words (they must match the document exactly).
+          <div className="mt-2 flex flex-wrap items-end gap-2" data-add-first-quote>
+            <label className="flex flex-col gap-0.5 text-xs">
+              <span className="font-medium">Document to quote from</span>
+              <select className="rounded-md border border-line bg-surface px-2 py-1 text-fg" value={docPick} onChange={(e) => setDocPick(e.target.value)}>
+                <option value="">Choose a document</option>
+                {(docs ?? []).map((x) => (
+                  <option key={x.versionId} value={x.versionId}>
+                    {x.title} v{x.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn-secondary disabled:opacity-50"
+              disabled={!docPick}
+              onClick={() => {
+                const doc = docs!.find((x) => x.versionId === docPick)!;
+                setCites([{ id: 'new-0', fieldPath: 'requirement', role: 'supports', quote: '', locator: {}, resolution: 'UNRESOLVED', documentVersionId: doc.versionId, document: doc.title, documentVersion: doc.version, sha256: doc.sha256 } as Citation]);
+              }}
+            >
+              Add a quote
+            </button>
+          </div>
+        )}
+        {cites[0]?.documentVersionId && (
+          <a className="mt-2 block text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/document-versions/${cites[0].documentVersionId}/file`}>
+            Open the source document
+          </a>
+        )}
       </section>
 
       <section aria-label="Rule" className="rounded border border-line p-3">
@@ -284,6 +333,19 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
         {msg && (
           <p role={msg.kind === 'error' ? 'alert' : 'status'} className={`mt-2 ${msg.kind === 'error' ? 'text-error' : 'text-success'}`}>
             {msg.text}
+            {stale && (
+              <button
+                type="button"
+                className="btn btn-secondary ml-2"
+                onClick={() => {
+                  setStale(false);
+                  setMsg(null);
+                  void load();
+                }}
+              >
+                Reload
+              </button>
+            )}
           </p>
         )}
       </section>

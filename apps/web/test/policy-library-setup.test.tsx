@@ -36,6 +36,17 @@ describe('(a) rule page: condition and library details', () => {
     expect(libraryBody(BODY, { ...f, effectiveMode: 'scenario_only', changeKind: 'tightens', changeSummary: 'Shorter window.' }).body).toMatchObject({ library: { effectiveMode: 'scenario_only', change: { kind: 'tightens', summary: 'Shorter window.' } } });
   });
 
+  it('"Applies always" also clears the "when it applies" sentence and marks the rule as applying everywhere (owner, 27 Nov 2026)', () => {
+    const withSentence = { ...(BODY as object), applicability: { universal: false, actors: [], actions: [], entities: [], channels: [], locales: [], jurisdictions: [], conditionText: 'The final decision in the case' } } as never;
+    const f = libraryForm(withSentence);
+    const always = libraryBody(withSentence, { ...f, always: true }).body;
+    expect(always).toMatchObject({ condition: null, applicability: { universal: true, conditionText: null } });
+    // Without "always", the sentence stays as it is.
+    expect(libraryBody(withSentence, f).body).toMatchObject({ applicability: { universal: false, conditionText: 'The final decision in the case' } });
+    const html = renderToStaticMarkup(<LibraryDetailsEditor projectId="p" ruleId="r" contentHash={'a'.repeat(64)} body={{ ...(withSentence as object), condition: null } as never} approved={false} />);
+    expect(text(html)).toContain('This also removes the “when it applies” sentence: “The final decision in the case”.');
+  });
+
   it('a rule may define a derived fact (us_person from citizenship alone, Option A); a bad definition is named', () => {
     const f = { ...libraryForm(BODY), definesId: 'us_person', definesDefinition: '{"fact":"citizenship","op":"in","value":["US"]}' };
     expect(libraryBody(BODY, f).body).toMatchObject({ library: { defines: { id: 'us_person', type: 'boolean', definition: { fact: 'citizenship', op: 'in', value: ['US'] } } } });

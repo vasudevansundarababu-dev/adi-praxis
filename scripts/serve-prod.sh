@@ -20,6 +20,10 @@ else
 fi
 pnpm --filter @praxis/api dev &
 pnpm --filter @praxis/web start &
-pnpm --filter @praxis/candidate start &
+# The SME app's sign-in: under next dev it offered the mock Google sign-in (NODE_ENV=development); a production build
+# refuses it unless the environment says it is a test one. PRAXIS_DEMO=1 restores exactly that here (the dev mock
+# sign-in and identity check, with the "synthetic data" banner), read at runtime. A real Google client id
+# (GOOGLE_OAUTH_CLIENT_ID) takes precedence when set. 27 Nov 2026: Jose was locked out after the switch to next start.
+PRAXIS_DEMO="${PRAXIS_DEMO:-1}" PRAXIS_ENV_LABEL="${PRAXIS_ENV_LABEL:-Local test environment}" pnpm --filter @praxis/candidate start &
 trap 'kill 0' INT TERM
 wait

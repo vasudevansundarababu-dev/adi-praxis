@@ -111,6 +111,10 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   // condition was set and library defaults from the document (one system edit, audited). Called when a draft opens on
   // the one-rule screen; nothing happens when nothing can be filled, or when the rule changed since it was opened.
   app.post('/projects/:projectId/policy/rules/:ruleId/prepare', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: Params, body: z.object({ expectedContentHash: z.string().min(1) }) } }, async (req, reply) => {
+    // Nothing to fill (the usual case once a rule was prepared): answered without a command, so nothing is written.
+    const p0 = await policyProject(db, req.actor!, req.params.projectId);
+    const plan = await db.$transaction((tx) => prepareRule(tx, { loadText }, { clientId: req.actor!.clientId, projectId: p0.id, ruleId: req.params.ruleId, expectedContentHash: req.body.expectedContentHash, dryRun: true }, async () => undefined), { timeout: 30_000 });
+    if (!plan.changes.length) return { changed: false, changes: [], contentHash: plan.contentHash };
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
       const out = await prepareRule(tx, { loadText }, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, expectedContentHash: req.body.expectedContentHash }, audit);

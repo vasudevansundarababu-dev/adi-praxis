@@ -118,3 +118,25 @@ test('Back from the full rule page (and the browser’s Back) returns to the sam
   await expect(page.locator('#q-text')).toHaveValue('NAV-3');
   await expect(page.locator('[data-queue-row]').filter({ hasText: 'R-E2E-NAV-3' })).toHaveClass(/outline-success/);
 });
+
+test('a rule changed behind the screen (the system filled it in, or someone saved it): Correct reloads it and approves in the same click', async ({ page }) => {
+  test.setTimeout(300_000);
+  const fx = await setUp(page);
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy/review?show=decide&q=NAV-1`);
+  await page.locator('[data-rule="R-E2E-NAV-1"]').click();
+  await expect(openKey(page)).toHaveText('R-E2E-NAV-1', { timeout: 30_000 });
+  await ready(page);
+  // Someone else saves the rule now (a new content hash the page doesn't have).
+  await page.waitForURL(/[?&]rule=[0-9a-f-]{36}/);
+  const ruleId = new URL(page.url()).searchParams.get('rule')!;
+  const d = (await (await page.request.get(`${WEB}/api/v1/projects/${fx.projectId}/policy/rules/${ruleId}`)).json()) as { contentHash: string; body: Record<string, unknown>; citations: { documentVersionId: string; fieldPath: string; role: string; quote: string }[] };
+  const put = await page.request.fetch(`${WEB}/api/v1/projects/${fx.projectId}/policy/rules/${ruleId}`, { method: 'PUT', headers: { 'idempotency-key': randomUUID() }, data: { expectedContentHash: d.contentHash, body: { ...d.body, title: 'R-E2E-NAV-1 (saved elsewhere)' }, citations: d.citations.map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role, quote: c.quote, section: null })) } });
+  expect(put.status(), await put.text()).toBe(200);
+  // One click: the stale approve is refused (409), the screen reloads the rule and approves it.
+  const statuses: number[] = [];
+  page.on('response', (r) => { if (r.url().endsWith('/review') && r.request().method() === 'POST') statuses.push(r.status()); });
+  await page.getByRole('button', { name: '✓ Correct, approve' }).click();
+  await expect.poll(() => statuses, { timeout: 30_000 }).toEqual([409, 200]);
+  await expect(page.getByRole('status').filter({ hasText: 'Approved:' })).toBeVisible();
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
+});

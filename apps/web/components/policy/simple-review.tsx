@@ -118,9 +118,23 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
     if (!rule || blockers.length || waitingPrep) return;
     setBusy(true);
     setMsg(null);
-    const r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${rule.versionId}/review`, { expectedContentHash: rule.contentHash });
+    let r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${rule.versionId}/review`, { expectedContentHash: rule.contentHash });
+    if (!r.ok && r.status === 409 && /changed|newer version/i.test(r.error ?? '')) {
+      // The rule changed since the page showed it (the system filled it in, or someone saved it): reload it and, if it is
+      // still the rule the reviewer saw approved as ready, try once more.
+      const latest = await fetch(`/api/v1/projects/${projectId}/policy/rules/${rule.ruleId}`, { cache: 'no-store' }).then((x) => (x.ok ? (x.json() as Promise<RuleDetailData>) : null)).catch(() => null);
+      if (latest && approveBlockers(latest).length === 0) r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${latest.versionId}/review`, { expectedContentHash: latest.contentHash });
+      else {
+        setBusy(false);
+        router.refresh();
+        return setMsg({ kind: 'error', text: 'This rule was changed since you opened it. The page now shows the latest version: check it, then press Correct again.' });
+      }
+    }
     setBusy(false);
-    if (!r.ok) return setMsg({ kind: 'error', text: r.status === 409 && /changed/.test(r.error ?? '') ? 'This rule was changed elsewhere. Reload to see the latest, then decide again.' : (r.error ?? 'Not approved.') });
+    if (!r.ok) {
+      router.refresh();
+      return setMsg({ kind: 'error', text: r.status >= 500 || r.status === 0 ? `Not approved: the server could not save it (${r.status ? `error ${r.status}` : 'no connection'}). Nothing was changed. Try again; if it happens again, tell the team.` : `Not approved: ${r.error ?? `the server refused it (${r.status}).`}` });
+    }
     setMsg({ kind: 'ok', text: `Approved: ${rule.body.title}.${where(goNext({ leaving: true }))}` });
     router.refresh();
   }
@@ -323,6 +337,11 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
       <section className="card p-4" aria-label="This rule" data-simple-rule data-ready-state={waitingPrep ? 'preparing' : 'ready'}>
         {!rule ? (
           <div data-all-done>
+            {msg && (
+              <p role={msg.kind === 'error' ? 'alert' : 'status'} className={`mb-2 text-sm ${msg.kind === 'error' ? 'text-error' : 'text-success'}`}>
+                {msg.text}
+              </p>
+            )}
             <p className="font-semibold">All done in this list.</p>
             <p className="text-fg-muted">Nothing left in “{SHOW_LABEL[show]}”. Choose another list on the left, or finish:</p>
             <p className="mt-2 flex flex-wrap gap-3 text-sm">

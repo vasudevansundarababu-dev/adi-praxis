@@ -172,7 +172,7 @@ export async function projectDocs(tx: Db | Tx, projectId: string, loadText: (v: 
 export async function prepareRule(
   tx: Tx,
   deps: { loadText: (v: PolicyDocumentVersion) => Promise<{ text: string; pages: string[] }>; docs?: PrepDoc[]; process?: string | null },
-  input: { clientId: string; projectId: string; ruleId: string; expectedContentHash?: string },
+  input: { clientId: string; projectId: string; ruleId: string; expectedContentHash?: string; dryRun?: boolean },
   audit: (a: AuditInput) => Promise<void>,
 ) {
   const cur = await tx.policyRuleVersion.findFirst({ where: { ruleId: input.ruleId, clientId: input.clientId, rule: { projectId: input.projectId } }, orderBy: { version: 'desc' }, include: { citations: true, rule: { select: { ruleKey: true } } } });
@@ -184,7 +184,7 @@ export async function prepareRule(
   const before = await tx.policyRuleVersion.findFirst({ where: { ruleId: input.ruleId, state: 'REVIEWED', id: { not: cur.id } }, orderBy: { version: 'desc' }, select: { body: true } });
   const clarified = (await clarifiedLines(tx, input.clientId, input.ruleId)).map((c) => c.line);
   const plan = planPrepare(PolicyRuleBody.parse(cur.body), cites, docs, { process, approvedBefore: before ? PolicyRuleBody.parse(before.body) : null, clarified });
-  if (!plan.changes.length) return { changed: false, changes: [], contentHash: cur.contentHash };
+  if (!plan.changes.length || input.dryRun) return { changed: false, changes: plan.changes, contentHash: cur.contentHash };
   const v = await editRule(tx, { loadText: deps.loadText }, { clientId: input.clientId, projectId: input.projectId, ruleId: input.ruleId, actorId: PREPARE_ACTOR, expectedContentHash: cur.contentHash, body: plan.body, citations: plan.citations }, (a) => audit({ ...a, after: { ...(a.after as object), preparedBy: 'system', changes: plan.changes, ruleKey: cur.rule.ruleKey } }));
   // The AI's suggestions on this rule (its understood lines, open questions, exclusion suggestions) describe the same
   // rule: the system's edit only attached words and defaults, so they carry over to the prepared version (new rows; the
@@ -193,5 +193,7 @@ export async function prepareRule(
     const rows = await tx.policyRuleSuggestion.findMany({ where: { ruleVersionId: cur.id, contentHash: cur.contentHash }, orderBy: { createdAt: 'asc' } });
     for (const u of rows) await storeSuggestion(tx, { clientId: u.clientId, projectId: u.projectId, ruleId: u.ruleId, ruleVersionId: v.id, contentHash: v.contentHash, source: u.source as never, model: u.model, promptVersion: u.promptVersion, content: u.content as Record<string, unknown>, problems: Array.isArray(u.problems) ? (u.problems as string[]) : [], createdById: u.createdById });
   }
+  // Every system pass is on the record, even when its edit came to the same content.
+  if (v.contentHash === cur.contentHash) await audit({ entityType: 'PolicyRuleVersion', entityId: cur.id, action: 'policy.rule_prepared_no_change', after: { preparedBy: 'system', changes: plan.changes, ruleKey: cur.rule.ruleKey } });
   return { changed: v.contentHash !== cur.contentHash, changes: plan.changes, contentHash: v.contentHash };
 }

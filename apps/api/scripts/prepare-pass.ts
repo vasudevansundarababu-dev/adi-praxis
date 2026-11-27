@@ -17,6 +17,7 @@ import { currentVersions, markReviewed, setApplied } from '../src/policy/rules';
  *                                       "Ready to approve" on the one-rule screen; --simulate also approves the rules
  *                                       named with --walk in one click, runs Confirm all ready and builds the C1 export
  *   --walk KEY,KEY,…                    the rules to walk (with --check)
+ *   --count <projectId>                 read only, any database: how each draft reaches "Ready to approve" now
  */
 const args = process.argv.slice(2);
 const flag = (f: string) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
@@ -71,6 +72,20 @@ function clicksFor(flags: { code: string; message: string }[]) {
     else blockers.push(`${f.code}: ${m}`);
   }
   return { clicks: clicks + 1, steps, blockers };
+}
+
+/** Read only: the paths to "Ready to approve" for the drafts as they are now. */
+async function count() {
+  const list = (await simpleReviewList(db, p.clientId, p.id)).filter((i) => i.group === 'decide' || i.group === 'exclude');
+  const out = { drafts: list.length, oneClick: 0, answerFirst: 0, otherInline: 0, other: [] as { ruleKey: string; steps: string[]; blockers: string[] }[] };
+  for (const it of list) {
+    const c = clicksFor(await ruleQueueFlags(db, p.clientId, p.id, it.ruleId));
+    if (!c.steps.length && !c.blockers.length) out.oneClick++;
+    else if (c.steps.includes('answer its question')) out.answerFirst++;
+    else out.otherInline++;
+    if (c.blockers.length || (c.steps.length && !c.steps.includes('answer its question'))) out.other.push({ ruleKey: it.ruleKey, steps: c.steps, blockers: c.blockers });
+  }
+  console.log(JSON.stringify({ db: dbName, ...out }, null, 2));
 }
 
 async function check(walk: string[], simulate: boolean) {
@@ -144,6 +159,7 @@ async function check(walk: string[], simulate: boolean) {
 }
 
 if (args[0] === '--apply') console.log(JSON.stringify({ db: dbName, actor: PREPARE_ACTOR, ...(await prepareAll()) }, null, 2));
+else if (args[0] === '--count') await count();
 else if (args[0] === '--check') await check((flag('--walk') ?? '').split(',').filter(Boolean), args.includes('--simulate'));
 else throw new Error('Usage: --apply <projectId> | --check <projectId> [--simulate] [--walk KEY,…]');
 await db.$disconnect();

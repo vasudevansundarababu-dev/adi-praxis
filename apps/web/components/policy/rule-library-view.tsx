@@ -160,13 +160,14 @@ export function LibraryRuleDetail({ projectId, d }: { projectId: string; d: Rule
       </section>
 
       {(d.answers ?? []).length > 0 && (
-        // Every answer stays on the rule, exactly as typed, with what was proposed and accepted, after its question closes.
+        // Every answer stays on the rule, exactly as typed, with what was proposed and accepted, after its question closes
+        // (a saved answer settles it, owner 27 Nov 2026); on a draft you can still add to it and fill from it.
         <details className="card p-4" data-answer-history open={!fixes.some((f) => f.question)}>
           <summary className="cursor-pointer font-semibold">Answers on this rule ({d.answers!.length})</summary>
           {[...new Set(d.answers!.map((a) => a.question))].map((q) => (
             <div key={q} className="mt-3">
               <p className="text-xs font-medium">Question: {q}</p>
-              <AnswerBox projectId={projectId} ruleId={d.ruleId} contentHash={d.contentHash} question={q} answers={d.answers!} aids={aids} readOnly />
+              <AnswerBox projectId={projectId} ruleId={d.ruleId} contentHash={d.contentHash} question={q} answers={d.answers!} aids={aids} readOnly={d.state === 'REVIEWED' || d.state === 'EXCLUDED'} />
             </div>
           ))}
         </details>

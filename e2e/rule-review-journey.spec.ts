@@ -64,9 +64,9 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   await openRule('R-E2E-TAXPAYER-ID');
   const question = page.locator('[data-question]').first();
   await question.getByLabel('Your answer').fill('Yes, for every applicant at opening.');
-  await question.getByRole('button', { name: 'Save answer' }).click();
   // A saved answer settles the question (owner, 27 Nov 2026): the box goes, the answer is kept with who and when.
   const saved1 = page.waitForResponse((r) => r.url().includes('/answers') && r.request().method() === 'POST');
+  await question.getByRole('button', { name: 'Save answer' }).click();
   expect((await saved1).status()).toBe(201);
   await expect(page.locator('[data-question]')).toHaveCount(0, { timeout: 30_000 });
   await page.getByRole('button', { name: '✎ Change something' }).click();
@@ -77,7 +77,8 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   await change.getByRole('button', { name: /^Accept( all.*)?$/ }).first().click();
   expect((await accepted).status()).toBe(200);
   await openRule('R-E2E-TAXPAYER-ID');
-  await expect(page.locator('[data-understood]')).toContainText('Every application (always applies)', { timeout: 30_000 });
+  // "When it applies" shows the document's own words (always applies within its process: condition null).
+  await expect(page.locator('[data-understood]')).toContainText('When an account is opened.', { timeout: 30_000 });
   await expect(page.locator('[data-quick-fixes]')).toHaveCount(0, { timeout: 30_000 });
   void saved;
   const approve2 = page.waitForResponse((r) => r.url().endsWith('/review') && r.request().method() === 'POST');

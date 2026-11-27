@@ -42,6 +42,11 @@ describe('Policy page help', () => {
     expect(rankParagraphs(STAFF_HELP, 'what does the next problem button do', 2)[0]).toMatch(/^"NEXT PROBLEM" ON THE RULE PAGE/);
   });
 
+  it('the bot answers "what does Correct, approve do?" from the simple screen help (owner, 27 Nov 2026)', () => {
+    expect(rankParagraphs(STAFF_HELP, 'what does Correct, approve do?', 1)[0]).toMatch(/^WHAT DOES "CORRECT, APPROVE" DO\?/);
+    expect(rankParagraphs(STAFF_HELP, 'how do I review rules one at a time', 1)[0]).toMatch(/^REVIEW RULES ONE AT A TIME/);
+  });
+
   it('uses no internal product names', () => {
     expect(POLICY_PAGE_HELP).not.toMatch(/Praxis|Anvil|ADI-Labs/);
   });

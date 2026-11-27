@@ -85,6 +85,8 @@ const Env = z.object({
   // Owner, 27 Nov 2026: the rule page's two aids. "Field links" (To fix, hints, Next problem) is on unless set to false.
   // "AI answer" (Fill from my answer) calls the policy model and is off unless set to true; the typed answer box
   // itself costs nothing and is always there. The AI answers stop for the day at AI_ANSWER_DAILY_BUDGET_USD.
+  // Owner, 27 Nov 2026: the one-rule review screen ("Review rules one at a time"), on unless set to false.
+  RULE_SIMPLE_REVIEW_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('true').transform((v) => v !== 'false' && v !== '0'),
   RULE_FIELD_LINKS_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('true').transform((v) => v !== 'false' && v !== '0'),
   AI_ANSWER_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('false').transform((v) => v === 'true' || v === '1'),
   AI_ANSWER_DAILY_BUDGET_USD: z.coerce.number().min(0).default(0.5),

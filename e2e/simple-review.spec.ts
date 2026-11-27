@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+
+/**
+ * Owner, 27 Nov 2026 ("Yes, build it"): review rules one at a time. On a test project: approve a ready rule (the
+ * existing Mark Reviewed, checks unchanged), see approve refused with what is missing on a rule that isn't ready, change
+ * a rule in your own words (the stub answer-fill engine → before/after → accept), and exclude a rule with a reason.
+ */
+const WEB = process.env.E2E_WEB_URL ?? 'http://localhost:3300';
+test.skip(!!process.env.E2E_WEB_URL, 'Runs against the local e2e servers only (it builds its own fixture)');
+
+test('one rule at a time: approve, change something, exclude', async ({ page }) => {
+  test.setTimeout(240_000);
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8' }).trim().split('\n').pop()!;
+  const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
+  await page.goto(`${WEB}/login`);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(fx.pm.email);
+  await page.getByLabel('Password').fill(fx.pm.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy`);
+  await page.getByRole('link', { name: 'Review rules one at a time' }).click();
+  await page.waitForURL(/\/policy\/review/, { timeout: 30_000 });
+  const screen = page.locator('[data-simple-review]');
+  await expect(screen.locator('[data-simple-help]')).toContainText('✓ Correct, approve');
+
+  // A rule that isn't ready: approve is greyed out and says what is missing.
+  await screen.locator('[data-rule="R-E2E-TAXPAYER-ID"]').click();
+  await expect(page.locator('[data-simple-rule] h2')).toHaveText('Taxpayer ID at account opening', { timeout: 30_000 });
+  await expect(page.locator('[data-approve]')).toBeDisabled();
+  await expect(page.locator('[data-blockers]')).toContainText('Before you can approve');
+  await expect(page.locator('[data-understood]')).toContainText('Requires');
+
+  // Change something, in your own words: the stub proposes, you accept, it is saved as an ordinary edit.
+  await page.keyboard.press('c');
+  const change = page.locator('[data-change-panel]');
+  await change.getByLabel('Your answer').fill('For account opening, it covers both branch and remote.');
+  await change.getByRole('button', { name: 'Fill from my answer (AI)' }).click();
+  await expect(change.locator('[data-change="channels"]')).toContainText('branch, remote', { timeout: 15_000 });
+  const accepted = page.waitForResponse((r) => r.url().includes('/accept') && r.request().method() === 'POST');
+  await change.getByRole('button', { name: /Accept all/ }).click();
+  expect((await accepted).status()).toBe(200);
+
+  // A ready rule: Correct, approve (key A), and the next rule opens.
+  await screen.locator('[data-rule="R-E2E-RECORDS"]').click();
+  await expect(page.locator('[data-simple-rule] h2')).toHaveText('Keep records', { timeout: 30_000 });
+  await expect(page.locator('[data-approve]')).toBeEnabled();
+  const approved = page.waitForResponse((r) => r.url().includes('/review') && r.request().method() === 'POST');
+  await page.keyboard.press('a');
+  expect((await approved).status()).toBe(200);
+  await expect(page.locator('[data-simple-rule] h2')).not.toHaveText('Keep records', { timeout: 30_000 });
+  await screen.getByLabel('Show').selectOption('approved');
+  await expect(screen.locator('[data-rule="R-E2E-RECORDS"]')).toBeVisible({ timeout: 30_000 });
+
+  // Exclude with a reason.
+  await screen.getByLabel('Show').selectOption('decide');
+  await screen.locator('[data-rule="R-E2E-SAR-FILING"]').click();
+  await expect(page.locator('[data-simple-rule] h2')).toHaveText('R-E2E-SAR-FILING', { timeout: 30_000 });
+  await page.keyboard.press('x');
+  const panel = page.locator('[data-exclude-panel]');
+  await panel.getByLabel('Why doesn’t this rule belong?').selectOption('AML, not account opening');
+  const excluded = page.waitForResponse((r) => r.url().includes('/exclude') && r.request().method() === 'POST');
+  await panel.getByRole('button', { name: 'Exclude this rule' }).click();
+  expect((await excluded).status()).toBe(200);
+  await screen.getByLabel('Show').selectOption('excluded');
+  await expect(screen.locator('[data-rule="R-E2E-SAR-FILING"]')).toBeVisible({ timeout: 30_000 });
+});

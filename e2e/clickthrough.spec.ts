@@ -72,7 +72,7 @@ test('console: every page, as Admin, PM, Validator and Finance (e2e fixtures)', 
     const list = await page.request.get(`${WEB}/api/v1/projects`).then((x) => (x.ok() ? x.json() : { items: [] })).catch(() => ({ items: [] }));
     for (const p of (list.items ?? []).slice(0, 3) as { id: string }[]) {
       for (const tab of ['', '?tab=people', '?tab=tasks', '?tab=policies', '?tab=benchmark']) await visit(page, 'console', role, `${WEB}/projects/${p.id}${tab}`);
-      for (const sub of ['policy', 'tasks', 'dashboard', 'opportunity', 'recruiter', 'staffing', 'assign']) await visit(page, 'console', role, `${WEB}/projects/${p.id}/${sub}`);
+      for (const sub of ['policy', 'policy/review', 'tasks', 'dashboard', 'opportunity', 'recruiter', 'staffing', 'assign']) await visit(page, 'console', role, `${WEB}/projects/${p.id}/${sub}`);
       const tasks = await page.request.get(`${WEB}/api/v1/projects/${p.id}/forge-tasks`).then((x) => (x.ok() ? x.json() : { items: [] })).catch(() => ({ items: [] }));
       for (const t of (tasks.items ?? []).slice(0, 2) as { taskId: string }[]) await visit(page, 'console', role, `${WEB}/projects/${p.id}/tasks/${t.taskId}/review`);
       const rules = await page.request.get(`${WEB}/api/v1/projects/${p.id}/policy/rules`).then((x) => (x.ok() ? x.json() : { items: [] })).catch(() => ({ items: [] }));
@@ -90,7 +90,7 @@ test('console: the new-flow project of the multi-select fixture, as its PM', asy
   await consoleLogin(page, fx.pm);
   for (const r of ['/', '/projects', '/templates', '/tutorials']) await visit(page, 'console', 'PM (new flow)', WEB + r);
   for (const tab of ['', '?tab=people', '?tab=tasks', '?tab=policies', '?tab=benchmark']) await visit(page, 'console', 'PM (new flow)', `${WEB}/projects/${fx.projectId}${tab}`);
-  for (const sub of ['policy', 'assign', 'recruiter']) await visit(page, 'console', 'PM (new flow)', `${WEB}/projects/${fx.projectId}/${sub}`);
+  for (const sub of ['policy', 'policy/review', 'assign', 'recruiter']) await visit(page, 'console', 'PM (new flow)', `${WEB}/projects/${fx.projectId}/${sub}`);
   const tasks = await page.request.get(`${WEB}/api/v1/projects/${fx.projectId}/forge-tasks`).then((x) => x.json());
   for (const t of (tasks.items ?? []) as { taskId: string }[]) await visit(page, 'console', 'PM (new flow)', `${WEB}/projects/${fx.projectId}/tasks/${t.taskId}/review`);
 });

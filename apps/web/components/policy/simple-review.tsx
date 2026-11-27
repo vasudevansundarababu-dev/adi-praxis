@@ -1,0 +1,294 @@
+'use client';
+
+import { matchesQuery } from '@praxis/shared';
+import { usePagedRows } from '@praxis/shared/ui/use-page';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import { ClientPager } from '@/components/pager';
+import { mutate } from '@/lib/client-api';
+import { AnswerBox } from './answer-box';
+import type { RuleDetailData } from './rule-detail';
+import { splitQuestions } from './fix-logic';
+import { approveBlockers, badge, doneForYou, EXCLUDE_REASONS, nextRule, progress, quoteColour, SHOW_LABEL, understood, type SimpleGroup, type SimpleItem } from './simple-review-logic';
+
+const MARK = ['', 'bg-[#dbeafe] shadow-[inset_0_-2px_#2563eb] dark:bg-[#1e3a5f]', 'bg-[#fef3c7] shadow-[inset_0_-2px_#b45309] dark:bg-[#493512]', 'bg-[#fce7f3] shadow-[inset_0_-2px_#be185d] dark:bg-[#4a2038]'];
+const LINE = ['border-l-line', 'border-l-[#2563eb]', 'border-l-[#b45309]', 'border-l-[#be185d]'];
+const TONE = { ok: 'bg-success/15 text-success', warn: 'bg-warning/15 text-warning', bad: 'bg-error/15 text-error', n: 'bg-bg text-fg-muted' };
+const CHANGE_QUESTION = 'What should change in this rule?';
+
+/**
+ * Owner, 27 Nov 2026 ("Yes, build it"; design praxis/mockups/rule-review-simple.html): review rules one at a time. Left:
+ * the list (Show, search, 10 a page, progress). Middle: one rule: what the document says (the quotes, coloured by what
+ * they back), what the AI understood (plain lines in the same colours), an open question with its answer box, and three
+ * buttons: Correct, approve (the existing Mark Reviewed: every server check unchanged), Change something (your words →
+ * the answer-fill engine → before/after → Accept), Exclude (with a reason). Right: help. Keys: A, C, X, N.
+ */
+export function SimpleReview({ projectId, items, rule }: { projectId: string; items: SimpleItem[]; rule: RuleDetailData | null }) {
+  const router = useRouter();
+  const path = usePathname();
+  const params = useSearchParams();
+  const show = (params.get('show') as SimpleGroup | null) ?? 'decide';
+  const [q, setQ] = useState('');
+  const [panel, setPanel] = useState<'change' | 'exclude' | null>(null);
+  const [reason, setReason] = useState<string>(EXCLUDE_REASONS[0]);
+  const [detail, setDetail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const list = useMemo(() => items.filter((i) => i.group === show && matchesQuery([i.ruleKey, i.title, i.document], q)), [items, show, q]);
+  const paged = usePagedRows(list, { param: 'listPage', resetKey: `${show}|${q}` });
+  const p = progress(items);
+  const blockers = rule ? approveBlockers(rule) : [];
+  const go = (ruleId: string | null, nextShow = show) => router.push(`${path}?show=${nextShow}${ruleId ? `&rule=${ruleId}` : ''}`);
+  const goNext = () => {
+    const n = nextRule(list.filter((x) => x.ruleId !== rule?.ruleId || list.length === 1), rule?.ruleId ?? null);
+    go(n && n.ruleId !== rule?.ruleId ? n.ruleId : null);
+  };
+  useEffect(() => {
+    setPanel(null);
+    setDetail('');
+  }, [rule?.ruleId]);
+
+  async function approve() {
+    if (!rule || blockers.length) return;
+    setBusy(true);
+    setMsg(null);
+    const r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${rule.versionId}/review`, { expectedContentHash: rule.contentHash });
+    setBusy(false);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.status === 409 && /changed/.test(r.error ?? '') ? 'This rule was changed elsewhere. Reload to see the latest, then decide again.' : (r.error ?? 'Not approved.') });
+    setMsg({ kind: 'ok', text: `Approved: ${rule.body.title}. Next rule opened.` });
+    goNext();
+    router.refresh();
+  }
+  async function exclude() {
+    if (!rule) return;
+    const why = reason === 'Other' || reason === 'Duplicate of another rule' ? `${reason === 'Other' ? '' : 'Duplicate of '}${detail.trim()}` : reason;
+    if (!why.trim() || (reason !== EXCLUDE_REASONS[0] && reason !== EXCLUDE_REASONS[1] && !detail.trim())) return setMsg({ kind: 'error', text: reason === 'Other' ? 'Type the reason.' : 'Name the rule it duplicates.' });
+    setBusy(true);
+    setMsg(null);
+    const r = await mutate('POST', `/projects/${projectId}/policy/rule-versions/${rule.versionId}/exclude`, { expectedContentHash: rule.contentHash, reason: why });
+    setBusy(false);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Not excluded.' });
+    setMsg({ kind: 'ok', text: `Excluded: ${rule.body.title}. You can bring it back from its full rule page. Next rule opened.` });
+    goNext();
+    router.refresh();
+  }
+  async function excludePicked() {
+    const chosen = items.filter((i) => picked.has(i.ruleId));
+    const why = reason === 'Other' || reason === 'Duplicate of another rule' ? detail.trim() : reason;
+    if (!why) return setMsg({ kind: 'error', text: 'Choose or type the reason.' });
+    setBusy(true);
+    const r = await mutate<{ excluded: string[]; skipped: { ruleKey: string; why: string }[] }>('POST', `/projects/${projectId}/policy/rules/exclude-batch`, { reason: why, items: chosen.map((c) => ({ ruleId: c.ruleId, expectedContentHash: c.contentHash })) });
+    setBusy(false);
+    if (!r.ok) return setMsg({ kind: 'error', text: r.error ?? 'Nothing was excluded.' });
+    setPicked(new Set());
+    setMsg({ kind: 'ok', text: `Excluded ${r.data!.excluded.length} rules. Bring any back from its rule page.` });
+    router.refresh();
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (t && t.closest('input, textarea, select, [contenteditable="true"]'))) return;
+      const k = e.key.toLowerCase();
+      if (k === 'a') void approve();
+      else if (k === 'c') setPanel((x) => (x === 'change' ? null : 'change'));
+      else if (k === 'x') setPanel((x) => (x === 'exclude' ? null : 'exclude'));
+      else if (k === 'n') goNext();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const questions = rule ? (rule.queueFlags ?? []).flatMap((f) => (f.code === 'open_question' ? splitQuestions(f.message) : f.code === 'needs_review' ? [f.message] : [])) : [];
+  const aids = rule?.aids ?? { fieldLinks: true, aiAnswer: false, aiPaused: false };
+  const pos = rule ? list.findIndex((x) => x.ruleId === rule.ruleId) : -1;
+
+  return (
+    <div className="mt-4 grid gap-4 xl:grid-cols-[300px_1fr_300px]" data-simple-review>
+      <aside className="card p-4 text-sm" aria-label="Your rules">
+        <h2 className="font-semibold">Your rules</h2>
+        <p className="text-fg-muted">
+          {p.approved} approved · {p.exclude} suggested to exclude · {p.decide} to review
+        </p>
+        <div className="my-2 h-2 overflow-hidden rounded bg-line" role="progressbar" aria-valuenow={p.percent} aria-valuemin={0} aria-valuemax={100} aria-label="Approved so far">
+          <i className="block h-full bg-success" style={{ width: `${p.percent}%` }} />
+        </div>
+        <label className="flex flex-col gap-0.5">
+          <span className="font-medium">Show</span>
+          <select className="input" value={show} onChange={(e) => go(null, e.target.value as SimpleGroup)}>
+            {(Object.keys(SHOW_LABEL) as SimpleGroup[]).map((g) => (
+              <option key={g} value={g}>
+                {SHOW_LABEL[g]} ({items.filter((i) => i.group === g).length})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="mt-2 flex flex-col gap-0.5">
+          <span className="font-medium">Search</span>
+          <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rule name or key" />
+        </label>
+        <ul className="mt-2 space-y-1" data-rule-list>
+          {paged.items.map((i) => {
+            const bd = badge(i);
+            return (
+              <li key={i.ruleId} className={`flex items-start gap-2 rounded p-2 ${i.ruleId === rule?.ruleId ? 'bg-success/10 outline outline-2 outline-success' : 'hover:bg-bg'}`}>
+                {show === 'exclude' && <input type="checkbox" aria-label={`Select ${i.ruleKey}`} checked={picked.has(i.ruleId)} onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(i.ruleId)) n.delete(i.ruleId); else n.add(i.ruleId); return n; })} className="mt-1" />}
+                <button type="button" className="flex flex-1 justify-between gap-2 text-left" onClick={() => go(i.ruleId)} data-rule={i.ruleKey}>
+                  <span className="font-medium">{i.title}</span>
+                  <span className={`h-fit whitespace-nowrap rounded-full px-2 text-xs ${TONE[bd.tone]}`}>{bd.text}</span>
+                </button>
+              </li>
+            );
+          })}
+          {!list.length && <li className="text-fg-muted">Nothing here.</li>}
+        </ul>
+        <ClientPager paged={paged} noun="rules" singular="rule" />
+        {show === 'exclude' && (
+          <div className="mt-2 rounded border border-line p-2" data-exclude-picked>
+            <p className="text-xs text-fg-muted">Tick the rules that don’t belong, choose the reason and exclude them together.</p>
+            <button type="button" className="text-link text-xs hover:underline" onClick={() => setPicked(new Set(list.map((i) => i.ruleId)))}>
+              Select all {list.length}
+            </button>
+            <select className="input mt-1" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason">
+              {EXCLUDE_REASONS.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+            {(reason === 'Other' || reason === 'Duplicate of another rule') && <input className="input mt-1" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder={reason === 'Other' ? 'Type the reason' : 'Duplicate of which rule?'} aria-label="Reason detail" />}
+            <button type="button" className="btn btn-secondary mt-1 disabled:opacity-50" disabled={!picked.size || busy} onClick={() => void excludePicked()}>
+              Exclude selected ({picked.size})
+            </button>
+          </div>
+        )}
+        <p className="mt-2 text-xs text-fg-muted">Rules the AI thinks don’t belong (AML, business customers, duplicates) are in “AI suggests exclude”. Open it, tick them, and exclude them together with one reason.</p>
+      </aside>
+
+      <section className="card p-4" aria-label="This rule" data-simple-rule>
+        {!rule ? (
+          <p className="text-fg-muted">Nothing to review in “{SHOW_LABEL[show]}”. Choose another list on the left.</p>
+        ) : (
+          <>
+            <p className="text-xs text-fg-muted">
+              {rule.citations[0] ? `${rule.citations[0].document}` : 'No source yet'} · <span className="font-mono">{rule.ruleKey}</span>
+              {pos >= 0 && ` · Rule ${pos + 1} of ${list.length}`}
+            </p>
+            <h2 className="mt-1 text-xl font-semibold">{rule.body.title}</h2>
+            <h3 className="mt-3 font-semibold">What the document says</h3>
+            <div className="mt-1 space-y-1 rounded border-l-4 border-l-line bg-bg p-3 text-[15px]" data-source>
+              {rule.citations.length === 0 && <p className="text-warning">No words from the document yet. Use Change something, or the full rule page.</p>}
+              {rule.citations.map((c) => (
+                <p key={c.id}>
+                  <mark className={`rounded px-0.5 text-fg ${MARK[quoteColour(c.fieldPath)]}`}>{c.quote}</mark> {c.resolution === 'RESOLVED' ? <span className="text-xs text-success">✓</span> : <span className="text-xs text-warning">⚠ not in the document word for word</span>}
+                </p>
+              ))}
+            </div>
+            <h3 className="mt-3 font-semibold">
+              What the AI understood <span className="text-xs font-normal text-fg-muted">(the coloured words above are where each line comes from)</span>
+            </h3>
+            <div className="mt-1 grid gap-1.5" data-understood>
+              {understood(rule).map((u) => (
+                <div key={u.label} className={`grid grid-cols-[110px_1fr] gap-2 rounded border-l-4 bg-bg p-2 ${LINE[u.colour]}`}>
+                  <b>{u.label}</b>
+                  <span>
+                    {u.text} {!u.backed && <span className="text-xs text-warning">(not backed by the document yet)</span>}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {questions.map((qq) => (
+              <div key={qq} className="mt-3 rounded bg-warning/10 p-3" data-question>
+                <b>Question for you:</b> {qq}
+                <AnswerBox projectId={projectId} ruleId={rule.ruleId} contentHash={rule.contentHash} question={qq} answers={rule.answers ?? []} aids={aids} />
+              </div>
+            ))}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className="btn btn-primary disabled:opacity-50" disabled={!!blockers.length || busy} onClick={() => void approve()} data-approve>
+                ✓ Correct, approve
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setPanel(panel === 'change' ? null : 'change')} aria-expanded={panel === 'change'}>
+                ✎ Change something
+              </button>
+              <button type="button" className="btn btn-secondary text-error" onClick={() => setPanel(panel === 'exclude' ? null : 'exclude')} aria-expanded={panel === 'exclude'} disabled={rule.state === 'EXCLUDED' || rule.state === 'REVIEWED'}>
+                ✕ Exclude
+              </button>
+            </div>
+            {blockers.length > 0 && (
+              <div className="mt-2 text-sm text-warning" data-blockers>
+                <p className="font-medium">Before you can approve:</p>
+                <ul className="list-disc pl-5">
+                  {blockers.map((b) => (
+                    <li key={b}>{b}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {panel === 'change' && (
+              <div className="mt-3 rounded border border-dashed border-line p-3" data-change-panel>
+                <p className="font-medium">Tell us what’s wrong, in your own words</p>
+                <p className="text-xs text-fg-muted">For example: “It also applies to online applications, not only in branch.” Your words are saved as you type them; the AI shows the change before anything is saved.</p>
+                <AnswerBox projectId={projectId} ruleId={rule.ruleId} contentHash={rule.contentHash} question={CHANGE_QUESTION} answers={rule.answers ?? []} aids={aids} />
+              </div>
+            )}
+            {panel === 'exclude' && (
+              <div className="mt-3 rounded border border-dashed border-line p-3" data-exclude-panel>
+                <label className="flex flex-col gap-0.5">
+                  <span className="font-medium">Why doesn’t this rule belong?</span>
+                  <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+                    {EXCLUDE_REASONS.map((r) => (
+                      <option key={r}>{r === 'Duplicate of another rule' ? 'Duplicate of another rule…' : r === 'Other' ? 'Other (type a reason)' : r}</option>
+                    ))}
+                  </select>
+                </label>
+                {(reason === 'Other' || reason === 'Duplicate of another rule') && <input className="input mt-1" value={detail} onChange={(e) => setDetail(e.target.value)} placeholder={reason === 'Other' ? 'Type the reason' : 'Which rule, for example R-HUMAN-FINAL-DECISION'} aria-label="Reason detail" />}
+                <button type="button" className="btn btn-primary mt-2 disabled:opacity-50" disabled={busy} onClick={() => void exclude()}>
+                  Exclude this rule
+                </button>
+                <p className="mt-1 text-xs text-fg-muted">You can bring it back at any time. Nothing is deleted.</p>
+              </div>
+            )}
+            {msg && (
+              <p role={msg.kind === 'error' ? 'alert' : 'status'} className={`mt-2 text-sm ${msg.kind === 'error' ? 'text-error' : 'text-success'}`}>
+                {msg.text}
+              </p>
+            )}
+            {doneForYou(rule).length > 0 && (
+              <p className="mt-3 text-xs text-fg-muted" data-done>
+                Done for you:{' '}
+                {doneForYou(rule).map((x) => (
+                  <span key={x} className="mr-2">
+                    {x}
+                  </span>
+                ))}
+              </p>
+            )}
+            <details className="mt-3 text-sm">
+              <summary className="cursor-pointer text-link">Advanced: every field and the source details</summary>
+              <p className="mt-1 text-fg-muted">
+                The full rule page (library details, the condition, every quote) is still here for admins:{' '}
+                <Link className="text-link hover:underline" href={`/projects/${projectId}/policy/rules/${rule.ruleId}`}>
+                  open the full rule page
+                </Link>
+                .
+              </p>
+            </details>
+          </>
+        )}
+      </section>
+
+      <aside className="card p-4 text-sm" aria-label="Help for this screen" data-simple-help>
+        <h2 className="font-semibold">Help</h2>
+        <p className="mt-1"><b className="block">What am I doing?</b>For each rule, check that the AI read the bank’s document correctly. You are the expert: you only judge. The system does the linking and the checks.</p>
+        <p className="mt-2"><b className="block">✓ Correct, approve</b>The coloured lines match the document. Example: “Applies to: non-US citizens” matches the blue words in the source. The checks run again when you approve.</p>
+        <p className="mt-2"><b className="block">✎ Change something</b>Something is wrong or missing. Say it as you would tell a colleague. The AI shows the change; you accept it. Example: “It also applies to online applications.”</p>
+        <p className="mt-2"><b className="block">✕ Exclude</b>The rule doesn’t belong in onboarding. Example: “Report blocked property to OFAC within 10 days” is AML work after opening.</p>
+        <p className="mt-2"><b className="block">A yellow question</b>The document doesn’t say. Answer from your experience; your answer is saved word for word under your name. Example: “Mobile licences are fine for branch and online.”</p>
+        <p className="mt-2"><b className="block">Always applies</b>The rule covers every application, so there is no “when”. Example: “A human makes the final decision.”</p>
+        <p className="mt-2 border-t border-line pt-2 text-xs text-fg-muted">Approve is only possible when every line is backed by the document or by your saved answer. The AI never approves anything. Keys: A approve, C change, X exclude, N next.</p>
+      </aside>
+    </div>
+  );
+}

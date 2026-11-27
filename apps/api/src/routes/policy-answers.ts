@@ -12,6 +12,7 @@ import { ANSWER_FIELDS, ANSWER_PROMPT_VERSION, answerCostUsd, applyChanges, chec
 import { loadVersionText } from '../policy/documents';
 import { conditionCatalog } from '../policy/fact-catalog';
 import { policyAiModel } from '../policy/rule-assistant';
+import { simpleReviewList } from '../policy/review-queue';
 import { editRule } from '../policy/rules';
 
 /**
@@ -36,7 +37,7 @@ export async function answerSpendToday(db: Db | Tx, clientId: string): Promise<n
 /** The rule page's aids: whether field links and the AI answer are on, and whether today's AI budget is used up. */
 export async function ruleAids(db: Db | Tx, config: Config, clientId: string) {
   const spent = config.AI_ANSWER_ENABLED ? await answerSpendToday(db, clientId) : 0;
-  return { fieldLinks: config.RULE_FIELD_LINKS_ENABLED, aiAnswer: config.AI_ANSWER_ENABLED, aiPaused: config.AI_ANSWER_ENABLED && spent >= config.AI_ANSWER_DAILY_BUDGET_USD };
+  return { simpleReview: config.RULE_SIMPLE_REVIEW_ENABLED, fieldLinks: config.RULE_FIELD_LINKS_ENABLED, aiAnswer: config.AI_ANSWER_ENABLED, aiPaused: config.AI_ANSWER_ENABLED && spent >= config.AI_ANSWER_DAILY_BUDGET_USD };
 }
 
 export interface AnswerDto {
@@ -81,6 +82,13 @@ const AcceptBody = z.object({ expectedContentHash: z.string().min(1), fields: z.
 export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; filler?: AnswerFiller }> = async (app, { db, config, storage, filler = defaultAnswerFiller(config) }) => {
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
   const label = (catalog: FactCatalog | null) => (c: unknown) => conditionLabel(c as never, catalog);
+
+  // Owner, 27 Nov 2026: the one-rule review screen's list (reads only). Behind RULE_SIMPLE_REVIEW_ENABLED (on).
+  app.get('/projects/:projectId/policy/simple-review', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: z.object({ projectId: z.string().uuid() }) } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    if (!config.RULE_SIMPLE_REVIEW_ENABLED) throw notFound('The one-rule review screen is turned off.');
+    return { items: await simpleReviewList(db, req.actor!.clientId, p.id) };
+  });
 
   app.post('/projects/:projectId/policy/rules/:ruleId/answers', { config: { access: POLICY_ACCESS, rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['policy'], params: Params, body: AnswerBody } }, async (req, reply) => {
     const actor = req.actor!;

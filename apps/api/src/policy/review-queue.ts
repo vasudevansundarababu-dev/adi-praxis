@@ -248,3 +248,37 @@ export async function ruleCounts(tx: Db | Tx, clientId: string, projectId: strin
   const items = await currentVersions(tx, clientId, projectId);
   return { rules: items.filter((i) => i.version.state !== 'EXCLUDED').length, approved: items.filter((i) => i.version.state === 'REVIEWED').length, excluded: items.filter((i) => i.version.state === 'EXCLUDED').length };
 }
+
+/**
+ * Owner, 27 Nov 2026 ("Yes, build it"): the one-rule review screen's list. Every rule of the project with what the
+ * screen shows: which "Show" group it is in (needs my decision / AI suggests exclude / approved / excluded), whether it
+ * is ready to approve (no flags: the same test as the review queue and Mark Reviewed), the AI's exclude suggestion and
+ * whether it has an open question. Reads only.
+ */
+export type SimpleGroup = 'decide' | 'exclude' | 'approved' | 'excluded';
+export async function simpleReviewList(tx: Db | Tx, clientId: string, projectId: string) {
+  const items = await currentVersions(tx, clientId, projectId);
+  const drafts = items.filter((i) => i.version.state === 'DRAFT' || i.version.state === 'NEEDS_DEFINITION');
+  const ctx = await context(tx, projectId, drafts);
+  return items.map((item) => {
+    const v = item.version;
+    const body = PolicyRuleBody.parse(v.body);
+    const draft = v.state === 'DRAFT' || v.state === 'NEEDS_DEFINITION';
+    const flags = draft ? queueFlags(item, ctx) : [];
+    const exclude = flags.find((f) => f.code === 'outside_scope') ?? null;
+    const group: SimpleGroup = v.state === 'REVIEWED' ? 'approved' : v.state === 'EXCLUDED' ? 'excluded' : exclude ? 'exclude' : 'decide';
+    return {
+      ruleId: item.rule.id,
+      ruleKey: item.rule.ruleKey,
+      versionId: v.id,
+      contentHash: v.contentHash,
+      state: v.state,
+      title: body.title,
+      group,
+      ready: draft && flags.length === 0,
+      question: flags.some((f) => f.code === 'open_question' || f.code === 'needs_review'),
+      suggestsExclude: exclude?.message ?? null,
+      document: v.citations[0]?.documentVersion.document.title ?? null,
+    };
+  });
+}

@@ -85,6 +85,13 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
       <p className="mt-1 max-w-3xl text-sm text-fg-muted">
         Build this project’s policy library: describe each document, load the facts, let the AI suggest the details, review and confirm each rule against its source, then export. AI suggests; only you approve a rule, in the review queue.
       </p>
+      {/* Owner, 27 Nov 2026: the simple one-rule review screen. */}
+      <p className="mt-3">
+        <Link href={`/projects/${id}/policy/review`} className="btn btn-primary" data-simple-review-link>
+          Review rules one at a time
+        </Link>{' '}
+        <span className="text-sm text-fg-muted">The simple way: one rule, the document beside it, and three buttons.</span>
+      </p>
       <SetupChecklist steps={steps} />
 
       <section id="documents" aria-labelledby="docs-step-h" className="mt-6 space-y-4">

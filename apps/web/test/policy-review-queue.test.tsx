@@ -48,9 +48,10 @@ describe('review queue table (console)', () => {
     expect(t).toContain('3 rules to review, 2 with something to do first');
     for (const h of ['Rule', 'Document', 'Jurisdiction', 'Status', 'Next action']) expect(html).toContain(`<th scope="col"${h === 'Rule' ? ' class="py-1"' : ''}>${h}</th>`);
     expect(t).toContain('Ready to confirm');
-    expect(html).toContain('href="/projects/p/policy/rules/r2?focus=library"');
+    // Owner, 27 Nov 2026: in a policy-library project the row opens the one-rule screen at that rule.
+    expect(html).toContain('href="/projects/p/policy/review?rule=r2"');
     expect(t).toContain('Fill in library details');
-    expect(html).toContain('href="/projects/p/policy/rules/r3?focus=condition"');
+    expect(html).toContain('href="/projects/p/policy/review?rule=r3"');
     expect(t).toContain('Needs definition');
     expect(t).toContain('None set');
     // The US-person warning names the rule and links to its page at "defines".

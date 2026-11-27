@@ -47,6 +47,11 @@ describe('Policy page help', () => {
     expect(rankParagraphs(STAFF_HELP, 'how do I review rules one at a time', 1)[0]).toMatch(/^REVIEW RULES ONE AT A TIME/);
   });
 
+  it('the bot answers two questions about the one-rule screen (owner, 27 Nov 2026)', () => {
+    expect(rankParagraphs(STAFF_HELP, 'what does "AI is unsure" mean when excluding rules', 1)[0]).toMatch(/^"AI SUGGESTS EXCLUDE"/);
+    expect(rankParagraphs(STAFF_HELP, 'what are the coloured lines in what the AI understood', 1)[0]).toMatch(/^"WHAT THE AI UNDERSTOOD"/);
+  });
+
   it('uses no internal product names', () => {
     expect(POLICY_PAGE_HELP).not.toMatch(/Praxis|Anvil|ADI-Labs/);
   });

@@ -389,7 +389,7 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
                     </td>
                   )}
                   <td className="py-1.5 pr-2">
-                    <Link className="font-mono text-xs text-link hover:underline" href={`/projects/${projectId}/policy/rules/${r.ruleId}`}>
+                    <Link className="font-mono text-xs text-link hover:underline" href={data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}` : `/projects/${projectId}/policy/rules/${r.ruleId}`}>
                       {r.ruleKey}
                     </Link>
                     <span className="block">{r.title}</span>
@@ -401,7 +401,7 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
                     {r.nextAction.code === 'ready' ? (
                       <span className="text-success">Ready to confirm</span>
                     ) : (
-                      <Link className="text-link hover:underline" href={ruleHref(projectId, r)} title={r.flags.map((f) => f.message).join(' ')}>
+                      <Link className="text-link hover:underline" href={data.approvalRoute === 'review_queue' ? `/projects/${projectId}/policy/review?rule=${r.ruleId}` : ruleHref(projectId, r)} title={r.flags.map((f) => f.message).join(' ')}>
                         {r.nextAction.label}
                       </Link>
                     )}

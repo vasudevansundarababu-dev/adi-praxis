@@ -2,7 +2,7 @@ import { conditionFacts, conditionLabel, conditionProblems, jurisdictionProblem,
 import type { Db, Tx } from '../db';
 import { conditionCatalog, templateBoundFacts } from './fact-catalog';
 import { currentVersions, definitionProblems, evidenceProblems, inheritedEffectiveFrom, reviewProblems } from './rules';
-import { currentExclusions, suggestedReason } from './exclusion';
+import { currentExclusions, suggestedReason, unsure } from './exclusion';
 
 /**
  * KYC Judgment v1 A3 (owner, 25 Nov 2026): the PM's review queue. Every rule whose latest version is a draft, with its
@@ -283,7 +283,7 @@ export async function simpleReviewList(tx: Db | Tx, clientId: string, projectId:
       ready: draft && flags.length === 0,
       question: flags.some((f) => f.code === 'open_question' || f.code === 'needs_review'),
       suggestsExclude: sug ? sug.verdict.reason : (exclude?.message ?? null),
-      ai: sug ? { category: sug.verdict.category, reason: sug.verdict.reason, duplicateOf: sug.verdict.duplicateOf, suggestedReason: suggestedReason(sug.verdict), model: sug.model, at: sug.at } : null,
+      ai: sug ? { category: sug.verdict.category, reason: sug.verdict.reason, duplicateOf: sug.verdict.duplicateOf, suggestedReason: suggestedReason(sug.verdict), unsure: unsure(sug.verdict), model: sug.model, at: sug.at } : null,
       source: sourceQuote,
       document: v.citations[0]?.documentVersion.document.title ?? null,
     };

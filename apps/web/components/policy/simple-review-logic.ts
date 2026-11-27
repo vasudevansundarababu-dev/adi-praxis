@@ -18,7 +18,7 @@ export interface SimpleItem {
   suggestsExclude: string | null;
   document: string | null;
   /** The AI's exclusion suggestion (a suggestion only; a person excludes or keeps). */
-  ai?: { category: string | null; reason: string; duplicateOf: string | null; suggestedReason: string; model: string; at: string } | null;
+  ai?: { category: string | null; reason: string; duplicateOf: string | null; suggestedReason: string; unsure?: boolean; model: string; at: string } | null;
   /** The rule's source sentence. */
   source?: string | null;
 }
@@ -116,3 +116,12 @@ export function approveBlockers(d: Pick<RuleDetailData, 'state' | 'queueFlags' |
 }
 
 export const EXCLUDE_REASONS = ['AML, not account opening', 'Business customers only (we review individuals)', 'Duplicate of another rule', 'Other'] as const;
+
+/** The groups of "AI suggests exclude", in order (owner, 27 Nov 2026). */
+export const EXCLUDE_GROUPS = [
+  { key: 'aml_after_opening', label: 'AML, after the account is open' },
+  { key: 'legal_entity', label: 'Legal-entity customers' },
+  { key: 'duplicate', label: 'Duplicates' },
+  { key: 'other', label: 'Task design or other' },
+] as const;
+export const groupOf = (i: Pick<SimpleItem, 'ai'>) => (i.ai?.category && ['aml_after_opening', 'legal_entity', 'duplicate'].includes(i.ai.category) ? i.ai.category : 'other');

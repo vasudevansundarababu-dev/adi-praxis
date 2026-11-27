@@ -37,6 +37,8 @@ export interface ExclusionVerdict {
   category: ExclusionCategory | null;
   reason: string;
   duplicateOf: string | null;
+  /** How sure the AI is (owner, 27 Nov 2026): "low" shows as "AI is unsure" and is never ticked by default. */
+  confidence?: 'high' | 'low';
 }
 export interface ExclusionSuggester {
   readonly model: string;
@@ -65,6 +67,7 @@ For each rule in <rules>, return one item:
 - "verdict": "belongs" or "exclude".
 - "category" (only when exclude): "aml_after_opening" (SAR, CTR, structuring, transaction monitoring, refresh cycles, record retention, private banking, correspondent or foreign banks: work after the account is open, not an onboarding decision), "legal_entity" (beneficial owners, legal entities, trusts as customers: this library is for individuals), "duplicate" (the same rule as another rule in <all_rules>), or "other".
 - "reason": one short plain sentence for the reviewer.
+- "confidence": "high" when you are sure, "low" when the rule could belong (for example task-design notes, bulletins, synthetic-data or version notes).
 - "duplicateOf": for a duplicate, the ruleKey of the rule to KEEP from <all_rules>: prefer one whose state is REVIEWED (approved); otherwise the more complete one. Never the rule itself.
 When in doubt, say "belongs": the reviewer can still exclude. Return JSON only: {"items":[{"ruleKey":...,"verdict":...,"category":...,"reason":...,"duplicateOf":...}]}.`;
 
@@ -115,10 +118,14 @@ export function checkedExclusions(raw: unknown, asked: readonly string[], allKey
     let duplicateOf = typeof it.duplicateOf === 'string' && it.duplicateOf !== it.ruleKey && allKeys.has(it.duplicateOf) ? it.duplicateOf : null;
     if (category === 'duplicate' && !duplicateOf) category = 'other';
     if (category !== 'duplicate') duplicateOf = null;
-    out.push({ ruleKey: it.ruleKey, verdict: 'exclude', category, reason: reason || CATEGORY_REASON[category], duplicateOf });
+    const confidence = it.confidence === 'low' || it.confidence === 'high' ? it.confidence : category === 'other' ? 'low' : 'high';
+    out.push({ ruleKey: it.ruleKey, verdict: 'exclude', category, reason: reason || CATEGORY_REASON[category], duplicateOf, confidence });
   }
   return out;
 }
+
+/** Whether the AI is unsure: its own "low" confidence, or (when it gave none) the category "other" (task design, notes). */
+export const unsure = (v: Pick<ExclusionVerdict, 'category' | 'confidence'>) => (v.confidence ? v.confidence === 'low' : v.category === 'other' || v.category === null);
 
 /** The reason pre-filled for a person to confirm or edit. */
 export const suggestedReason = (v: Pick<ExclusionVerdict, 'category' | 'duplicateOf'>) => (v.category === 'duplicate' && v.duplicateOf ? `Duplicate of ${v.duplicateOf}` : CATEGORY_REASON[v.category ?? 'other']);

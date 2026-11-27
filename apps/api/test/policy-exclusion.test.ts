@@ -14,7 +14,7 @@ describe('AI exclusion suggestions', () => {
       {
         items: [
           { ruleKey: 'R-SAR-FILING-DEADLINE', verdict: 'exclude', category: 'aml_after_opening', reason: 'Filing a SAR is after opening.' },
-          { ruleKey: 'R-HUMAN-FINAL-DECISION-MAKER', verdict: 'exclude', category: 'duplicate', reason: 'Same as the approved rule.', duplicateOf: 'R-HUMAN-FINAL-DECISION' },
+          { ruleKey: 'R-HUMAN-FINAL-DECISION-MAKER', verdict: 'exclude', category: 'duplicate', reason: 'Same as the approved rule.', duplicateOf: 'R-HUMAN-FINAL-DECISION', confidence: 'high' },
           { ruleKey: 'R-ACCEPT-ITIN', verdict: 'belongs', reason: 'ID at opening.' },
           { ruleKey: 'R-NOT-ASKED', verdict: 'exclude', category: 'other', reason: 'x' },
           { ruleKey: 'R-SAR-FILING-DEADLINE', verdict: 'belongs', reason: 'second answer ignored' },
@@ -24,8 +24,8 @@ describe('AI exclusion suggestions', () => {
       keys,
     );
     expect(out).toEqual([
-      { ruleKey: 'R-SAR-FILING-DEADLINE', verdict: 'exclude', category: 'aml_after_opening', reason: 'Filing a SAR is after opening.', duplicateOf: null },
-      { ruleKey: 'R-HUMAN-FINAL-DECISION-MAKER', verdict: 'exclude', category: 'duplicate', reason: 'Same as the approved rule.', duplicateOf: 'R-HUMAN-FINAL-DECISION' },
+      { ruleKey: 'R-SAR-FILING-DEADLINE', verdict: 'exclude', category: 'aml_after_opening', reason: 'Filing a SAR is after opening.', duplicateOf: null, confidence: 'high' },
+      { ruleKey: 'R-HUMAN-FINAL-DECISION-MAKER', verdict: 'exclude', category: 'duplicate', reason: 'Same as the approved rule.', duplicateOf: 'R-HUMAN-FINAL-DECISION', confidence: 'high' },
       { ruleKey: 'R-ACCEPT-ITIN', verdict: 'belongs', category: null, reason: 'ID at opening.', duplicateOf: null },
     ]);
   });

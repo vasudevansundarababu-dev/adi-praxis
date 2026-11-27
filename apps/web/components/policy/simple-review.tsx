@@ -8,9 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
 import { AnswerBox } from './answer-box';
+import { QuickFixes } from './quick-fixes';
 import type { RuleDetailData } from './rule-detail';
 import { splitQuestions } from './fix-logic';
-import { approveBlockers, badge, doneForYou, EXCLUDE_REASONS, nextRule, progress, quoteColour, SHOW_LABEL, understood, type SimpleGroup, type SimpleItem } from './simple-review-logic';
+import { approveBlockers, badge, doneForYou, EXCLUDE_GROUPS, EXCLUDE_REASONS, groupOf, nextRule, progress, quoteColour, SHOW_LABEL, understood, type SimpleGroup, type SimpleItem } from './simple-review-logic';
 
 const MARK = ['', 'bg-[#dbeafe] shadow-[inset_0_-2px_#2563eb] dark:bg-[#1e3a5f]', 'bg-[#fef3c7] shadow-[inset_0_-2px_#b45309] dark:bg-[#493512]', 'bg-[#fce7f3] shadow-[inset_0_-2px_#be185d] dark:bg-[#4a2038]'];
 const LINE = ['border-l-line', 'border-l-[#2563eb]', 'border-l-[#b45309]', 'border-l-[#be185d]'];
@@ -127,6 +128,34 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
   const aids = rule?.aids ?? { fieldLinks: true, aiAnswer: false, aiPaused: false };
   const pos = rule ? list.findIndex((x) => x.ruleId === rule.ruleId) : -1;
 
+  const renderRow = (i: SimpleItem) => {
+    const bd = badge(i);
+    return (
+              <li key={i.ruleId} className={`flex items-start gap-2 rounded p-2 ${i.ruleId === rule?.ruleId ? 'bg-success/10 outline outline-2 outline-success' : 'hover:bg-bg'}`}>
+                {show === 'exclude' && <input type="checkbox" aria-label={`Select ${i.ruleKey}`} checked={picked.has(i.ruleId)} onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(i.ruleId)) n.delete(i.ruleId); else n.add(i.ruleId); return n; })} className="mt-1" />}
+                <div className="flex-1">
+                  <button type="button" className="flex w-full justify-between gap-2 text-left" onClick={() => go(i.ruleId)} data-rule={i.ruleKey}>
+                    <span className="font-medium">{i.title}</span>
+                    <span className={`h-fit whitespace-nowrap rounded-full px-2 text-xs ${TONE[bd.tone]}`}>{bd.text}</span>
+                  </button>
+                  {show === 'exclude' && (
+                    <div className="mt-1 text-xs" data-ai-suggestion={i.ruleKey}>
+                      {i.source && <p className="border-l-2 border-line pl-2 text-fg-muted">“{i.source.length > 140 ? `${i.source.slice(0, 140)}…` : i.source}”</p>}
+                      <p className="mt-0.5">
+                        <span className="font-medium">AI:</span> {i.ai?.reason ?? i.suggestsExclude}
+                        {i.ai?.duplicateOf && <span className="font-mono"> (keep {i.ai.duplicateOf})</span>}
+                        {i.ai?.unsure && <span className="ml-1 rounded bg-warning/15 px-1 text-warning" data-unsure>AI is unsure</span>}
+                      </p>
+                      <button type="button" className="text-link hover:underline disabled:opacity-50" disabled={busy} onClick={() => void keep(i)}>
+                        Keep (it belongs)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </li>
+    );
+  };
+
   return (
     <div className="mt-4 grid gap-4 xl:grid-cols-[300px_1fr_300px]" data-simple-review>
       <aside className="card p-4 text-sm" aria-label="Your rules">
@@ -151,36 +180,41 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
           <span className="font-medium">Search</span>
           <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rule name or key" />
         </label>
-        <ul className="mt-2 space-y-1" data-rule-list>
-          {paged.items.map((i) => {
-            const bd = badge(i);
-            return (
-              <li key={i.ruleId} className={`flex items-start gap-2 rounded p-2 ${i.ruleId === rule?.ruleId ? 'bg-success/10 outline outline-2 outline-success' : 'hover:bg-bg'}`}>
-                {show === 'exclude' && <input type="checkbox" aria-label={`Select ${i.ruleKey}`} checked={picked.has(i.ruleId)} onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(i.ruleId)) n.delete(i.ruleId); else n.add(i.ruleId); return n; })} className="mt-1" />}
-                <div className="flex-1">
-                  <button type="button" className="flex w-full justify-between gap-2 text-left" onClick={() => go(i.ruleId)} data-rule={i.ruleKey}>
-                    <span className="font-medium">{i.title}</span>
-                    <span className={`h-fit whitespace-nowrap rounded-full px-2 text-xs ${TONE[bd.tone]}`}>{bd.text}</span>
-                  </button>
-                  {show === 'exclude' && (
-                    <div className="mt-1 text-xs" data-ai-suggestion={i.ruleKey}>
-                      {i.source && <p className="border-l-2 border-line pl-2 text-fg-muted">“{i.source.length > 140 ? `${i.source.slice(0, 140)}…` : i.source}”</p>}
-                      <p className="mt-0.5">
-                        <span className="font-medium">AI:</span> {i.ai?.reason ?? i.suggestsExclude}
-                        {i.ai?.duplicateOf && <span className="font-mono"> (keep {i.ai.duplicateOf})</span>}
-                      </p>
-                      <button type="button" className="text-link hover:underline disabled:opacity-50" disabled={busy} onClick={() => void keep(i)}>
-                        Keep (it belongs)
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-          {!list.length && <li className="text-fg-muted">Nothing here.</li>}
-        </ul>
-        <ClientPager paged={paged} noun="rules" singular="rule" />
+        {show === 'exclude' ? (
+          // Owner, 27 Nov 2026: grouped by the AI's reason, each with its count and a tick for the sure ones; "AI is unsure"
+          // suggestions are never ticked by a group tick.
+          <div className="mt-2 space-y-3" data-exclude-groups>
+            {EXCLUDE_GROUPS.map((g) => {
+              const rows = list.filter((i) => groupOf(i) === g.key);
+              if (!rows.length) return null;
+              const sure = rows.filter((i) => !i.ai?.unsure);
+              return (
+                <section key={g.key} data-exclude-group={g.key}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">
+                      {g.label} ({rows.length})
+                    </h3>
+                    <button type="button" className="text-link text-xs hover:underline disabled:opacity-50" disabled={!sure.length} onClick={() => setPicked((s) => new Set([...s, ...sure.map((i) => i.ruleId)]))}>
+                      Tick the {sure.length} the AI is sure of
+                    </button>
+                  </div>
+                  <ul className="mt-1 space-y-1" data-rule-list>
+                    {rows.map((i) => renderRow(i))}
+                  </ul>
+                </section>
+              );
+            })}
+            {!list.length && <p className="text-fg-muted">Nothing here.</p>}
+          </div>
+        ) : (
+          <>
+            <ul className="mt-2 space-y-1" data-rule-list>
+              {paged.items.map((i) => renderRow(i))}
+              {!list.length && <li className="text-fg-muted">Nothing here.</li>}
+            </ul>
+            <ClientPager paged={paged} noun="rules" singular="rule" />
+          </>
+        )}
         {show === 'exclude' && (
           <div className="mt-2 rounded border border-line p-2" data-exclude-picked>
             <p className="text-xs text-fg-muted">Tick the rules you agree should go, then “Exclude selected”. Each reason starts as the AI’s; change any before you confirm. “Keep” puts a rule back in your list.</p>
@@ -264,6 +298,7 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
                 ✕ Exclude
               </button>
             </div>
+            {(rule.state === 'DRAFT' || rule.state === 'NEEDS_DEFINITION') && <QuickFixes projectId={projectId} rule={rule} />}
             {blockers.length > 0 && (
               <div className="mt-2 text-sm text-warning" data-blockers>
                 <p className="font-medium">Before you can approve:</p>

@@ -4,6 +4,7 @@ import {
   newItem,
   RUBRIC_APPLICABILITY_LABELS,
   rubricToFinish,
+  isUntouchedDefault,
   templateFill,
   type ApplicabilityKind,
   type ItemField,
@@ -253,6 +254,7 @@ export function RubricEditor({ taskId, field, value, onChange, view, reload, rea
                 {/* D14: only what needs the SME's action shows here; the rest is inside the criterion. */}
                 {notInTemplate(c.id) && <span className={PILL.err}>Not in this template · remove it</span>}
                 {item.critical === true && <span className={PILL.err}>Critical</span>}
+                {isUntouchedDefault(c.defaults, item) && <span className={PILL.warn} data-draft-default>Draft from template: check and adjust</span>}
                 {c.sourceChanged && <span className={PILL.warn}>Source changed — check rubric</span>}
                 <span className="ml-auto text-xs text-fg-muted">{isOpen ? 'Close' : 'Open'}</span>
               </button>
@@ -463,6 +465,7 @@ export function RubricTable({ view, field, items, readOnly, onEdit, onRemove }: 
           <strong className="block">{filled(item.name) ? String(item.name) : <span className="text-error">Not set</span>}</strong>
           <span className="font-mono text-xs text-fg-muted">{id}</span>
           {bad && <span className={`${PILL.err} mt-1`}>Not in this template</span>}
+          {isUntouchedDefault(view.criteria.find((c) => c.id === id)?.defaults, item) && <span className={`${PILL.warn} mt-1`} data-draft-default>Draft from template: check and adjust</span>}
         </td>
         {keys.map((k) => (
           <td key={k.key} className="px-2 py-2">
@@ -618,6 +621,15 @@ function CriterionBody(p: {
   const [restoreTo, setRestoreTo] = useState(view.history[0]?.version ?? 0);
   return (
     <div className="space-y-4 border-t border-line px-3 py-3 text-sm">
+      {!readOnly && isUntouchedDefault(d, item) && (
+        <div role="status" className="rounded-md border border-warning bg-warning/10 p-3" data-draft-default-box>
+          <p className="font-semibold text-warning">Draft from template: check and adjust</p>
+          <p className="mt-1">The template filled in this criterion (its pass, partial and fail, weight and whether it is critical). Check it against your case: change anything that doesn’t fit, or accept it as it is.</p>
+          <button type="button" className="btn btn-secondary mt-2 !py-0.5 text-xs" onClick={() => p.setItem({ defaultAccepted: true })} data-accept-default>
+            Accept as it is
+          </button>
+        </div>
+      )}
       {c.sourceChanged && (
         <div role="status" className="rounded-md border border-warning bg-warning/10 p-3">
           <p className="font-semibold text-warning">Source changed — check rubric</p>

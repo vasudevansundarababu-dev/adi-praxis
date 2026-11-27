@@ -2,6 +2,7 @@ import type { CriterionDefault } from '@praxis/shared';
 import { evaluatorsOf } from '@praxis/shared';
 import { GOLDEN_KYC_RUBRIC_V1_DEFAULTS } from './defaults/golden-kyc-rubric-v1';
 import { MARKETING_TASK2_RUBRIC_V1_DEFAULTS } from './defaults/marketing-task2-rubric-v1';
+import { KYC_JUDGMENT_RUBRIC_V1_DEFAULTS } from './defaults/kyc-judgment-rubric-v1';
 
 /**
  * D8 (owner, 15 Nov 2026, non-integration): default criteria kept in Authoring, keyed by the evaluator a template maps
@@ -17,7 +18,7 @@ interface DefaultsFile {
   scale: 'five_two_zero' | 'zero_to_four';
   criteria: CriterionDefault[];
 }
-const FILES: DefaultsFile[] = [GOLDEN_KYC_RUBRIC_V1_DEFAULTS as unknown as DefaultsFile, MARKETING_TASK2_RUBRIC_V1_DEFAULTS];
+const FILES: DefaultsFile[] = [GOLDEN_KYC_RUBRIC_V1_DEFAULTS as unknown as DefaultsFile, MARKETING_TASK2_RUBRIC_V1_DEFAULTS, KYC_JUDGMENT_RUBRIC_V1_DEFAULTS as unknown as DefaultsFile];
 
 export function authoringDefaultsFor(execution: unknown, profileId?: string | null): CriterionDefault[] {
   const map = evaluatorsOf(execution);

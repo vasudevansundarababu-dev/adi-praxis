@@ -91,6 +91,10 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       // with no words from the document still names its document; one with no document at all can't be placed.
       const backing = (v.backing as Backing | null) ?? lineBacking(v.citations, { by: v.reviewedById ?? '', byName: names.get(v.reviewedById ?? '') ?? 'Unknown', at: v.reviewedAt?.toISOString() ?? '' });
       const src = quoted ?? v.citations.find((c) => c.resolution === 'RESOLVED') ?? v.citations[0];
+      const vb = exportBacking(backing, { exceptionsListed: PolicyRuleBody.parse(v.body).exceptions.kind === 'listed' });
+      // A version backed by its document quote must carry that quote (v1.1, as in v1).
+      if (vb?.kind === 'document_quote' && !quoted) problems.push(`${at}: backed by the document, but no quote for its text is found word for word.`);
+      if (vb && vb.kind !== 'document_quote' && !vb.by) problems.push(`${at}: approved without a recorded approver, so its expert backing can't be stated.`);
       if (!src) problems.push(`${at}: no source document (add a quote, or choose the document it comes from).`);
       else documents.set(`${src.documentVersion.documentId}@${src.documentVersion.version}`, src.documentVersion);
       if (body.condition === undefined) problems.push(`${at}: the condition is not set (set one, or null for "always within its process").`);
@@ -118,14 +122,15 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
         text: body.requirement,
         text_sha256: textSha256(body.requirement),
         requirement: body.requirement,
-        source_text: sourceText,
-        source_text_sha256: textSha256(sourceText),
+        // v1.1: a version an expert backs without words from the document has no source passage to serve.
+        ...(sourceText ? { source_text: sourceText, source_text_sha256: textSha256(sourceText) } : {}),
         effect: meta.effect ?? 'obligation',
         condition: body.condition ?? null,
         ...(exceptions.length ? { exceptions } : {}),
         effective,
-        source: src ? { document_id: src.documentVersion.documentId, document_version: src.documentVersion.version, ...(quoted ? { locator: sourceLocation(quoted.documentVersion, quoted.locator), quote: quoted.quote } : { quote: '' }) } : { document_id: '', document_version: 1, quote: '' },
-        backing: exportBacking(backing),
+        // v1.1: without a document quote the source names its document only (an empty quote is refused).
+        source: src ? { document_id: src.documentVersion.documentId, document_version: src.documentVersion.version, ...(quoted ? { locator: sourceLocation(quoted.documentVersion, quoted.locator), quote: quoted.quote } : {}) } : { document_id: '', document_version: 1 },
+        ...(vb ? { backing: vb } : {}),
         approval: { state: 'approved', approval_id: v.id, approved_by: v.reviewedById ?? '', approved_at: v.reviewedAt?.toISOString() ?? '' },
       });
     }
@@ -154,7 +159,7 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
   if (!out.length) problems.push('No approved rule to export yet.');
 
   const content = {
-    schema_version: 'adi.utility.policy-library.v1',
+    schema_version: 'adi.utility.policy-library.v1.1',
     library_id: `project-${projectId}.library`,
     fact_catalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : '',
     documents: docs,

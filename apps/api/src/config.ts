@@ -116,6 +116,8 @@ const Env = z.object({
   STUDIO_ACTOR_ROLES: z.string().default('service'),
   /** E-001: the data family Validate checks against (Studio resolves its newest qualified environment version). Empty: Validate is not connected. */
   STUDIO_SEED_FAMILY: z.string().default(''),
+  /** JSON: template environment key → the environment version its coverage checks use (default: KYC Judgment → kyc-judgment-openenv-test@4). */
+  STUDIO_COVERAGE_ENVIRONMENTS: z.string().default(''),
   /** D-024: the old in-Authoring template editor and builder. Off: templates are read-only (Studio releases only). */
   TEMPLATE_EDITING_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /**

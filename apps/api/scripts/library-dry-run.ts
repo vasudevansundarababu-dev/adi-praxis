@@ -1,0 +1,29 @@
+import { writeFileSync } from 'node:fs';
+import { defaultStorage } from '../src/app';
+import { jcs, jcsSha256 } from '../src/anvil/jcs';
+import { loadConfig } from '../src/config';
+import { createDb } from '../src/db';
+import { loadVersionText } from '../src/policy/documents';
+import { buildPolicyLibrary } from '../src/policy/library-export';
+
+/**
+ * Read only: builds a project's policy library (C1) exactly as an export would, and writes it to a file for Studio's
+ * dry-run validation. Nothing is stored (no export revision), nothing is sent.
+ *   tsx scripts/library-dry-run.ts <projectId> <out.json>
+ */
+const [projectId, out] = process.argv.slice(2);
+if (!projectId || !out) throw new Error('Usage: library-dry-run.ts <projectId> <out.json>');
+const config = loadConfig();
+const db = createDb(config.DATABASE_URL);
+const storage = defaultStorage(config);
+const p = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { id: true, clientId: true } });
+const built = await buildPolicyLibrary(db, p.clientId, p.id, { loadText: (v) => loadVersionText(storage, v) });
+const contentSha256 = jcsSha256(built.content);
+const latest = await db.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' }, select: { revision: true } });
+const revision = (latest?.revision ?? 0) + 1;
+const library = { ...built.content, export: { export_id: `plx-${contentSha256.slice(0, 16)}-r${revision}`, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: 'dry-run' } };
+writeFileSync(out, jcs(library));
+const kinds: Record<string, number> = {};
+for (const r of built.content.rules) for (const v of r.versions as { backing?: { kind: string } }[]) kinds[v.backing?.kind ?? 'none'] = (kinds[v.backing?.kind ?? 'none'] ?? 0) + 1;
+console.log(JSON.stringify({ out, schema_version: built.content.schema_version, rules: built.counts.rules, versions: built.counts.versions, backing: kinds, problems: built.problems.length, firstProblems: built.problems.slice(0, 5), contentSha256 }));
+await db.$disconnect();

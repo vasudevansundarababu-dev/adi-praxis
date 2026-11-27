@@ -92,9 +92,19 @@ export async function backingFor(tx: Db | Tx, input: { clientId: string; ruleId:
   return lineBacking(input.citations, { by: input.actorId, byName: user?.name ?? 'Unknown', at: input.at.toISOString() }, await clarifiedLines(tx, input.clientId, input.ruleId));
 }
 
-/** C1: each line's backing in plain export form ("document quote", or the expert with the date). */
-export function exportBacking(b: Backing | null | undefined) {
+/**
+ * C1 policy-library v1.1 (Studio 75b97ba, 27 Nov 2026): ONE backing per rule version, {kind, by, at, clarification},
+ * by = the expert's Authoring user id. The lines that make a claim about the document decide it: Requires, Applies to,
+ * and Exceptions when the rule lists any. Any expert line makes the version expert-backed (clarified wins over
+ * confirmed; the latest clarification, word for word). "Where" (the library details) was never backed by a quote in
+ * C1, so it does not decide the version's backing (else every version would read expert-confirmed).
+ */
+export function exportBacking(b: Backing | null | undefined, opts: { exceptionsListed: boolean }): { kind: 'document_quote' | 'expert_confirmed' | 'expert_clarified'; by?: string; at?: string; clarification?: string } | undefined {
   if (!b) return undefined;
-  const one = (x: LineBacking) => (x.basis === 'document_quote' ? { basis: 'document_quote' } : x.basis === 'expert_confirmed' ? { basis: 'expert_confirmed', by: x.byName, at: x.at, ...(x.documentVersionId ? { document_version_id: x.documentVersionId } : {}), ...(x.section ? { section: x.section } : {}), ...(x.page ? { page: x.page } : {}) } : { basis: 'expert_clarified', by: x.byName, at: x.at, clarification: x.clarification });
-  return Object.fromEntries(BACKING_LINES.map((l) => [l, one(b[l])]));
+  const lines = (['requires', 'applies', ...(opts.exceptionsListed ? (['exceptions'] as const) : [])] as const).map((l) => b[l]).filter(Boolean);
+  const clarified = lines.filter((x): x is Extract<LineBacking, { basis: 'expert_clarified' }> => x.basis === 'expert_clarified').sort((x, y) => x.at.localeCompare(y.at)).at(-1);
+  if (clarified) return { kind: 'expert_clarified', by: clarified.by, at: clarified.at, clarification: clarified.clarification };
+  const confirmed = lines.find((x): x is Extract<LineBacking, { basis: 'expert_confirmed' }> => x.basis === 'expert_confirmed');
+  if (confirmed && confirmed.by && confirmed.at) return { kind: 'expert_confirmed', by: confirmed.by, at: confirmed.at };
+  return { kind: 'document_quote' };
 }

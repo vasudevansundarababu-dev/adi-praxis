@@ -151,7 +151,9 @@ async function check(walk: string[], simulate: boolean) {
     for (const r of lib.content.rules) for (const v of r.versions) {
       versions++;
       if (v.backing) withBacking++;
-      for (const [line, b] of Object.entries(v.backing ?? {})) { basis[line] ??= {}; basis[line][(b as { basis: string }).basis] = (basis[line][(b as { basis: string }).basis] ?? 0) + 1; }
+      const k = (v as { backing?: { kind: string } }).backing?.kind ?? 'none';
+      basis.version ??= {};
+      basis.version[k] = (basis.version[k] ?? 0) + 1;
     }
     out.simulate = { actor: actor.name, oneClick, confirmAllReady: ready.length, export: { rules: lib.counts.rules, versions, withBacking, problems: lib.problems.length, firstProblems: lib.problems.slice(0, 8), basisByLine: basis } };
   }

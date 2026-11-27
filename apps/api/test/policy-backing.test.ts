@@ -51,11 +51,15 @@ describe('a missing quote is backed by the expert; a quote not in the document s
     expect(blockingProblems(stray).some((p) => p.startsWith('Quote 2'))).toBe(true);
   });
 
-  it('the export marks each line: document quote, or the expert with the date', () => {
-    const b = lineBacking([], { by: 'u1', byName: 'Priya Menon', at: '2026-11-27T10:00:00.000Z' }, [{ line: 'applies', answerId: 'a1', text: 'It applies to teens 16 and under.', by: 'u1', byName: 'Priya Menon', at: '2026-11-27T09:00:00.000Z' }]);
-    const e = exportBacking(b)!;
-    expect(e.requires).toEqual({ basis: 'expert_confirmed', by: 'Priya Menon', at: '2026-11-27T10:00:00.000Z' });
-    expect(e.applies).toEqual({ basis: 'expert_clarified', by: 'Priya Menon', at: '2026-11-27T09:00:00.000Z', clarification: 'It applies to teens 16 and under.' });
+  it('C1 v1.1: one backing per version; any expert line makes it expert-backed, clarified wins; Where never decides', () => {
+    const who = { by: 'u1', byName: 'Priya Menon', at: '2026-11-27T10:00:00.000Z' };
+    const clar = [{ line: 'applies' as const, answerId: 'a1', text: 'It applies to teens 16 and under.', by: 'u1', byName: 'Priya Menon', at: '2026-11-27T09:00:00.000Z' }];
+    expect(exportBacking(lineBacking([], who, clar), { exceptionsListed: false })).toEqual({ kind: 'expert_clarified', by: 'u1', at: '2026-11-27T09:00:00.000Z', clarification: 'It applies to teens 16 and under.' });
+    expect(exportBacking(lineBacking([{ fieldPath: 'requirement', resolution: 'RESOLVED' }], who), { exceptionsListed: false })).toEqual({ kind: 'expert_confirmed', by: 'u1', at: '2026-11-27T10:00:00.000Z' });
+    const quoted = [{ fieldPath: 'requirement', resolution: 'RESOLVED' }, { fieldPath: 'applicability.conditionText', resolution: 'RESOLVED' }];
+    // Every claim backed by the document (Where and unlisted exceptions don't count): document_quote, no who/when.
+    expect(exportBacking(lineBacking(quoted, who), { exceptionsListed: false })).toEqual({ kind: 'document_quote' });
+    expect(exportBacking(lineBacking(quoted, who), { exceptionsListed: true })).toEqual({ kind: 'expert_confirmed', by: 'u1', at: '2026-11-27T10:00:00.000Z' });
   });
 });
 

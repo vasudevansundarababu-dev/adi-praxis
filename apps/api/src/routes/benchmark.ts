@@ -14,7 +14,7 @@ import { familyOfTag, focusTags } from '@praxis/shared';
 import type { RlGymClient, RlGymResult } from '../anvil/rlgym-client';
 import type { StudioClient, StudioResult, InboxItemBody } from '../anvil/studio-client';
 import { jcsSha256 } from '../anvil/jcs';
-import { NotConnectedCoverageClient, type StudioCoverageClient } from '../anvil/coverage-client';
+import { NotConnectedCoverageClient, templateEnvironmentKey, type StudioCoverageClient } from '../anvil/coverage-client';
 import { approvedClauses } from '../policy/fact-catalog';
 import { assignedRunReviews, batchTasks, currentAssignees, eligibleReviewers, smeInbox, staffInbox } from '../anvil/run-review-access';
 import { loadProject } from './projects';
@@ -310,7 +310,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     const ref = { id: project.template.lineageId, version: project.template.version };
     const spec = project.template.anvilSpec as { authoring?: { edge_cases?: unknown } } | null;
     const entries = (Array.isArray(spec?.authoring?.edge_cases) ? spec!.authoring!.edge_cases : []).filter((e): e is Record<string, unknown> => isObj(e) && typeof e.tag === 'string' && tags.has(e.tag));
-    const r = await coverage.check({ template: ref, edge_case_tags: [...tags].sort(), edge_cases: entries, clauses });
+    const r = await coverage.check({ template: ref, environment_key: templateEnvironmentKey(project.template.anvilSpec), edge_case_tags: [...tags].sort(), edge_cases: entries, clauses });
     return r.ok ? { connected: true, request: { edgeCaseTags: [...tags].sort(), clauses: clauses.length }, result: r.result } : { connected: coverage.connected, request: { edgeCaseTags: [...tags].sort(), clauses: clauses.length }, message: r.message };
   });
 

@@ -2967,3 +2967,23 @@ rolling out is final".
   open for "✓ Correct". The R-ACCENT case (condition null, unquoted "when" words, shown as "always applies") is made
   consistent by prepare (applies everywhere, the words cleared); an `outside_scope` question now shows its answer box,
   so nothing that blocks is invisible (unit test: every counted "To fix" item renders with words and a control).
+
+## D-129: the KYC Judgment run path, Authoring's parts (owner, 27 Nov 2026: "Yes, approve and build")
+- **C1 policy-library v1.1** (Studio 75b97ba): schema_version `adi.utility.policy-library.v1.1`; each rule version
+  carries one `backing` {kind: document_quote | expert_confirmed | expert_clarified, by (the expert's Authoring user
+  id), at, clarification}. Collapsed from the per-line record (D-128) over the lines that make a claim about the
+  document: Requires, Applies to, and Exceptions when listed; any expert line makes the version expert-backed,
+  clarified wins (the latest clarification, word for word). "Where" (the library details) does not decide it (never
+  quote-backed in C1). Without a document quote, `source` names its document only (no `quote`) and `source_text` is
+  left out. `scripts/library-dry-run.ts` builds the file read-only.
+- **Coverage checks per template:** a template's environment key (execution.environments[0]) picks the version checked
+  against (`STUDIO_COVERAGE_ENVIRONMENTS`, JSON; default KYC Judgment -> `kyc-judgment-openenv-test@4`, the released key
+  later); other templates keep `STUDIO_SEED_FAMILY` (Golden KYC unchanged). Fixes Validate checking KYC Judgment
+  against golden-kyc-openenv@12.
+- **Approved-task export:** `GET /integrations/anvil/exports/tasks/{task_id}/revisions/{revision}` (ANVIL key, scoped
+  to its client, read only) serves approved-task-export.v1, bare, from the stored authored package: task sha256 = the
+  package hash, the template (lineage, version, the RL Gym receipt's spec hash), case selector, frozen policy
+  snapshot, cited clause versions, the actor payload, the private part by reference and hash only;
+  package_sha256 = RFC 8785 of the rest. `scripts/task-export-dry-run.ts` builds one read-only.
+- **Export to RL Gym** already names the template version from its latest RL Gym qualification receipt: a released
+  version Studio qualifies is picked up with no change here.

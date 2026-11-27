@@ -8,7 +8,7 @@ import { requireForgeTerms } from '../forge/candidate';
 import { requireNewFlow, reviewerTaskView } from '../forge/review';
 import { benchmarkHelp, commentsOf, helpGuides, publishedRules, sectionStatus, taskBasics, type TaskHelpContext } from '../forge/task-help';
 import { AppError } from '../lib/errors';
-import type { StudioCoverageClient } from '../anvil/coverage-client';
+import { templateEnvironmentKey, type StudioCoverageClient } from '../anvil/coverage-client';
 import { SupportUnavailableError, type SupportAssistant, type SupportContext } from '../support/assistant';
 import { SME_HELP } from '../support/help-pack';
 import { profileFor } from '../tasks/profile-output';
@@ -31,7 +31,7 @@ export const forgeHelpRoutes: FastifyPluginAsyncZod<{ db: Db; assistant: Support
     const entries = (Array.isArray(spec?.authoring?.edge_cases) ? spec!.authoring!.edge_cases : []).filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && typeof (e as { tag?: unknown }).tag === 'string');
     if (!entries.length) return null;
     try {
-      const r = await Promise.race([coverage.check({ template: { id: template.lineageId, version: template.version }, edge_case_tags: entries.map((e) => String(e.tag)), edge_cases: entries, clauses: [] }), new Promise<null>((res) => setTimeout(() => res(null), 4000))]);
+      const r = await Promise.race([coverage.check({ template: { id: template.lineageId, version: template.version }, environment_key: templateEnvironmentKey(template.anvilSpec), edge_case_tags: entries.map((e) => String(e.tag)), edge_cases: entries, clauses: [] }), new Promise<null>((res) => setTimeout(() => res(null), 4000))]);
       return r && r.ok ? new Map(r.result.edge_cases.map((e) => [e.tag, e.status])) : null;
     } catch {
       return null;

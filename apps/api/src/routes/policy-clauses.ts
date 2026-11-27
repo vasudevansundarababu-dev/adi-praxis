@@ -7,7 +7,7 @@ import { evaluateQuality, ReferenceLabel, ReferenceSetBody } from '../policy/qua
 import { editRule, setApplied } from '../policy/rules';
 import { projectFlags, reviewQueue, ruleCounts } from '../policy/review-queue';
 import { approvalRoute } from '../policy/approval-route';
-import type { StudioCoverageClient } from '../anvil/coverage-client';
+import { templateEnvironmentKey, type StudioCoverageClient } from '../anvil/coverage-client';
 import { loadVersionText } from '../policy/documents';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -84,7 +84,7 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
     const items = (await reviewQueue(db, req.actor!.clientId, p.id)).filter((i) => i.conditionSet && i.condition !== null);
     const clauses = items.map((i) => ({ clause_id: i.ruleKey, version: i.version, condition: i.condition }));
     if (!clauses.length) return reply.status(200).send({ connected: true, checked: 0, stored: 0 });
-    const r = await coverage.check({ template: { id: project.template.lineageId, version: project.template.version }, edge_case_tags: [], edge_cases: [], clauses });
+    const r = await coverage.check({ template: { id: project.template.lineageId, version: project.template.version }, environment_key: templateEnvironmentKey(project.template.anvilSpec), edge_case_tags: [], edge_cases: [], clauses });
     if (!r.ok) throw new AppError(502, 'COVERAGE_UNAVAILABLE', r.message);
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
       let stored = 0;

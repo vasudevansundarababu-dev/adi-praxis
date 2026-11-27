@@ -2904,3 +2904,25 @@ answer and fill the fields."
   accepting is an ordinary rule edit (a new draft, every check unchanged). Daily budget AI_ANSWER_DAILY_BUDGET_USD
   (US Central day); at the budget the button reads "AI answers are paused for today (budget reached)". Cost per call
   is stored and logged. Measured on gemini-3.8-flash: about $0.0006 per answer.
+
+## D-127: the one-rule review screen, AI suggests exclude, AI understood, and production serving (owner, 27 Nov 2026)
+Owner: "If I am getting confused… Everybody will be confused"; "Whole idea is to make it easy for user"; "fix the speed
+issue"; "you should build everything.. then give me to fix the rules".
+- **One-rule screen** (`/projects/:id/policy/review`, RULE_SIMPLE_REVIEW_ENABLED, on): the single place experts review.
+  Correct, approve = the existing Mark Reviewed (every check unchanged); Change something = the answer-fill engine,
+  before → after, accept; Exclude with a reason (AML / business customers / duplicate of a picked rule / other, typed).
+  "To fix" with one-click fixes (missing library detail, a quote not found word for word, it always applies, in-force
+  date). The review queue's rows open it; the full rule page stays under "Advanced".
+- **AI suggests exclude**: a pass stores a suggestion per draft (belongs / exclude, category, one-line reason, the rule
+  to keep for a duplicate, confidence); grouped by reason with a tick for the sure ones; "AI is unsure" (low confidence,
+  else category "other") is never ticked by a group tick; Keep is recorded; exclusion audit keeps both the AI suggestion
+  and the person's decision. The AI never excludes.
+- **What the AI understood**: plain lines with the exact source words per line, each checked word for word on the
+  server; applying adds only found words where a line has none and sets "always applies" only on a rule with no
+  condition; nothing removed or approved; open questions become questions on the rule.
+- **Stricter quote check**: approval needs every quote found word for word (approved versions unchanged).
+- **Production serving**: the console and SME app run `next start` from `.next-prod`; the API as before.
+  Deploy = `git merge --ff-only <commit>` in the serving checkout → `scripts/build-prod.sh` (builds into `.next-build`
+  while live keeps serving) → stop the serving tab → `scripts/serve-prod.sh --no-build` (swaps the build in, a few
+  seconds) → `scripts/warm.sh`. A migration (`prisma migrate deploy`) goes before the swap. Rollback to next dev: stop the
+  tab, `scripts/serve-dev.sh`.

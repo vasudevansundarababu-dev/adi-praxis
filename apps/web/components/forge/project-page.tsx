@@ -7,6 +7,7 @@ import { BenchmarkSection } from '@/components/projects/benchmark-section';
 import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, type QualityRun } from '@/components/projects/clause-panels';
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import type { ExportState } from '@/components/projects/export-panel';
+import { TemplateMovePanel, type TemplateMoveState } from '@/components/projects/template-move-panel';
 import type { SearchParams } from '@/components/pager';
 import { apiGet, getCurrentUser } from '@/lib/api';
 import { benchmarkTabCount, type WaitingBatch } from '@/lib/benchmark-waiting';
@@ -74,26 +75,32 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
       </section>
     );
   } else {
-    const [dash, exp, a, j] = await Promise.all([
+    const [dash, exp, a, j, me] = await Promise.all([
       apiGet<DashboardNumbers>(`/projects/${id}/dashboard`),
       apiGet<ExportState>(`/projects/${id}/export`),
       apiGet<{ items: DemographicAttributeDto[] }>('/demographic-attributes'),
       apiGet<{ items: JobDescriptionDto[] }>('/job-descriptions'),
+      getCurrentUser(),
     ]);
+    // D-131: an Admin may move a submitted project to a newer version of the same use case.
+    const move = me?.roles.includes('ADMIN') && project.status !== 'DRAFT' ? (await apiGet<TemplateMoveState>(`/projects/${id}/template-move`)).data : null;
     body = (
-      <ForgeDashboardTab
-        project={project}
-        reviewRoute={reviewRoute}
-        requiredWorkers={requiredWorkers}
-        tasks={tasks}
-        people={people}
-        dashboard={dash.data}
-        ruleSet={ruleSet}
-        exportState={exp.data}
-        attributes={a.data?.items ?? []}
-        jobDescriptions={j.data?.items ?? []}
-        searchParams={searchParams}
-      />
+      <>
+        {move && (move.successor || move.waiting?.length) ? <TemplateMovePanel projectId={id} state={move} /> : null}
+        <ForgeDashboardTab
+          project={project}
+          reviewRoute={reviewRoute}
+          requiredWorkers={requiredWorkers}
+          tasks={tasks}
+          people={people}
+          dashboard={dash.data}
+          ruleSet={ruleSet}
+          exportState={exp.data}
+          attributes={a.data?.items ?? []}
+          jobDescriptions={j.data?.items ?? []}
+          searchParams={searchParams}
+        />
+      </>
     );
   }
   return (

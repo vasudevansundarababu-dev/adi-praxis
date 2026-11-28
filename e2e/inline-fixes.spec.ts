@@ -202,11 +202,14 @@ test('Change something is a clarification: accepted, Correct, and the export mar
   // C1: each line's backing.
   const ex = await api(page, fx, 'POST', '/policy/library-exports', {});
   expect(ex.status(), await ex.text()).toBe(201);
-  const lib = ((await ex.json()) as { library: { rules: { rule_id: string; versions: { backing: Record<string, { basis: string; by?: string; clarification?: string }> }[] }[] } }).library;
-  const b = lib.rules.find((r) => r.rule_id === 'R-E2E-JOINT-ACCOUNT-ID')!.versions.at(-1)!.backing;
-  expect(b.applies).toMatchObject({ basis: 'expert_clarified', by: 'Priya Menon', clarification: words });
-  expect(b.requires).toEqual({ basis: 'document_quote' });
-  expect(b.exceptions).toMatchObject({ basis: 'expert_confirmed', by: 'Priya Menon' });
+  // C1 policy-library v1.1 (Studio 75b97ba): one backing per rule version; the clarified Applies line makes it
+  // expert-clarified, by the expert's Authoring user id, with the clarification word for word.
+  const lib = ((await ex.json()) as { library: { schema_version: string; rules: { rule_id: string; versions: { backing?: { kind: string; by?: string; at?: string; clarification?: string }; source: { quote?: string } }[] }[] } }).library;
+  expect(lib.schema_version).toBe('adi.utility.policy-library.v1.1');
+  const v = lib.rules.find((r) => r.rule_id === 'R-E2E-JOINT-ACCOUNT-ID')!.versions.at(-1)!;
+  expect(v.backing).toMatchObject({ kind: 'expert_clarified', clarification: words });
+  expect(v.backing!.by).toMatch(/^[0-9a-f-]{36}$/);
+  expect(v.source.quote).toBe('A joint account needs both holders to be identified.');
 });
 
 test('an unanswered question still blocks "Correct, approve" (on the screen and on the server)', async ({ page }) => {

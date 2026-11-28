@@ -1,0 +1,137 @@
+import type { PolicyRuleBody } from '@praxis/shared';
+import { defaultStorage } from '../src/app';
+import { loadConfig } from '../src/config';
+import { createDb, type Tx } from '../src/db';
+import { writeAudit, type AuditInput } from '../src/platform/audit';
+import { loadVersionText } from '../src/policy/documents';
+import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit } from '../src/policy/rules';
+
+/**
+ * The owner's decisions 1, 2 and 6 on project 605fed3e's KYC Judgment library (27 Nov 2026; owner's words relayed by the
+ * coordinator: "1. Yes 2. Yes … 6 Ok"). Every change goes through the same audited rule commands as the screens, is
+ * additive (approved versions are never changed or deleted; a change is a new draft version) and is recorded as the
+ * owner's decision. Nothing is approved here: the new drafts wait for the owner on the one-rule screen. Re-running is a
+ * no-op.
+ *   --now     decision 1 (in-force dates), decision 6 (AB 60 rules, the California compliance statement), and the three
+ *             rules folded by decision 2 that need no fix first
+ *   --merge   decision 2: RC-1…RC-4, each v2 rule as the scenario-only next version of its v1 rule. Runs only after the
+ *             owner has corrected the conditions of the rules it copies (an in-force version can't be fixed once a
+ *             scenario version follows it)
+ *   --dry     either mode, in a transaction that is rolled back
+ */
+const args = process.argv.slice(2);
+const P = '605fed3e-57d5-46b4-914f-0ba58d8cf91f';
+const ACTOR = 'system:owner-decision';
+const OWNER = { decidedBy: 'owner', ownerWords: '1. Yes 2. Yes … 6 Ok', decidedOn: '2026-11-27', relayedBy: 'coordinator session' };
+const config = loadConfig();
+const db = createDb(config.DATABASE_URL);
+const storage = defaultStorage(config);
+const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
+const project = await db.project.findUniqueOrThrow({ where: { id: P }, select: { clientId: true } });
+const clientId = project.clientId;
+const audit = (tx: Tx, decision: string) => (a: AuditInput) => writeAudit(tx, { clientId, actorType: 'SYSTEM', actorId: null, requestId: 'owner-decisions-20261127' }, { ...a, after: { ...(a.after as object), ...OWNER, decision } });
+const log: string[] = [];
+
+const ruleOf = async (tx: Tx, key: string) => {
+  const r = await tx.policyRule.findUniqueOrThrow({ where: { projectId_ruleKey: { projectId: P, ruleKey: key } }, include: { versions: { orderBy: { version: 'desc' } } } });
+  return { rule: r, latest: r.versions[0]!, approved: r.versions.find((v) => v.state === 'REVIEWED') ?? null };
+};
+const citationsOf = async (tx: Tx, versionId: string): Promise<CitationEdit[]> =>
+  (await ruleVersionFull(tx, clientId, versionId)).citations.map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role as CitationEdit['role'], quote: c.quote, section: (c.locator as { section?: string | null })?.section ?? null }));
+
+/** A new draft of the rule from its latest approved version with `change` applied (no-op when that draft exists). */
+async function draftFrom(tx: Tx, key: string, decision: string, change: (b: PolicyRuleBody) => PolicyRuleBody, quotesFrom?: string) {
+  const { rule, latest, approved } = await ruleOf(tx, key);
+  if (!approved) throw new Error(`${key}: no approved version`);
+  if (latest.state === 'EXCLUDED') throw new Error(`${key}: excluded`);
+  const body = change(approved.body as PolicyRuleBody);
+  const v = await editRule(tx, { loadText: loadText as never }, { clientId, projectId: P, ruleId: rule.id, actorId: ACTOR, expectedContentHash: latest.contentHash, body, citations: await citationsOf(tx, quotesFrom ?? approved.id) }, audit(tx, decision));
+  log.push(`${key}: v${v.version} ${v.state}${v.id === latest.id ? ' (already there)' : ''}`);
+  return { rule, version: v };
+}
+
+/** Excludes the rule: an approved latest version first gets a draft copy (the approved one stays), then that is excluded. */
+async function exclude(tx: Tx, key: string, reason: string, decision: string) {
+  let { rule, latest } = await ruleOf(tx, key);
+  if (latest.state === 'EXCLUDED') return log.push(`${key}: already excluded`);
+  if (latest.state === 'REVIEWED') {
+    const r = await setApplied(tx, { clientId, projectId: P, ruleId: rule.id, actorId: ACTOR, roles: ['SYSTEM'], applied: false, expectedContentHash: latest.contentHash }, audit(tx, decision));
+    latest = r.version as typeof latest;
+  }
+  const out = await markExcluded(tx, { clientId, projectId: P, ruleVersionId: latest.id, actorId: ACTOR, expectedContentHash: latest.contentHash, reason }, audit(tx, decision));
+  log.push(`${key}: v${out.version} EXCLUDED`);
+}
+
+const CA = { op: 'eq', fact: 'governing_state', value: 'CA' };
+const D1 = 'owner decision 1 (27 Nov): in force from 2026-01-01';
+const D2 = 'owner decision 2 (27 Nov): rule changes RC-1…RC-4 as scenario-only next versions';
+const D6 = 'owner decision 6 (27 Nov): AB 60 rules apply when California governs';
+const lib = (b: PolicyRuleBody, extra: NonNullable<PolicyRuleBody['library']>) => ({ ...b, library: { ...(b.library ?? {}), ...extra } }) as PolicyRuleBody;
+
+async function now(tx: Tx) {
+  // Decision 1: the four documents in force from 2026-01-01 (an approved version takes its document's date in the export).
+  for (const d of await tx.policyDocument.findMany({ where: { projectId: P, clientId }, orderBy: { title: 'asc' } })) {
+    const before = d.effectiveFrom?.toISOString().slice(0, 10) ?? null;
+    if (before === '2026-01-01') { log.push(`${d.title}: already 2026-01-01`); continue; }
+    await tx.policyDocument.update({ where: { id: d.id }, data: { effectiveFrom: new Date('2026-01-01T00:00:00Z') } });
+    await audit(tx, D1)({ entityType: 'PolicyDocument', entityId: d.id, action: 'policy.document_library_set', before: { effectiveFrom: before }, after: { effectiveFrom: '2026-01-01' } });
+    log.push(`${d.title}: ${before} -> 2026-01-01`);
+  }
+  // Decision 1: the two approved versions dated 2026-11-27 on the rule itself. R-ACCEPT-AB-60-LICENSE also takes decision 6.
+  await draftFrom(tx, 'R-ACCOUNT-TYPE-ROUTING', D1, (b) => lib({ ...b, effective: { ...b.effective, from: '2026-01-01' } }, { change: { kind: 'clarifies', summary: 'In force from 2026-01-01, not 2026-11-27 (owner decision, 27 Nov).' } }));
+  await draftFrom(tx, 'R-ACCEPT-AB-60-LICENSE', `${D1}; ${D6}`, (b) => lib({ ...b, condition: CA, effective: { ...b.effective, from: '2026-01-01' } }, { change: { kind: 'narrows', summary: 'Applies when California governs; in force from 2026-01-01 (owner decision, 27 Nov).' } }));
+  // Decision 6: the other two AB 60 rules apply when California governs; the compliance statement is excluded.
+  for (const key of ['R-AB-60-LICENSE-ISSUANCE', 'R-AB-60-LICENCE-ALONE-DOES-NOT-SATISFY-1-3'])
+    await draftFrom(tx, key, D6, (b) => lib({ ...b, condition: CA }, { change: { kind: 'narrows', summary: 'Applies when California governs (owner decision, 27 Nov).' } }));
+  await exclude(tx, 'R-CALIFORNIA-FEDERAL-KYC-COMPLIANCE', 'general compliance statement, not a decision (owner decision, 27 Nov)', D6);
+  // Decision 2: the rules that exist only after the bulletin fold into the changed rule's next version.
+  await exclude(tx, 'R-OTHER-ADULT-CUSTODIAN-EXCLUSION', 'merged into R-CUSTODIAN-ELIGIBILITY as a next version (owner decision, 27 Nov)', D2);
+  for (const key of ['R-OLDER-PROOF-OF-ADDRESS-UPDATE', 'R-RC-4-INFORMATION-REQUEST'])
+    await exclude(tx, key, 'merged into R-PROOF-OF-ADDRESS-OPTIONS-AND-AGE as a next version (owner decision, 27 Nov)', D2);
+}
+
+/** RC table "Kind" column of BANK-OPERATING-RULES-DRAFT: RC-1 loosens (contradicts v1), RC-2…RC-4 tighten. */
+const MERGES = [
+  { rc: 'RC-1', v1: 'R-VERSION-1-PHYSICAL-IDENTITY-DOCUMENTS', v2: 'R-MOBILE-DRIVER-S-LICENCE-ACCEPTANCE', kind: 'contradicts', summary: 'After the digital-ID bulletin a verified mobile driver’s licence is accepted in place of a physical licence (RC-1).' },
+  { rc: 'RC-2', v1: 'R-CUSTODIAN-ELIGIBILITY', v2: 'R-VERSION-2-CUSTODIAN-ELIGIBILITY', kind: 'tightens', summary: 'Only a parent or legal guardian may be custodian; other adults are no longer accepted (RC-2).' },
+  { rc: 'RC-3', v1: 'R-RELATIONSHIP-PROOF-OPTIONS', v2: 'R-VERSION-2-RELATIONSHIP-PROOF-OPTIONS', kind: 'tightens', summary: 'Only a birth certificate or a government record proves the relationship (RC-3).' },
+  { rc: 'RC-3', v1: 'R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS', v2: 'R-VERSION-2-RELATIONSHIP-PROOF-EXCLUSION', kind: 'tightens', summary: 'School records are no longer accepted as proof of relationship (RC-3).' },
+  { rc: 'RC-4', v1: 'R-PROOF-OF-ADDRESS-OPTIONS-AND-AGE', v2: 'R-VERSION-2-PROOF-OF-ADDRESS-AGE', kind: 'tightens', summary: 'Proof of address must be dated within the last 30 days, for all account types (RC-4).', addText: ' Request a newer document when it is 31–90 days old.' },
+] as const;
+/** The rules whose approved condition the owner corrects first (before their content is copied or followed). */
+const FIX_FIRST = ['R-VERSION-1-PHYSICAL-IDENTITY-DOCUMENTS', 'R-VERSION-2-CUSTODIAN-ELIGIBILITY', 'R-VERSION-2-RELATIONSHIP-PROOF-OPTIONS', 'R-VERSION-2-PROOF-OF-ADDRESS-AGE', 'R-PROOF-OF-ADDRESS-OPTIONS-AND-AGE'];
+
+async function merge(tx: Tx) {
+  const waiting: string[] = [];
+  for (const key of FIX_FIRST) {
+    const { latest, rule } = await ruleOf(tx, key);
+    const merged = latest.state === 'DRAFT' && (latest.body as PolicyRuleBody).library?.effectiveMode === 'scenario_only';
+    if (!merged && (latest.state !== 'REVIEWED' || latest.version < 2) && !(latest.state === 'EXCLUDED')) waiting.push(`${key} (v${latest.version} ${latest.state}, rule ${rule.id})`);
+  }
+  if (waiting.length) throw new Error(`Not merged: the owner hasn't corrected and approved these conditions yet: ${waiting.join('; ')}`);
+  for (const m of MERGES) {
+    const src = await ruleOf(tx, m.v2);
+    if (src.latest.state === 'EXCLUDED') { log.push(`${m.rc} ${m.v1}: already merged (${m.v2} excluded)`); continue; }
+    const from = src.approved!;
+    const v2 = from.body as PolicyRuleBody;
+    // The v2 rule's content and quotes; the v1 rule keeps its title and its rule-level library details.
+    const { version: v } = await draftFrom(tx, m.v1, D2, (b1) => {
+      const keep = { kind: b1.library?.kind, issuer: b1.library?.issuer, jurisdiction: b1.library?.jurisdiction, subject: b1.library?.subject, scope: b1.library?.scope };
+      const library = { ...(v2.library ?? {}), ...Object.fromEntries(Object.entries(keep).filter(([, x]) => x !== undefined)), effectiveMode: 'scenario_only' as const, change: { kind: m.kind, summary: m.summary } };
+      return { ...v2, title: b1.title, requirement: `${v2.requirement}${'addText' in m ? m.addText : ''}`, library } as PolicyRuleBody;
+    }, from.id);
+    log.push(`${m.rc} ${m.v1}: v${v.version} scenario_only from ${m.v2} v${from.version}`);
+    await exclude(tx, m.v2, `merged into ${m.v1} as a next version (owner decision, 27 Nov)`, D2);
+  }
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : null;
+if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
+const ROLLBACK = new Error('dry run: rolled back');
+try {
+  await db.$transaction(async (tx) => { await mode(tx); if (args.includes('--dry')) throw ROLLBACK; }, { timeout: 120_000 });
+} catch (e) {
+  if (e !== ROLLBACK) { console.log(JSON.stringify({ db: new URL(config.DATABASE_URL).pathname.slice(1), error: (e as Error).message, log }, null, 1)); process.exit(1); }
+}
+console.log(JSON.stringify({ db: new URL(config.DATABASE_URL).pathname.slice(1), dry: args.includes('--dry'), log }, null, 1));
+await db.$disconnect();

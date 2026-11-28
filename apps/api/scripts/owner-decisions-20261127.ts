@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { PolicyRuleBody } from '@praxis/shared';
 import { defaultStorage } from '../src/app';
 import { loadConfig } from '../src/config';
@@ -18,6 +19,7 @@ import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit 
  *             owner has corrected the conditions of the rules it copies (an in-force version can't be fixed once a
  *             scenario version follows it)
  *   --decision3  decision 3: the owner's corrected conditions as drafts (only body.condition changes)
+ *   --catalog-values <plans.json>  mechanical condition-value corrections from the allowed-value scan (drafts)
  *   --dry     any mode, in a transaction that is rolled back
  */
 const args = process.argv.slice(2);
@@ -30,7 +32,10 @@ const storage = defaultStorage(config);
 const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
 const project = await db.project.findUniqueOrThrow({ where: { id: P }, select: { clientId: true } });
 const clientId = project.clientId;
-const audit = (tx: Tx, decision: string) => (a: AuditInput) => writeAudit(tx, { clientId, actorType: 'SYSTEM', actorId: null, requestId: 'owner-decisions-20261127' }, { ...a, after: { ...(a.after as object), ...OWNER, decision } });
+/** What every audit row records about who decided: the owner's decisions, or (--catalog-values) a mechanical correction awaiting the owner. */
+let decidedBy: Record<string, string> = OWNER;
+let requestId = 'owner-decisions-20261127';
+const audit = (tx: Tx, decision: string) => (a: AuditInput) => writeAudit(tx, { clientId, actorType: 'SYSTEM', actorId: null, requestId }, { ...a, after: { ...(a.after as object), ...decidedBy, decision } });
 const log: string[] = [];
 
 const ruleOf = async (tx: Tx, key: string) => {
@@ -151,7 +156,28 @@ async function decision3(tx: Tx) {
     );
 }
 
-const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : null;
+/**
+ * Overnight 27→28 Nov (coordinator; the owner approves in the morning): approved conditions whose value is spelled
+ * differently from the code the cases use ("California" for governing_state, whose cases carry "CA"), found by the
+ * allowed-value scan. One draft per rule; only body.condition changes; nothing is approved. Reads the scan's plan file
+ * (--catalog-values <plans.json>) and refuses a plan whose rule changed since the scan.
+ */
+async function catalogValues(tx: Tx) {
+  decidedBy = { decidedBy: 'system (mechanical correction)', note: "value corrected to the fact catalog's code; awaiting owner approval" };
+  requestId = 'catalog-values-20261128';
+  const file = args[args.indexOf('--catalog-values') + 1]!;
+  const plans = JSON.parse(readFileSync(file, 'utf8')) as { ruleKey: string; version: number; condition: unknown }[];
+  for (const pl of plans) {
+    const { approved, latest } = await ruleOf(tx, pl.ruleKey);
+    if (latest.state === 'DRAFT' && JSON.stringify((latest.body as PolicyRuleBody).condition) === JSON.stringify(pl.condition)) { log.push(`${pl.ruleKey}: v${latest.version} DRAFT (already there)`); continue; }
+    if (approved?.version !== pl.version || latest.id !== approved.id) throw new Error(`${pl.ruleKey}: changed since the scan (scanned v${pl.version}); re-run the scan`);
+    await draftFrom(tx, pl.ruleKey, "value corrected to the fact catalog's code; awaiting owner approval", (b) =>
+      lib({ ...b, condition: pl.condition as PolicyRuleBody['condition'] }, { change: { kind: 'clarifies', summary: 'Condition value corrected to the fact catalog’s code ("California" → "CA"); awaiting owner approval.' } }),
+    );
+  }
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : null;
 if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
 const ROLLBACK = new Error('dry run: rolled back');
 try {

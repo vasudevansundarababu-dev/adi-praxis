@@ -188,13 +188,13 @@ test('Change something is a clarification: accepted, Correct, and the export mar
   await expect(change.locator('[data-change="applies_to"]').first()).toContainText('Applies to: not set → teens 16 and under, and only for joint accounts', { timeout: 15_000 });
   // Pass A defect (owner, 27 Nov 2026): new words always come with the condition that is checked, worked out from them
   // (here by the test stand-in) and shown before → after; accepting the words accepts it too.
-  await expect(change.locator('[data-change="condition"]').first()).toContainText('always applies within its process →');
+  await expect(change.locator('[data-change="condition"]').first()).toContainText('always applies within its process → Party role is joint');
   const accepted = page.waitForResponse((r) => r.url().includes('/accept') && r.request().method() === 'POST');
   await change.locator('[data-change="applies_to"]').first().getByRole('button', { name: 'Accept' }).click();
   expect((await accepted).status()).toBe(200);
   await openOnScreen(page, fx, ruleId, 'R-E2E-JOINT-ACCOUNT-ID');
   await expect(page.locator('[data-understood]')).toContainText('teens 16 and under, and only for joint accounts');
-  await expect(page.locator('[data-checked-as]')).toContainText('Checked as:');
+  await expect(page.locator('[data-checked-as]')).toContainText('Checked as: Party role is joint');
   await expect(tag(page, 'Applies to')).toHaveText('clarified by you');
   const approved = page.waitForResponse((r) => r.url().endsWith('/review') && r.request().method() === 'POST');
   await page.getByRole('button', { name: '✓ Correct, approve' }).click();

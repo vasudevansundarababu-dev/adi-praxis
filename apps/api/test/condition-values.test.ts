@@ -1,6 +1,6 @@
 import type { FactCatalog } from '@praxis/shared';
 import { describe, expect, it } from 'vitest';
-import { libraryValueProblems, predicateValueProblems, shadowed, valueProblem } from '../src/policy/condition-values';
+import { libraryValueProblems, predicateValueProblems, predicateValueWarnings, shadowed, valueProblem } from '../src/policy/condition-values';
 
 /**
  * 28 Nov 2026: seven approved rules said governing_state eq "California" while every case carries "CA", so they never
@@ -44,7 +44,7 @@ describe('condition values against the fact catalog', () => {
     const v1 = { version: 1, condition: { fact: 'governing_state', op: 'eq', value: 'California' }, effective: fromJan };
     const v2 = { version: 2, condition: { fact: 'governing_state', op: 'eq', value: 'CA' }, effective: fromJan };
     expect([...shadowed([v1, v2])]).toEqual([1]);
-    expect(libraryValueProblems({ rules: [{ rule_id: 'R-CUTMA', versions: [v1, v2] }] }, CATALOG)).toEqual({ problems: [], shadowedWithProblems: ['R-CUTMA v1 condition: governing_state eq "California" is not a two-letter state code, such as CA (the value the cases carry).'] });
+    expect(libraryValueProblems({ rules: [{ rule_id: 'R-CUTMA', versions: [v1, v2] }] }, CATALOG)).toEqual({ problems: [], shadowedWithProblems: ['R-CUTMA v1 condition: governing_state eq "California" is not a two-letter state code, such as CA (the value the cases carry).'], warnings: [] });
     // Not shadowed: the only version, an earlier-dated one before a later date, or one followed only by a scenario.
     expect(libraryValueProblems({ rules: [{ rule_id: 'R-CUTMA', versions: [v1] }] }, CATALOG).problems).toHaveLength(1);
     expect([...shadowed([{ ...v1, effective: { mode: 'from_date', from: '2026-01-01' } }, { ...v2, effective: { mode: 'from_date', from: '2026-06-01' } }])]).toEqual([]);
@@ -54,5 +54,23 @@ describe('condition values against the fact catalog', () => {
   it('exception conditions and derived-fact definitions are checked too', () => {
     const r = libraryValueProblems({ rules: [{ rule_id: 'R-E', versions: [{ version: 1, condition: null, exceptions: [{ condition: { fact: 'product', op: 'eq', value: 'Custodial' } }], effective: { mode: 'from_date', from: '2026-01-01' } }] }], derived_facts: [{ id: 'is_ca', definition: { fact: 'governing_state', op: 'eq', value: 'Calif.' } }] }, CATALOG);
     expect(r.problems).toEqual(['R-E v1 exception 1: product eq "Custodial" is not an allowed value of product.', 'derived fact is_ca: governing_state eq "Calif." is not a two-letter state code, such as CA (the value the cases carry).']);
+  });
+});
+
+/** 28 Nov 2026: four California rules tested residency eq "CA" — residency is a country, so "CA" is Canada. */
+describe('a country fact with a US state code is a warning', () => {
+  it('residency or citizenship equal to a state code warns; a country code that is not a state does not', () => {
+    expect(predicateValueWarnings({ any: [{ fact: 'governing_state', op: 'eq', value: 'CA' }, { fact: 'residency', op: 'eq', value: 'CA' }] }, 'R-CAL v1 condition')).toEqual([
+      'R-CAL v1 condition: residency eq "CA": residency is a country, and CA is also a US state code. If the rule means the state, test governing_state.',
+    ]);
+    expect(predicateValueWarnings({ fact: 'citizenship', op: 'in', value: ['US', 'MX', 'GA'] }, 'R-X v1 condition')).toHaveLength(1); // GA: Georgia (state) and Gabon is GA too
+    expect(predicateValueWarnings({ fact: 'citizenship', op: 'ne', value: 'US' }, 'R-X v1 condition')).toEqual([]);
+    expect(predicateValueWarnings({ fact: 'governing_state', op: 'eq', value: 'CA' }, 'R-X v1 condition')).toEqual([]);
+  });
+  it('warnings never refuse, and shadowed versions do not warn', () => {
+    const fromJan = { mode: 'from_date', from: '2026-01-01' };
+    const r = libraryValueProblems({ rules: [{ rule_id: 'R-CAL', versions: [{ version: 1, condition: { fact: 'residency', op: 'eq', value: 'CA' }, effective: fromJan }, { version: 2, condition: { fact: 'residency', op: 'eq', value: 'CA' }, effective: fromJan }] }] }, CATALOG);
+    expect(r.problems).toEqual([]);
+    expect(r.warnings).toEqual(['R-CAL v2 condition: residency eq "CA": residency is a country, and CA is also a US state code. If the rule means the state, test governing_state.']);
   });
 });

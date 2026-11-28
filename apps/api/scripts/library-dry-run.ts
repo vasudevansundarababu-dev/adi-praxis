@@ -13,7 +13,8 @@ import { buildPolicyLibrary } from '../src/policy/library-export';
  * dry-run validation. Nothing is stored (no export revision), nothing is sent.
  * It also checks every condition value against the fact catalog (28 Nov 2026: seven rules said "California" where the
  * cases carry "CA", and no check refused them). Any value problem is printed and the run exits 1, so it can't pass
- * silently; versions that can never be in force (a later version shadows them) are listed apart, not refused.
+ * silently; versions that can never be in force (a later version shadows them) are listed apart, not refused. A country
+ * fact (residency, citizenship) with a value that is also a US state code is a warning (it may mean the state).
  *   tsx scripts/library-dry-run.ts <projectId> <out.json>
  */
 const [projectId, out] = process.argv.slice(2);
@@ -31,7 +32,7 @@ writeFileSync(out, jcs(library));
 const kinds: Record<string, number> = {};
 for (const r of built.content.rules) for (const v of r.versions as { backing?: { kind: string } }[]) kinds[v.backing?.kind ?? 'none'] = (kinds[v.backing?.kind ?? 'none'] ?? 0) + 1;
 const catalog = await projectFactCatalog(db, p.id);
-const values = catalog ? libraryValueProblems(built.content as never, catalog) : { problems: ['The project has no fact catalog, so the condition values can’t be checked.'], shadowedWithProblems: [] };
-console.log(JSON.stringify({ out, schema_version: built.content.schema_version, rules: built.counts.rules, versions: built.counts.versions, backing: kinds, problems: built.problems.length, firstProblems: built.problems.slice(0, 5), valueProblems: values.problems, shadowedValueProblems: values.shadowedWithProblems, contentSha256 }));
+const values = catalog ? libraryValueProblems(built.content as never, catalog) : { problems: ['The project has no fact catalog, so the condition values can’t be checked.'], shadowedWithProblems: [], warnings: [] };
+console.log(JSON.stringify({ out, schema_version: built.content.schema_version, rules: built.counts.rules, versions: built.counts.versions, backing: kinds, problems: built.problems.length, firstProblems: built.problems.slice(0, 5), valueProblems: values.problems, shadowedValueProblems: values.shadowedWithProblems, valueWarnings: values.warnings, contentSha256 }));
 await db.$disconnect();
 if (built.problems.length || values.problems.length) process.exit(1);

@@ -20,6 +20,7 @@ import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit 
  *             scenario version follows it)
  *   --decision3  decision 3: the owner's corrected conditions as drafts (only body.condition changes)
  *   --catalog-values <plans.json>  mechanical condition-value corrections from the allowed-value scan (drafts)
+ *   --residency-ca  proposed drafts: residency eq "CA" (Canada) → governing_state eq "CA" on four California rules
  *   --dry     any mode, in a transaction that is rolled back
  */
 const args = process.argv.slice(2);
@@ -177,7 +178,44 @@ async function catalogValues(tx: Tx) {
   }
 }
 
-const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : null;
+/**
+ * Overnight 27→28 Nov (coordinator; the owner decides, not mechanical): four California rules test residency eq "CA",
+ * but residency is the party's country, so "CA" is Canada. Proposed: residency eq "CA" becomes governing_state eq
+ * "CA", and a duplicate governing_state term is removed (all four already had one). Only body.condition changes; one
+ * draft per rule; nothing is approved.
+ */
+const RESIDENCY_CA_RULES = ['R-CALFIPA-THIRD-PARTY-SHARING-OPT-IN', 'R-CALIFORNIA-PRIVACY-DISCLOSURES-AT-SIGNIN', 'R-CALIFORNIA-PROOF-OF-ADDRESS-AGE', 'R-CALIFORNIA-TEEN-JOINT-ACCOUNT-AGE'];
+type Pred = Record<string, unknown>;
+/** residency eq "CA" → governing_state eq "CA"; then equal terms in an all/any appear once, and a one-term all/any is that term. */
+export function residencyToState(c: unknown): unknown {
+  if (!c || typeof c !== 'object') return c;
+  const o = c as Pred;
+  if (o.fact === 'residency' && o.op === 'eq' && o.value === 'CA') return { op: 'eq', fact: 'governing_state', value: 'CA' };
+  for (const k of ['all', 'any'] as const) {
+    if (!Array.isArray(o[k])) continue;
+    const seen = new Set<string>();
+    const parts = (o[k] as unknown[]).map(residencyToState).filter((x) => { const key = JSON.stringify(x); if (seen.has(key)) return false; seen.add(key); return true; });
+    return parts.length === 1 ? parts[0] : { ...o, [k]: parts };
+  }
+  if (o.not) return { ...o, not: residencyToState(o.not) };
+  return o;
+}
+async function residencyCa(tx: Tx) {
+  decidedBy = { decidedBy: 'proposed by the system', note: 'residency is a country; the rule is about California; proposed, awaiting owner decision' };
+  requestId = 'residency-ca-20261128';
+  for (const key of RESIDENCY_CA_RULES) {
+    const { latest, approved } = await ruleOf(tx, key);
+    if (!approved) throw new Error(`${key}: no approved version`);
+    const next = residencyToState((approved.body as PolicyRuleBody).condition);
+    if (JSON.stringify(next) === JSON.stringify((approved.body as PolicyRuleBody).condition)) { log.push(`${key}: no residency eq "CA" (v${approved.version}); skipped`); continue; }
+    if (latest.id !== approved.id && !(latest.state === 'DRAFT' && JSON.stringify((latest.body as PolicyRuleBody).condition) === JSON.stringify(next))) throw new Error(`${key}: has a newer version (v${latest.version} ${latest.state}); not drafted`);
+    await draftFrom(tx, key, 'residency is a country; the rule is about California; proposed, awaiting owner decision', (b) =>
+      lib({ ...b, condition: next as PolicyRuleBody['condition'] }, { change: { kind: 'clarifies', summary: 'Tests the governing state (California), not residency (a country: "CA" is Canada); proposed, awaiting owner decision.' } }),
+    );
+  }
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : null;
 if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
 const ROLLBACK = new Error('dry run: rolled back');
 try {

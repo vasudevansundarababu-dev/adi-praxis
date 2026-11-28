@@ -10,7 +10,7 @@ import { normaliseJurisdiction } from './enrich';
  * (a fact the catalog doesn't have is never proposed); nothing is saved: the reviewer accepts each change, which is an
  * ordinary rule edit, so every existing check (the condition's source quote, approval in the review queue) still applies.
  */
-export const ANSWER_PROMPT_VERSION = 'answer-fill/1';
+export const ANSWER_PROMPT_VERSION = 'answer-fill/2';
 
 /** The fields a proposal may change: the library details, the condition ("always applies" included) and the date. */
 export const ANSWER_FIELDS = ['kind', 'issuer', 'jurisdiction', 'subject', 'process', 'customer_types', 'product_lines', 'channels', 'condition', 'effective_from', 'requirement', 'applies_to', 'exceptions'] as const;
@@ -47,6 +47,12 @@ export interface AnswerFillOutput {
 export interface AnswerFiller {
   readonly model: string;
   fill(input: AnswerFillInput): Promise<AnswerFillOutput>;
+  /**
+   * Owner, 27 Nov 2026 (pass A defect): words for when the rule applies must always come with the condition that is
+   * checked. When a proposal changes "applies to" without a condition, this second call works out the condition from the
+   * new words alone. Returns {"condition": predicate | null} (null = always applies), or {"cannot": "sentence"}.
+   */
+  fillCondition(input: { appliesTo: string; rule: AnswerFillInput['rule']; catalog: FactCatalog | null }): Promise<AnswerFillOutput>;
 }
 
 /**
@@ -73,6 +79,17 @@ export class StubAnswerFiller implements AnswerFiller {
     if (requires && !appliesTo) changes.push({ field: 'requirement', value: requires.replace(/^it /i, ''), reason: 'The answer says what it requires.' });
     return { raw: changes.length ? { changes } : { changes: [], cannot: 'I couldn’t tell which field your answer is about.' }, inputTokens: 0, outputTokens: 0 };
   }
+  /** Stand-in: "eq" for every catalog value whose words appear in the text ("proof of address" → proof_of_address). */
+  async fillCondition({ appliesTo, catalog }: { appliesTo: string; catalog: FactCatalog | null }): Promise<AnswerFillOutput> {
+    const t = ` ${appliesTo.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+    const leaves: Record<string, unknown>[] = [];
+    for (const f of catalog?.facts ?? []) {
+      const hit = (f.allowed_values ?? []).find((v) => t.includes(` ${String(v).replace(/_/g, ' ')} `));
+      if (hit !== undefined) leaves.push({ fact: f.id, op: 'eq', value: hit });
+    }
+    if (/\balways\b/.test(t) && !leaves.length) return { raw: { condition: null }, inputTokens: 0, outputTokens: 0 };
+    return { raw: leaves.length ? { condition: leaves.length === 1 ? leaves[0] : { all: leaves } } : { cannot: 'I couldn’t tell which facts those words are about.' }, inputTokens: 0, outputTokens: 0 };
+  }
 }
 
 const SYSTEM = `A bank policy reviewer answered an open question about one rule. Turn the answer into changes to the rule's fields.
@@ -90,6 +107,7 @@ Fields you may change, with their allowed values:
 - "requirement": what the rule requires, rewritten in one plain sentence (only when the answer clarifies it).
 - "applies_to": who or when the rule applies to, in plain words (only when the answer clarifies it).
 - "exceptions": the exceptions as a list of short plain sentences, or [] when the answer says there are none.
+When you change "applies_to", ALWAYS also return "condition" for the new words: the predicate that is true exactly when the rule applies (or null when it now always applies within its process). A condition says when the rule applies, never when it is broken: for "proof of address must be under 30 days old" the rule applies when a proof of address is presented, not when it is older than 30 days.
 Change only what the answer says. Never invent a fact that is not in the list. Never write or change a source quote. If part of the answer cannot be mapped to a field, say so in "cannot" in one short plain sentence for the reviewer (for example "I couldn't tell which channel you meant").
 Return JSON only: {"changes":[{"field":...,"value":...,"reason":"short"}],"cannot":null or "sentence"}.`;
 
@@ -122,6 +140,52 @@ export class VertexAnswerFiller implements AnswerFiller {
     }
     return { raw, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
   }
+  async fillCondition(input: { appliesTo: string; rule: AnswerFillInput['rule']; catalog: FactCatalog | null }): Promise<AnswerFillOutput> {
+    const facts = input.catalog?.facts.map((f) => ({ id: f.id, type: f.type, allowed_values: f.allowed_values, description: f.description })) ?? [];
+    const user = `<facts>${JSON.stringify(facts)}</facts>\n<requirement>${input.rule.requirement}</requirement>\n<applies_to>${input.appliesTo}</applies_to>`;
+    const r = await this.call(CONDITION_SYSTEM, user);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(r.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    } catch {
+      raw = { cannot: 'The AI’s answer could not be read.' };
+    }
+    return { raw, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
+  }
+}
+
+const CONDITION_SYSTEM = `A bank policy rule says in plain words when it applies ("applies_to"). Write the condition that is checked: a predicate over the listed facts ONLY, true exactly when the rule applies: {"fact","op","value"} or {"all":[...]}, {"any":[...]}, {"not":...}; operators eq, ne, in, not_in, lt, lte, gt, gte, between, present, absent. A condition says when the rule applies, never when it is broken (the requirement is checked separately). Use null when the words say it always applies.
+Return JSON only: {"condition": predicate or null} or {"cannot": "one short plain sentence"}.`;
+
+/**
+ * Pass A defect (owner, 27 Nov 2026): new words for when the rule applies always come with the checked condition. When
+ * the checked proposal changes "applies to" but not the condition, one more call works the condition out from the new
+ * words; it is checked like any proposed condition. If there is still none, the message says so with the condition that
+ * would stay, so the reviewer sees it before approving.
+ */
+export async function withCondition(
+  filler: AnswerFiller,
+  checked: { changes: ProposedChange[]; message: string | null },
+  ctx: { rule: AnswerFillInput['rule']; body: Parameters<typeof checkedProposal>[1]; catalog: FactCatalog | null; conditionText: (c: unknown) => string },
+): Promise<{ changes: ProposedChange[]; message: string | null; inputTokens: number; outputTokens: number }> {
+  const words = checked.changes.find((c) => c.field === 'applies_to');
+  if (!words || checked.changes.some((c) => c.field === 'condition')) return { ...checked, inputTokens: 0, outputTokens: 0 };
+  const r = await filler.fillCondition({ appliesTo: String(words.value), rule: ctx.rule, catalog: ctx.catalog });
+  const raw = isObj(r.raw) ? r.raw : {};
+  const got = 'condition' in raw ? checkedProposal({ changes: [{ field: 'condition', value: raw.condition, reason: 'From your words for when it applies.' }], cannot: null }, ctx.body, ctx.catalog, ctx.conditionText) : null;
+  const cond = got?.changes.find((c) => c.field === 'condition');
+  if (cond) return { changes: [...checked.changes, cond], message: checked.message, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
+  const unchanged = got && !got.changes.length && 'condition' in raw && JSON.stringify(raw.condition) === JSON.stringify(ctx.body.condition ?? null);
+  const now = ctx.body.condition === undefined ? 'not set' : ctx.body.condition === null ? 'always applies within its process' : ctx.conditionText(ctx.body.condition);
+  const note = unchanged ? null : `Your words change when the rule applies, but I couldn’t turn them into the condition that is checked. It still says: “${now}”. Set it under Library details before you approve.`;
+  return { changes: checked.changes, message: [checked.message, note].filter(Boolean).join(' ') || null, inputTokens: r.inputTokens, outputTokens: r.outputTokens };
+}
+
+/** Accepting the words for when the rule applies also accepts the condition proposed with them (they go together). */
+export function withPairedFields(fields: readonly string[], proposed: readonly Pick<ProposedChange, 'field'>[]): string[] {
+  const out = [...fields];
+  if (out.includes('applies_to') && !out.includes('condition') && proposed.some((c) => c.field === 'condition')) out.push('condition');
+  return out;
 }
 
 /** The cost of one call in USD (list price by model family, or POLICY_AI_PRICE_USD_PER_MTOK). */

@@ -8,7 +8,7 @@ import { aiErrorForLog, aiUnavailableMessage } from '../lib/ai-errors';
 import { AppError, conflict, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
-import { ANSWER_FIELDS, ANSWER_PROMPT_VERSION, answerCostUsd, applyChanges, checkedProposal, startOfBudgetDay, StubAnswerFiller, VertexAnswerFiller, type AnswerFiller, type ProposedChange } from '../policy/answers';
+import { ANSWER_FIELDS, ANSWER_PROMPT_VERSION, answerCostUsd, applyChanges, checkedProposal, startOfBudgetDay, StubAnswerFiller, VertexAnswerFiller, withCondition, withPairedFields, type AnswerFiller, type ProposedChange } from '../policy/answers';
 import { loadVersionText } from '../policy/documents';
 import { conditionCatalog } from '../policy/fact-catalog';
 import { policyAiModel } from '../policy/rule-assistant';
@@ -164,12 +164,16 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         const catalog = await conditionCatalog(db, p.id);
         const started = Date.now();
         try {
-          const r = await filler.fill({ question: req.body.question, answer: req.body.answer, rule: { ruleKey: latest.rule.ruleKey, title: body.title, requirement: body.requirement, library: body.library ?? null, condition: body.condition ?? null, effectiveFrom: body.effective.from, appliesTo: body.applicability.conditionText, exceptions: body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => e.statement) : body.exceptions.kind === 'none' ? [] : null }, catalog });
-          const cost = answerCostUsd(filler.model, r.inputTokens, r.outputTokens, config.POLICY_AI_PRICE_USD_PER_MTOK);
-          const checked = checkedProposal(r.raw, body, catalog, label(catalog));
-          ai = { status: checked.changes.length ? 'proposed' : 'unmapped', message: checked.message, changes: checked.changes, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: cost, model: filler.model };
+          const rule = { ruleKey: latest.rule.ruleKey, title: body.title, requirement: body.requirement, library: body.library ?? null, condition: body.condition ?? null, effectiveFrom: body.effective.from, appliesTo: body.applicability.conditionText, exceptions: body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => e.statement) : body.exceptions.kind === 'none' ? [] : null };
+          const r = await filler.fill({ question: req.body.question, answer: req.body.answer, rule, catalog });
+          // New words for when it applies always come with the condition that is checked (pass A defect, 27 Nov).
+          const checked = await withCondition(filler, checkedProposal(r.raw, body, catalog, label(catalog)), { rule, body, catalog, conditionText: label(catalog) });
+          const inputTokens = r.inputTokens + checked.inputTokens;
+          const outputTokens = r.outputTokens + checked.outputTokens;
+          const cost = answerCostUsd(filler.model, inputTokens, outputTokens, config.POLICY_AI_PRICE_USD_PER_MTOK);
+          ai = { status: checked.changes.length ? 'proposed' : 'unmapped', message: checked.message, changes: checked.changes, inputTokens, outputTokens, costUsd: cost, model: filler.model };
           // Logged like the Support Bot's answers: model, time and tokens (and here the cost).
-          req.log.info({ answerFill: { model: filler.model, ms: Date.now() - started, inputTokens: r.inputTokens, outputTokens: r.outputTokens, costUsd: cost, changes: checked.changes.length } }, 'policy answer fill');
+          req.log.info({ answerFill: { model: filler.model, ms: Date.now() - started, inputTokens, outputTokens, costUsd: cost, changes: checked.changes.length } }, 'policy answer fill');
         } catch (err) {
           req.log.warn({ answerFill: { model: filler.model, ms: Date.now() - started, error: aiErrorForLog(err) } }, 'policy answer fill failed');
           ai = { ...ai, status: 'failed', model: filler.model, message: aiUnavailableMessage(err, 'Fill from my answer', 'Your answer is saved; fill the fields by hand.', 'The AI could not read your answer this time. Your answer is saved; try again or fill the fields by hand.') };
@@ -209,8 +213,10 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       const a = await tx.policyQuestionAnswer.findFirst({ where: { id: req.params.answerId, clientId: actor.clientId, projectId: p.id } });
       if (!a) throw notFound('Answer not found');
       const proposed = (Array.isArray(a.aiProposal) ? a.aiProposal : []) as unknown as ProposedChange[];
-      const chosen = proposed.filter((c) => req.body.fields.includes(c.field));
-      if (chosen.length !== req.body.fields.length) throw new AppError(422, 'NOT_PROPOSED', 'Only changes the AI proposed for this answer can be accepted.');
+      // Accepting the words for when it applies also accepts the condition proposed with them (pass A defect, 27 Nov).
+      const fields = withPairedFields(req.body.fields, proposed);
+      const chosen = proposed.filter((c) => fields.includes(c.field));
+      if (chosen.length !== fields.length) throw new AppError(422, 'NOT_PROPOSED', 'Only changes the AI proposed for this answer can be accepted.');
       const latest = await tx.policyRuleVersion.findFirst({ where: { ruleId: a.ruleId, clientId: actor.clientId }, orderBy: { version: 'desc' } });
       if (!latest) throw notFound('Rule not found');
       // Accepting is an ordinary rule edit: a new draft, the quotes untouched, every check unchanged.

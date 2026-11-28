@@ -382,6 +382,11 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
                     <span className="ml-1 rounded bg-bg px-1 text-xs text-fg-muted ring-1 ring-line" data-basis={lineBasis(rule, u.label)}>
                       {BASIS_TAG[lineBasis(rule, u.label)]}
                     </span>
+                    {u.checkedAs && (
+                      <span className="mt-0.5 block text-xs text-fg-muted" data-checked-as>
+                        Checked as: <b className="font-medium text-fg">{u.checkedAs}</b>
+                      </span>
+                    )}
                   </span>
                 </div>
               ))}

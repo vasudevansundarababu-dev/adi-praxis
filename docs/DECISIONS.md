@@ -2987,3 +2987,23 @@ rolling out is final".
   package_sha256 = RFC 8785 of the rest. `scripts/task-export-dry-run.ts` builds one read-only.
 - **Export to RL Gym** already names the template version from its latest RL Gym qualification receipt: a released
   version Studio qualifies is picked up with no change here.
+
+## D-130: the owner's content decisions on 605fed3e, and "Change something" always regenerates the condition (owner, 27 Nov 2026)
+- **Content decisions** (owner: "1. Yes 2. Yes … 6 Ok", then "3. Yes"; applied with
+  `apps/api/scripts/owner-decisions-20261127.ts`, every change audited as the owner's decision, nothing approved by the
+  tool):
+  1. The four documents are in force from 2026-01-01. The two versions dated 2026-11-27 got new versions dated
+     2026-01-01; approved versions are never changed.
+  2. RC-1…RC-4 became scenario-only next versions of their v1 rules, with change kinds from the RC table. The v2 rules
+     and three folded rules are excluded.
+  3. The corrected conditions: only `body.condition` changes.
+  6. The AB 60 rules apply when California governs, and the California compliance statement is excluded.
+- **Order:** an in-force version can't be corrected once a scenario-only version follows it, so the owner fixed the
+  conditions first and the merge ran after. The merge refuses to run before that.
+- **Pass A defect:** "✎ Change something" saved new "applies to" words, but the checked condition stayed the old
+  (inverted) one, and that was approved. Fix:
+  - when a proposal changes the words without a condition, a second AI call (answer-fill/2) works the condition out from
+    the words. It is checked against the fact catalog like any proposed condition, and shown before → after. If none can
+    be worked out, a message names the condition that would stay.
+  - accepting the words also accepts the condition proposed with them.
+  - the one-rule screen shows "Checked as: …" under "Applies to" whenever the checked condition differs from the words.

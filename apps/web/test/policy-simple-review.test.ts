@@ -43,3 +43,18 @@ describe('one-rule review screen', () => {
     expect(nextRule([], 'x')).toBeNull();
   });
 });
+
+/** Pass A defect (owner, 27 Nov 2026): the screen shows the condition that is checked under the words, before ✓ Correct. */
+describe('Applies to shows the checked condition', () => {
+  const body = (condition: unknown, conditionText: string | null) => ({ title: 't', requirement: 'Proof of address must be dated within 30 days.', condition, applicability: { universal: false, conditionText }, exceptions: { kind: 'unknown', items: [] }, library: {} }) as never;
+  const lib = (text: string | null) => ({ conditionSet: text !== null, conditionText: text, conditionFacts: [], inForce: null });
+  it('clarified words with the old condition: both are shown, so the mismatch is seen before approving', () => {
+    const [applies] = understood({ body: body({ fact: 'proof_of_address_age_days', op: 'gt', value: 30 }, 'Applies when a proof of address is presented.'), citations: [] as never, library: lib('Age of the proof of address is more than 30') as never });
+    expect(applies!.text).toBe('Applies when a proof of address is presented.');
+    expect(applies!.checkedAs).toBe('Age of the proof of address is more than 30');
+  });
+  it('no extra line when the words are the condition’s own words, or when it always applies', () => {
+    expect(understood({ body: body({ fact: 'x', op: 'eq', value: 1 }, null), citations: [] as never, library: lib('X is 1') as never })[0]!.checkedAs).toBeUndefined();
+    expect(understood({ body: body(null, null), citations: [] as never, library: lib(null) as never })[0]!.checkedAs).toBeUndefined();
+  });
+});

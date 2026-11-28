@@ -36,7 +36,9 @@ export function AnswerBox({ projectId, ruleId, contentHash, question, answers, a
     router.refresh();
   }
 
-  async function accept(a: AnswerDto, fields: string[]) {
+  async function accept(a: AnswerDto, asked: string[]) {
+    // The words for when it applies and the condition that is checked go together (the server pairs them too).
+    const fields = asked.includes('applies_to') && !asked.includes('condition') && a.changes.some((c) => c.field === 'condition' && !a.accepted.includes('condition')) ? [...asked, 'condition'] : asked;
     setBusy('accept');
     setMsg(null);
     const r = await mutate('POST', `/projects/${projectId}/policy/answers/${a.id}/accept`, { expectedContentHash: contentHash, fields });

@@ -1,6 +1,6 @@
 import { conditionLabel, PolicyRuleBody, type FactCatalog } from '@praxis/shared';
 import { describe, expect, it } from 'vitest';
-import { answerCostUsd, applyChanges, checkedProposal, startOfBudgetDay, StubAnswerFiller } from '../src/policy/answers';
+import { answerCostUsd, applyChanges, checkedProposal, startOfBudgetDay, StubAnswerFiller, withCondition, withPairedFields } from '../src/policy/answers';
 
 /**
  * Owner and Jose, 27 Nov 2026: "Fill from my answer". The model's proposal is checked against the library's values and
@@ -89,5 +89,62 @@ describe('stub, cost and budget day', () => {
   it('the budget day starts at midnight US Central', () => {
     expect(startOfBudgetDay(new Date('2026-11-27T15:30:00Z')).toISOString()).toBe('2026-11-27T06:00:00.000Z');
     expect(startOfBudgetDay(new Date('2026-11-27T03:00:00Z')).toISOString()).toBe('2026-11-26T06:00:00.000Z');
+  });
+});
+
+/**
+ * Pass A defect (owner, 27 Nov 2026): "✎ Change something" saved the expert's words for when the rule applies, but the
+ * condition that is checked stayed the old (inverted) one, and that was approved. New words must always come with the
+ * condition, worked out from them, shown before → after, and accepted together.
+ */
+describe('words for when it applies always come with the checked condition', () => {
+  const KYC = { version: 'c@1', facts: [{ id: 'document_kinds', type: 'enum', allowed_values: ['government_id', 'proof_of_address'], description: 'Documents' }, { id: 'proof_of_address_age_days', type: 'number', description: 'Age' }] } as unknown as FactCatalog;
+  const OLD = { fact: 'proof_of_address_age_days', op: 'gt', value: 30 };
+  const POA = PolicyRuleBody.parse({ title: 'Proof of address age', requirement: 'Proof of address must be dated within the last 30 days.', condition: OLD, library: { kind: 'policy' } });
+  const kycLabel = (c: unknown) => conditionLabel(c as never, KYC);
+  const rule = { ruleKey: 'R-POA', title: POA.title, requirement: POA.requirement, library: null, condition: OLD, effectiveFrom: null };
+  const wordsOnly = checkedProposal({ changes: [{ field: 'applies_to', value: 'Applies when a proof of address is presented.', reason: 'clarified' }], cannot: null }, POA, KYC, kycLabel);
+  const filler = (raw: unknown) => ({ model: 'fake', fill: async () => ({ raw: {}, inputTokens: 0, outputTokens: 0 }), fillCondition: async () => ({ raw, inputTokens: 10, outputTokens: 5 }) });
+
+  it('a proposal with new words but no condition gets the condition worked out from the words, shown before → after', async () => {
+    const r = await withCondition(new StubAnswerFiller(), wordsOnly, { rule, body: POA, catalog: KYC, conditionText: kycLabel });
+    const cond = r.changes.find((c) => c.field === 'condition');
+    expect(cond?.value).toEqual({ fact: 'document_kinds', op: 'eq', value: 'proof_of_address' });
+    expect(cond?.before).toBe(kycLabel(OLD));
+    expect(cond?.after).toBe(kycLabel({ fact: 'document_kinds', op: 'eq', value: 'proof_of_address' }));
+    expect(r.message).toBeNull();
+  });
+
+  it('the second call is counted (tokens) and a condition the catalog refuses is never proposed', async () => {
+    const r = await withCondition(filler({ condition: { fact: 'not_a_fact', op: 'eq', value: 1 } }), wordsOnly, { rule, body: POA, catalog: KYC, conditionText: kycLabel });
+    expect(r.changes.some((c) => c.field === 'condition')).toBe(false);
+    expect([r.inputTokens, r.outputTokens]).toEqual([10, 5]);
+    expect(r.message).toContain(`It still says: “${kycLabel(OLD)}”`);
+  });
+
+  it('when no condition can be worked out, the message says which condition would stay, before anything is saved', async () => {
+    const r = await withCondition(filler({ cannot: 'unclear' }), wordsOnly, { rule, body: POA, catalog: KYC, conditionText: kycLabel });
+    expect(r.changes.map((c) => c.field)).toEqual(['applies_to']);
+    expect(r.message).toMatch(/couldn’t turn them into the condition that is checked\. It still says: “.+”\. Set it under Library details before you approve\./);
+  });
+
+  it('a proposal that already has a condition, or no new words, makes no second call', async () => {
+    let calls = 0;
+    const counting = { ...filler({ condition: null }), fillCondition: async () => { calls++; return { raw: {}, inputTokens: 0, outputTokens: 0 }; } };
+    const both = checkedProposal({ changes: [{ field: 'applies_to', value: 'When a proof of address is presented.', reason: 'x' }, { field: 'condition', value: { fact: 'document_kinds', op: 'eq', value: 'proof_of_address' }, reason: 'x' }], cannot: null }, POA, KYC, kycLabel);
+    await withCondition(counting, both, { rule, body: POA, catalog: KYC, conditionText: kycLabel });
+    await withCondition(counting, checkedProposal({ changes: [{ field: 'jurisdiction', value: 'US', reason: 'x' }], cannot: null }, POA, KYC, kycLabel), { rule, body: POA, catalog: KYC, conditionText: kycLabel });
+    expect(calls).toBe(0);
+  });
+
+  it('accepting the words also accepts the condition proposed with them, and applies both to the body', () => {
+    const proposed = [{ field: 'applies_to' as const }, { field: 'condition' as const }];
+    expect(withPairedFields(['applies_to'], proposed)).toEqual(['applies_to', 'condition']);
+    expect(withPairedFields(['applies_to'], [{ field: 'applies_to' as const }])).toEqual(['applies_to']);
+    expect(withPairedFields(['condition'], proposed)).toEqual(['condition']);
+    const next = applyChanges(POA, [{ field: 'applies_to', value: 'Applies when a proof of address is presented.' }, { field: 'condition', value: { fact: 'document_kinds', op: 'eq', value: 'proof_of_address' } }]);
+    expect(next.condition).toEqual({ fact: 'document_kinds', op: 'eq', value: 'proof_of_address' });
+    expect(next.applicability.conditionText).toBe('Applies when a proof of address is presented.');
+    expect(next.requirement).toBe(POA.requirement);
   });
 });

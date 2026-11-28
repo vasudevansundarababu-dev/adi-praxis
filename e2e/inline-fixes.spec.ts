@@ -186,19 +186,23 @@ test('Change something is a clarification: accepted, Correct, and the export mar
   await change.getByRole('button', { name: 'Fill from my answer (AI)' }).click();
   // ("Joint accounts" had no words in the document, so the system had already cleared it: the rule always applied.)
   await expect(change.locator('[data-change="applies_to"]').first()).toContainText('Applies to: not set → teens 16 and under, and only for joint accounts', { timeout: 15_000 });
+  // Pass A defect (owner, 27 Nov 2026): new words always come with the condition that is checked, worked out from them
+  // (here by the test stand-in) and shown before → after; accepting the words accepts it too.
+  await expect(change.locator('[data-change="condition"]').first()).toContainText('always applies within its process →');
   const accepted = page.waitForResponse((r) => r.url().includes('/accept') && r.request().method() === 'POST');
   await change.locator('[data-change="applies_to"]').first().getByRole('button', { name: 'Accept' }).click();
   expect((await accepted).status()).toBe(200);
   await openOnScreen(page, fx, ruleId, 'R-E2E-JOINT-ACCOUNT-ID');
   await expect(page.locator('[data-understood]')).toContainText('teens 16 and under, and only for joint accounts');
+  await expect(page.locator('[data-checked-as]')).toContainText('Checked as:');
   await expect(tag(page, 'Applies to')).toHaveText('clarified by you');
   const approved = page.waitForResponse((r) => r.url().endsWith('/review') && r.request().method() === 'POST');
   await page.getByRole('button', { name: '✓ Correct, approve' }).click();
   expect((await approved).status()).toBe(200);
 
   // The clarification is kept verbatim, per project (who, when, what was accepted).
-  const list = (await (await api(page, fx, 'GET', '/policy/clarifications')).json()) as { items: { kind: string; text: string; by: string; ruleKey: string; accepted: { line: string }[] }[] };
-  expect(list.items).toContainEqual(expect.objectContaining({ kind: 'clarification', text: words, by: 'Priya Menon', ruleKey: 'R-E2E-JOINT-ACCOUNT-ID', accepted: [expect.objectContaining({ line: 'applies' })] }));
+  const list = (await (await api(page, fx, 'GET', '/policy/clarifications')).json()) as { items: { kind: string; text: string; by: string; ruleKey: string; accepted: { line: string; field?: string }[] }[] };
+  expect(list.items).toContainEqual(expect.objectContaining({ kind: 'clarification', text: words, by: 'Priya Menon', ruleKey: 'R-E2E-JOINT-ACCOUNT-ID', accepted: [expect.objectContaining({ line: 'applies', field: 'applies_to' }), expect.objectContaining({ line: 'applies', field: 'condition' })] }));
   // C1: each line's backing.
   const ex = await api(page, fx, 'POST', '/policy/library-exports', {});
   expect(ex.status(), await ex.text()).toBe(201);

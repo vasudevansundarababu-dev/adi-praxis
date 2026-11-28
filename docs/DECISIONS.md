@@ -3007,3 +3007,39 @@ rolling out is final".
     be worked out, a message names the condition that would stay.
   - accepting the words also accepts the condition proposed with them.
   - the one-rule screen shows "Checked as: …" under "Applies to" whenever the checked condition differs from the words.
+
+## D-131: Move to the newer version of the same use case, Admin only (owner, 28 Nov 2026)
+- **Owner:** "yes approved. Its a neccassry feature. This should be a Admin function." Also: "I cannot spend 1000 $"
+  (an SME day), and "for the same use case". A spec exception to "the template version is frozen at submit".
+- **Rule:** a submitted project may move to a newer **published** version of the **same lineage** when it is the same
+  use case:
+  - the same form fields (keys, types, required, item fields included);
+  - the same rubric criteria (id, evaluator and version, default weight and critical flag);
+  - the same environment family (`kyc-judgment-openenv@1` and `@2` are one family).
+  Help text, labels, the form's id, limits and Studio's version may differ, and are listed before the move. A different
+  use case is out of scope.
+- **Who:** Admin only (`GET`/`POST /projects/:id/template-move`; the panel on the project page). Not offered while any
+  task is being written or reviewed.
+- **The move (one audited, idempotent transaction):**
+  1. the project's template id and version point at the successor (`project.template_moved`);
+  2. each approved task's latest record is carried word for word: title and sections unchanged, only the form reference
+     names the successor's form (as `marketing-form-v2` did). The SME stays the author. The task input records
+     `carriedForward` (praxis.carried-forward.v1: from record, content hash, both versions, words hash);
+  3. the approval checks run on the successor: submit checks (author attestations kept as the SME made them), the RL Gym
+     package built on the successor's execution and its limits, and the stronger checks. One failure → nothing changes;
+  4. each task is SUBMITTED, with a new submission version and policy snapshot, and waits in Reviews
+     (`task.carried_forward`). Moving again returns `already_moved`.
+- **Untouched:** rules, documents, rule sets, rule approvals and every earlier approved record. Nothing copies an
+  approval: a person's Approve writes the new record (on the successor), which replaces the earlier one in exports.
+  The SME's earning is once per task, so a re-approval pays nothing again.
+- **Export:** the owner chose to approve again on the newer version ("Yes, approve again"; the alternative was to export
+  the v4 package under the newer activation). After the approval, Export builds the package on the newer version and
+  sends it as revision 2 with `corrects_revision: 1`. The body's `template` names the project's current version
+  (`forge_version`) and the RL Gym activation's spec hash, from its qualification receipt. The RL Gym confirmed on
+  28 Nov that intake picks the activation from the body's `template.id`/`version`, checks that hash, reads only `actor`
+  and `private` from the package, and takes a revision 2 with no earlier import as a new task. No export change was
+  needed.
+- **After a move:** the panel stays, as "Moved to version N", while carried tasks wait for approval, and lists them.
+- **Checked on a copy of live 605fed3e** (v4 → v6): carried word for word, the Admin's approval writes a v6 record,
+  d451ebec unchanged, 337 rule versions byte-identical, the export names forge v6 on `tpl_xcbc2brsxg@4`.
+

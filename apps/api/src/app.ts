@@ -99,6 +99,7 @@ import { AnvilExportClient } from './anvil/export-client';
 import { SearchService } from './search/service';
 import type { IdSearch } from './lib/paging';
 import { projectRoutes } from './routes/projects';
+import { templateMoveRoutes } from './routes/template-move';
 import { staffingRoutes } from './routes/staffing';
 import { OfflineGeocoder, type Geocoder } from './staffing/geocoder';
 import { dbSelectionGate, type SelectionGate } from './staffing/selection-gate';
@@ -396,6 +397,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
       await v1.register(projectRoutes, { db: deps.db, search: idSearch });
+      await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,
         config: deps.config,

@@ -93,9 +93,11 @@ export const paymentRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; payo
   });
 
   // ── Pay runs ──
-  app.get('/pay-runs', { config: { access: SEE }, schema: { tags: ['payments'] } }, async (req) => {
-    const rows = await db.payRun.findMany({ where: { clientId: req.actor!.clientId }, orderBy: { periodStart: 'desc' }, take: 60 });
-    return { items: rows.map((r) => payRunDto(r)) };
+  app.get('/pay-runs', { config: { access: SEE }, schema: { tags: ['payments'], querystring: z.object({ before: z.string().datetime().optional(), limit: z.coerce.number().int().min(1).max(100).default(60) }) } }, async (req) => {
+    // periodStart is unique within a client, so it is a stable tenant-scoped cursor.
+    const rows = await db.payRun.findMany({ where: { clientId: req.actor!.clientId, ...(req.query.before ? { periodStart: { lt: new Date(req.query.before) } } : {}) }, orderBy: { periodStart: 'desc' }, take: req.query.limit + 1 });
+    const items = rows.slice(0, req.query.limit);
+    return { items: items.map((r) => payRunDto(r)), nextCursor: rows.length > req.query.limit ? items[items.length - 1]!.periodStart.toISOString() : null };
   });
 
   app.get('/pay-runs/:id', { config: { access: SEE }, schema: { tags: ['payments'], params: IdParams } }, async (req) => {

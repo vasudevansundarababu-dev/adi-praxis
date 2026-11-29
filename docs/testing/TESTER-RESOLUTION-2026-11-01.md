@@ -2,6 +2,33 @@
 
 ## Active request and checkpoint
 
+### Pay-run pagination — 29 November 2026, local checkpoint
+
+#163: replaced the silent 60-row cap with bounded date-cursor pagination. The
+cursor uses periodStart, which is unique within each client; every page retains
+the existing client and role filters. Console provides Older pay runs and Newest
+pay runs links. Cancelled runs remain discoverable beyond the first page.
+
+Passed isolated payments suite (11 tests), including 66 runs, a cancelled oldest
+run, another tenant at the same date, page boundaries, cursor exhaustion and
+invalid bounds/cursor rejection. All-workspace `pnpm typecheck` passed.
+Full isolated API suite passed (480 tests / 29 files); production build and diff
+check passed. Focused Playwright regression passed (1 test): real login, 60 rows,
+Older pay runs to 6 rows including the cancelled oldest run, cursor exhaustion,
+and Newest pay runs back to 60 rows. Synthetic fixtures use dedicated local
+services. Not deployed; publication and deployed verification remain pending.
+
+Reproduce with a separately migrated local database (explicit port other than
+5432/5442): `E2E_DATABASE_URL=<isolated-local-test-url> pnpm --filter @praxis/api
+exec tsx scripts/e2e-payruns.ts`, then `E2E_DATABASE_URL=<same-url>
+E2E_REDIS_URL=<isolated-local-redis-url> pnpm exec playwright test -c e2e
+tester-pay-runs.spec.ts`. The fixture refuses remote and normal development ports;
+it labels synthetic data and does not delete existing rows.
+
+The original shared local test database has a pre-existing failed migration (P3009).
+It was left intact. Dedicated local PostgreSQL/Redis containers are recorded in
+ignored monitor state; tests use explicit database and Redis overrides.
+
 ### YC review UX follow-up — 2 November 2026
 
 Implemented #167 evidence links in a separate tab with noopener/noreferrer and an

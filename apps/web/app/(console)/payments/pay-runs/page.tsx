@@ -17,8 +17,9 @@ const NEXT_STEP: Record<string, string> = {
 };
 
 /** Weekly pay runs (Monday to Monday): build → PM confirm → Finance approve → submit → provider → reconcile. */
-export default async function PayRunsPage() {
-  const { status, data } = await apiGet<{ items: PayRunDto[] }>('/pay-runs');
+export default async function PayRunsPage({ searchParams }: { searchParams: Promise<{ before?: string }> }) {
+  const { before } = await searchParams;
+  const { status, data } = await apiGet<{ items: PayRunDto[]; nextCursor: string | null }>(`/pay-runs${before ? `?before=${encodeURIComponent(before)}` : ''}`);
   if (status === 404) return <SupplyOff title="Pay runs" />;
   const items = data?.items ?? [];
   return (
@@ -28,6 +29,7 @@ export default async function PayRunsPage() {
         One run per week, built on Mondays for the previous Monday to Sunday. Admin releases it and submits it. Release sends no payment; submission is a separate action. Held and small balances carry into the next run.
       </p>
       <BuildPayRunForm />
+      {before && <Link href="/payments/pay-runs" className="mt-4 inline-block text-link underline">Newest pay runs</Link>}
       {items.length === 0 ? (
         <Empty>No pay runs yet.</Empty>
       ) : (
@@ -62,6 +64,7 @@ export default async function PayRunsPage() {
           </table>
         </div>
       )}
+      {data?.nextCursor && <Link href={`/payments/pay-runs?before=${encodeURIComponent(data.nextCursor)}`} className="mt-4 inline-block text-link underline">Older pay runs</Link>}
     </div>
   );
 }

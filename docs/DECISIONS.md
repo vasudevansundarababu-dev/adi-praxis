@@ -3043,3 +3043,14 @@ rolling out is final".
 - **Checked on a copy of live 605fed3e** (v4 → v6): carried word for word, the Admin's approval writes a v6 record,
   d451ebec unchanged, 337 rule versions byte-identical, the export names forge v6 on `tpl_xcbc2brsxg@4`.
 
+
+## D-132: the owner's expert answers on 605fed3e's KYC Judgment library, as drafts (owner as the expert, 28 Nov 2026)
+- **Source:** the "Answers" of SME-QUESTIONS-KYC-JUDGMENT-28NOV.md, relayed by the coordinator. They were applied with
+  `owner-decisions-20261127.ts --expert-answers`: one draft per rule from its latest approved version, audited as the
+  owner's answers. Nothing is approved by the tool; the owner approves on the one-rule screen.
+- **Drafts:** R-TEEN-JOINT-ACCOUNT-ADULT-ELIGIBILITY v2 (answers 1 and 2), R-BANK-SPECIFIC-RISK-WEIGHTS v2 (4),
+  R-CUSTOMER-RISK-FACTORS v2 (5), R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF v2 (6). Answer 3 needs no change.
+- **Answer 2 goes on the teen joint rule:** R-RELATIONSHIP-PROOF-OPTIONS is about custodial accounts, and its in-force v1
+  can't be corrected once its RC-3 scenario version follows it (D-130).
+- **Backing:** a line whose words the answer changes drops its copied document quote. Once approved, that line is
+  recorded as confirmed by the expert, not as backed by a quote that doesn't say the new words.

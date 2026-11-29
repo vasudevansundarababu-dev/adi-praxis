@@ -21,6 +21,7 @@ import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit 
  *   --decision3  decision 3: the owner's corrected conditions as drafts (only body.condition changes)
  *   --catalog-values <plans.json>  mechanical condition-value corrections from the allowed-value scan (drafts)
  *   --residency-ca  proposed drafts: residency eq "CA" (Canada) → governing_state eq "CA" on four California rules
+ *   --expert-answers  the owner's answers to the KYC Judgment expert questions (28 Nov), as drafts
  *   --dry     any mode, in a transaction that is rolled back
  */
 const args = process.argv.slice(2);
@@ -47,12 +48,13 @@ const citationsOf = async (tx: Tx, versionId: string): Promise<CitationEdit[]> =
   (await ruleVersionFull(tx, clientId, versionId)).citations.map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role as CitationEdit['role'], quote: c.quote, section: (c.locator as { section?: string | null })?.section ?? null }));
 
 /** A new draft of the rule from its latest approved version with `change` applied (no-op when that draft exists). */
-async function draftFrom(tx: Tx, key: string, decision: string, change: (b: PolicyRuleBody) => PolicyRuleBody, quotesFrom?: string) {
+async function draftFrom(tx: Tx, key: string, decision: string, change: (b: PolicyRuleBody) => PolicyRuleBody, quotesFrom?: string, dropQuote?: (c: CitationEdit) => boolean) {
   const { rule, latest, approved } = await ruleOf(tx, key);
   if (!approved) throw new Error(`${key}: no approved version`);
   if (latest.state === 'EXCLUDED') throw new Error(`${key}: excluded`);
   const body = change(approved.body as PolicyRuleBody);
-  const v = await editRule(tx, { loadText: loadText as never }, { clientId, projectId: P, ruleId: rule.id, actorId: ACTOR, expectedContentHash: latest.contentHash, body, citations: await citationsOf(tx, quotesFrom ?? approved.id) }, audit(tx, decision));
+  const citations = (await citationsOf(tx, quotesFrom ?? approved.id)).filter((c) => !dropQuote?.(c));
+  const v = await editRule(tx, { loadText: loadText as never }, { clientId, projectId: P, ruleId: rule.id, actorId: ACTOR, expectedContentHash: latest.contentHash, body, citations }, audit(tx, decision));
   log.push(`${key}: v${v.version} ${v.state}${v.id === latest.id ? ' (already there)' : ''}`);
   return { rule, version: v };
 }
@@ -215,7 +217,101 @@ async function residencyCa(tx: Tx) {
   }
 }
 
-const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : null;
+/**
+ * The owner's answers to the KYC Judgment expert questions (28 Nov 2026, the owner as the expert; relayed by the
+ * coordinator from SME-QUESTIONS-KYC-JUDGMENT-28NOV.md, "Answers"). One draft per rule from its latest approved version;
+ * nothing is approved, and a rule whose latest version is already a different draft is refused, not overwritten.
+ *   1 + 2  R-TEEN-JOINT-ACCOUNT-ADULT-ELIGIBILITY: applies to the adult labelled "primary" (as well as "joint"), and a
+ *          school record naming the adult as guardian is valid proof. Answer 2 goes here, not into
+ *          R-RELATIONSHIP-PROOF-OPTIONS: that rule's in-force v1 can't be corrected once its RC-3 scenario version follows
+ *          it (D-130 order), and its v1 is about custodial accounts.
+ *   3      no change (R-SCHOOL-RECORD-CASE-UPDATE).
+ *   4      R-BANK-SPECIFIC-RISK-WEIGHTS: the bank's count of listed factors, and the separate High criteria.
+ *   5      R-CUSTOMER-RISK-FACTORS: "several minor accounts" is three or more, counting the one being opened.
+ *   6      R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF: either proof of the name change or a new ID in the current name.
+ */
+const EXPERT = 'owner as the expert, answers to the KYC Judgment questions (28 Nov); draft, awaiting owner approval';
+const ANSWER = (n: string) => `Expert answer ${n} (owner, 28 Nov)`;
+/** The lines whose words the answer changes lose their copied quote, so on approval they read as backed by the expert
+ * (C1 backing expert_confirmed), not by a document quote that doesn't say the new words. */
+const onLines = (...prefixes: string[]) => (c: CitationEdit) => prefixes.some((p) => c.fieldPath.startsWith(p));
+const EXPERT_DRAFTS: { key: string; answer: string; change: (b: PolicyRuleBody) => PolicyRuleBody; dropQuote: (c: CitationEdit) => boolean }[] = [
+  {
+    key: 'R-TEEN-JOINT-ACCOUNT-ADULT-ELIGIBILITY',
+    answer: '1, 2',
+    dropQuote: onLines('requirement', 'applicability', 'condition'),
+    change: (b) =>
+      lib(
+        {
+          ...b,
+          requirement: "The adult on a teen joint account must be the minor's parent or guardian. A school record naming the adult as guardian is valid proof of guardianship.",
+          condition: { all: [{ op: 'eq', fact: 'product', value: 'teen_joint' }, { op: 'in', fact: 'party_role', value: ['primary', 'joint'] }] } as PolicyRuleBody['condition'],
+          applicability: { ...b.applicability, conditionText: 'For the adult on a teen joint account (the party labelled primary or joint).' },
+        },
+        { change: { kind: 'clarifies', summary: `Applies to the adult on a teen joint account, labelled primary; a school record naming the adult as guardian is valid proof. ${ANSWER('1, 2')}.` } },
+      ),
+  },
+  {
+    key: 'R-BANK-SPECIFIC-RISK-WEIGHTS',
+    answer: '4',
+    dropQuote: onLines('requirement'),
+    change: (b) =>
+      lib(
+        {
+          ...b,
+          requirement:
+            "This bank rates a customer by the number of listed customer risk factors: 0 or 1 factor is Low, 2 factors is Medium, and 3 or more is High. A customer who meets a separate High criterion (a politically exposed person, a cash-intensive business, a high-risk country, more than two ownership layers, or negative news) is High on that alone.",
+        },
+        { change: { kind: 'clarifies', summary: `The bank's weights: 0–1 listed factors Low, 2 Medium, 3 or more High; a separate High criterion makes the customer High on its own. ${ANSWER('4')}.` } },
+      ),
+  },
+  {
+    key: 'R-CUSTOMER-RISK-FACTORS',
+    answer: '5',
+    dropQuote: (c) => c.fieldPath.startsWith('requirement') || (c.fieldPath.startsWith('exceptions') && /several minor accounts/i.test(c.quote)),
+    change: (b) => {
+      const several = 'Several minor accounts opened by one custodian';
+      const items = b.exceptions.kind === 'listed' ? b.exceptions.items.map((e) => (e.statement === several ? { ...e, statement: 'Three or more minor accounts opened by one custodian, counting the one being opened' } : e)) : null;
+      if (!b.requirement.includes('several minor accounts opened by one custodian') || !items?.some((e) => e.statement.startsWith('Three or more'))) throw new Error('R-CUSTOMER-RISK-FACTORS: the "several minor accounts" wording was not found');
+      return lib(
+        { ...b, requirement: b.requirement.replace('several minor accounts opened by one custodian', 'three or more minor accounts opened by one custodian, counting the one being opened'), exceptions: { ...b.exceptions, items } },
+        { change: { kind: 'clarifies', summary: `"Several minor accounts" is three or more by one custodian, counting the one being opened. ${ANSWER('5')}.` } },
+      );
+    },
+  },
+  {
+    key: 'R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF',
+    answer: '6',
+    dropQuote: onLines('requirement', 'exceptions'),
+    change: (b) =>
+      lib(
+        {
+          ...b,
+          requirement:
+            'When the application shows a married name and the identity document shows a maiden name, or the reverse, the officer requests either proof of the name change (for example, a marriage certificate) or a new identity document in the current name. Either one satisfies the request.',
+          exceptions: { kind: 'listed', items: [{ statement: 'Proof of the name change, for example a marriage certificate', conditions: null }, { statement: 'A new identity document in the current name', conditions: null }] } as PolicyRuleBody['exceptions'],
+        },
+        { change: { kind: 'clarifies', summary: `Either proof of the name change (e.g. a marriage certificate) or a new ID in the current name satisfies it. ${ANSWER('6')}.` } },
+      ),
+  },
+];
+async function expertAnswers(tx: Tx) {
+  decidedBy = { decidedBy: 'owner, as the expert', answers: 'SME-QUESTIONS-KYC-JUDGMENT-28NOV.md, Answers 1–6', decidedOn: '2026-11-28', relayedBy: 'coordinator session', note: 'drafts; awaiting owner approval' };
+  requestId = 'expert-answers-20261128';
+  for (const d of EXPERT_DRAFTS) {
+    const { latest, approved } = await ruleOf(tx, d.key);
+    if (!approved) throw new Error(`${d.key}: no approved version`);
+    if (latest.id !== approved.id) {
+      const planned = d.change(approved.body as PolicyRuleBody);
+      const b = latest.body as PolicyRuleBody;
+      if (latest.state === 'DRAFT' && b.requirement === planned.requirement && JSON.stringify(b.condition) === JSON.stringify(planned.condition)) { log.push(`${d.key}: v${latest.version} DRAFT (already there)`); continue; }
+      throw new Error(`${d.key}: has a newer version (v${latest.version} ${latest.state}); not drafted`);
+    }
+    await draftFrom(tx, d.key, `${EXPERT}; answer ${d.answer}`, d.change, undefined, d.dropQuote);
+  }
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : args.includes('--expert-answers') ? expertAnswers : null;
 if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
 const ROLLBACK = new Error('dry run: rolled back');
 try {

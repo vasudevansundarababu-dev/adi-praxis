@@ -23,6 +23,7 @@ import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit 
  *   --residency-ca  proposed drafts: residency eq "CA" (Canada) → governing_state eq "CA" on four California rules
  *   --expert-answers  the owner's answers to the KYC Judgment expert questions (28 Nov), as drafts
  *   --fold-school-record  expert answer 3: R-SCHOOL-RECORD-CASE-UPDATE folded into the RC-3 version (draft) and excluded
+ *   --d193-conditions  D-193 (owner, 29 Nov): conditions, from the rule's own words, for rules that had none (drafts)
  *   --dry     any mode, in a transaction that is rolled back
  */
 const args = process.argv.slice(2);
@@ -342,7 +343,42 @@ async function foldSchoolRecord(tx: Tx) {
   await exclude(tx, FOLDED, `merged into ${FOLD_INTO} as its RC-3 version (expert answer 3, 28 Nov)`, D);
 }
 
-const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : args.includes('--expert-answers') ? expertAnswers : args.includes('--fold-school-record') ? foldSchoolRecord : null;
+/**
+ * D-193 (owner, 29 Nov: "Yes, go with your recommendation for D-193"): a rule with no condition applies to every case.
+ * These rules' own words limit them to one situation that a catalog fact already expresses, so each gets that condition
+ * as a draft. The requirement and its quotes are unchanged. Rules whose situation no catalog fact expresses (the name
+ * variants, screening hits, risk outcomes) are not drafted here: see authoring-d193-conditions.md.
+ */
+const D193 = 'owner decision D-193 (29 Nov): condition from the rule\'s own words ("Yes, go with your recommendation for D-193")';
+const D193_FIXES: { key: string; condition: unknown; appliesText: string }[] = [
+  { key: 'R-REMOTE-ACCOUNT-NON-DOCUMENTARY-CHECK', condition: { op: 'eq', fact: 'opening_channel', value: 'remote' }, appliesText: 'When the account is opened remotely.' },
+  { key: 'R-US-PERSON-IDENTIFICATION-NUMBER', condition: { op: 'eq', fact: 'citizenship', value: 'US' }, appliesText: 'When the customer is a US person.' },
+  { key: 'R-NON-US-PERSON-IDENTIFICATION-NUMBER', condition: { op: 'ne', fact: 'citizenship', value: 'US' }, appliesText: 'When the customer is not a US person.' },
+  { key: 'R-INDIVIDUAL-ADDRESS-TYPES', condition: { op: 'eq', fact: 'customer_type', value: 'individual' }, appliesText: 'Before an account is opened for an individual customer.' },
+  { key: 'R-INDIVIDUAL-ACCOUNT-REQUIRED-DATA', condition: { op: 'eq', fact: 'product', value: 'individual' }, appliesText: 'For a standard individual account.' },
+];
+async function d193Conditions(tx: Tx) {
+  decidedBy = { decidedBy: 'owner', ownerWords: 'Yes, go with your recommendation for D-193', decidedOn: '2026-11-29', relayedBy: 'coordinator session', note: 'drafts; awaiting owner approval' };
+  requestId = 'd193-conditions-20261129';
+  for (const f of D193_FIXES) {
+    const { latest, approved } = await ruleOf(tx, f.key);
+    if (!approved) throw new Error(`${f.key}: no approved version`);
+    if (latest.id !== approved.id) {
+      const b = latest.body as PolicyRuleBody;
+      if (latest.state === 'DRAFT' && JSON.stringify(b.condition) === JSON.stringify(f.condition)) { log.push(`${f.key}: v${latest.version} DRAFT (already there)`); continue; }
+      throw new Error(`${f.key}: has a newer version (v${latest.version} ${latest.state}); not drafted`);
+    }
+    if ((approved.body as PolicyRuleBody).condition != null) throw new Error(`${f.key}: already has a condition; not drafted`);
+    await draftFrom(tx, f.key, D193, (b) =>
+      lib(
+        { ...b, condition: f.condition as PolicyRuleBody['condition'], applicability: { ...b.applicability, universal: false, conditionText: f.appliesText } },
+        { change: { kind: 'clarifies', summary: "Condition added from the rule's own words; it applied to every case before (owner decision D-193, 29 Nov)." } },
+      ),
+    );
+  }
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : args.includes('--expert-answers') ? expertAnswers : args.includes('--fold-school-record') ? foldSchoolRecord : args.includes('--d193-conditions') ? d193Conditions : null;
 if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
 const ROLLBACK = new Error('dry run: rolled back');
 try {

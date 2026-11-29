@@ -3058,3 +3058,23 @@ rolling out is final".
   was a first version in force from 2026-01-01, and a first version can't be scenario-only. Its sentence and condition
   became the v3 draft of R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS, the RC-3 scenario version, with both rules' quotes,
   and R-SCHOOL-RECORD-CASE-UPDATE was excluded (`--fold-school-record`, as in decision 2).
+
+## D-133: conditions for 605fed3e rules that had none, from the rule's own words (owner decision D-193, 29 Nov 2026)
+- The owner: "Yes, go with your recommendation for D-193". A rule with `condition: null` applies to every case.
+  - The RL Gym key listed R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF as decisive on 414 of 432 cases, but only 78 have a name variant.
+- **Drafted** (`owner-decisions-20261127.ts --d193-conditions`). These five rules' own words name a situation a catalog fact already expresses:
+  - R-REMOTE-ACCOUNT-NON-DOCUMENTARY-CHECK: `opening_channel eq remote`;
+  - R-US-PERSON-IDENTIFICATION-NUMBER: `citizenship eq US`;
+  - R-NON-US-PERSON-IDENTIFICATION-NUMBER: `citizenship ne US`;
+  - R-INDIVIDUAL-ADDRESS-TYPES: `customer_type eq individual`;
+  - R-INDIVIDUAL-ACCOUNT-REQUIRED-DATA: `product eq individual`.
+- **How the drafts are made:** each is a v2 draft. Only the condition and the Applies-to line change, the quotes stay, and the change kind is `clarifies`. Nothing is approved.
+- **Not drafted: R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF.** No fact in `kyc-judgment-openenv.facts@1` says whether the names differ.
+  - We don't invent a fact, and `document_kinds = marriage_certificate` would be wrong, because the rule applies exactly when that proof may be missing.
+  - Proposed: `name_variants`, an enum list with the values `married_maiden`, `accent_or_transliteration`, `double_surname`, `suffix`, `middle_initial`, `nickname`, `swapped_first_last`. It would also give conditions to the six other name-variant rules.
+  - It is a Studio and RL Gym change (a TS row).
+- **The rest of the 55 rules with no condition, left as they are:**
+  - 25 are universal;
+  - 11 more need a fact the catalog lacks (screening outcome, cash-intensive business, high-risk country, TIN kind, a policy update inside a customer document);
+  - 9 depend on a result the agent works out (the risk rating, the verification result, missing information). For these, a case-fact condition would be circular. They are flagged to Studio and the RL Gym.
+- **Details:** the shared notes file `authoring-d193-conditions.md`.

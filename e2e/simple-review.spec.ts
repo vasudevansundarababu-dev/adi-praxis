@@ -19,7 +19,8 @@ test('one rule at a time: approve, change something, exclude', async ({ page }) 
   await page.getByLabel('Password').fill(fx.pm.password);
   await page.getByRole('button', { name: /sign in/i }).click();
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
-  await page.goto(`${WEB}/projects/${fx.projectId}/policy`);
+  // D-199: "Review rules one at a time" is on the "4. Review rules" tab.
+  await page.goto(`${WEB}/projects/${fx.projectId}/policy?tab=review`);
   await page.getByRole('link', { name: 'Review rules one at a time' }).click();
   await page.waitForURL(/\/policy\/review/, { timeout: 30_000 });
   const screen = page.locator('[data-simple-review]');

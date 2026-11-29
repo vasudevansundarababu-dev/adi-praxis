@@ -3078,3 +3078,27 @@ rolling out is final".
   - 11 more need a fact the catalog lacks (screening outcome, cash-intensive business, high-risk country, TIN kind, a policy update inside a customer document);
   - 9 depend on a result the agent works out (the risk rating, the verification result, missing information). For these, a case-fact condition would be circular. They are flagged to Studio and the RL Gym.
 - **Details:** the shared notes file `authoring-d193-conditions.md`.
+
+## D-134: the Policy page in the owner's tab design, and the export's full SHA-256 (owner decision D-199, 29 Nov 2026)
+- **What the owner said** (29 Nov, after export r4): "Sha is trunctated. I think this page is getting redesigned right? I have already given u a new design right".
+  - The design is `praxis/mockups/policy-tabs.html` in the design repo (27 Nov).
+- **Five tabs.** A policy-library project's Policy page now has five tabs under the setup checklist: 1 Documents, 2 Extract candidates, 3 Facts, 4 Review rules, 5 Export & publish (`components/policy/policy-tabs.tsx`).
+- **The tab is in the URL.** The selected tab is in `?tab=`, so reload, Back and a shared link keep it.
+  - Without `?tab=`, a link into the review queue (`fact`, `qf`, `queuePage`, `hl`) opens Review rules.
+  - Otherwise the page opens on the checklist's next step.
+- **Panels are hidden, not removed.** Every panel is still rendered and only hidden, so each table keeps its own state and URL parameters.
+  - A link to an anchor in a panel opens that panel first: `/policy#review-queue` from the rule pages, and the checklist's `#documents`, `#facts`, `#ai-suggestions` and `#export`.
+  - The fact list's rule counts link with `tab=review`.
+- **Markup and layout only.** Every action and gate is the same component as before: the review queue, Review rules one at a time, Publish rule set, Export policy library (C1) and the checks.
+  - **One move:** AI preparation (AiSuggestions) moved from the top of the review queue to the Extract candidates tab, where the mockup puts it, with its own document choice. It is the same step for every draft or one document's drafts.
+  - Projects that don't use the review queue keep their page unchanged.
+- **The full SHA-256.** Each export row shows the file's full SHA-256, wrapping, with a Copy button, labelled "File SHA-256 (for Studio)" and explained as bytes_sha256, the value Studio's Rule imports asks for (`components/hash.tsx` `FullHash`).
+  - Other short hashes (document versions, rule set digests, source quotes, task review sources, receipts, bundles) use `ShortHash`: the short form, the full value on hover, and Copy for the full value.
+- **Tables in the tabs (§3a, from the D-197 audit):**
+  - the export list is now a paged table;
+  - the document details list is paged;
+  - the documents, export, published-versions and facts lists say what creates their first record;
+  - the fact search shows "No matches for 'x'. Clear search";
+  - published versions show a loading line instead of "No rule set published yet." while they load.
+  - The list pieces live in one file, `components/table/record-table.tsx`, so the coming shared table component replaces them in one place.
+- **Help.** Each tab ends with help in plain words, with an example (`POLICY_TAB_HELP`). The page help, which the Support Bot reads, describes the tabs and the export's file SHA-256.

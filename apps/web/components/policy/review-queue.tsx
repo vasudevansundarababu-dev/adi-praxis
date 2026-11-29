@@ -146,7 +146,32 @@ export function AiSuggestions({ projectId, documentId, documentTitle, initialRun
   );
 }
 
-export function ReviewQueuePanel({ projectId, initial, enrichment = null, initialFact = '' }: { projectId: string; initial: QueueData | null; enrichment?: EnrichmentRun | null; initialFact?: string }) {
+/**
+ * D-199 (owner's tab design, 29 Nov 2026): AI preparation on the Extract candidates tab, for every draft or one document's
+ * drafts. The same AiSuggestions step the review queue showed, with its own document choice.
+ */
+export function AiPreparation({ projectId, documents, initialRun = null }: { projectId: string; documents: Array<{ id: string; title: string }>; initialRun?: EnrichmentRun | null }) {
+  const [documentId, setDocumentId] = useState('');
+  const title = documents.find((d) => d.id === documentId)?.title ?? null;
+  return (
+    <div data-ai-preparation>
+      <label htmlFor="ai-doc" className="flex max-w-md flex-col text-sm">
+        <span className="font-medium">Document</span>
+        <select id="ai-doc" className="input mt-1" value={documentId} onChange={(e) => setDocumentId(e.target.value)}>
+          <option value="">All documents</option>
+          {documents.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <AiSuggestions projectId={projectId} documentId={documentId} documentTitle={title} initialRun={initialRun} />
+    </div>
+  );
+}
+
+export function ReviewQueuePanel({ projectId, initial, enrichment = null, initialFact = '', showAiSuggestions = true }: { projectId: string; initial: QueueData | null; enrichment?: EnrichmentRun | null; initialFact?: string; showAiSuggestions?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -285,7 +310,17 @@ export function ReviewQueuePanel({ projectId, initial, enrichment = null, initia
           ))}
         </ul>
       )}
-      <AiSuggestions projectId={projectId} documentId={filters.documentId} documentTitle={docTitle} initialRun={enrichment} />
+      {showAiSuggestions ? (
+        <AiSuggestions projectId={projectId} documentId={filters.documentId} documentTitle={docTitle} initialRun={enrichment} />
+      ) : (
+        <p className="mt-2 text-sm text-fg-muted">
+          AI preparation (library details and when each rule applies) runs on the{' '}
+          <a className="text-link hover:underline" href="#ai-suggestions">
+            Extract candidates
+          </a>{' '}
+          tab.
+        </p>
+      )}
       <div className="mt-4 grid gap-3 md:grid-cols-5" role="search" aria-label="Filter the review queue">
         <label htmlFor="q-text" className="flex flex-col text-sm">
           <span className="font-medium">Search</span>

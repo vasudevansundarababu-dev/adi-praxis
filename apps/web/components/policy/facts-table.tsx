@@ -4,6 +4,7 @@ import { usePagedRows } from '@praxis/shared/ui/use-page';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { ClientPager } from '@/components/pager';
+import { EmptyState, NoMatches, Toolbar } from '@/components/table/record-table';
 import { filterFacts, NO_DESCRIPTION, originText, queueForFact, typeText, type FactRow } from './facts-logic';
 
 /**
@@ -14,13 +15,18 @@ export function FactsTable({ projectId, rows }: { projectId: string; rows: FactR
   const [q, setQ] = useState('');
   const shown = useMemo(() => filterFacts(rows, q), [rows, q]);
   const paged = usePagedRows(shown, { param: 'factsPage', resetKey: q });
+  if (!rows.length) return <EmptyState>No facts yet. Load the environment’s fact catalog on this tab; its facts appear here.</EmptyState>;
   return (
     <div>
-      <label htmlFor="facts-q" className="flex max-w-sm flex-col text-sm">
-        Search
-        <input id="facts-q" className="input mt-1" value={q} placeholder="Variable or description" onChange={(e) => setQ(e.target.value)} />
-      </label>
-      <table className="mt-3 w-full text-left text-sm">
+      <Toolbar
+        search={
+          <label htmlFor="facts-q" className="flex max-w-sm flex-col text-sm">
+            Search
+            <input id="facts-q" type="search" className="input mt-1" value={q} placeholder="Variable or description" onChange={(e) => setQ(e.target.value)} />
+          </label>
+        }
+      />
+      <table className="w-full text-left text-sm">
         <caption className="sr-only">Facts conditions can use</caption>
         <thead className="text-xs text-fg-muted">
           <tr>
@@ -65,7 +71,11 @@ export function FactsTable({ projectId, rows }: { projectId: string; rows: FactR
           ))}
         </tbody>
       </table>
-      {shown.length === 0 && <p className="mt-2 text-sm text-fg-muted">No fact matches this search.</p>}
+      {shown.length === 0 && (
+        <div className="mt-2">
+          <NoMatches query={q} onClear={() => setQ('')} />
+        </div>
+      )}
       <ClientPager paged={paged} noun="facts" singular="fact" />
     </div>
   );

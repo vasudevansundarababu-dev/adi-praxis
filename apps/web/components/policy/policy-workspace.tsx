@@ -6,9 +6,11 @@ import { useEffect, useState } from 'react';
 import { mutate } from '@/lib/client-api';
 import { elapsed, isActive, pollExtraction, stageLabel } from './extraction-progress';
 import { ClientPager } from '@/components/pager';
+import { EmptyState, TableLoading } from '@/components/table/record-table';
 import { RulesTable } from './rules-table';
 import type { AnnotatedRow } from './annotation-logic';
 import { MARKING_LABEL, type AnnotationFlag, type MandatoryMarking } from '@praxis/shared';
+import { ShortHash } from '@/components/hash';
 
 export interface DocVersion {
   id: string;
@@ -154,6 +156,11 @@ export function Documents({ projectId, data }: { projectId: string; data: Docume
         Policy documents
       </h2>
       <p className="text-fg-muted">PDF, Word (.docx), plain text or Markdown, up to {data.maxPages} pages and 10 MB. Each upload is kept as an immutable version; a new upload never changes earlier versions.</p>
+      {data.items.length === 0 && (
+        <div className="mt-3">
+          <EmptyState>No policy document yet. Upload the first one below: a PDF, Word, text or Markdown file.</EmptyState>
+        </div>
+      )}
       {data.items.length > 0 && (
         <>
         <table className="mt-3 w-full text-left">
@@ -181,8 +188,8 @@ export function Documents({ projectId, data }: { projectId: string; data: Docume
                     {v.pageCount}
                     {v.pageCountMethod === 'text_estimate' && <span className="text-fg-muted"> (estimated)</span>}
                   </td>
-                  <td className="font-mono text-xs" title={v.sha256}>
-                    {v.sha256.slice(0, 12)}…
+                  <td>
+                    <ShortHash value={v.sha256} label="document SHA-256" />
                   </td>
                 </tr>
               );
@@ -436,7 +443,7 @@ const markingText = (c: Record<string, number> | undefined) =>
 /** Published rule-set versions with their rules per marking (mockup step 6, approved 15 Nov 2026). */
 export function PublishedVersions({ items }: { items: PublishedSet[] }) {
   const paged = usePagedRows(items, { param: 'versionsPage' });
-  if (!items.length) return <p className="mt-3 text-fg-muted">No rule set published yet.</p>;
+  if (!items.length) return <div className="mt-3"><EmptyState>No rule set published yet. Press “Publish rule set” above to publish version 1.</EmptyState></div>;
   return (
     <div className="mt-4">
       <h3 className="font-semibold">Published versions</h3>
@@ -459,7 +466,7 @@ export function PublishedVersions({ items }: { items: PublishedSet[] }) {
               </td>
               <td>{s.ruleCount}</td>
               <td className="text-xs">{markingText(s.markingCounts)}</td>
-              <td className="font-mono text-xs">{s.digest.slice(0, 8)}…</td>
+              <td><ShortHash value={s.digest} length={8} label="rule set digest" /></td>
               <td className="text-xs">{new Date(s.createdAt).toISOString().slice(0, 16).replace('T', ' ')}</td>
             </tr>
           ))}
@@ -475,14 +482,15 @@ export function Publish({ projectId, preview }:{ projectId: string; preview: Pre
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [sets, setSets] = useState<PublishedSet[]>([]);
+  // D-199: null until the list arrives, so the page says it is loading instead of "No rule set published yet."
+  const [sets, setSets] = useState<PublishedSet[] | null>(null);
   const latestVersion = preview?.latest?.version ?? null;
   useEffect(() => {
     let stop = false;
     void fetch(`/api/v1/projects/${projectId}/policy/rule-sets`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((d: { items: PublishedSet[] }) => !stop && setSets(d.items))
-      .catch(() => undefined);
+      .catch(() => !stop && setSets([]));
     return () => {
       stop = true;
     };
@@ -562,7 +570,7 @@ export function Publish({ projectId, preview }:{ projectId: string; preview: Pre
         Publish rule set
       </button>
       <Message m={msg} />
-      <PublishedVersions items={sets} />
+      {sets === null ? <div className="mt-3"><TableLoading what="published versions" /></div> : <PublishedVersions items={sets} />}
     </section>
   );
 }

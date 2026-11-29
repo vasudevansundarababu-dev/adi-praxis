@@ -84,7 +84,23 @@ describe('(b)–(d) library setup on the Policies page', () => {
     expect(t).toContain('Federal KYC policy');
     expect(t).toContain('Set the kind (official text or bank policy)');
     expect(html).toContain('href="/api/v1/projects/p/policy/library-exports/1"');
-    expect(t).toContain('Revision 1 · 12 rules, 14 versions');
+    expect(t).toContain('Revision 1');
+    expect(t).toContain('12 rules, 14 versions');
+    // D-199 (owner, 29 Nov 2026: "Sha is truncated"): the file's full SHA-256, the value Studio's Rule imports wants, with Copy.
+    expect(t).toContain('b'.repeat(64));
+    expect(t).toContain('File SHA-256 (for Studio)');
+    expect(t).toContain('bytes_sha256');
+    expect(html).toContain(`data-copy="${'b'.repeat(64)}"`);
     expect(a11yProblems(html)).toEqual([]);
+  });
+
+  it('says how to make the first export, and pages the export list (D-199, §3a)', () => {
+    const none = text(renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: 1, catalogId: 'c' }} exports={[]} />));
+    expect(none).toContain('No export yet. Press “Export policy library (C1)” above to make revision 1.');
+    const many = Array.from({ length: 12 }, (_, i) => ({ revision: 12 - i, exportId: `plx-${12 - i}`, sha256: String(i % 10).repeat(64), rules: 1, versions: 1, at: '2026-11-25T12:00:00Z' }));
+    const t = text(renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: 1, catalogId: 'c' }} exports={many} />));
+    expect(t).toContain('Showing 10 of 12 revisions');
+    expect(t).toContain('Revision 12');
+    expect(t).not.toContain('Revision 2 ');
   });
 });

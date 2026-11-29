@@ -29,7 +29,9 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   for (const k of ['R-E2E-J-EXCLUDE-ME', 'R-E2E-J-CONFIRM-IN-QUEUE']) expect((await api('POST', '/policy/rules', complete(k))).status()).toBe(201);
 
   // 1. AI suggests exclude → the group tick → Exclude selected (reasons pre-filled) → confirm.
+  // D-199: "Review rules one at a time" is on the "4. Review rules" tab; open it as a PM would.
   await page.goto(`${WEB}/projects/${fx.projectId}/policy`);
+  await page.getByRole('tab', { name: /Review rules/ }).click();
   await page.getByRole('link', { name: 'Review rules one at a time' }).click();
   await page.waitForURL(/\/policy\/review/);
   const screen = page.locator('[data-simple-review]');
@@ -103,9 +105,14 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   await queue.getByRole('button', { name: 'Yes, confirm 1' }).click();
   expect((await confirmed).status()).toBe(200);
   await page.reload();
+  // D-199: the export is on the "5. Export & publish" tab.
+  await page.getByRole('tab', { name: /Export & publish/ }).click();
   const exported = page.waitForResponse((r) => r.url().includes('/library-exports') && r.request().method() === 'POST');
   await page.getByRole('button', { name: 'Export policy library (C1)' }).click();
   const res = await exported;
   expect(res.status(), await res.text()).toBe(201);
-  expect(((await res.json()) as { rules: number }).rules).toBe(3);
+  const body = (await res.json()) as { rules: number; sha256: string };
+  expect(body.rules).toBe(3);
+  // D-199 ("Sha is truncated"): the export row shows the file's full SHA-256, with Copy.
+  await expect(page.locator('[data-export-list] [data-full-hash]').first()).toHaveText(body.sha256, { timeout: 30_000 });
 });

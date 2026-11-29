@@ -4,7 +4,7 @@
  * Each paragraph starts with its heading (before the first full stop), which the offline bot matches on; paragraphs are
  * separated by blank lines. Keep it in step with the page when it changes.
  */
-export const POLICY_PAGE_HELP = `POLICY PAGE (PM, Admin). For a policy-library project (for example KYC Judgment), the project's Policy page (headed "Policy rules") builds the policy library the benchmark uses. For these projects the Policies tab on the project page opens it; other projects keep their rules on the Policies tab itself. It opens with a setup checklist of five steps: Documents, Facts, AI suggestions, Review and Export. The step to do next is highlighted. Each step's button takes you to the part of the page where you do it.
+export const POLICY_PAGE_HELP = `POLICY PAGE (PM, Admin). For a policy-library project (for example KYC Judgment), the project's Policy page (headed "Policy rules") builds the policy library the benchmark uses. For these projects the Policies tab on the project page opens it; other projects keep their rules on the Policies tab itself. It opens with a setup checklist of five steps: Documents, Facts, AI suggestions, Review and Export. The step to do next is highlighted. Under it the page has five tabs: 1. Documents, 2. Extract candidates, 3. Facts, 4. Review rules and 5. Export & publish. Each step's button opens its tab, and the tab you are on stays in the address, so a reload or a shared link opens the same tab.
 
 POLICY CHECKLIST STEP 1, DOCUMENTS. Upload each policy document (official texts such as a federal or state rule, and the bank's own policies) and set its details: kind (official text or bank policy), ISO jurisdiction (US, or a state such as US-CA), and for an official text where and when it was downloaded. Also set the date it is in force from. A document is "Ready" when all of these are set. Rules are extracted from the documents as drafts.
 
@@ -74,6 +74,8 @@ READY TO CONFIRM, AND "CONFIRM ALL READY". A rule with nothing left to do reads 
 
 POLICY CHECKLIST STEP 5, EXPORT. "Export policy library (C1)" builds the policy library the benchmark serves: every approved rule with its versions, conditions, library details and derived facts, as one file with a revision number. If anything is missing, the export lists what to fix and nothing is exported. Each export is kept; download its exact file from the list.
 
+EXPORT FILE SHA-256. Each exported revision shows its File SHA-256 in full, with a Copy button. It is the SHA-256 of the downloaded file's exact bytes (bytes_sha256), and it is the value Studio's Rule imports asks for with the file. Example: revision 4's file SHA-256 starts 50b7d60e; press Copy and paste the whole value into Studio. Other hashes on the page (a document version's SHA-256, a rule set digest) are shown short, with the full value on hover and a Copy button.
+
 WHY AI SUGGESTIONS ARE NOT APPROVAL. The AI can be wrong about what a rule says or when it applies. So it only drafts: it fills in suggestions for drafts nobody edited, and offers them for drafts a person has edited. A person checks each rule against its source quote and confirms it in the review queue. Only that confirm approves a rule, and only approved rules are exported.`;
 
 /** The help as [heading, body] pairs, for the page's own help section. */
@@ -87,3 +89,22 @@ export function policyHelpSections(text = POLICY_PAGE_HELP): { heading: string; 
       return i < 0 ? { heading: p, body: '' } : { heading: p.slice(0, i), body: p.slice(i + 2) };
     });
 }
+
+export type PolicyTabKey = 'documents' | 'extract' | 'facts' | 'review' | 'export';
+
+/**
+ * One help paragraph per Policy page tab (D-199, owner 29 Nov 2026), each with an example, shown at the foot of its tab.
+ * Plain business English; POLICY_PAGE_HELP stays the Support Bot's full source.
+ */
+export const POLICY_TAB_HELP: Record<PolicyTabKey, string> = {
+  documents:
+    'Documents are the regulations and bank rules the library is built from; each rule links back to its document. Kind says who wrote it: a regulator (official text) or your bank (bank policy). In force from is the date its rules start to apply; each rule inherits it unless the rule says otherwise. Example: the California rules are in force from 27 Nov 2026, jurisdiction US-CA.',
+  extract:
+    'A candidate is a draft rule the AI found in a document. Every candidate keeps the exact words it came from, and nothing is approved here. AI preparation then fills in what it can for the drafts (library details, when each rule applies), for every document or for one. Example: “A non-US citizen must present a permanent resident card, or a visa with a foreign passport” from bank rule §1.3. You approve or exclude each candidate in tab 4.',
+  facts:
+    'A fact is one detail of a case that a rule can check. Each comes from the case data, or is defined by a rule of the library. Example: the teen joint account rule applies when product is teen_joint; age_on_submission is the age in whole years on the day the application was submitted. Click a rule count to see those rules in Review rules.',
+  review:
+    'Review each draft rule against its source. ✓ Correct, approve means “this is the right reading of the rule, and it applies when shown”; ✎ Change something: say how it should be read, in your own words; Exclude: it doesn’t belong in the library. Example: “Report blocked property to OFAC within 10 days” is AML work after opening, so exclude it. Review rules one at a time is the simple screen; the queue below shows every draft with its next action.',
+  export:
+    'Export policy library (C1) freezes the approved rules as a numbered revision: the file the benchmark reads. Copy its File SHA-256, with the file, into Studio’s Rule imports. Publish rule set is separate: it freezes the approved rules for this project’s own tasks, which keep the version they were written against. Example: after approving five rules, press Publish rule set (v6), then Export policy library (C1) (revision 4).',
+};

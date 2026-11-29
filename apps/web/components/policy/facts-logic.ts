@@ -43,7 +43,7 @@ export function originText(r: Pick<FactRow, 'origin' | 'sourceField' | 'definedB
 }
 
 /** The review queue filtered to the rules whose condition names the fact. */
-export const queueForFact = (projectId: string, factId: string) => `/projects/${projectId}/policy?fact=${encodeURIComponent(factId)}#review-queue`;
+export const queueForFact = (projectId: string, factId: string) => `/projects/${projectId}/policy?fact=${encodeURIComponent(factId)}&tab=review#review-queue`;
 
 /** Facts with no description in the catalog (the page shows "No description"; nothing is made up). */
 export const undescribed = (rows: readonly Pick<FactRow, 'id' | 'description'>[]) => rows.filter((r) => !r.description).map((r) => r.id);

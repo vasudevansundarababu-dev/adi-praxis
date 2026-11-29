@@ -1,8 +1,12 @@
 'use client';
 
 import { jurisdictionProblem } from '@praxis/shared';
+import { usePagedRows } from '@praxis/shared/ui/use-page';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { FullHash } from '@/components/hash';
+import { ClientPager } from '@/components/pager';
+import { EmptyState } from '@/components/table/record-table';
 import { mutate } from '@/lib/client-api';
 import { documentLibraryProblem, documentReady, type LibraryDocument, type LibraryExportRow } from './library-logic';
 
@@ -93,13 +97,18 @@ function DocumentRow({ projectId, d }: { projectId: string; d: LibraryDocument }
 
 /** Each document's library details, editable at any time. */
 export function DocumentDetailsList({ projectId, documents }: { projectId: string; documents: LibraryDocument[] }) {
-  if (!documents.length) return <p className="mt-2 text-sm text-fg-muted">Upload a policy document first.</p>;
+  // §3a.1 (D-199): every list is paged, 10 a page, the page in the URL.
+  const paged = usePagedRows(documents, { param: 'detailsPage' });
+  if (!documents.length) return <div className="mt-2"><EmptyState>No document yet. Upload one under Documents on this tab; its details are set here.</EmptyState></div>;
   return (
-    <ul className="mt-2 space-y-2">
-      {documents.map((d) => (
-        <DocumentRow key={d.id} projectId={projectId} d={d} />
-      ))}
-    </ul>
+    <>
+      <ul className="mt-2 space-y-2">
+        {paged.items.map((d) => (
+          <DocumentRow key={d.id} projectId={projectId} d={d} />
+        ))}
+      </ul>
+      <ClientPager paged={paged} noun="documents" singular="document" />
+    </>
   );
 }
 
@@ -162,19 +171,55 @@ export function ExportLibraryButton({ projectId, primary = true }: { projectId: 
   );
 }
 
+/**
+ * The exported revisions (D-199, owner 29 Nov 2026: "Sha is truncated"). Each row shows the file's full SHA-256, wrapping,
+ * with a Copy button: the SHA-256 of the exact downloaded bytes (bytes_sha256), the value Studio's Rule imports asks for.
+ */
 export function ExportList({ projectId, exports }: { projectId: string; exports: LibraryExportRow[] }) {
-  if (!exports.length) return null;
+  const paged = usePagedRows(exports, { param: 'exportsPage' });
+  if (!exports.length) return <div className="mt-3"><EmptyState>No export yet. Press “Export policy library (C1)” above to make revision 1.</EmptyState></div>;
   return (
-    <ul className="mt-3 space-y-1 text-sm">
-      {exports.map((e) => (
-        <li key={e.revision}>
-          Revision {e.revision} · {e.rules} rules, {e.versions} versions · <span className="font-mono text-xs">{e.sha256.slice(0, 12)}…</span> ·{' '}
-          <a className="text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/library-exports/${e.revision}`} download>
-            Download revision {e.revision}
-          </a>
-        </li>
-      ))}
-    </ul>
+    <div className="mt-3" data-export-list>
+      <p className="text-xs text-fg-muted">
+        <strong>File SHA-256</strong> is the SHA-256 of the downloaded file’s exact bytes (bytes_sha256). Paste this value into Studio’s Rule imports with the file.
+      </p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="text-xs text-fg-muted">
+              <th className="py-1 pr-3">Revision</th>
+              <th className="py-1 pr-3">Rules</th>
+              <th className="py-1 pr-3">Exported</th>
+              <th className="py-1 pr-3">File SHA-256 (for Studio)</th>
+              <th className="py-1"><span className="sr-only">Download</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {paged.items.map((e) => (
+              <tr key={e.revision} className="border-t border-line align-top" data-export-revision={e.revision}>
+                <td className="py-2 pr-3">
+                  <span className="font-medium">Revision {e.revision}</span>
+                  <span className="block font-mono text-[11px] text-fg-muted">{e.exportId}</span>
+                </td>
+                <td className="py-2 pr-3">
+                  {e.rules} rules, {e.versions} versions
+                </td>
+                <td className="py-2 pr-3 text-xs">{e.at ? e.at.slice(0, 16).replace('T', ' ') : ''}</td>
+                <td className="max-w-[28rem] py-2 pr-3">
+                  <FullHash value={e.sha256} label={`revision ${e.revision} file SHA-256`} />
+                </td>
+                <td className="py-2">
+                  <a className="text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/library-exports/${e.revision}`} download>
+                    Download revision {e.revision}
+                  </a>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <ClientPager paged={paged} noun="revisions" singular="revision" />
+    </div>
   );
 }
 

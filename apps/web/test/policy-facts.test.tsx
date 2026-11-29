@@ -30,7 +30,7 @@ describe('fact list helpers', () => {
     expect(originText(fact({ origin: 'derived', definedBy: { ruleId: 'r1', ruleKey: 'R-US-PERSON-DEFINITION' } }))).toBe('Derived: defined by rule R-US-PERSON-DEFINITION');
   });
   it('links "Used by" to the review queue filtered to the fact, and lists facts without a description', () => {
-    expect(queueForFact('p1', 'us_person')).toBe('/projects/p1/policy?fact=us_person#review-queue');
+    expect(queueForFact('p1', 'us_person')).toBe('/projects/p1/policy?fact=us_person&tab=review#review-queue');
     expect(undescribed([fact(), fact({ id: 'x', description: 'Has one.' })])).toEqual(['product']);
   });
   it('the queue fact filter keeps only rules whose condition names the fact', () => {
@@ -69,7 +69,7 @@ describe('Policy page server render with the fact list', () => {
     for (const h of ['Variable', 'Description', 'Type and allowed values', 'Where it comes from', 'Used by']) expect(out).toContain(`>${h}</th>`);
     expect(out.match(/data-fact="/g)).toHaveLength(10);
     expect(out).toContain('No description');
-    expect(out).toContain(`href="/projects/${P}/policy?fact=fact_00#review-queue"`);
+    expect(out).toContain(`href="/projects/${P}/policy?fact=fact_00&tab=review#review-queue"`);
     expect(out).toContain('2 rules');
   });
   it('shows the same help the Support Bot answers from', async () => {

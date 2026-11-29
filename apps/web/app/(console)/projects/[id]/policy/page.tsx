@@ -1,10 +1,11 @@
-import { policyHelpSections, type ProjectDto } from '@praxis/shared';
+import { POLICY_TAB_HELP, policyHelpSections, type PolicyTabKey, type ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Documents, Extraction, PolicyWorkspace, Publish, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import { DocumentDetailsList, ExportLibraryButton, ExportList, LibrarySetupPanel, LoadCatalogButton, type LibraryDocument, type LibraryExportRow } from '@/components/policy/library-setup';
-import { ReviewQueuePanel, type QueueData } from '@/components/policy/review-queue';
+import { AiPreparation, ReviewQueuePanel, type QueueData } from '@/components/policy/review-queue';
+import { PolicyTabs } from '@/components/policy/policy-tabs';
 import { SetupChecklist, checklistSteps } from '@/components/policy/setup-checklist';
 import { FactsTable } from '@/components/policy/facts-table';
 import type { FactsData } from '@/components/policy/facts-logic';
@@ -79,77 +80,146 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
     ready: q.items.filter((r) => r.flags.length === 0).length,
     exports: exportsRows,
   });
+  // D-199 (owner's tab design, 29 Nov 2026): five tabs; the selected one is in the URL (?tab=). Without one, a link into
+  // the review queue opens Review rules, and otherwise the page opens on the checklist's next step.
+  const TAB_KEYS: PolicyTabKey[] = ['documents', 'extract', 'facts', 'review', 'export'];
+  const asked = typeof sp.tab === 'string' && (TAB_KEYS as string[]).includes(sp.tab) ? (sp.tab as PolicyTabKey) : null;
+  const toReview = !!(initialFact || sp.qf || sp.queuePage || sp.hl);
+  const next = steps.find((s) => !s.done)?.key;
+  const STEP_TAB: Record<string, PolicyTabKey> = { documents: 'documents', facts: 'facts', ai: 'extract', review: 'review', export: 'export' };
+  const initialTab: PolicyTabKey = asked ?? (toReview ? 'review' : next ? STEP_TAB[next]! : 'export');
+  const receipts = (extraction.data?.batches ?? []).reduce((n, b) => n + b.jobs.length, 0);
+  const latest = exportsRows[0] ?? null;
+  const help = (k: PolicyTabKey) => (
+    <p className="mt-6 max-w-3xl border-t border-line pt-3 text-sm text-fg-muted" data-tab-help={k}>
+      <strong>Help:</strong> {POLICY_TAB_HELP[k]}
+    </p>
+  );
+  const tabs = [
+    {
+      key: 'documents',
+      label: 'Documents',
+      badge: String(libraryDocs.length),
+      content: (
+        <section id="documents" aria-labelledby="docs-step-h" className="space-y-4">
+          <h2 id="docs-step-h" className="sr-only">
+            Documents
+          </h2>
+          <p className="max-w-3xl text-sm text-fg-muted">The regulations and bank rules the library is built from. Each rule links back to its document.</p>
+          <Documents projectId={id} data={documents} />
+          <div className="card p-4">
+            <h3 className="font-semibold">Document details</h3>
+            <p className="text-sm text-fg-muted">Kind, jurisdiction (ISO, for example US or US-CA), where an official text came from, and the date each document is in force from. Rules without their own date take their document’s date. You can change these at any time.</p>
+            <DocumentDetailsList projectId={id} documents={libraryDocs} />
+          </div>
+          {help('documents')}
+        </section>
+      ),
+    },
+    {
+      key: 'extract',
+      label: 'Extract candidates',
+      badge: receipts ? `${receipts} run${receipts === 1 ? '' : 's'}` : undefined,
+      content: (
+        <section id="extraction" aria-labelledby="extract-step-h" className="space-y-4">
+          <h2 id="extract-step-h" className="sr-only">
+            Extract candidates
+          </h2>
+          <p className="max-w-3xl text-sm text-fg-muted">The AI reads each document and drafts rule candidates. Every candidate keeps the exact words it came from. Nothing is approved here.</p>
+          <Extraction projectId={id} isAdmin={isAdmin} data={extraction.data} documents={documents} />
+          <div className="card p-4 text-sm">
+            <h3 className="font-semibold">AI preparation</h3>
+            <p className="text-fg-muted">Before you review, the AI fills in what it can for the drafts. You still decide every rule in Review rules.</p>
+            <AiPreparation projectId={id} documents={libraryDocs.map((d) => ({ id: d.id, title: d.title }))} initialRun={enrichment.data as never} />
+          </div>
+          {help('extract')}
+        </section>
+      ),
+    },
+    {
+      key: 'facts',
+      label: 'Facts',
+      badge: cat.version ? String(factList.data?.items.length ?? cat.facts) : undefined,
+      content: (
+        <section id="facts" aria-labelledby="facts-step-h" className="card p-4 text-sm">
+          <h2 id="facts-step-h" className="text-lg font-semibold">
+            Facts
+          </h2>
+          {cat.version ? (
+            <>
+              <p>
+                Fact catalog <span className="font-mono">{cat.catalogId ?? 'project'}</span>, version {cat.version}: {cat.facts} facts. Conditions are written over these facts.
+              </p>
+              <details className="mt-2" open>
+                <summary className="cursor-pointer text-link">See the fact list ({factList.data?.items.length ?? cat.facts})</summary>
+                <p className="mt-2 text-fg-muted">A fact is something known about a case, such as the customer’s product or citizenship. A rule’s condition (when it applies) is written over these variables. Read-only: the facts come from the environment’s catalog.</p>
+                <div className="mt-2">
+                  <FactsTable projectId={id} rows={factList.data?.items ?? []} />
+                </div>
+              </details>
+            </>
+          ) : (
+            <>
+              <p>No fact catalog yet, so conditions can’t be checked. Load the facts the environment knows about cases.</p>
+              <div className="mt-2">
+                <LoadCatalogButton projectId={id} primary />
+              </div>
+            </>
+          )}
+          {help('facts')}
+        </section>
+      ),
+    },
+    {
+      key: 'review',
+      label: 'Review rules',
+      badge: `${drafts} left`,
+      content: (
+        <div>
+          {/* Owner, 27 Nov 2026: the simple one-rule review screen. */}
+          <p>
+            <Link href={`/projects/${id}/policy/review`} className="btn btn-primary" data-simple-review-link>
+              Review rules one at a time
+            </Link>{' '}
+            <span className="text-sm text-fg-muted">The simple way: one rule, the document beside it, and three buttons.</span>
+          </p>
+          <ReviewQueuePanel projectId={id} initial={q} enrichment={enrichment.data as never} initialFact={initialFact} showAiSuggestions={false} />
+          {help('review')}
+        </div>
+      ),
+    },
+    {
+      key: 'export',
+      label: 'Export & publish',
+      badge: latest ? `revision ${latest.revision}` : 'not exported',
+      content: (
+        <div className="space-y-6">
+          <section id="export" aria-labelledby="export-step-h" className="card p-4 text-sm">
+            <h2 id="export-step-h" className="text-lg font-semibold">
+              Export policy library (C1)
+            </h2>
+            <p className="text-fg-muted">The policy library the benchmark serves (C1): every approved rule, with its versions. If something is missing, the export lists it and nothing is exported.</p>
+            <div className="mt-2">
+              <ExportLibraryButton projectId={id} />
+            </div>
+            <ExportList projectId={id} exports={exportsRows} />
+          </section>
+          <div id="publish">
+            <Publish projectId={id} preview={preview.data} />
+          </div>
+          {help('export')}
+        </div>
+      ),
+    },
+  ];
   return (
     <div>
       {header}
       <p className="mt-1 max-w-3xl text-sm text-fg-muted">
         Build this project’s policy library: describe each document, load the facts, let the AI suggest the details, review and confirm each rule against its source, then export. AI suggests; only you approve a rule, in the review queue.
       </p>
-      {/* Owner, 27 Nov 2026: the simple one-rule review screen. */}
-      <p className="mt-3">
-        <Link href={`/projects/${id}/policy/review`} className="btn btn-primary" data-simple-review-link>
-          Review rules one at a time
-        </Link>{' '}
-        <span className="text-sm text-fg-muted">The simple way: one rule, the document beside it, and three buttons.</span>
-      </p>
       <SetupChecklist steps={steps} />
-
-      <section id="documents" aria-labelledby="docs-step-h" className="mt-6 space-y-4">
-        <h2 id="docs-step-h" className="text-lg font-semibold">
-          1. Documents
-        </h2>
-        <div className="card p-4">
-          <h3 className="font-semibold">Document details</h3>
-          <p className="text-sm text-fg-muted">Kind, jurisdiction (ISO, for example US or US-CA), where an official text came from, and the date each document is in force from. Rules without their own date take their document’s date. You can change these at any time.</p>
-          <DocumentDetailsList projectId={id} documents={libraryDocs} />
-        </div>
-        <Documents projectId={id} data={documents} />
-        <Extraction projectId={id} isAdmin={isAdmin} data={extraction.data} documents={documents} />
-      </section>
-
-      <section id="facts" aria-labelledby="facts-step-h" className="card mt-6 p-4 text-sm">
-        <h2 id="facts-step-h" className="text-lg font-semibold">
-          2. Facts
-        </h2>
-        {cat.version ? (
-          <>
-            <p>
-              Fact catalog <span className="font-mono">{cat.catalogId ?? 'project'}</span>, version {cat.version}: {cat.facts} facts. Conditions are written over these facts.
-            </p>
-            <details className="mt-2" open={!!initialFact || undefined}>
-              <summary className="cursor-pointer text-link">See the fact list ({factList.data?.items.length ?? cat.facts})</summary>
-              <p className="mt-2 text-fg-muted">A fact is something known about a case, such as the customer’s product or citizenship. A rule’s condition (when it applies) is written over these variables. Read-only: the facts come from the environment’s catalog.</p>
-              <div className="mt-2">
-                <FactsTable projectId={id} rows={factList.data?.items ?? []} />
-              </div>
-            </details>
-          </>
-        ) : (
-          <>
-            <p>No fact catalog yet, so conditions can’t be checked. Load the facts the environment knows about cases.</p>
-            <div className="mt-2">
-              <LoadCatalogButton projectId={id} primary />
-            </div>
-          </>
-        )}
-      </section>
-
-      <p className="mt-6 text-sm text-fg-muted">3. AI suggestions and 4. Review are in the review queue below: choose a document to run the AI for its drafts only.</p>
-      <ReviewQueuePanel projectId={id} initial={q} enrichment={enrichment.data as never} initialFact={initialFact} />
-
-      <section id="export" aria-labelledby="export-step-h" className="card mt-6 p-4 text-sm">
-        <h2 id="export-step-h" className="text-lg font-semibold">
-          5. Export
-        </h2>
-        <p className="text-fg-muted">The policy library the benchmark serves (C1): every approved rule, with its versions. If something is missing, the export lists it and nothing is exported.</p>
-        <div className="mt-2">
-          <ExportLibraryButton projectId={id} />
-        </div>
-        <ExportList projectId={id} exports={exportsRows} />
-      </section>
-      <div className="mt-6">
-        <Publish projectId={id} preview={preview.data} />
-      </div>
+      <PolicyTabs tabs={tabs} initial={initialTab} />
       <details id="policy-help" className="card mt-6 p-4 text-sm">
         <summary className="cursor-pointer text-lg font-semibold">How this page works</summary>
         <p className="mt-1 text-fg-muted">The same help the Support Bot answers from.</p>

@@ -3054,3 +3054,7 @@ rolling out is final".
   can't be corrected once its RC-3 scenario version follows it (D-130).
 - **Backing:** a line whose words the answer changes drops its copied document quote. Once approved, that line is
   recorded as confirmed by the expert, not as backed by a quote that doesn't say the new words.
+- **Answer 3, folded** (owner: "Yes, fold the school-record rule into the RC-3 version"). R-SCHOOL-RECORD-CASE-UPDATE
+  was a first version in force from 2026-01-01, and a first version can't be scenario-only. Its sentence and condition
+  became the v3 draft of R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS, the RC-3 scenario version, with both rules' quotes,
+  and R-SCHOOL-RECORD-CASE-UPDATE was excluded (`--fold-school-record`, as in decision 2).

@@ -22,6 +22,7 @@ import { editRule, markExcluded, ruleVersionFull, setApplied, type CitationEdit 
  *   --catalog-values <plans.json>  mechanical condition-value corrections from the allowed-value scan (drafts)
  *   --residency-ca  proposed drafts: residency eq "CA" (Canada) → governing_state eq "CA" on four California rules
  *   --expert-answers  the owner's answers to the KYC Judgment expert questions (28 Nov), as drafts
+ *   --fold-school-record  expert answer 3: R-SCHOOL-RECORD-CASE-UPDATE folded into the RC-3 version (draft) and excluded
  *   --dry     any mode, in a transaction that is rolled back
  */
 const args = process.argv.slice(2);
@@ -311,7 +312,37 @@ async function expertAnswers(tx: Tx) {
   }
 }
 
-const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : args.includes('--expert-answers') ? expertAnswers : null;
+/**
+ * Expert answer 3 (owner, 28 Nov: "Only after RC-3", then "Yes, fold the school-record rule into the RC-3 version"):
+ * R-SCHOOL-RECORD-CASE-UPDATE was a first version in force from 2026-01-01, and a first version can't be scenario-only.
+ * As in decision 2, its sentence becomes part of the RC-3 scenario version of R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS
+ * (a v3 draft, with both rules' quotes and the wider of the two conditions), and R-SCHOOL-RECORD-CASE-UPDATE is excluded.
+ */
+const FOLD_INTO = 'R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS';
+const FOLDED = 'R-SCHOOL-RECORD-CASE-UPDATE';
+async function foldSchoolRecord(tx: Tx) {
+  decidedBy = { decidedBy: 'owner, as the expert', ownerWords: 'Only after RC-3 … Yes, fold the school-record rule into the RC-3 version', decidedOn: '2026-11-28', relayedBy: 'Authoring session (owner typed it there)' };
+  requestId = 'expert-answer-3-fold-20261128';
+  const D = 'expert answer 3 (28 Nov): school-record rule folded into the RC-3 version';
+  const into = await ruleOf(tx, FOLD_INTO);
+  const folded = await ruleOf(tx, FOLDED);
+  if (folded.latest.state === 'EXCLUDED' && into.latest.state === 'DRAFT') return log.push(`${FOLD_INTO}: v${into.latest.version} DRAFT; ${FOLDED}: already excluded (already there)`);
+  if (!into.approved || into.latest.id !== into.approved.id || (into.approved.body as PolicyRuleBody).library?.effectiveMode !== 'scenario_only') throw new Error(`${FOLD_INTO}: latest is not its approved RC-3 scenario version (v${into.latest.version} ${into.latest.state}); not folded`);
+  if (!folded.approved || folded.latest.id !== folded.approved.id) throw new Error(`${FOLDED}: latest is not approved (v${folded.latest.version} ${folded.latest.state}); not folded`);
+  const fb = folded.approved.body as PolicyRuleBody;
+  const extra = (await citationsOf(tx, folded.approved.id)).filter((c) => c.fieldPath.startsWith('requirement'));
+  const base = await citationsOf(tx, into.approved.id);
+  const { rule, latest } = into;
+  const body = lib(
+    { ...(into.approved.body as PolicyRuleBody), requirement: `${(into.approved.body as PolicyRuleBody).requirement} A case relying on school records must obtain a government record.`, condition: fb.condition, applicability: { ...(into.approved.body as PolicyRuleBody).applicability, conditionText: 'After the RC-3 bulletin, when the case relies on school records.' } },
+    { change: { kind: 'tightens', summary: 'School records are no longer accepted as proof of relationship, and a case relying on them must obtain a government record (RC-3; expert answer 3, 28 Nov).' } },
+  );
+  const v = await editRule(tx, { loadText: loadText as never }, { clientId, projectId: P, ruleId: rule.id, actorId: ACTOR, expectedContentHash: latest.contentHash, body, citations: [...base, ...extra] }, audit(tx, D));
+  log.push(`${FOLD_INTO}: v${v.version} ${v.state} (scenario_only, from ${FOLDED} v${folded.approved.version})`);
+  await exclude(tx, FOLDED, `merged into ${FOLD_INTO} as its RC-3 version (expert answer 3, 28 Nov)`, D);
+}
+
+const mode = args.includes('--merge') ? merge : args.includes('--now') ? now : args.includes('--decision3') ? decision3 : args.includes('--catalog-values') ? catalogValues : args.includes('--residency-ca') ? residencyCa : args.includes('--expert-answers') ? expertAnswers : args.includes('--fold-school-record') ? foldSchoolRecord : null;
 if (!mode) throw new Error('Pass --now or --merge (with --dry to roll back).');
 const ROLLBACK = new Error('dry run: rolled back');
 try {

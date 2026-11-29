@@ -13,6 +13,7 @@ import { AnnotationEditor } from './annotation-editor';
 import { LibraryRuleDetail } from './rule-library-view';
 import type { LibraryRuleView } from './rule-library-logic';
 import { sourceLabel, type AnnotationSource, type PendingSuggestion } from './annotation-logic';
+import { ShortHash } from '@/components/hash';
 
 export interface AnnotationRevision {
   id: string;
@@ -427,7 +428,7 @@ function LegacyRuleDetail({ projectId, d }: { projectId: string; d: RuleDetailDa
               <li key={c.id} className="rounded bg-bg p-3">
                 <blockquote className="border-l-2 border-line pl-2">{c.quote}</blockquote>
                 <p className="mt-1 text-xs text-fg-muted">
-                  Supports <code>{c.fieldPath}</code> · {c.document} v{c.documentVersion} · {locatorText(c.locator)} · <span title={c.sha256}>sha {c.sha256.slice(0, 8)}</span> ·{' '}
+                  Supports <code>{c.fieldPath}</code> · {c.document} v{c.documentVersion} · {locatorText(c.locator)} · <ShortHash value={c.sha256} length={8} label="document SHA-256" /> ·{' '}
                   <a className="text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/document-versions/${c.documentVersionId}/file`}>
                     open document
                   </a>

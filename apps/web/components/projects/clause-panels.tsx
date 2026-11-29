@@ -4,6 +4,7 @@ import { COVERAGE_WORDS, type CoverageCheck } from '@praxis/shared';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
+import { ShortHash } from '@/components/hash';
 
 /**
  * E-002 §4.1 and E-001 §4 (owner decisions 23 Nov 2026):
@@ -158,7 +159,7 @@ export function ApprovedClausesPanel({ projectId, clauses, catalog }: { projectI
               <span className={`pill ${STATUS_PILL[c.status]}`}>{STATUS_LABEL[c.status]}</span>
               <span className="block text-xs">Applies when: {c.conditionText}</span>
               {c.missingFacts.length > 0 && <span className="block text-xs text-warning">Facts the template does not supply yet: {c.missingFacts.join(', ')}</span>}
-              {c.source && <span className="block font-mono text-[11px] text-fg-muted">source {c.source.sha256.slice(0, 12)}…</span>}
+              {c.source && <span className="block font-mono text-[11px] text-fg-muted">source <ShortHash value={c.source.sha256} label="source SHA-256" /></span>}
             </li>
           ))}
         </ul>
@@ -370,7 +371,7 @@ export function QualityPanel({ projectId, documents, runs, sets }: { projectId: 
                   ))}
                 </ul>
                 <p className="mt-1 font-mono">
-                  document v{r.metadata.document.documentVersion} sha256 {r.metadata.document.sha256.slice(0, 12)}… · scope (fact catalog) v{r.metadata.scope.factCatalogVersion ?? '—'} · extraction {r.metadata.extraction ? `${r.metadata.extraction.provider} job ${r.metadata.extraction.jobId.slice(0, 8)}` : 'manual'} · {r.metadata.suggestions ? `prompt ${r.metadata.suggestions.promptVersion}, model ${r.metadata.suggestions.model}` : 'no suggestions'} · labels v{r.metadata.referenceSet.version}
+                  document v{r.metadata.document.documentVersion} <ShortHash value={r.metadata.document.sha256} label="document SHA-256" /> · scope (fact catalog) v{r.metadata.scope.factCatalogVersion ?? '—'} · extraction {r.metadata.extraction ? `${r.metadata.extraction.provider} job ${r.metadata.extraction.jobId.slice(0, 8)}` : 'manual'} · {r.metadata.suggestions ? `prompt ${r.metadata.suggestions.promptVersion}, model ${r.metadata.suggestions.model}` : 'no suggestions'} · labels v{r.metadata.referenceSet.version}
                 </p>
               </details>
             </li>

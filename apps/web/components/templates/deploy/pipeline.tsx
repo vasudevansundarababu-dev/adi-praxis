@@ -4,6 +4,7 @@ import type { GenerationRunDto, StudioDeploymentDto, VerificationRunDto } from '
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { mcBrowser, type DeploymentTarget, type ModelsResponse } from '@/lib/mc/browser';
 import { canDeploy, CHECK_LABELS, deployHint, gatesPassed, isRunning, modelChoices, modelKey, POLL_MS, usd } from '@/lib/mc/pipeline';
+import { ShortHash } from '@/components/hash';
 
 export interface PipelineProps {
   templateId: string;
@@ -221,7 +222,7 @@ export function Pipeline({ templateId, models, targets, deployments: initialDepl
         {ver && (
           <p className="text-xs text-fg-muted">
             Zero-baseline score {ver.zeroBaselineScore?.toFixed(2) ?? '—'} · Oracle score {ver.oracleScore?.toFixed(2) ?? '—'} · Bundle SHA-256{' '}
-            <span className="font-mono">{ver.bundleSha256?.slice(0, 16) ?? '—'}</span>
+            <ShortHash value={ver.bundleSha256} length={16} label="bundle SHA-256" />
           </p>
         )}
         <div>

@@ -8,6 +8,7 @@ import { mutate } from '@/lib/client-api';
 import { TemplateInstructions } from './template-instructions';
 import { Req, RequiredNote } from '@/components/required';
 import { anchorOf, StageActions, StageSummary, type PinnedComment, type StageData } from './stage-review';
+import { ShortHash } from '@/components/hash';
 
 export interface TaskReviewData extends Partial<StageData> {
   id: string;
@@ -85,7 +86,7 @@ function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
                   {s.fileName}
                 </a>{' '}
                 <span className="text-xs text-fg-muted">
-                  {s.kind === 'DOCUMENT' ? 'document' : 'transcript'} · {Math.max(1, Math.round(s.sizeBytes / 1024))} KB · SHA-256 {s.sha256.slice(0, 12)}…
+                  {s.kind === 'DOCUMENT' ? 'document' : 'transcript'} · {Math.max(1, Math.round(s.sizeBytes / 1024))} KB · <ShortHash value={s.sha256} label="source SHA-256" />
                 </span>
                 {s.flags.length > 0 && <span className="pill pill-warning ml-2">{s.flags.length} possible real identifier(s)</span>}
               </li>

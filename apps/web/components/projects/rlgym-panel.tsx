@@ -4,6 +4,7 @@ import { VARIANT_STATE_LABEL } from '@praxis/shared';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
+import { ShortHash } from '@/components/hash';
 
 /**
  * Project → Benchmark: Export for benchmark / Re-export to the RL Gym, SME needs (merge, send to Studio, reject) and
@@ -177,7 +178,7 @@ export function RlGymExportPanel({ projectId, initial }: { projectId: string; in
                 )}
                 {r.authoringReceiptSha256 && (
                   <p className="mt-1 text-xs text-fg-muted">
-                    ADI Forge receipt <span className="font-mono">{r.authoringReceiptSha256.slice(0, 16)}</span>
+                    ADI Forge receipt <ShortHash value={r.authoringReceiptSha256} length={16} label="receipt SHA-256" />
                   </p>
                 )}
               </li>
@@ -407,7 +408,7 @@ export function BenchmarkReviewPanel({ projectId, batches, connected, canDecide:
                     <span className="font-mono text-xs">{i.itemId}</span> · task {i.taskId.slice(0, 8)} r{i.revision} · {scoreText(e.score)} · {String((e.system as { name?: string } | undefined)?.name ?? '')}
                   </p>
                   <p className="text-xs text-fg-muted" data-bound>
-                    Reviewing run {i.runId ?? '—'} · score pass {i.scorePass ?? '—'} · evidence <span className="font-mono">{i.evidenceSha256?.slice(0, 16) ?? '—'}</span>
+                    Reviewing run {i.runId ?? '—'} · score pass {i.scorePass ?? '—'} · evidence <ShortHash value={i.evidenceSha256} length={16} label="evidence SHA-256" />
                   </p>
                   {pathText(path) && <p className="text-fg-muted">Path: {pathText(path)}</p>}
                   {typeof e.suspected_cause === 'string' && <p className="text-fg-muted">RL Gym’s hint (not a decision): {e.suspected_cause}</p>}

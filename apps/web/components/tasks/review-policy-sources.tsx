@@ -1,3 +1,5 @@
+import { ShortHash } from '@/components/hash';
+
 export interface ReviewPolicySourcesData {
   configured: boolean;
   basis: { kind: 'SNAPSHOT' | 'CURRENT_RULE_SET'; version: number | null; digest: string; at: string | null; ruleSetVersion: number } | null;
@@ -70,7 +72,7 @@ export function ReviewPolicySources({ d }: { d: ReviewPolicySourcesData }) {
                       <footer className="mt-1 text-xs text-fg-muted">
                         {s.document}
                         {s.documentVersion ? ` v${s.documentVersion}` : ''}, {where(s.locator)} · {s.role}
-                        {s.origin === 'SME_PROPOSAL' ? ' · proposed by an SME and accepted' : ''} · sha256 <span className="break-all font-mono">{s.sha256.slice(0, 12)}…</span>
+                        {s.origin === 'SME_PROPOSAL' ? ' · proposed by an SME and accepted' : ''} · <ShortHash value={s.sha256} label="document SHA-256" />
                       </footer>
                     </blockquote>
                   ))}

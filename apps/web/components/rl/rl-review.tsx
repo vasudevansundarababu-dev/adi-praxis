@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
 import { Req, RequiredNote } from '@/components/required';
+import { ShortHash } from '@/components/hash';
 
 type Step = { index: number; action: string; tool?: string; input?: unknown; output?: unknown; thought?: string };
 type Source = { id: string; workflow: string; input: unknown; output: Record<string, unknown>; coverageTags: unknown; contentHash: string };
@@ -67,7 +68,7 @@ export function RlReview({ data: d }: { data: RlReviewData }) {
           <h2 id="src-h" className="font-semibold">Original approved task</h2>
           {d.sources.map((s) => (
             <details key={s.id} className="mt-2">
-              <summary className="cursor-pointer">{s.workflow} · <span className="font-mono text-xs">{s.contentHash.slice(0, 12)}</span></summary>
+              <summary className="cursor-pointer">{s.workflow} · <ShortHash value={s.contentHash} label="content hash" /></summary>
               <pre className="mt-1 max-h-[32rem] overflow-auto whitespace-pre-wrap rounded border border-line p-2 text-xs">{show({ input: s.input, output: s.output })}</pre>
             </details>
           ))}

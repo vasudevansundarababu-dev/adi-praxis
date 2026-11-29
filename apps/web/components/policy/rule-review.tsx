@@ -7,6 +7,7 @@ import { mutate } from '@/lib/client-api';
 import type { FixField, FixItem } from './fix-logic';
 import { FIX_OUTLINE, FixHint, fixOpen } from './fix-nav';
 import { locatorText } from './locator';
+import { ShortHash } from '@/components/hash';
 
 interface Citation {
   id: string;
@@ -167,7 +168,7 @@ export function RuleReview({ projectId, versionId, contentHash, editOnly = false
           {cites.map((c, i) => (
             <li key={`${c.id}-${i}`} className="rounded bg-bg p-2">
               <p className="text-xs text-fg-muted">
-                {c.document} v{c.documentVersion} · {locatorText(c.locator)} {library ? <> · supports {QUOTE_FOR[quoteKey(c.fieldPath)] ?? c.fieldPath}</> : <> · <span title={c.sha256}>sha {c.sha256.slice(0, 8)}</span> · supports <code>{c.fieldPath}</code></>}
+                {c.document} v{c.documentVersion} · {locatorText(c.locator)} {library ? <> · supports {QUOTE_FOR[quoteKey(c.fieldPath)] ?? c.fieldPath}</> : <> · <ShortHash value={c.sha256} length={8} label="document SHA-256" /> · supports <code>{c.fieldPath}</code></>}
               </p>
               {locked ? (
                 <blockquote className="mt-1 border-l-2 border-line pl-2">{c.quote}</blockquote>

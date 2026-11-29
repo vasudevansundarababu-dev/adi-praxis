@@ -8,6 +8,7 @@ import { Modal } from '@/components/templates/compiler/custom-field-dialog';
 import { JudgePanel } from '@/components/templates/tasks/judge-panel';
 import { mcBrowser } from '@/lib/mc/browser';
 import { MODE_LABELS } from '@/lib/mc/format';
+import { ShortHash } from '@/components/hash';
 
 const REVIEW: Record<string, [string, string]> = {
   SUBMITTED: ['Submitted for review', 'pill-info'],
@@ -87,7 +88,7 @@ export function TaskStore({ tasks }: { tasks: SmeAuthoredTaskDto[] }) {
                     <td className="px-3 py-2 text-xs">
                       <span className="block">Stored · {t.dataClassification === 'SYNTHETIC' ? 'Synthetic' : 'Real public'} · {MODE_LABELS[t.executionMode]}</span>
                       <span className="block font-mono" title={t.bundleSha256}>
-                        sha256 {t.bundleSha256.slice(0, 12)}…
+                        <ShortHash value={t.bundleSha256} label="bundle SHA-256" />
                       </span>
                       <span className="block text-fg-muted">
                         zero-baseline {score(t.zeroBaselineScore)} · oracle {score(t.oracleScore)}

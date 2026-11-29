@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
 import { locatorText } from './locator';
+import { ShortHash } from '@/components/hash';
 
 interface SnapshotRule {
   rule_key: string;
@@ -132,7 +133,7 @@ export function TaskPolicy({ projectId, taskId, data }: { projectId: string; tas
               {r.evidence_needs.length > 0 && <p className="text-xs">Evidence: {r.evidence_needs.join(', ')}</p>}
               {r.sources[0] && (
                 <blockquote className="mt-1 border-l-2 border-line pl-2 text-xs text-fg-muted">
-                  “{r.sources[0].quote}” — {locatorText(r.sources[0].locator)}, sha {r.sources[0].sha256.slice(0, 8)}
+                  “{r.sources[0].quote}” — {locatorText(r.sources[0].locator)}, <ShortHash value={r.sources[0].sha256} length={8} label="document SHA-256" />
                 </blockquote>
               )}
               {d.changes

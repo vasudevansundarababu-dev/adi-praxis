@@ -44,7 +44,9 @@ const CTX: TaskContextV2 = {
   rules: [{ ruleId: 'R-RPT-30DAY', title: 'File within 30 days (TEST)' }],
   profiles: [{ key: 'next-bank-us', version: 2, name: 'Next Bank US (TEST)', entity: 'NB-US', body: { name: 'Next Bank US (TEST)', entity: 'NB-US', calendar: { name: 'US (TEST)', weekend_days: [0, 6], holidays: [] }, source_hierarchy: ['Bank records (TEST)'] } }],
   environment: { id: 'aml-uc3-env', version: '1' },
-  dataset: { alias: 'uc3-cases', version: 1, versions: [{ version: 1, caseIds: ['RPT-301', 'RPT-302'], caseHashes: {} }, { version: 2, caseIds: ['RPT-301', 'RPT-302', 'RPT-303'], caseHashes: {} }] },
+  // One dataset for both banks: RPT-302 is Next Bank India's, so a Next Bank US task never offers it.
+  dataset: { alias: 'uc3-cases', version: 1, versions: [{ version: 1, caseIds: ['RPT-301', 'RPT-302'], caseHashes: {}, caseEntities: { 'RPT-301': 'NB-US', 'RPT-302': 'NB-IN' } }, { version: 2, caseIds: ['RPT-301', 'RPT-302', 'RPT-303'], caseHashes: {}, caseEntities: {} }] },
+  projectSections: [],
   rubricDefaults: { passMark: 75, criticalFailures: [] },
   ready: true,
 };
@@ -118,6 +120,10 @@ describe('E-021: the sections editor', () => {
     expect(cases).toMatch(/<datalist id="template-tools"><option value="request_approval"><\/option><option value="submit_filing"><\/option><\/datalist>/);
     expect(cases).toContain('list="template-tools"');
     expect(cases).toMatch(/<option value="1" selected="">1<\/option><option value="2">2<\/option>/);
+    // Only the task's bank's fixtures (the profile is Next Bank US, NB-US).
+    expect(cases).toContain('A case of uc3-cases version 1 for NB-US');
+    expect(cases).toMatch(/<option value="RPT-301" selected="">RPT-301<\/option><\/select>/);
+    expect(cases).not.toContain('value="RPT-302"');
     // E-022 §3: the SME asks Studio for a missing fixture from here.
     expect(cases).toContain('data-edge-case-request');
     expect(text(cases)).toContain('Ask Studio for one');

@@ -137,7 +137,7 @@ async function templateView(tx: Db | Tx, t: StageTask) {
     profile,
     sectionsForm,
     // What "What the agent sees" needs from the project: its SOPs and its confirmed profiles (D-151).
-    agentContext: sectionsForm ? await agentViewContextV2(tx, t.clientId, t.projectId) : null,
+    agentContext: sectionsForm ? await agentViewContextV2(tx, t.clientId, t.projectId, sectionsForm) : null,
     coverageDimensions: template.coverageDimensions,
   };
 }

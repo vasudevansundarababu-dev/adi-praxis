@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -43,12 +43,13 @@ const H = (c: string) => c.repeat(64);
 
 const ctx = (over: Partial<TaskContextV2> = {}): TaskContextV2 => ({
   libraryRevision: { revision: 1, exportId: 'plx-1', sha256: H('a') },
-  sops: [{ sopId: 'INV-01', title: 'Investigation', version: 1 }],
+  sops: [{ sopId: 'INV-01', title: 'Investigation', version: 1, text: '1. Accept and scope.\n2. Reconstruct activity.' }],
   rules: [{ ruleId: 'R-1', title: 'Scope' }],
   profiles: [{ key: 'bank-a', version: 2, name: 'Bank A (TEST)', entity: 'BA', body: { name: 'Bank A (TEST)', entity: 'BA', calendar: { weekend_days: [0, 6] }, source_hierarchy: ['Core records'] } }],
   environment: { id: 'test-env', version: '1' },
-  dataset: { alias: 'cases-a', version: 1, versions: [{ version: 1, caseIds: ['F-1', 'F-2'], caseHashes: { 'F-1': H('1') } }] },
+  dataset: { alias: 'cases-a', version: 1, versions: [{ version: 1, caseIds: ['F-1', 'F-2'], caseHashes: { 'F-1': H('1') }, caseEntities: { 'F-1': 'BA', 'F-2': 'BA' } }] },
   rubricDefaults: null,
+  projectSections: [],
   ready: true,
   ...over,
 });
@@ -166,6 +167,47 @@ describe('a task’s checks, one set per kind (taskProblemsV2)', () => {
   });
 });
 
+describe('contracts-e022 draft 3: clock, entity, conditional SOPs (taskProblemsV2)', () => {
+  const f = () => parsed(form());
+  const withCase = (patch: Record<string, unknown>) => {
+    const base = output().sections.cases.cases[0] as Record<string, unknown>;
+    return output({ cases: [{ ...base, ...patch }] });
+  };
+  it('a case clock is a real local date and time without a time zone (the profile’s zone applies)', () => {
+    expect(messages(f(), withCase({ clock: { now: '2026-11-18T10:30' } }))).toEqual([]);
+    expect(messages(f(), withCase({ clock: { now: '2026-11-18T10:30:00' } }))).toEqual([]);
+    for (const now of ['2026-11-18T10:30:00Z', '2026-11-18T10:30:00+05:30', '2026-02-30T10:00:00', '2026-02-28T24:00:00', 'tomorrow'])
+      expect(messages(f(), withCase({ clock: { now } })), now).toEqual(['author|C-1: the case clock is a local date and time without a time zone (2026-11-18T10:30:00); the time zone is the profile’s']);
+    // Without a profile section there is no time zone, so no clock.
+    const noProfiles = parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'profiles')));
+    expect(messages(noProfiles, withCase({ clock: { now: '2026-11-18T10:30:00' } }))).toContain('author|C-1: this template has no profile, so a case clock would have no time zone; leave it empty');
+  });
+  it('a fixture belongs to the task’s bank entity when Studio’s manifest says whose it is (one dataset for India and US)', () => {
+    const mixed = ctx({ dataset: { alias: 'cases-a', version: 1, versions: [{ version: 1, caseIds: ['F-1', 'F-2'], caseHashes: { 'F-1': H('1'), 'F-2': H('2') }, caseEntities: { 'F-1': 'BA', 'F-2': 'BB' } }] } });
+    expect(messages(f(), withCase({ baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-2' } }), mixed)).toEqual(['author|C-1: fixture F-2 belongs to BB, but this task’s profile is BA; choose one of BA’s fixtures']);
+    expect(messages(f(), output(), mixed)).toEqual([]);
+    // A manifest without entities (banking-canonical@1) can't be checked, so nothing is refused.
+    const none = ctx({ dataset: { alias: 'cases-a', version: 1, versions: [{ version: 1, caseIds: ['F-1'], caseHashes: { 'F-1': H('1') }, caseEntities: {} }] } });
+    expect(messages(f(), output(), none)).toEqual([]);
+  });
+  it('a conditional SOP needs a decision point that leads to it (its "applies when")', () => {
+    const o = output();
+    o.sections.sop_links = { primary: 'INV-01', conditional: ['INV-01X'] } as typeof o.sections.sop_links;
+    const c = ctx({ sops: [...ctx().sops, { sopId: 'INV-01X', title: 'Extra', version: 1 }] });
+    expect(messages(f(), o, c)).toContain('author|Conditional SOPs: this template has no decision points, so INV-01X could never say when it applies; leave it out');
+    const withDp = parsed(form({}, [...(form().sections as Record<string, unknown>[]), { key: 'decisions', title: 'Decision points', kind: 'procedure', level: 'task' }]));
+    const o2 = { ...o, sections: { ...o.sections, decisions: { decisionPoints: [{ step: 'Scope', ruleId: 'R-1', record: ['owner'] }] } } };
+    expect(messages(withDp, o2, c)).toContain('author|Conditional SOPs: no decision point leads to INV-01X, so when it applies is unknown; add the decision point that leads to it');
+    const o3 = { ...o, sections: { ...o.sections, decisions: { decisionPoints: [{ step: 'Scope', ruleId: 'R-1', sopId: 'INV-01X', record: ['owner'] }] } } };
+    expect(messages(withDp, o3, c).filter((m) => m.includes('Conditional SOPs'))).toEqual([]);
+  });
+  it('the profile’s entity takes Studio’s entity code pattern', () => {
+    expect(BankProfileBody.shape.entity.safeParse('NB_IN-2').success).toBe(true);
+    expect(BankProfileBody.shape.entity.safeParse('9BANK').success).toBe(true);
+    expect(BankProfileBody.shape.entity.safeParse('nb-in').success).toBe(false);
+  });
+});
+
 describe('View as agent (agentViewV2)', () => {
   it('shows the profile parts the template declares visible and lists the private ones as left out; never cases or the rubric', () => {
     const v = agentViewV2(parsed(form()), output(), ctx());
@@ -174,6 +216,14 @@ describe('View as agent (agentViewV2)', () => {
     expect(v.hidden).toEqual(['profile: Which evidence wins', 'Cases', 'Rubric']);
     expect(JSON.stringify(v)).not.toContain('Core records');
   });
+  it('the primary SOP in full, and the project’s own settings the agent sees (in the template’s order, before the task)', () => {
+    const v = agentViewV2(parsed(form()), output(), { ...ctx(), projectSections: [{ key: 'policy', title: 'Review policy', kind: 'constraints', version: 2, values: { signer: 'The Level 2 lead (TEST)' } }] });
+    expect(v.sections.find((s) => s.key === 'sop_links')!.content).toEqual({ primary: 'INV-01 Investigation (v1)', primaryText: '1. Accept and scope.\n2. Reconstruct activity.' });
+    // The designer's template-level content first, then the project's settings, then the task, in the template's order.
+    expect(v.sections.map((s) => s.key)).toEqual(['tools', 'policy', 'scenario', 'facts', 'sop_links']);
+    expect(v.sections[1]).toEqual({ key: 'policy', title: 'Review policy', kind: 'constraints', content: { signer: 'The Level 2 lead (TEST)' } });
+  });
+
   it('a template whose profile section declares no fields shows only which profile the task uses', () => {
     const sections = (form().sections as Record<string, unknown>[]).map((s) => (s.key === 'profiles' ? { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project' } : s));
     const v = agentViewV2(parsed(form({}, sections)), output(), ctx());

@@ -10,7 +10,7 @@ import { agentViewV2, sectionValue, taskSectionsOf, type DecisionPoint, type Rub
  */
 export type FieldValueRenderer = ComponentType<{ field: ItemField; value: unknown }>;
 /** What "What the agent sees" needs from the project: its SOPs and its confirmed profiles (every confirmed version). */
-export type AgentViewContext = Pick<TaskContextV2, 'sops' | 'profiles'>;
+export type AgentViewContext = Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections'>>;
 const TH = 'py-1 pr-3 text-left text-xs font-semibold text-fg-muted';
 const TD = 'py-2 pr-3 align-top';
 

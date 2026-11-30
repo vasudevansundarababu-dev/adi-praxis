@@ -1,4 +1,4 @@
-import { InputsBinding, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
@@ -11,20 +11,25 @@ import { setupState } from './setup';
  */
 type Project = { id: string; templateId: string };
 
-/** Every version Studio has sent of a dataset: case ids and, when Studio's manifest gives them, each case's SHA-256. */
+/**
+ * Every version Studio has sent of a dataset: case ids and, when Studio's manifest gives them (`cases[]`, contracts-e022
+ * §4), each case's SHA-256 and bank entity code.
+ */
 export async function datasetVersions(db: Db | Tx, clientId: string, alias: string): Promise<DatasetVersionView[]> {
   const rows = await db.studioDatasetVersion.findMany({ where: { clientId, alias }, orderBy: { version: 'asc' }, select: { version: true, envelope: true } });
   return rows.map((r) => {
     const body = ((r.envelope as { body?: Record<string, unknown> } | null)?.body ?? {}) as { case_ids?: unknown; cases?: unknown };
     const ids = new Set<string>(Array.isArray(body.case_ids) ? body.case_ids.filter((x): x is string => typeof x === 'string') : []);
     const caseHashes: Record<string, string> = {};
+    const caseEntities: Record<string, string> = {};
     if (Array.isArray(body.cases))
-      for (const c of body.cases as { case_id?: unknown; sha256?: unknown }[]) {
+      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown }[]) {
         if (typeof c?.case_id !== 'string') continue;
         ids.add(c.case_id);
         if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) caseHashes[c.case_id] = c.sha256;
+        if (typeof c.entity === 'string' && c.entity) caseEntities[c.case_id] = c.entity;
       }
-    return { version: r.version, caseIds: [...ids], caseHashes };
+    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities };
   });
 }
 
@@ -33,11 +38,11 @@ async function revisionParts(db: Db | Tx, clientId: string, projectId: string, r
   const rev = await db.policyLibraryExport.findFirst({ where: { clientId, projectId, ...(revision === null ? {} : { revision }) }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } });
   if (!rev) return null;
   try {
-    const lib = JSON.parse(rev.bytes) as { library_id?: string; sops?: { sop_id: string; title: string; version: number }[]; rules?: { rule_id: string; title?: string }[] };
+    const lib = JSON.parse(rev.bytes) as { library_id?: string; sops?: { sop_id: string; title: string; version: number; text?: unknown }[]; rules?: { rule_id: string; title?: string }[] };
     return {
       rev,
       libraryId: lib.library_id ?? `project-${projectId}.library`,
-      sops: (lib.sops ?? []).map((s) => ({ sopId: s.sop_id, title: s.title, version: s.version })),
+      sops: (lib.sops ?? []).map((s) => ({ sopId: s.sop_id, title: s.title, version: s.version, ...(typeof s.text === 'string' && s.text ? { text: s.text } : {}) })),
       rules: (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id })),
     };
   } catch {
@@ -63,20 +68,46 @@ const profileView = (p: { profileKey: string; version: number; body: unknown }) 
  * What "What the agent sees" needs on a reviewer's page (E-021): the newest library revision's SOPs and every confirmed
  * profile version (each task names the version it was written against).
  */
-export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string): Promise<Pick<TaskContextV2, 'sops' | 'profiles'>> {
+export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<Pick<TaskContextV2, 'sops' | 'profiles' | 'projectSections'>> {
   const lib = await revisionParts(db, clientId, projectId, null);
-  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView) };
+  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView), projectSections: await projectSectionsNow(db, clientId, projectId, form) };
 }
 
 /** The newest confirmed content of a project-level section of a kind. */
 async function confirmedSection(db: Db | Tx, clientId: string, projectId: string, key: string | undefined, kind: string) {
   if (!key) return null;
   const [rows, approvals] = await Promise.all([
-    db.projectSectionContent.findMany({ where: { clientId, projectId, sectionKey: key, kind }, orderBy: { version: 'desc' }, select: { id: true, content: true } }),
+    db.projectSectionContent.findMany({ where: { clientId, projectId, sectionKey: key, kind }, orderBy: { version: 'desc' }, select: { id: true, version: true, content: true } }),
     db.projectContentApproval.findMany({ where: { clientId, projectId, contentType: 'section' }, select: { contentId: true } }),
   ]);
   const ok = new Set(approvals.map((a) => a.contentId));
   return rows.find((r) => ok.has(r.id)) ?? null;
+}
+
+/**
+ * The project-level sections the agent sees (contracts-e022 §7 `project_sections`, confirmed with the RL Gym): each
+ * section of a kind without a built-in screen that declares at least one agent-visible field, at its newest confirmed
+ * version, with only those fields' values (possibly none filled in), in the template's order. The RL Gym blocks a task
+ * whose body lacks such a section, so one is never left out for being empty; one with only private fields never goes.
+ */
+export async function projectSectionsNow(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<ProjectSectionView[]> {
+  const out: ProjectSectionView[] = [];
+  for (const s of projectSectionsOf(form)) {
+    const shown = s.fields.filter((f) => (f.visibility ?? 'author_and_agent') === 'author_and_agent');
+    if (hasBuiltInScreen(s.kind as SectionKind, 'project') || !shown.length) continue;
+    const row = await confirmedSection(db, clientId, projectId, s.key, s.kind);
+    const parsed = FieldValues.safeParse(row?.content);
+    if (!row || !parsed.success) continue;
+    const values = Object.fromEntries(
+      shown
+        .flatMap((f) => {
+          const v = parsed.data.values[f.key];
+          return v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? [] : [[f.key, v] as const];
+        }),
+    );
+    out.push({ key: s.key, title: s.title, kind: s.kind, version: row.version, values });
+  }
+  return out;
 }
 
 export async function taskContextV2(db: Db | Tx, clientId: string, project: Project, form: TemplateProfileV2): Promise<TaskContextV2> {
@@ -94,6 +125,7 @@ export async function taskContextV2(db: Db | Tx, clientId: string, project: Proj
     environment: binding.success ? binding.data.environment : null,
     dataset: binding.success ? { alias: binding.data.dataset.alias, version: binding.data.dataset.version, versions: await datasetVersions(db, clientId, binding.data.dataset.alias) } : null,
     rubricDefaults: defaults.success ? defaults.data : null,
+    projectSections: await projectSectionsNow(db, clientId, project.id, form),
     ready: setup.model === 'v2' && setup.ready,
   };
 }
@@ -111,6 +143,8 @@ export async function pinnedContextV2(db: Db | Tx, clientId: string, project: Pr
     environment: pins.environment,
     dataset: pins.dataset ? { ...pins.dataset, versions: await datasetVersions(db, clientId, pins.dataset.alias) } : null,
     rubricDefaults: null,
+    // The re-checks against the pins don't read the project's settings; the envelope issued at approval carries them.
+    projectSections: [],
     ready: true,
   };
 }

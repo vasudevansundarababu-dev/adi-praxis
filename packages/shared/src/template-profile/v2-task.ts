@@ -66,7 +66,8 @@ export interface RubricCriterion {
   text: string;
   points: number;
   award: 'all_or_zero' | 'anchored';
-  grader: { kind: GraderKind; configRef?: string };
+  /** How it is scored: one of the template's grader kinds. Its configuration is the template's (contracts-e022 §9: no config_ref). */
+  grader: { kind: GraderKind };
   /** Anchored criteria only: exactly three levels, the top one at the criterion's points. */
   anchors?: RubricAnchor[];
 }
@@ -94,6 +95,20 @@ export interface DatasetVersionView {
   version: number;
   caseIds: string[];
   caseHashes: Record<string, string>;
+  /** Per case, its bank entity code when Studio's manifest gives it (`cases[].entity`); it must be the task profile's. */
+  caseEntities: Record<string, string>;
+}
+
+/**
+ * A project-level section filled through its declared fields (a kind without a built-in screen), as the agent gets it:
+ * the confirmed version's values of the fields the template declares agent-visible (contracts-e022 §7 `project_sections`).
+ */
+export interface ProjectSectionView {
+  key: string;
+  title: string;
+  kind: string;
+  version: number;
+  values: Record<string, unknown>;
 }
 
 /**
@@ -103,13 +118,16 @@ export interface DatasetVersionView {
  */
 export interface TaskContextV2 {
   libraryRevision: { revision: number; exportId: string; sha256: string } | null;
-  sops: { sopId: string; title: string; version: number }[];
+  /** `text`: the SOP's text in the library revision, when the revision carries it (the primary SOP reaches the agent in full). */
+  sops: { sopId: string; title: string; version: number; text?: string }[];
   rules: { ruleId: string; title: string }[];
   /** `body` is the confirmed version's operating profile (contracts-e022 §6), for the parts the agent sees. */
   profiles: { key: string; version: number; name: string; entity: string; body: Record<string, unknown> }[];
   environment: { id: string; version: string } | null;
   dataset: { alias: string; version: number; versions: DatasetVersionView[] } | null;
   rubricDefaults: { passMark: number; criticalFailures: string[] } | null;
+  /** The project-level sections the agent sees, in the template's order (confirmed versions). */
+  projectSections: ProjectSectionView[];
   /** Project readiness (every project-level section passes). */
   ready: boolean;
 }
@@ -203,7 +221,17 @@ export function fieldValuesOf(section: Pick<ProfileSectionV2, 'kind'>, content: 
 
 /** Case ids follow the shared content id rule (contracts-e022 draft 2). */
 export const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+/**
+ * A case clock is a local date and time without a time zone: its zone is the bound profile's (contracts-e022 §8). A real
+ * date only (no 30 February, no 24:00).
+ */
+const LOCAL_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+export function isLocalDateTime(s: string): boolean {
+  if (!LOCAL_DATETIME.test(s)) return false;
+  const full = s.length === 16 ? `${s}:00` : s;
+  const t = Date.parse(`${full}Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 19) === full;
+}
 const ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
 /**
@@ -223,6 +251,13 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
   const withDecision = declaresDecision(form);
   const tools = templateToolIds(form);
   const allowedGraders = new Set<string>(form.graderKinds ?? GRADER_KINDS);
+  const procedure = taskSectionsOf(form).find((s) => s.kind === 'procedure');
+  // The SOPs a decision point leads to: a conditional SOP no decision point names has no "applies when" (contracts-e022 §7).
+  const ledTo = new Set(procedure ? (Array.isArray(sectionValue(output, procedure.key).decisionPoints) ? (sectionValue(output, procedure.key).decisionPoints as unknown[]) : []).flatMap((d) => (isObj(d) && str(d.sopId) ? [str(d.sopId)] : [])) : []);
+  // The task's bank entity (its profile's), which every case's fixture must belong to (contracts-e022 §6, P1).
+  const factsSec = taskSectionsOf(form).find((s) => s.kind === 'facts');
+  const profileKey = factsSec ? str(sectionValue(output, factsSec.key).profileKey) : '';
+  const profileEntity = profileKey ? (ctx?.profiles.find((x) => x.key === profileKey)?.entity ?? null) : null;
 
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
@@ -255,6 +290,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           seen.add(id);
           if (id === primary) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is already the primary SOP`);
           else if (ctx?.sops.length && !known.has(id)) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is not an approved SOP of the library revision`);
+          else if (!procedure) push(s.key, `${s.key}.conditional`, `Conditional SOPs: this template has no decision points, so ${id} could never say when it applies; leave it out`);
+          else if (!ledTo.has(id)) push(s.key, `${s.key}.conditional`, `Conditional SOPs: no decision point leads to ${id}, so when it applies is unknown; add the decision point that leads to it`);
         }
         break;
       }
@@ -293,11 +330,15 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
               else if (f.datasetAlias !== ds.alias) push(s.key, `${at}.baseFixture`, `${name}: the base fixture is from dataset ${f.datasetAlias}, but the project’s dataset is ${ds.alias}`);
               else if (!v) push(s.key, `${at}.baseFixture`, `${name}: Studio hasn’t sent ${f.datasetAlias} version ${f.datasetVersion}, so its fixtures can’t be checked`, 'template');
               else if (!v.caseIds.includes(f.caseId)) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} is not in ${f.datasetAlias} version ${f.datasetVersion}`);
+              else if (profileEntity && v.caseEntities[f.caseId] && v.caseEntities[f.caseId] !== profileEntity) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} belongs to ${v.caseEntities[f.caseId]}, but this task’s profile is ${profileEntity}; choose one of ${profileEntity}’s fixtures`);
               else if (stage === 'approval' && !/^[0-9a-f]{64}$/.test(v.caseHashes[f.caseId] ?? '')) push(s.key, `${at}.baseFixture`, `${name}: Studio’s ${f.datasetAlias} version ${f.datasetVersion} gives no fingerprint for fixture ${f.caseId}, which the benchmark needs`, 'template');
             }
           }
           if (!str(k.change)) push(s.key, `${at}.change`, `${name}: describe the fixture change`);
-          if (k.clock !== undefined && !(isObj(k.clock) && ISO_DATETIME.test(str(k.clock.now)))) push(s.key, `${at}.clock`, `${name}: the case clock must be a date and time (2026-11-18T10:30:00)`);
+          if (k.clock !== undefined) {
+            if (!hasProfiles) push(s.key, `${at}.clock`, `${name}: this template has no profile, so a case clock would have no time zone; leave it empty`);
+            else if (!(isObj(k.clock) && isLocalDateTime(str(k.clock.now)))) push(s.key, `${at}.clock`, `${name}: the case clock is a local date and time without a time zone (2026-11-18T10:30:00); the time zone is the profile’s`);
+          }
           const e = (isObj(k.expected) ? k.expected : {}) as Partial<TaskCase['expected']>;
           const decision = str(e.decision);
           if (withDecision && !decision) push(s.key, `${at}.expected.decision`, `${name}: the expected decision is required`);
@@ -429,13 +470,15 @@ export interface AgentViewSection {
  * designer's template-level content, agent-visible fields, the profile, the SOP links and the decision points. Never the
  * cases, their keys, the rubric or private fields; it says what it left out.
  */
-export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick<TaskContextV2, 'sops' | 'profiles'>): { title: string; sections: AgentViewSection[]; hidden: string[] } {
+export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections'>>): { title: string; sections: AgentViewSection[]; hidden: string[] } {
   const sections: AgentViewSection[] = [];
   const hidden: string[] = [];
   for (const s of templateSectionsOf(form)) {
     const content = visibleValues(s.fields as Field[], s.content ?? {});
     if (Object.keys(content).length) sections.push({ key: s.key, title: s.title, kind: s.kind, content });
   }
+  // The project's own settings the agent sees (confirmed project-level sections, agent-visible fields only).
+  for (const p of ctx?.projectSections ?? []) if (Object.keys(p.values).length) sections.push({ key: p.key, title: p.title, kind: p.kind, content: p.values });
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
     if (s.kind === 'cases' || s.kind === 'rubric') {
@@ -463,7 +506,12 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
         const x = ctx?.sops.find((y) => y.sopId === id);
         return x ? `${id} ${x.title} (v${x.version})` : id;
       };
-      if (str(l.primary)) content.primary = name(str(l.primary));
+      if (str(l.primary)) {
+        content.primary = name(str(l.primary));
+        // The primary SOP reaches the agent in full; conditional SOPs by id, title and the decision points leading to them.
+        const text = ctx?.sops.find((y) => y.sopId === str(l.primary))?.text;
+        if (text) content.primaryText = text;
+      }
       if (strs(l.conditional).length) content.conditional = strs(l.conditional).map(name);
     }
     if (s.kind === 'procedure' && Array.isArray(c.decisionPoints)) content.decisionPoints = (c.decisionPoints as DecisionPoint[]).map((d) => ({ step: d.step, ...(d.ruleId ? { rule: d.ruleId } : {}), ...(d.sopId ? { sop: d.sopId } : {}), record: d.record }));

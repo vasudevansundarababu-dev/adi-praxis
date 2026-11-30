@@ -1,5 +1,9 @@
 import type { FastifyInstance } from 'fastify';
-import { idem } from './helpers';
+import { randomUUID } from 'node:crypto';
+import type { Db } from '../src/db';
+
+/** A fresh idempotency key (kept here, not from ./helpers, so the e2e fixture script can use these fixtures). */
+const idem = () => ({ 'idempotency-key': randomUUID() });
 
 /**
  * E-021 test fixtures: a sections-by-kind (v2) form shaped like the owner's AML UC2 (Escalated AML Investigation),
@@ -163,8 +167,8 @@ export const INDIA_BANK: TestBank = {
  * publish step's stored revision). Studio's dataset version (the bank's fixtures with their fingerprints) is recorded as
  * received, once per client.
  */
-export async function makeReady(app: FastifyInstance, pm: string, projectId: string, bank: TestBank = US_BANK) {
-  const { db } = await import('./helpers');
+export async function makeReady(app: FastifyInstance, pm: string, projectId: string, bank: TestBank = US_BANK, database?: Db) {
+  const db = database ?? (await import('./helpers')).db;
   const { jcs, jcsSha256 } = await import('../src/anvil/jcs');
   const post = async (url: string, payload?: object) => {
     const r = await app.inject({ method: 'POST', url: `/api/v1/projects/${projectId}${url}`, headers: { cookie: pm, ...idem() }, ...(payload ? { payload } : {}) });
@@ -173,7 +177,7 @@ export async function makeReady(app: FastifyInstance, pm: string, projectId: str
   };
   const project = await db.project.findUniqueOrThrow({ where: { id: projectId } });
   if (!(await db.studioDatasetVersion.findFirst({ where: { clientId: project.clientId, alias: bank.datasetAlias, version: 1 } })))
-    await db.studioDatasetVersion.create({ data: { clientId: project.clientId, alias: bank.datasetAlias, version: 1, sha256: jcsSha256({ alias: bank.datasetAlias, fixtures: bank.fixtures }), envelope: { content_type: 'dataset_version', id: bank.datasetAlias, version: '1', body: { case_ids: Object.keys(bank.fixtures), cases: Object.entries(bank.fixtures).map(([case_id, sha256]) => ({ case_id, sha256 })) } } } });
+    await db.studioDatasetVersion.create({ data: { clientId: project.clientId, alias: bank.datasetAlias, version: 1, sha256: jcsSha256({ alias: bank.datasetAlias, fixtures: bank.fixtures }), envelope: { content_type: 'dataset_version', id: bank.datasetAlias, version: '1', body: { case_ids: Object.keys(bank.fixtures), cases: Object.entries(bank.fixtures).map(([case_id, sha256]) => ({ case_id, sha256, entity: bank.profile.entity })) } } } });
   await post('/setup/profiles', { profileKey: bank.profileKey, body: bank.profile });
   await post(`/setup/profiles/${bank.profileKey}/versions/1/confirm`);
   await post('/setup/sections/environment', { content: { environment: { id: 'aml-uc2-env', version: '1' }, dataset: { alias: bank.datasetAlias, version: 1 } } });

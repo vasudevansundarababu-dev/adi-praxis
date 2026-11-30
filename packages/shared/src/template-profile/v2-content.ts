@@ -30,7 +30,8 @@ const QueueId = z.string().regex(/^[A-Z][A-Z0-9-]{0,39}$/, 'capitals, digits and
 export const BankProfileBody = z
   .object({
     name: text(200),
-    entity: z.string().regex(/^[A-Z][A-Z0-9-]{0,19}$/, 'capitals, digits and hyphens (NB-IN)'),
+    /** The bank entity's code (contracts-e022 §6, P1): equal to the entity_id of every case a task uses. */
+    entity: z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/, 'capitals, digits, hyphens and underscores (NB-IN)'),
     jurisdiction: z.string().regex(/^[A-Z]{2}(-[A-Z0-9]{1,3})?$/, 'ISO code, for example IN or US-NY'),
     currency: z.string().regex(/^[A-Z]{3}$/, 'ISO currency code, for example INR'),
     time_zone: z.string().refine(isTimeZone, 'an IANA time zone, for example Asia/Kolkata'),

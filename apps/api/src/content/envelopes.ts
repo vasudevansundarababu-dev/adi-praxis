@@ -1,9 +1,9 @@
-import { sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, type CriticalFailure, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { jcsSha256 } from '../anvil/jcs';
 import { rlgymProjectId } from '../anvil/project-ids';
 import type { Db, Tx } from '../db';
-import { datasetVersions } from '../projects/task-context';
+import { datasetVersions, projectSectionsNow } from '../projects/task-context';
 
 /**
  * E-022 content as data (contracts-e022 §0, agreed with Studio and the RL Gym on 30 Nov 2026): every piece of content
@@ -60,12 +60,13 @@ export function pinList(projectId: string, pins: TaskPinsV2): ContentPin[] {
 /**
  * The three bodies of a v2 task (contracts-e022 §7–§9 as agreed with the RL Gym). Pure.
  * - task: the template reference, the title, `sections` (task-level, declared agent-visible fields only), the SOP links,
- *   the decision points and the profile. No case, key or rubric.
+ *   the decision points, the profile and `project_sections` (the project's own settings the agent sees, confirmed at
+ *   approval; absent when there are none). No case, key or rubric.
  * - task_cases: per case the base fixture with its envelope's SHA-256, the change, the clock, the hidden expected
  *   outcome and the scripted responses. The engine gets the script and clock; the grader gets `expected`.
  * - rubric: criteria in the declared scale, the pass mark in points, the critical failures with their detectors.
  */
-export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null) {
+export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null, projectSections: readonly ProjectSectionView[] = []) {
   const of = (kind: string) => taskSectionsOf(form).find((s) => s.kind === kind) ?? null;
   const links = (of('sop') ? sectionValue(output, of('sop')!.key) : {}) as SopLinks;
   const procedure = of('procedure') ? sectionValue(output, of('procedure')!.key) : {};
@@ -80,6 +81,7 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
     conditional_sops: links.conditional ?? [],
     decision_points: ((procedure.decisionPoints as DecisionPoint[] | undefined) ?? []).map((d) => ({ step: d.step, ...(d.ruleId ? { rule_id: d.ruleId } : {}), ...(d.sopId ? { sop_id: d.sopId } : {}), record: d.record ?? [] })),
     ...(typeof facts.profileKey === 'string' && typeof facts.profileVersion === 'number' ? { profile: { key: facts.profileKey, version: facts.profileVersion } } : {}),
+    ...(projectSections.length ? { project_sections: projectSections.map((p) => ({ key: p.key, title: p.title, kind: p.kind, version: p.version, values: p.values })) } : {}),
   };
   const task_cases = {
     cases: ((casesSec.cases as TaskCase[] | undefined) ?? []).map((c) => {
@@ -103,7 +105,7 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
     }),
   };
   const rubric = {
-    criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: { kind: c.grader.kind, ...(c.grader.configRef ? { config_ref: c.grader.configRef } : {}) } })),
+    criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: { kind: c.grader.kind } })),
     pass_mark: rubricSec.passMark ?? null,
     critical_failures: ((rubricSec.criticalFailures ?? []) as CriticalFailure[]).map((f) => ({ id: f.id, text: f.text, grader: { kind: f.grader.kind } })),
     declared_scale: declaredScaleBody(form),
@@ -125,7 +127,8 @@ export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, for
   const cases = ((record.output as { sections?: Record<string, { cases?: TaskCase[] }> }).sections ?? {})[taskSectionsOf(form).find((s) => s.kind === 'cases')?.key ?? '']?.cases ?? [];
   for (const alias of new Set(cases.map((c) => c.baseFixture?.datasetAlias).filter((x): x is string => !!x))) hashes.set(alias, await datasetVersions(tx, record.clientId, alias));
   const caseHash = (alias: string, v: number, caseId: string) => hashes.get(alias)?.find((x) => x.version === v)?.caseHashes[caseId] ?? null;
-  const bodies = taskBodies(form, record.output, template, caseHash);
+  // The project's own settings the agent sees, as confirmed at this approval (contracts-e022 §7).
+  const bodies = taskBodies(form, record.output, template, caseHash, await projectSectionsNow(tx, record.clientId, record.projectId, form));
   const approver = await tx.user.findUnique({ where: { id: record.reviewerId }, select: { roles: true } });
   const approval = { state: 'approved' as const, by_role: approver?.roles.includes('ADMIN') ? 'admin' : approver?.roles.includes('PM') ? 'pm' : 'reviewer', at: record.reviewDecisionAt.toISOString() };
   const ids = contentIds(record.taskInstanceId);

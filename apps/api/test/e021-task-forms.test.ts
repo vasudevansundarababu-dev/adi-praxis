@@ -77,7 +77,9 @@ describe('E-021: task forms built from the template', () => {
       sops: [{ sopId: 'EDD-REQ', version: 1 }, { sopId: 'INV-01', version: 1 }],
       rules: [{ ruleId: 'R-UC2-SCOPE' }],
       profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US', body: NEXT_BANK_US }],
-      dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101', 'INV-201'], caseHashes: UC2_CASE_HASHES }] },
+      dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101', 'INV-201'], caseHashes: UC2_CASE_HASHES, caseEntities: { 'INV-101': 'NB-US', 'INV-201': 'NB-US' } }] },
+      // The project's own settings the agent sees: the review policy's agent-visible field.
+      projectSections: [{ key: 'review_policy', title: 'Review policy', kind: 'constraints', version: 1, values: { approvalNote: 'The Level 2 lead signs (TEST).' } }],
       rubricDefaults: { passMark: 75 },
       ready: true,
     });
@@ -145,7 +147,8 @@ describe('E-021: the v2 checks and the agent view (pure)', () => {
     rules: [{ ruleId: 'R-UC2-SCOPE', title: 'Scope' }],
     profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US', body: NEXT_BANK_US }],
     environment: { id: 'aml-uc2-env', version: '1' },
-    dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101'], caseHashes: { 'INV-101': UC2_CASE_HASHES['INV-101']! } }] },
+    dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101'], caseHashes: { 'INV-101': UC2_CASE_HASHES['INV-101']! }, caseEntities: { 'INV-101': 'NB-US' } }] },
+    projectSections: [],
     rubricDefaults: { passMark: 75, criticalFailures: [] },
     ready: true,
   };

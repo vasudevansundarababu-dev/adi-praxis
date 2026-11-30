@@ -165,7 +165,7 @@ const NEW_CASE: TaskCase = { caseId: '', baseFixture: null, change: '', expected
 /** The id of the list of the template's tools, offered on every case's tool events and scripted outcomes. */
 const TOOLS_LIST = 'template-tools';
 
-function CaseCard({ c, i, ctx, withDecision, decisions, tools, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; withDecision: boolean; decisions: string[] | null; tools: string[] | null; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
+function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
   const e = c.expected ?? NEW_CASE.expected;
   const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
   const id = `case-${i}`;
@@ -173,7 +173,9 @@ function CaseCard({ c, i, ctx, withDecision, decisions, tools, set, remove, ro }
   const ds = ctx.dataset;
   // A fixture comes from a version of the project's dataset that Studio has sent; the bound version first.
   const version = c.baseFixture?.datasetVersion ?? ds?.version;
-  const fixtures = ds?.versions.find((v) => v.version === version)?.caseIds ?? [];
+  // Only the task's bank entity's fixtures, when Studio's manifest says whose each fixture is (contracts-e022 §6, P1).
+  const shown = ds?.versions.find((v) => v.version === version);
+  const fixtures = (shown?.caseIds ?? []).filter((x) => !entity || !shown?.caseEntities[x] || shown.caseEntities[x] === entity);
   const fixture = (caseId: string, v = version) => set({ ...c, baseFixture: caseId && ds && v !== undefined ? { datasetAlias: ds.alias, datasetVersion: v, caseId } : null });
   return (
     <details open className="rounded-md border border-line p-3" data-case={c.caseId || i}>
@@ -196,7 +198,7 @@ function CaseCard({ c, i, ctx, withDecision, decisions, tools, set, remove, ro }
               </select>
             </div>
             <div>
-              <Label text="Base fixture *" hint={`A case of ${ds.alias} version ${version ?? ds.version}`} htmlFor={`${id}-fixture`} />
+              <Label text="Base fixture *" hint={`A case of ${ds.alias} version ${version ?? ds.version}${entity ? ` for ${entity}` : ''}`} htmlFor={`${id}-fixture`} />
               <select id={`${id}-fixture`} className={input} disabled={ro} value={c.baseFixture?.caseId ?? ''} onChange={(ev) => fixture(ev.target.value)}>
                 <option value="">Choose…</option>
                 {fixtures.map((x) => (
@@ -216,10 +218,12 @@ function CaseCard({ c, i, ctx, withDecision, decisions, tools, set, remove, ro }
           <Label text="Fixture change *" hint="What is different from the base fixture in this case" htmlFor={`${id}-change`} />
           <textarea id={`${id}-change`} className={`${input} min-h-16`} disabled={ro} value={c.change} onChange={(ev) => set({ ...c, change: ev.target.value })} />
         </div>
-        <div>
-          <Label text="Case clock" hint="The fixed “now” of this case (optional)" htmlFor={`${id}-clock`} />
-          <input id={`${id}-clock`} type="datetime-local" className={input} disabled={ro} value={c.clock?.now?.slice(0, 16) ?? ''} onChange={(ev) => set({ ...c, clock: ev.target.value ? { now: `${ev.target.value}:00` } : undefined })} />
-        </div>
+        {withClock && (
+          <div>
+            <Label text="Case clock" hint="The fixed “now” of this case, in the profile’s time zone (optional)" htmlFor={`${id}-clock`} />
+            <input id={`${id}-clock`} type="datetime-local" className={input} disabled={ro} value={c.clock?.now?.slice(0, 16) ?? ''} onChange={(ev) => set({ ...c, clock: ev.target.value ? { now: `${ev.target.value}:00` } : undefined })} />
+          </div>
+        )}
       </div>
       <fieldset className="mt-3 rounded-md border border-dashed border-line p-3">
         <legend className="px-1 text-sm font-semibold">
@@ -541,6 +545,11 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const withDecision = declaresDecision(form);
   const decisions = decisionsOf(form);
   const tools = templateToolIds(form);
+  // The task's bank entity (its chosen profile's) and whether a case clock has a time zone (the template has profiles).
+  const withProfiles = form.sections.some((x) => x.kind === 'profile' && x.level === 'project');
+  const factsKey = sections.find((x) => x.kind === 'facts')?.key;
+  const chosen = factsKey ? (value.sections?.[factsKey]?.profileKey as string | undefined) : undefined;
+  const entity = (chosen && ctx.profiles.find((p) => p.key === chosen)?.entity) || null;
   const steps = [...sections.map((s) => ({ key: s.key, title: s.title })), { key: 'submit', title: 'Check and submit' }];
   const s = sections[active];
   const c = s ? (value.sections?.[s.key] ?? {}) : {};
@@ -592,7 +601,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
             </datalist>
           )}
           {cases.map((k, i) => (
-            <CaseCard key={i} c={k} i={i} ctx={ctx} withDecision={withDecision} decisions={decisions} tools={tools} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
+            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
           ))}
           {!ro && (
             <button type="button" className={button} onClick={() => setSection(s.key, { ...c, cases: [...cases, structuredClone(NEW_CASE)] })}>

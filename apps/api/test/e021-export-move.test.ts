@@ -155,7 +155,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     // The PM's task page: the task read by kind, with what "What the agent sees" needs (every confirmed profile version).
     const page = (await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json();
     expect(page.template.sectionsForm.profileId).toBe(UC2_PROFILE_ID);
-    expect(page.template.agentContext).toMatchObject({ sops: [{ sopId: 'EDD-REQ' }, { sopId: 'INV-01' }], profiles: [{ key: 'next-bank-us', version: 1, body: NEXT_BANK_US }] });
+    expect(page.template.agentContext).toMatchObject({ sops: [{ sopId: 'EDD-REQ' }, { sopId: 'INV-01' }], profiles: [{ key: 'next-bank-us', version: 1, body: NEXT_BANK_US }], projectSections: [{ key: 'review_policy', values: { approvalNote: 'The Level 2 lead signs (TEST).' } }] });
     // The PM's export panel: the task, its title and the revision the RL Gym will receive.
     expect((await get(pm, `/projects/${pid}/rlgym-export`)).json()).toMatchObject({ canExport: true, tasks: [{ taskId, title: 'I01 Investigate an escalated funds-movement pattern (TEST)', revision: 1, inRlGym: false }] });
     const res = await post(pm, `/projects/${pid}/rlgym-exports`);
@@ -175,6 +175,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(t.task.id).toBe(taskId);
     expect(t.task_cases.id).toBe(`${taskId}.cases`);
     expect(t.task.body).toMatchObject({ template: { id: 'AML-UC2-TEST', forge_template_id: template.lineageId, profile_id: UC2_PROFILE_ID }, primary_sop: 'INV-01', conditional_sops: ['EDD-REQ'], decision_points: [{ step: '1. Accept and scope', rule_id: 'R-UC2-SCOPE' }, { sop_id: 'EDD-REQ' }], profile: { key: 'next-bank-us', version: 1 } });
+    // The project's own settings the agent sees, as confirmed at approval (contracts-e022 §7 project_sections).
+    expect(t.task.body.project_sections).toEqual([{ key: 'review_policy', title: 'Review policy', kind: 'constraints', version: 1, values: { approvalNote: 'The Level 2 lead signs (TEST).' } }]);
     // The agent's task never carries the keys, the rubric or private fields.
     const agentSide = JSON.stringify(t.task.body);
     for (const secret of ['route_filing_review', 'TX1', 'Private: base case', 'Reconcile scope']) expect(agentSide).not.toContain(secret);

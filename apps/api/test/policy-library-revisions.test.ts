@@ -5,7 +5,7 @@ import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
 import { diffWords, revisionDiff } from '../src/policy/library-revisions';
-import { checkPackage } from '../src/policy/rule-check';
+import { checkPackages } from '../src/policy/rule-check';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
 
@@ -46,7 +46,7 @@ beforeEach(async () => {
   const template = await db.template.create({ data: { clientId, domainId: domain.id, lineageId: randomUUID(), workflowName: 'KYC judgment' } });
   projectId = (await db.project.create({ data: { clientId, ownerId: pm.id, templateId: template.id, templateVersion: 1, name: 'KYC judgment' } })).id;
   cookie = await login(app, pm.email);
-  expect((await api.put(`/projects/${projectId}/policy/fact-catalog`, checkPackage().fact_catalog)).statusCode).toBe(201);
+  expect((await api.put(`/projects/${projectId}/policy/fact-catalog`, checkPackages().get('kyc-judgment-openenv.facts@1')!.fact_catalog)).statusCode).toBe(201);
   const d = await api.post(`/projects/${projectId}/policy/documents/text`, { title: 'Synthetic bank rules', text: TEXT, format: 'txt', granularity: 'line', jurisdiction: 'US', effectiveFrom: '2026-01-01' });
   expect(d.statusCode, d.body).toBe(201);
   documentVersionId = d.json().version.id;

@@ -4,7 +4,7 @@ import type { PolicyDocumentVersion } from '@prisma/client';
 import type { Db, Tx } from '../db';
 import { definedFacts, projectFactCatalog } from './fact-catalog';
 import { projectDocs, ruleCheckFor } from './prepare';
-import { checkPackage, conflictQuestions } from './rule-check';
+import { checkPackageFor, conflictQuestions } from './rule-check';
 
 /**
  * E-012 §3.4: the rule check over the whole project, for the PM (Review rules tab). Read-only.
@@ -13,8 +13,9 @@ import { checkPackage, conflictQuestions } from './rule-check';
  * - questions: one batched list in plain language, one choice per question, to send to the expert in one sitting.
  */
 export async function projectRuleCheck(tx: Db | Tx, clientId: string, projectId: string, loadText: (v: PolicyDocumentVersion) => Promise<{ text: string; pages: string[] }>) {
-  const pkg = checkPackage();
   const catalog = await projectFactCatalog(tx, projectId);
+  // D-144: the package for this project's own fact catalog.
+  const pkg = checkPackageFor(catalog);
   const rules = await tx.policyRule.findMany({
     where: { clientId, projectId },
     orderBy: { ruleKey: 'asc' },
@@ -34,7 +35,7 @@ export async function projectRuleCheck(tx: Db | Tx, clientId: string, projectId:
     const body = PolicyRuleBody.parse(v.body);
     live.push({ ruleId: r.id, ruleKey: r.ruleKey, body });
     const approvedBefore = r.versions.some((x) => x.state === 'REVIEWED' && x.id !== v.id);
-    const res = await ruleCheckFor(tx, projectId, r.ruleKey, body, v.citations, docs, v.state !== 'REVIEWED' && approvedBefore, defined);
+    const res = await ruleCheckFor(tx, projectId, r.ruleKey, body, v.citations, docs, v.state !== 'REVIEWED' && approvedBefore, defined, pkg);
     const draft = v.state === 'DRAFT' || v.state === 'NEEDS_DEFINITION';
     if (res.fixed.length) {
       if (draft) willFix.push({ ruleId: r.id, ruleKey: r.ruleKey, title: body.title, fixes: res.fixed.map((f) => f.words) });
@@ -44,13 +45,12 @@ export async function projectRuleCheck(tx: Db | Tx, clientId: string, projectId:
     for (const p of res.pm) pm.push({ ruleId: r.id, ruleKey: r.ruleKey, title: body.title, state: v.state, ...p });
     for (const q of res.questions) questions.push({ id: qid(q.code, q.question), ruleIds: [r.id], ruleKeys: [r.ruleKey], ...q });
   }
-  for (const c of conflictQuestions(live)) {
+  for (const c of conflictQuestions(live, pkg)) {
     const ids = c.ruleKeys.map((k) => live.find((l) => l.ruleKey === k)!.ruleId);
     questions.push({ id: qid(c.question.code, c.question.question), ruleIds: ids, ruleKeys: c.ruleKeys, ...c.question });
   }
-  const catalogRef = `${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`;
   return {
-    package: { id: pkg.package_id, version: pkg.package_version, sha256: pkg.package_sha256, publisher: pkg.publisher ?? 'studio', catalog: catalogRef, projectCatalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : null },
+    package: pkg ? { id: pkg.package_id, version: pkg.package_version, sha256: pkg.package_sha256, publisher: pkg.publisher ?? 'studio', catalog: `${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`, projectCatalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : null } : null,
     checked,
     willFix,
     pm,

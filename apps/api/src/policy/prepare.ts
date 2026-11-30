@@ -1,5 +1,7 @@
 import { PolicyRuleBody } from '@praxis/shared';
 import type { PolicyDocumentVersion } from '@prisma/client';
+import { checkPackageFor, type CheckPackage } from './rule-check';
+import { projectFactCatalog } from './fact-catalog';
 import type { Db, Tx } from '../db';
 import type { AuditInput } from '../platform/audit';
 import { findDocumentWords } from './document-words';
@@ -206,12 +208,14 @@ export async function prepareRule(
 }
 
 /** The rule check (E-012 §3.4) for one rule body, with the documents its quotes come from and the project's derived facts. */
-export async function ruleCheckFor(tx: Db | Tx, projectId: string, ruleKey: string, body: PolicyRuleBody, cites: readonly { documentVersionId: string }[], docs: readonly PrepDoc[], hasApprovedBefore: boolean, defined?: Awaited<ReturnType<typeof definedFacts>>) {
+export async function ruleCheckFor(tx: Db | Tx, projectId: string, ruleKey: string, body: PolicyRuleBody, cites: readonly { documentVersionId: string }[], docs: readonly PrepDoc[], hasApprovedBefore: boolean, defined?: Awaited<ReturnType<typeof definedFacts>>, pkg?: CheckPackage | null) {
   const cited = [...new Set(cites.map((c) => c.documentVersionId))];
   const documents = cited.flatMap((id) => {
     const d = docs.find((x) => x.versionId === id);
     return d ? [{ versionId: d.versionId, title: d.document.title, effectiveFrom: d.document.effectiveFrom ?? null, text: d.text }] : [];
   });
   const derived = (defined ?? (await definedFacts(tx, projectId))).filter((d) => d.ruleKey !== ruleKey).map((d) => derivedAsFact(d.fact));
-  return checkRule({ ruleKey, body, documents, derived, hasApprovedBefore });
+  // D-144: the package for this project's own fact catalog (never another dataset's codes).
+  const used = pkg !== undefined ? pkg : checkPackageFor(await projectFactCatalog(tx, projectId));
+  return checkRule({ ruleKey, body, documents, derived, hasApprovedBefore }, used);
 }

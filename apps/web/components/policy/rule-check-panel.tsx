@@ -9,7 +9,8 @@ import { EmptyState, NoMatches, TableLoading, Toolbar } from '@/components/table
 import { ShortHash } from '@/components/hash';
 
 export interface RuleCheckData {
-  package: { id: string; version: number; sha256: string; publisher: string; catalog: string; projectCatalog: string | null };
+  /** Null when the project has no fact catalog yet (D-144). */
+  package: { id: string; version: number; sha256: string; publisher: string; catalog: string; projectCatalog: string | null } | null;
   checked: number;
   willFix: { ruleId: string; ruleKey: string; title: string; fixes: string[] }[];
   pm: { ruleId: string; ruleKey: string; title: string; state: string; code: string; words: string; action: string }[];
@@ -58,11 +59,18 @@ export function RuleCheckPanel({ projectId, initial }: { projectId: string; init
       {!data && !failed && <TableLoading what="the rule check" />}
       {data && (
         <>
-          <p className="mt-2 text-xs text-fg-muted" data-check-package>
-            Checked {data.checked} rules against {data.package.catalog} (rule-check package v{data.package.version}, <ShortHash value={data.package.sha256} label="rule-check package SHA-256" />
-            {data.package.publisher === 'authoring-copy' ? ', a copy kept here until Studio publishes it' : ''}).
-            {data.package.projectCatalog && data.package.projectCatalog !== data.package.catalog && <span className="text-warning"> The project uses {data.package.projectCatalog}, a different fact catalog.</span>}
-          </p>
+          {data.package ? (
+            <p className="mt-2 text-xs text-fg-muted" data-check-package>
+              Checked {data.checked} rules against {data.package.catalog} (rule-check package v{data.package.version}, <ShortHash value={data.package.sha256} label="rule-check package SHA-256" />
+              {data.package.publisher === 'authoring-copy' ? ', a copy kept here until Studio publishes it' : ''}
+              {data.package.publisher === 'project' ? ', made from this project’s fact catalog: Studio has no check package for it yet, so no value is changed to a code' : ''}).
+              {data.package.projectCatalog && data.package.projectCatalog !== data.package.catalog && <span className="text-warning"> The project uses {data.package.projectCatalog}, a different fact catalog.</span>}
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-warning" data-check-package="none">
+              Checked {data.checked} rules without a fact catalog: the in-force date and library details are checked, but not “when it applies”. Load the fact catalog on the Facts tab.
+            </p>
+          )}
 
           <h3 className="mt-4 font-medium">Fixed by the system when the rule opens ({data.willFix.length})</h3>
           {data.willFix.length === 0 ? (

@@ -3,7 +3,9 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
-import { checkPackage } from '../src/policy/rule-check';
+import { checkPackages } from '../src/policy/rule-check';
+
+const KYC = () => checkPackages().get('kyc-judgment-openenv.facts@1')!;
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
 
@@ -40,7 +42,7 @@ beforeEach(async () => {
   const template = await db.template.create({ data: { clientId, domainId: domain.id, lineageId: randomUUID(), workflowName: 'KYC judgment', anvilSpec: { policies: { policy_bindings: { fact_catalog: 'kyc-judgment-openenv.facts@1', facts: [{ fact: 'process', allowed_values: ['account_opening'] }] } } } } });
   projectId = (await db.project.create({ data: { clientId, ownerId: pm.id, templateId: template.id, templateVersion: 1, name: 'KYC judgment' } })).id;
   cookie = await login(app, pm.email);
-  expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: checkPackage().fact_catalog })).statusCode).toBe(201);
+  expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: KYC().fact_catalog })).statusCode).toBe(201);
   // No in-force date on the document: the check takes the one the document states.
   const d = await api.post(`/projects/${projectId}/policy/documents/text`, { title: 'Synthetic bank rules', text: BANK, format: 'txt', granularity: 'line', jurisdiction: 'US-CA' });
   expect(d.statusCode, d.body).toBe(201);
@@ -80,8 +82,48 @@ describe('E-012 §3.4 through the API', () => {
     expect(res.checked).toBe(2);
     expect(res.pm.map((p: { ruleKey: string; code: string }) => `${p.ruleKey} ${p.code}`)).toEqual(['R-RISK library_details']);
     expect(res.questions.map((q: { ruleKeys: string[]; code: string }) => `${q.ruleKeys.join('+')} ${q.code}`)).toEqual(['R-RISK needs_number', 'R-TEEN never_applies']);
-    expect(res.package).toMatchObject({ catalog: 'kyc-judgment-openenv.facts@1', projectCatalog: 'kyc-judgment-openenv.facts@1', sha256: checkPackage().package_sha256 });
+    expect(res.package).toMatchObject({ catalog: 'kyc-judgment-openenv.facts@1', projectCatalog: 'kyc-judgment-openenv.facts@1', sha256: KYC().package_sha256, publisher: 'studio' });
     expect(await db.policyRuleVersion.findMany({ orderBy: { id: 'asc' }, select: { id: true, contentHash: true } })).toEqual(before);
+  });
+
+  it('D-144: another workflow’s project is checked against its own fact catalog (no KYC codes); a project with no catalog has no package', async () => {
+    const p0 = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+    const domain = await db.domain.findFirstOrThrow({ where: { clientId: p0.clientId } });
+    const aml = { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'test-aml-uc2.facts', version: 1, owner: { kind: 'environment_version', id: 'test-aml-uc2-env@1' }, facts: [{ id: 'customer_risk_rating', label: 'Customer risk rating', type: 'enum', allowed_values: ['low', 'medium', 'high'], availability: 'case_data' }, { id: 'residency', label: 'Country of residence', type: 'string', availability: 'case_data' }] };
+    // The rule save itself refuses a fact the project's catalog doesn't have (governing_state here), so the rules use this
+    // catalog's facts; "India" is a value no package code covers. Without a catalog no condition can be saved at all.
+    const RULES = [
+      { key: 'R-RES', condition: { all: [{ fact: 'residency', op: 'not_in', value: ['IN'] }, { fact: 'customer_risk_rating', op: 'eq', value: 'high' }] } },
+      { key: 'R-NAME', condition: { fact: 'residency', op: 'eq', value: 'India' } },
+    ];
+    async function project(name: string, catalog: typeof aml | null) {
+      const template = await db.template.create({ data: { clientId: p0.clientId, domainId: domain.id, lineageId: randomUUID(), workflowName: `TEST ${name}`, anvilSpec: catalog ? { policies: { policy_bindings: { fact_catalog: `${catalog.catalog_id}@${catalog.version}`, facts: [] } } } : {} } });
+      const id = (await db.project.create({ data: { clientId: p0.clientId, ownerId: p0.ownerId, templateId: template.id, templateVersion: 1, name: `TEST ${name}` } })).id;
+      if (catalog) expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${id}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: catalog })).statusCode).toBe(201);
+      const d = await api.post(`/projects/${id}/policy/documents/text`, { title: 'Synthetic bank rules', text: BANK, format: 'txt', granularity: 'line', jurisdiction: 'IN' });
+      expect(d.statusCode, d.body).toBe(201);
+      const docVersion = d.json().version.id as string;
+      for (const r of RULES) {
+        const rule = await api.post(`/projects/${id}/policy/rules`, { documentVersionId: docVersion, ruleKey: r.key, body: { ...BASE, title: r.key, requirement: line(1), library: LIB, condition: catalog ? r.condition : null }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: line(1) }] });
+        expect(rule.statusCode, rule.body).toBe(201);
+      }
+      return (await api.get(`/projects/${id}/policy/rule-check`)).json();
+    }
+    const own = await project('AML UC2', aml);
+    expect(own.package).toMatchObject({ id: 'project:test-aml-uc2.facts', publisher: 'project', catalog: 'test-aml-uc2.facts@1', projectCatalog: 'test-aml-uc2.facts@1' });
+    // Only the document's in-force date is fixed: "India" stays as written (with the KYC package it would become "IN", a
+    // code this project's cases may not use).
+    const IN_FORCE = ['In force from 2026-01-01: the document says “effective January 1, 2026”.'];
+    expect(own.willFix.map((w: { ruleKey: string; fixes: string[] }) => [w.ruleKey, w.fixes])).toEqual([['R-NAME', IN_FORCE], ['R-RES', IN_FORCE]]);
+    expect(own.pm).toEqual([]);
+    // "IN" on residency is India: no country-or-state question (this catalog holds no state codes).
+    expect(own.questions).toEqual([]);
+    const none = await project('no catalog', null);
+    expect(none.package).toBeNull();
+    expect(none.checked).toBe(2);
+    expect(none.willFix.map((w: { ruleKey: string; fixes: string[] }) => [w.ruleKey, w.fixes])).toEqual([['R-NAME', IN_FORCE], ['R-RES', IN_FORCE]]);
+    expect(none.pm).toEqual([]);
+    expect(none.questions).toEqual([]);
   });
 
   it('only the PM or an Admin of the project can read it', async () => {

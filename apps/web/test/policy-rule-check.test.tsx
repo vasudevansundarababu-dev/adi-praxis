@@ -43,6 +43,16 @@ describe('E-012 §3.4: the rule check for the PM', () => {
     expect(text(renderToStaticMarkup(<RuleCheckPanel projectId="p1" />))).toContain('Loading the rule check');
   });
 
+  it('D-144: a package made from the project’s own catalog, and a project with no catalog yet', () => {
+    const own = text(renderToStaticMarkup(<RuleCheckPanel projectId="p1" initial={{ ...DATA, package: { id: 'project:test-aml-uc2.facts', version: 1, sha256: 'a'.repeat(64), publisher: 'project', catalog: 'test-aml-uc2.facts@1', projectCatalog: 'test-aml-uc2.facts@1' } }} />));
+    expect(own).toContain('Checked 3 rules against test-aml-uc2.facts@1');
+    expect(own).toContain('made from this project’s fact catalog: Studio has no check package for it yet, so no value is changed to a code');
+    expect(own).not.toContain('a different fact catalog');
+    const m = renderToStaticMarkup(<RuleCheckPanel projectId="p1" initial={{ ...DATA, package: null }} />);
+    expect(text(m)).toContain('Checked 3 rules without a fact catalog: the in-force date and library details are checked, but not “when it applies”. Load the fact catalog on the Facts tab.');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
   it('the question sheet: one numbered question, one lettered choice per line', () => {
     expect(questionSheet(DATA.questions)).toBe('1. R-TEEN can never apply as written. When should it apply?\n   a) When product is “teen_joint”\n   b) Something else (please say)');
   });

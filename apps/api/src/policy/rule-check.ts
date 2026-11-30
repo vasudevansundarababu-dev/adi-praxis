@@ -36,7 +36,11 @@ export interface CheckPackage {
   package_sha256: string;
 }
 
-export const PACKAGE_FILE = 'kyc-judgment-openenv.rule-check.v1.json';
+/**
+ * The rule-check packages Authoring holds (checked-in copies of Studio's files until Studio's route is used), each for one
+ * fact catalog. A project is checked with the package whose catalog is the project's own (`<catalog id>@<version>`).
+ */
+export const PACKAGE_FILES = ['kyc-judgment-openenv.rule-check.v1.json'] as const;
 
 /** Reads a package and checks its hash (the SHA-256 of its canonical JSON without package_sha256). */
 export function parseCheckPackage(raw: unknown): CheckPackage {
@@ -47,11 +51,27 @@ export function parseCheckPackage(raw: unknown): CheckPackage {
   return { ...(o as CheckPackage), fact_catalog: FactCatalog.parse(o.fact_catalog) };
 }
 
-let cached: CheckPackage | null = null;
-/** The package Authoring checks against (a checked-in copy until Studio publishes it). */
-export function checkPackage(): CheckPackage {
-  cached ??= parseCheckPackage(JSON.parse(readFileSync(path.join(import.meta.dirname, 'check-package', PACKAGE_FILE), 'utf8')));
-  return cached;
+let byCatalog: Map<string, CheckPackage> | null = null;
+const catalogKey = (c: { catalog_id: string; version: number }) => `${c.catalog_id}@${c.version}`;
+/** Every package Authoring holds, by the catalog it checks against. */
+export function checkPackages(): Map<string, CheckPackage> {
+  byCatalog ??= new Map(PACKAGE_FILES.map((f) => parseCheckPackage(JSON.parse(readFileSync(path.join(import.meta.dirname, 'check-package', f), 'utf8')))).map((p) => [catalogKey(p.fact_catalog), p]));
+  return byCatalog;
+}
+
+/**
+ * The package a project's rules are checked with (E-012 §3.4, made generic 30 Nov 2026, D-144):
+ * - Studio's package for the project's own catalog when Authoring holds one (KYC: `kyc-judgment-openenv.facts@1`);
+ * - otherwise a package made from the project's catalog, with no value codes (so no value is ever "corrected" to a code
+ *   another dataset uses);
+ * - null without a catalog (nothing is checked or corrected; the PM is told to load the catalog).
+ */
+export function checkPackageFor(catalog: FactCatalog | null): CheckPackage | null {
+  if (!catalog) return null;
+  const studio = checkPackages().get(catalogKey(catalog));
+  if (studio) return studio;
+  const body = { schema_version: 'adi.studio.rule-check-package.v1' as const, package_id: `project:${catalog.catalog_id}`, package_version: catalog.version, published_at: '', publisher: 'project', library_format: 'adi.utility.policy-library.v1.1', fact_catalog: catalog, value_codes: {} };
+  return { ...body, package_sha256: jcsSha256(body) };
 }
 
 export interface CheckDoc {
@@ -240,20 +260,22 @@ function impossible(leaves: Leaf[], f: FactDef | undefined): { why: string; valu
 const NUMBER_WORDS = /\b(risk (?:score|rating|weight|level)s?|score of|threshold|points?)\b/i;
 
 /** Checks one rule version against the package. Pure: the caller applies `body` (the prepare pass) and lists the rest. */
-export function checkRule(input: CheckInput, pkg: CheckPackage = checkPackage()): CheckResult {
-  const facts = new Map<string, FactDef>([...pkg.fact_catalog.facts, ...(input.derived ?? [])].map((f) => [f.id, f]));
+export function checkRule(input: CheckInput, pkg: CheckPackage | null): CheckResult {
+  // D-144: without a fact catalog (pkg null) the checks that need one don't run (every fact would look unknown and every
+  // number unknown to the cases); nothing is corrected to codes; the PM is told once, on the panel, to load the catalog.
+  const facts = new Map<string, FactDef>([...(pkg?.fact_catalog.facts ?? []), ...(input.derived ?? [])].map((f) => [f.id, f]));
   const fixed: Fixed[] = [];
   const pm: PmItem[] = [];
   const questions: Question[] = [];
   let body = input.body;
 
   // 1. When it applies: the mechanical fixes, then what is left.
-  if (body.condition) {
+  if (pkg && body.condition) {
     const next = fixCondition(body.condition, facts, pkg.value_codes, fixed);
     if (JSON.stringify(next) !== JSON.stringify(body.condition)) body = { ...body, condition: next };
   }
   const catalog = { facts: [...facts.values()] };
-  if (body.condition) {
+  if (pkg && body.condition) {
     for (const p of conditionProblems(body.condition, catalog)) {
       const unknown = /"([a-z0-9_]+)" is not a fact/.exec(p)?.[1];
       if (unknown) {
@@ -261,17 +283,24 @@ export function checkRule(input: CheckInput, pkg: CheckPackage = checkPackage())
         pm.push({ code: 'unknown_fact', words: `When it applies uses “${unknown}”, which the cases don't carry.`, action: near.length === 1 ? `Change it to “${near[0]}” on the rule page, or ask Studio to add the fact.` : 'Choose the fact the cases carry on the rule page, or ask Studio to add the fact.' });
       } else pm.push({ code: 'condition_value', words: `When it applies: ${p.replace(/^condition(\.[a-z]+\[\d+\])*: /, '')}`, action: 'Choose a value the cases carry on the rule page.' });
     }
-    // A country fact with a value that is also a US state code: ask which one the rule means.
+    // A country fact with a value that is also a US state code: ask which one the rule means. The KYC catalog's question
+    // (residency or citizenship "CA" where the rule meant California). It is asked only where the package itself carries
+    // a second code system holding that value (KYC: governing_state's state codes), so a catalog without one never asks
+    // (an India project's "IN" is India, not Indiana). D-144; Studio is asked to mark code systems in the package so the
+    // facts and words come from it.
     const leaves = (c: ConditionPredicate): Leaf[] => (isCompare(c) ? [c] : 'all' in c ? c.all.flatMap(leaves) : 'any' in c ? c.any.flatMap(leaves) : leaves(c.not));
+    const inOtherCodes = (fact: string, v: string) => Object.entries(pkg.value_codes).some(([k, c]) => k !== fact && c.expected !== pkg.value_codes[fact]?.expected && Object.values(c.aliases ?? {}).includes(v));
     for (const l of leaves(body.condition)) {
       if (l.fact !== 'residency' && l.fact !== 'citizenship') continue;
       for (const v of Array.isArray(l.value) ? l.value : [l.value]) {
-        if (typeof v !== 'string' || !US_STATE_CODES.has(v)) continue;
+        if (typeof v !== 'string' || !US_STATE_CODES.has(v) || !inOtherCodes(l.fact, v)) continue;
         const where = l.fact === 'residency' ? 'the country the customer lives in' : 'the customer’s citizenship';
         questions.push({ code: 'country_or_state', question: `${input.ruleKey} (“${input.body.title}”) applies when ${where} is “${v}”. As a country, “${v}” is a different place from the US state ${v}. Which does the rule mean?`, choices: [`The country “${v}”`, `The US state ${v}`] });
       }
     }
-    // A condition that can never be true.
+  }
+  if (body.condition) {
+    // A condition that can never be true (needs no catalog: with one, number ranges are checked too).
     const all = conjuncts(body.condition);
     const byFact = new Map<string, Leaf[]>();
     for (const l of all) byFact.set(l.fact, [...(byFact.get(l.fact) ?? []), l]);
@@ -303,7 +332,8 @@ export function checkRule(input: CheckInput, pkg: CheckPackage = checkPackage())
   if (missing.length) pm.push({ code: 'library_details', words: `Library details not set: ${missing.join(', ')}.`, action: 'Set them under Library details on the rule page, or set the document’s kind and jurisdiction on the Documents tab.' });
   if (input.hasApprovedBefore && !lib.change) pm.push({ code: 'change_kind', words: 'This is a new version of an approved rule, and it doesn’t say how it changes it.', action: 'Choose how it changes the approved version (for example corrects or narrows) under Library details.' });
 
-  // 4. A rule that depends on a number the cases don't carry (a risk score, a threshold).
+  // 4. A rule that depends on a number the cases don't carry (a risk score, a threshold). Needs the catalog.
+  if (!pkg) return { body, fixed, pm, questions };
   const numberFacts = new Set([...facts.values()].filter((f) => f.type === 'number').map((f) => f.id));
   const usesNumber = body.condition ? conjuncts(body.condition).some((l) => numberFacts.has(l.fact)) : false;
   const m = NUMBER_WORDS.exec(body.requirement);
@@ -329,7 +359,7 @@ export function overlap(a: string, b: string): number {
  * Two rules that say opposite things in the same situation: the same condition, one an obligation and one a prohibition,
  * on the same subject, about the same thing (most of their words in common). A question for the expert, never a block.
  */
-export function conflictQuestions(rules: readonly { ruleKey: string; body: PolicyRuleBody }[]): { ruleKeys: [string, string]; question: Question }[] {
+export function conflictQuestions(rules: readonly { ruleKey: string; body: PolicyRuleBody }[], pkg: CheckPackage | null = null): { ruleKeys: [string, string]; question: Question }[] {
   const out: { ruleKeys: [string, string]; question: Question }[] = [];
   const key = (b: PolicyRuleBody) => `${JSON.stringify(b.condition ?? null)}|${b.library?.subject ?? ''}`;
   const groups = new Map<string, { ruleKey: string; body: PolicyRuleBody }[]>();
@@ -341,7 +371,7 @@ export function conflictQuestions(rules: readonly { ruleKey: string; body: Polic
       for (const b of mustNot) {
         // Only rules about the same thing: most of their words in common (else they are two rules, not a conflict).
         if (overlap(a.body.requirement, b.body.requirement) < 0.5) continue;
-        const when = conditionLabel(a.body.condition as ClauseCondition, checkPackage().fact_catalog);
+        const when = conditionLabel(a.body.condition as ClauseCondition, pkg?.fact_catalog ?? { facts: [] });
         out.push({ ruleKeys: [a.ruleKey, b.ruleKey], question: { code: 'rules_conflict', question: `${a.ruleKey} (“${a.body.title}”) requires something and ${b.ruleKey} (“${b.body.title}”) forbids something in the same situation (${when}). Which one wins?`, choices: [`${a.ruleKey} wins`, `${b.ruleKey} wins`, 'Both apply: they cover different things'] } });
       }
   }

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PolicyRuleBody } from '@praxis/shared';
 import { describe, expect, it } from 'vitest';
-import { checkPackage, checkRule, conflictQuestions, parseCheckPackage, PACKAGE_FILE, statedEffectiveDate, type CheckDoc } from '../src/policy/rule-check';
+import { FactCatalog } from '@praxis/shared';
+import { checkPackageFor, checkPackages, checkRule, conflictQuestions, parseCheckPackage, PACKAGE_FILES, statedEffectiveDate, type CheckDoc } from '../src/policy/rule-check';
 import { planPrepare } from '../src/policy/prepare';
 
 /**
@@ -22,16 +23,77 @@ const base = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 const doc: CheckDoc = { versionId: 'dv1', title: 'Bank rules', effectiveFrom: null, text: null };
-const run = (body: PolicyRuleBody, documents = [doc], extra = {}) => checkRule({ ruleKey: 'R-T', body, documents, ...extra });
+/** Studio's package for the KYC catalog (the one KYC projects are checked with). */
+const KYC = () => checkPackages().get('kyc-judgment-openenv.facts@1')!;
+const run = (body: PolicyRuleBody, documents = [doc], extra = {}) => checkRule({ ruleKey: 'R-T', body, documents, ...extra }, KYC());
 
 describe('the rule-check package', () => {
   it('is today’s fact catalog (kyc-judgment-openenv.facts@1, 24 facts), and its hash is checked', () => {
-    const pkg = checkPackage();
+    const pkg = KYC();
     expect(`${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`).toBe('kyc-judgment-openenv.facts@1');
     expect(pkg.fact_catalog.facts).toHaveLength(24);
-    const raw = JSON.parse(readFileSync(path.join(import.meta.dirname, '../src/policy/check-package', PACKAGE_FILE), 'utf8'));
+    expect([...checkPackages().keys()]).toEqual(['kyc-judgment-openenv.facts@1']);
+    const raw = JSON.parse(readFileSync(path.join(import.meta.dirname, '../src/policy/check-package', PACKAGE_FILES[0]), 'utf8'));
     expect(() => parseCheckPackage({ ...raw, package_version: 99 })).toThrow(/hash does not match/);
     expect(() => parseCheckPackage({ ...raw, schema_version: 'x' })).toThrow(/Not a rule-check package/);
+  });
+});
+
+/** A catalog of another workflow (an AML-style one): no Studio package is held for it. */
+const AML = FactCatalog.parse({
+  schema_version: 'adi.utility.fact-catalog.v1',
+  catalog_id: 'test-aml-uc2.facts',
+  version: 1,
+  owner: { kind: 'environment_version', id: 'test-aml-uc2-env@1' },
+  facts: [
+    { id: 'customer_risk_rating', label: 'Customer risk rating', type: 'enum', allowed_values: ['low', 'medium', 'high'], availability: 'case_data' },
+    { id: 'residency', label: 'Country of residence', type: 'string', availability: 'case_data' },
+    { id: 'alert_amount', label: 'Alert amount', type: 'number', unit: 'INR', availability: 'case_data' },
+  ],
+});
+
+describe('the package is the one for the project’s own fact catalog (D-144)', () => {
+  it('a KYC project gets Studio’s KYC package, the same one as before (same hash)', () => {
+    const stored = FactCatalog.parse(JSON.parse(JSON.stringify(KYC().fact_catalog)));
+    const pkg = checkPackageFor(stored)!;
+    expect(pkg).toBe(KYC());
+    expect(pkg.package_sha256).toBe('cf3eebb6dbab4b8dcb970d638225ff1517691ebf042e1b1868d0d9fd4cb3c807');
+  });
+  it('another catalog gets a package made from that catalog: no value codes, so nothing is ever “corrected” to another dataset’s codes', () => {
+    const pkg = checkPackageFor(AML)!;
+    expect(pkg).toMatchObject({ package_id: 'project:test-aml-uc2.facts', package_version: 1, publisher: 'project', value_codes: {}, fact_catalog: AML });
+    // A well-formed package: its hash is the canonical hash of its body.
+    expect(parseCheckPackage(pkg).package_sha256).toBe(pkg.package_sha256);
+    const r = checkRule({ ruleKey: 'R-A', body: base({ condition: { all: [{ fact: 'residency', op: 'eq', value: 'India' }, { fact: 'governing_state', op: 'eq', value: 'California' }] } }), documents: [doc] }, pkg);
+    expect(r.fixed).toEqual([]);
+    expect(r.body.condition).toEqual({ all: [{ fact: 'residency', op: 'eq', value: 'India' }, { fact: 'governing_state', op: 'eq', value: 'California' }] });
+    // governing_state is KYC's fact, not this catalog's: the PM is told, with no near fact to suggest.
+    expect(r.pm.map((p) => p.code)).toEqual(['unknown_fact']);
+    expect(r.pm[0]!.words).toBe('When it applies uses “governing_state”, which the cases don\'t carry.');
+    // Its own enum values and number type are checked from its own catalog.
+    const own = checkRule({ ruleKey: 'R-B', body: base({ condition: { all: [{ fact: 'customer_risk_rating', op: 'eq', value: 'severe' }, { fact: 'alert_amount', op: 'gt', value: 1000000 }, { fact: 'alert_amount', op: 'lt', value: 10 }] } }), documents: [doc] }, pkg);
+    expect(own.pm.map((p) => p.code)).toEqual(['condition_value']);
+    expect(own.questions.map((q) => q.code)).toEqual(['never_applies']);
+  });
+  it('an India project’s “IN” is India: the country-or-state question is asked only where the package also holds a state code system', () => {
+    const india = checkRule({ ruleKey: 'R-I', body: base({ condition: { fact: 'residency', op: 'not_in', value: ['IN'] } }), documents: [doc] }, checkPackageFor(AML));
+    expect(india.questions).toEqual([]);
+    // KYC's package holds governing_state's state codes: IN (Indiana) and CA (California) are asked about, as before.
+    expect(run(base({ condition: { fact: 'residency', op: 'not_in', value: ['IN'] } })).questions.map((q) => q.code)).toEqual(['country_or_state']);
+    expect(run(base({ condition: { fact: 'citizenship', op: 'eq', value: 'CA' } })).questions.map((q) => q.code)).toEqual(['country_or_state']);
+    // GU (Guam) is the same place as a country code and a territory code, and no governing_state value: not asked.
+    expect(run(base({ condition: { fact: 'residency', op: 'eq', value: 'GU' } })).questions).toEqual([]);
+  });
+  it('no fact catalog: no package; only the checks that need none run, and nothing is corrected', () => {
+    expect(checkPackageFor(null)).toBeNull();
+    const r = checkRule({ ruleKey: 'R-N', body: base({ effective: { from: null }, requirement: 'Alerts with a risk score above 70 go to the second line.', condition: { all: [{ fact: 'governing_state', op: 'eq', value: 'California' }, { fact: 'product', op: 'eq', value: 'teen_joint' }, { fact: 'product', op: 'eq', value: 'custodial' }] } }), documents: [{ ...doc, text: 'Effective January 1, 2026.' }] }, null);
+    // The in-force date is still taken from the document; the condition is left as written (no codes to correct to).
+    expect(r.fixed.map((f) => f.code)).toEqual(['in_force_from_document']);
+    expect(r.body.condition).toEqual({ all: [{ fact: 'governing_state', op: 'eq', value: 'California' }, { fact: 'product', op: 'eq', value: 'teen_joint' }, { fact: 'product', op: 'eq', value: 'custodial' }] });
+    // No “unknown fact” for every fact, no “number the cases don’t carry”: those need the catalog. A condition that can
+    // never be true is still a question.
+    expect(r.pm).toEqual([]);
+    expect(r.questions.map((q) => q.code)).toEqual(['never_applies']);
   });
 });
 

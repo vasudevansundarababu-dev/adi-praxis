@@ -76,15 +76,23 @@ describe('(b)–(d) library setup on the Policies page', () => {
   });
 
   it('offers loading the environment’s catalog, exporting the library and downloading each export', () => {
-    const html = renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: null, catalogId: null }} exports={[{ revision: 1, exportId: 'plx-1', sha256: 'b'.repeat(64), rules: 12, versions: 14, at: '2026-11-25T12:00:00Z' }]} />);
+    const html = renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: null, catalogId: null }} exports={[{ revision: 2, exportId: 'plx-2', sha256: 'b'.repeat(64), rules: 12, versions: 14, at: '2026-11-25T12:00:00Z', byName: 'Priya Menon', diff: { added: ['R-NEW'], removed: [], changed: [{ ruleId: 'R-TIN', versions: [3] }], documentsChanged: false, factCatalogChanged: false }, diffWords: 'Rules: 1 added, 1 changed.' }, { revision: 1, exportId: 'plx-1', sha256: 'c'.repeat(64), rules: 11, versions: 12, at: '2026-11-24T12:00:00Z', byName: 'Priya Menon', diff: null, diffWords: 'First revision.' }]} />);
     const t = text(html);
     expect(t).toContain('Library setup');
     expect(t).toContain('Load the environment’s fact catalog');
-    expect(t).toContain('Export policy library (C1)');
+    expect(t).toContain('Publish library revision');
     expect(t).toContain('Federal KYC policy');
     expect(t).toContain('Set the kind (official text or bank policy)');
     expect(html).toContain('href="/api/v1/projects/p/policy/library-exports/1"');
     expect(t).toContain('Revision 1');
+    // E-012 §3.1: the revisions list says who published each revision and what changed from the one before.
+    expect(t).toContain('Library revisions');
+    expect(t).toContain('by Priya Menon');
+    expect(t).toContain('Rules: 1 added, 1 changed.');
+    expect(t).toContain('Added: R-NEW');
+    expect(t).toContain('Changed: R-TIN (v3)');
+    expect(t).toContain('First revision.');
+    expect(t).toContain('/integrations/studio/policy-libraries/p/revisions/{n}');
     expect(t).toContain('12 rules, 14 versions');
     // D-199 (owner, 29 Nov 2026: "Sha is truncated"): the file's full SHA-256, the value Studio's Rule imports wants, with Copy.
     expect(t).toContain('b'.repeat(64));
@@ -96,7 +104,7 @@ describe('(b)–(d) library setup on the Policies page', () => {
 
   it('says how to make the first export, and pages the export list (D-199, §3a)', () => {
     const none = text(renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: 1, catalogId: 'c' }} exports={[]} />));
-    expect(none).toContain('No export yet. Press “Export policy library (C1)” above to make revision 1.');
+    expect(none).toContain('No library revision yet. Press “Publish library revision” above to make revision 1.');
     const many = Array.from({ length: 12 }, (_, i) => ({ revision: 12 - i, exportId: `plx-${12 - i}`, sha256: String(i % 10).repeat(64), rules: 1, versions: 1, at: '2026-11-25T12:00:00Z' }));
     const t = text(renderToStaticMarkup(<LibrarySetupPanel projectId="p" documents={docs} catalog={{ version: 1, catalogId: 'c' }} exports={many} />));
     expect(t).toContain('Showing 10 of 12 revisions');

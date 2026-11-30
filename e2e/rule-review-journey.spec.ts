@@ -108,7 +108,7 @@ test('AI suggests exclude → one rule at a time (approve, change, exclude, answ
   // D-199: the export is on the "5. Export & publish" tab.
   await page.getByRole('tab', { name: /Export & publish/ }).click();
   const exported = page.waitForResponse((r) => r.url().includes('/library-exports') && r.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Export policy library (C1)' }).click();
+  await page.getByRole('button', { name: 'Publish library revision' }).click();
   const res = await exported;
   expect(res.status(), await res.text()).toBe(201);
   const body = (await res.json()) as { rules: number; sha256: string };

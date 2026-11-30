@@ -44,7 +44,7 @@ test('Policy page tabs: each tab renders for the PM, the tab is in the URL, link
   await expect(page.locator('[data-tab-panel="review"] [data-simple-review-link]')).toBeVisible();
   // The AI step moved to Extract candidates: it is not repeated in the queue.
   await expect(page.locator('[data-tab-panel="review"] [data-ai-suggestions]')).toHaveCount(0);
-  await expectTab('export', /Export & publish/, 'button:has-text("Export policy library (C1)")');
+  await expectTab('export', /Export & publish/, 'button:has-text("Publish library revision")');
   await expect(page.locator('[data-tab-panel="export"]').getByRole('button', { name: 'Publish rule set' })).toBeVisible();
 
   // The tab survives a reload and the browser's Back.

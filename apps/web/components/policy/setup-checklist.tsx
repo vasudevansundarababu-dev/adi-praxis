@@ -60,10 +60,10 @@ export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
     },
     {
       key: 'export',
-      title: 'Export',
+      title: 'Publish',
       done: !!latest && latest.rules === i.counts.approved && i.counts.approved > 0,
-      count: latest ? `Revision ${latest.revision} exported (${plural(latest.rules, 'rule')})${latest.rules !== i.counts.approved ? ' · approvals changed since' : ''}` : 'Not exported yet',
-      action: { label: 'Export policy library', href: '#export' },
+      count: latest ? `Revision ${latest.revision} published (${plural(latest.rules, 'rule')})${latest.rules !== i.counts.approved ? ' · approvals changed since' : ''}` : 'No library revision yet',
+      action: { label: 'Publish library revision', href: '#export' },
     },
   ];
 }

@@ -194,14 +194,17 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
     {
       key: 'export',
       label: 'Export & publish',
-      badge: latest ? `revision ${latest.revision}` : 'not exported',
+      badge: latest ? `revision ${latest.revision}` : 'no revision yet',
       content: (
         <div className="space-y-6">
           <section id="export" aria-labelledby="export-step-h" className="card p-4 text-sm">
             <h2 id="export-step-h" className="text-lg font-semibold">
-              Export policy library (C1)
+              Publish library revision
             </h2>
-            <p className="text-fg-muted">The policy library the benchmark serves (C1): every approved rule, with its versions. If something is missing, the export lists it and nothing is exported.</p>
+            <p className="text-fg-muted">
+              Freezes the approved rules as the next library revision (the C1 file the benchmark serves: every approved rule, with its versions), so Studio can pull it. Nothing changes for runs until the
+              revision is approved for runs in Studio. If something is missing, it is listed and nothing is published. PM or Admin.
+            </p>
             <div className="mt-2">
               <ExportLibraryButton projectId={id} />
             </div>

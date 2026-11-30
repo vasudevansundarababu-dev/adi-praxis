@@ -21,6 +21,10 @@ export interface LibraryExportRow {
   rules: number;
   versions: number;
   at: string;
+  /** E-012 §3.1: who published the revision (name), and what it changes from the revision before it (null for the first). */
+  byName?: string | null;
+  diff?: { added: string[]; removed: string[]; changed: { ruleId: string; versions: number[] }[]; documentsChanged: boolean; factCatalogChanged: boolean } | null;
+  diffWords?: string;
 }
 
 /** What C1 still needs from a document, in plain words (null when nothing). */

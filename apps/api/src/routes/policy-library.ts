@@ -8,6 +8,7 @@ import { AppError, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
+import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
 import type { ObjectStorage } from '../candidate/storage';
 
@@ -84,10 +85,20 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     return reply;
   });
 
+  // E-012 §3.1: the library revisions, newest first: number, date, who published it, the file's SHA-256, the rule count,
+  // and what changed from the revision before it.
   app.get('/projects/:projectId/policy/library-exports', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true } });
-    return { items: rows.map((r) => ({ revision: r.revision, exportId: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, exportedBy: r.createdById, at: r.createdAt.toISOString() })) };
+    const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true, bytes: true } });
+    const names = new Map((await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } }, select: { id: true, name: true, email: true } })).map((u) => [u.id, u.name ?? u.email]));
+    let prev: Parameters<typeof revisionDiff>[0] = null;
+    const items = rows.map((r) => {
+      const lib = JSON.parse(r.bytes) as Parameters<typeof revisionDiff>[1];
+      const diff = prev ? revisionDiff(prev, lib) : null;
+      prev = lib;
+      return { revision: r.revision, exportId: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, exportedBy: r.createdById, byName: names.get(r.createdById) ?? null, at: r.createdAt.toISOString(), diff, diffWords: diffWords(diff) };
+    });
+    return { items: items.reverse() };
   });
 
   /** The export's exact bytes (what Studio checks in), with their SHA-256 in a header. */
@@ -100,5 +111,32 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       .header('content-disposition', `attachment; filename="policy-library-${p.id}-r${row.revision}.json"`)
       .header('x-policy-library-sha256', row.bytesSha256)
       .send(row.bytes);
+  });
+
+  // E-012 §3.1 (owner, 28 Nov 2026): Studio pulls a library revision by number, the same way it pulls approved tasks (the
+  // ANVIL key, scoped to the key's client). The reply is the stored bytes, byte for byte, with their SHA-256 in a header,
+  // so Studio checks the hash on arrival. Read only: nothing is written or audited as a state change.
+  const STUDIO = { roles: [] as const, apiClient: 'ANVIL' as const };
+  const studioProject = async (clientId: string | undefined, projectId: string) => {
+    if (!clientId) throw new AppError(401, 'UNAUTHENTICATED', 'A Studio key is required.');
+    if (!/^[0-9a-f-]{36}$/.test(projectId)) throw notFound('Policy library not found');
+    const p = await db.project.findFirst({ where: { id: projectId, clientId }, select: { id: true } });
+    if (!p) throw notFound('Policy library not found');
+    return p;
+  };
+  app.get('/integrations/studio/policy-libraries/:projectId/revisions', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string() }) } }, async (req, reply) => {
+    const p = await studioProject(req.apiClient?.clientId, req.params.projectId);
+    const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdAt: true } });
+    return reply.header('Cache-Control', 'no-store').send({ schema_version: 'adi.forge.policy-library-revisions.v1', project_id: p.id, revisions: rows.map((r) => ({ revision: r.revision, export_id: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, published_at: r.createdAt.toISOString() })) });
+  });
+  app.get('/integrations/studio/policy-libraries/:projectId/revisions/:revision', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string(), revision: z.coerce.number().int() }) } }, async (req, reply) => {
+    const p = await studioProject(req.apiClient?.clientId, req.params.projectId);
+    if (req.params.revision < 1) throw notFound('Library revision not found');
+    const row = await db.policyLibraryExport.findFirst({ where: { projectId: p.id, revision: req.params.revision } });
+    if (!row) throw notFound('Library revision not found');
+    // adi.authoring.library-revision.v1 (agreed with Studio, 29 Nov 2026). The stored bytes are the library's JCS form, so
+    // library_sha256 (the JCS SHA-256 of `library`) is the stored file's SHA-256, the one the revisions list shows.
+    const body = { schema_version: 'adi.authoring.library-revision.v1', project_id: p.id, revision: row.revision, revision_id: row.exportId, library_sha256: row.bytesSha256, published_by: row.createdById, published_at: row.createdAt.toISOString(), library: JSON.parse(row.bytes) as unknown };
+    return reply.header('Content-Type', 'application/json').header('Cache-Control', 'no-store').header('x-policy-library-sha256', row.bytesSha256).send(body);
   });
 };

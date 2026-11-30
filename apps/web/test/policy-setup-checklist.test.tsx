@@ -34,7 +34,7 @@ describe('setup checklist', () => {
       ['facts', true, '24 facts loaded (kyc-judgment-openenv.facts, version 1)'],
       ['ai', false, '0 of 283 drafts have library details'],
       ['review', false, '41 of 283 rules approved · 3 ready to confirm'],
-      ['export', false, 'Not exported yet'],
+      ['export', false, 'No library revision yet'],
     ]);
     const html = renderToStaticMarkup(<SetupChecklist steps={steps} />);
     const t = text(html);
@@ -50,8 +50,8 @@ describe('setup checklist', () => {
   it('says plainly when the AI step has no worker; export is done only when it covers every approved rule', () => {
     expect(checklistSteps({ ...base, enrichment: { status: 'no_worker' } })[2]!.count).toContain('no worker is running');
     const exp = (rules: number) => checklistSteps({ ...base, exports: [{ revision: 2, exportId: 'x', sha256: 'a'.repeat(64), rules, versions: rules, at: '' }] })[4]!;
-    expect(exp(41)).toMatchObject({ done: true, count: 'Revision 2 exported (41 rules)' });
-    expect(exp(30)).toMatchObject({ done: false, count: 'Revision 2 exported (30 rules) · approvals changed since' });
+    expect(exp(41)).toMatchObject({ done: true, count: 'Revision 2 published (41 rules)' });
+    expect(exp(30)).toMatchObject({ done: false, count: 'Revision 2 published (30 rules) · approvals changed since' });
   });
 });
 

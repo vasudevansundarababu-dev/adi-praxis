@@ -158,13 +158,17 @@ export function LoadCatalogButton({ projectId, primary = false }: { projectId: s
   );
 }
 
-/** Export the policy library (C1); the server refuses with the whole list of what is missing. */
+/**
+ * E-012 §3.1 (owner, 28 Nov 2026): "Publish library revision" (PM or Admin) freezes the approved rules as the next numbered,
+ * hashed revision in the C1 format; Studio pulls it by number. The same action as the C1 export before it: the server
+ * refuses with the whole list of what is missing, and an unchanged library returns the revision it already has.
+ */
 export function ExportLibraryButton({ projectId, primary = true }: { projectId: string; primary?: boolean }) {
   const { busy, msg, run } = useRun();
   return (
     <>
-      <button type="button" className={`btn ${primary ? 'btn-primary' : 'btn-secondary'}`} disabled={!!busy} onClick={() => void run('export', `/projects/${projectId}/policy/library-exports`, (d) => (d.unchanged ? `Nothing changed since revision ${String(d.revision)}.` : `Exported revision ${String(d.revision)}.`))}>
-        {busy === 'export' ? 'Exporting…' : 'Export policy library (C1)'}
+      <button type="button" className={`btn ${primary ? 'btn-primary' : 'btn-secondary'}`} disabled={!!busy} onClick={() => void run('export', `/projects/${projectId}/policy/library-exports`, (d) => (d.unchanged ? `Nothing changed since revision ${String(d.revision)}, so no new revision.` : `Published library revision ${String(d.revision)}.`))}>
+        {busy === 'export' ? 'Publishing…' : 'Publish library revision'}
       </button>
       <RunMessage msg={msg} />
     </>
@@ -172,24 +176,27 @@ export function ExportLibraryButton({ projectId, primary = true }: { projectId: 
 }
 
 /**
- * The exported revisions (D-199, owner 29 Nov 2026: "Sha is truncated"). Each row shows the file's full SHA-256, wrapping,
- * with a Copy button: the SHA-256 of the exact downloaded bytes (bytes_sha256), the value Studio's Rule imports asks for.
+ * The library revisions (E-012 §3.1; D-199 "Sha is truncated"): number, date, by whom, the file's full SHA-256 with Copy
+ * (bytes_sha256, the value Studio checks on arrival), rule count, and the change from the revision before it.
  */
 export function ExportList({ projectId, exports }: { projectId: string; exports: LibraryExportRow[] }) {
   const paged = usePagedRows(exports, { param: 'exportsPage' });
-  if (!exports.length) return <div className="mt-3"><EmptyState>No export yet. Press “Export policy library (C1)” above to make revision 1.</EmptyState></div>;
+  if (!exports.length) return <div className="mt-3"><EmptyState>No library revision yet. Press “Publish library revision” above to make revision 1.</EmptyState></div>;
   return (
     <div className="mt-3" data-export-list>
+      <h3 className="font-medium">Library revisions</h3>
       <p className="text-xs text-fg-muted">
-        <strong>File SHA-256</strong> is the SHA-256 of the downloaded file’s exact bytes (bytes_sha256). Paste this value into Studio’s Rule imports with the file.
+        A revision is never edited; a change makes the next one. <strong>File SHA-256</strong> is the SHA-256 of the file’s exact bytes (bytes_sha256): Studio checks it when it pulls the revision
+        (<code className="font-mono">{`GET /integrations/studio/policy-libraries/${projectId}/revisions/{n}`}</code>), and you can paste it into Studio’s Rule imports with the downloaded file.
       </p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="text-xs text-fg-muted">
               <th className="py-1 pr-3">Revision</th>
+              <th className="py-1 pr-3">Published</th>
               <th className="py-1 pr-3">Rules</th>
-              <th className="py-1 pr-3">Exported</th>
+              <th className="py-1 pr-3">Change from the revision before</th>
               <th className="py-1 pr-3">File SHA-256 (for Studio)</th>
               <th className="py-1"><span className="sr-only">Download</span></th>
             </tr>
@@ -201,10 +208,24 @@ export function ExportList({ projectId, exports }: { projectId: string; exports:
                   <span className="font-medium">Revision {e.revision}</span>
                   <span className="block font-mono text-[11px] text-fg-muted">{e.exportId}</span>
                 </td>
+                <td className="py-2 pr-3 text-xs">
+                  {e.at ? e.at.slice(0, 16).replace('T', ' ') : ''}
+                  {e.byName && <span className="block text-fg-muted">by {e.byName}</span>}
+                </td>
                 <td className="py-2 pr-3">
                   {e.rules} rules, {e.versions} versions
                 </td>
-                <td className="py-2 pr-3 text-xs">{e.at ? e.at.slice(0, 16).replace('T', ' ') : ''}</td>
+                <td className="py-2 pr-3 text-xs" data-revision-diff>
+                  {e.diffWords ?? ''}
+                  {e.diff && e.diff.added.length + e.diff.changed.length + e.diff.removed.length > 0 && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-link">Which rules</summary>
+                      {e.diff.added.length > 0 && <p>Added: <span className="font-mono">{e.diff.added.join(', ')}</span></p>}
+                      {e.diff.changed.length > 0 && <p>Changed: <span className="font-mono">{e.diff.changed.map((c) => `${c.ruleId} (v${c.versions.join(', v')})`).join(', ')}</span></p>}
+                      {e.diff.removed.length > 0 && <p>Removed: <span className="font-mono">{e.diff.removed.join(', ')}</span></p>}
+                    </details>
+                  )}
+                </td>
                 <td className="max-w-[28rem] py-2 pr-3">
                   <FullHash value={e.sha256} label={`revision ${e.revision} file SHA-256`} />
                 </td>
@@ -223,7 +244,6 @@ export function ExportList({ projectId, exports }: { projectId: string; exports:
   );
 }
 
-/** The whole library setup in one section (projects that don't use the setup checklist). */
 export function LibrarySetupPanel({ projectId, documents, catalog, exports }: { projectId: string; documents: LibraryDocument[]; catalog: { version: number | null; catalogId: string | null }; exports: LibraryExportRow[] }) {
   return (
     <section aria-labelledby="libsetup-h" className="mt-8 rounded-md border border-line p-4" data-library-setup>

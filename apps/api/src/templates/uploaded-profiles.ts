@@ -1,4 +1,4 @@
-import { isUploadedProfile, profileById, registerUploadedProfile } from '@praxis/shared';
+import { isUploadedProfile, profileById, profileV2ById, registerUploadedProfile } from '@praxis/shared';
 import type { Db } from '../db';
 
 /**
@@ -10,7 +10,7 @@ export async function loadUploadedProfiles(db: Db): Promise<{ loaded: number; pr
   const problems: string[] = [];
   let loaded = 0;
   for (const r of rows) {
-    if (profileById(r.profileId)) {
+    if (profileById(r.profileId) || profileV2ById(r.profileId)) {
       loaded++;
       continue;
     }

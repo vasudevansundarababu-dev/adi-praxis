@@ -347,6 +347,22 @@ function fieldProblems(f: ItemField, value: unknown, path: string, label: string
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/**
+ * E-021 (v2 forms, sections by kind): the same required, conditional and value checks for one section's declared fields,
+ * under any section key. Conditions name `<section>.<field>`; without a lookup they resolve inside this section only.
+ */
+export function sectionFieldProblems(sectionKey: string, fields: TemplateProfileField[], values: Record<string, unknown>, lookup?: (ref: string) => unknown): ProfileProblem[] {
+  const out: ProfileProblem[] = [];
+  const look =
+    lookup ??
+    ((ref: string) => {
+      const [s, k] = ref.split('.');
+      return s === sectionKey && k ? values[k] : undefined;
+    });
+  for (const f of fields) fieldProblems(f, values[f.key], `${sectionKey}.${f.key}`, f.label, look, sectionKey as SectionKey, f.key, out);
+  return out;
+}
+
 /** Required, conditional and value checks, each with its section and field path. Legacy outputs return []. */
 export function profileProblems(profile: TemplateProfile, output: unknown): ProfileProblem[] {
   if (!profileApplies(profile, output)) return [];

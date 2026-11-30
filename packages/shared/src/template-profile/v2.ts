@@ -1,0 +1,251 @@
+import { z } from 'zod';
+import { FIELD_TYPES, TemplateProfileFieldSchema, type TemplateProfileField } from './schema';
+
+/**
+ * TemplateProfile v2: sections chosen by the template (E-021, approved by the owner 30 Nov 2026: "approve both, start
+ * building AML UC1, 2, 3 and 4"). A template declares any number of sections, each with a **kind** (what it is, from one
+ * fixed, versioned list) and a **level** (who fills it: the designer in Studio, the PM or Admin once per project, or the
+ * author per task). Authoring builds the project's setup tabs from the project-level sections and the task form from the
+ * task-level sections, in the template's order, with one screen and one check set per kind. A profile is data; a new
+ * template or a changed layout needs no code. Only a genuinely new kind does (built once, then usable by every template).
+ *
+ * The S1–S8 profile (`praxis.template_profile.v1`) is unchanged: KYC and every existing form keep their path.
+ */
+export const PROFILE_V2_SCHEMA_VERSION = 'praxis.template_profile.v2' as const;
+
+/** The kind list Studio owns (contracts-e022 §12, `section_kinds` v1). A new kind is a new list version. */
+export const SECTION_KINDS_VERSION = 'adi.section-kinds.v1' as const;
+export const SECTION_KINDS = ['task', 'facts', 'inputs', 'tools', 'rules', 'sop', 'procedure', 'constraints', 'handoffs', 'output', 'cases', 'rubric', 'safety', 'profile', 'provenance'] as const;
+export type SectionKind = (typeof SECTION_KINDS)[number];
+export const SECTION_LEVELS = ['template', 'project', 'task'] as const;
+export type SectionLevel = (typeof SECTION_LEVELS)[number];
+
+/**
+ * Where Authoring has a built-in screen for a kind (E-021 §3.3). Any other kind at a level is filled through its
+ * declared fields, rendered generically, so a template may use it without code.
+ * - project: rules (the policy library), sop (the SOP library), profile (bank profiles), inputs (bind the environment
+ *   and dataset versions), rubric (the rubric defaults within the declared scale);
+ * - task: facts (the bank profile plus the declared fields), sop (primary and conditional SOP links), procedure (decision
+ *   points), cases (test cases with hidden keys), rubric (criteria in the declared scale).
+ */
+export const BUILT_IN_SCREENS: Record<'project' | 'task', readonly SectionKind[]> = {
+  project: ['rules', 'sop', 'profile', 'inputs', 'rubric'],
+  task: ['facts', 'sop', 'procedure', 'cases', 'rubric'],
+};
+export const hasBuiltInScreen = (kind: SectionKind, level: SectionLevel) => level !== 'template' && BUILT_IN_SCREENS[level].includes(kind);
+
+/** Plain-language names of the kinds (help text, E-012 §6 style: every new term explained). */
+export const SECTION_KIND_HELP: Record<SectionKind, string> = {
+  task: 'What the agent is asked to do. The agent sees it first.',
+  facts: 'The facts that pick the case and the rules: for example the bank entity, the case date and the scenario version.',
+  inputs: 'The data the task works on. At project level: the Studio-released environment and dataset versions this project uses.',
+  tools: 'The systems the agent may use, from the environment’s tool catalog.',
+  rules: 'The project’s rule library: regulations and bank rules, approved and published as a library revision.',
+  sop: 'Standard operating procedures. In the project: the bank’s versioned SOP documents. In a task: the primary SOP it follows and the conditional SOPs it may switch to.',
+  procedure: 'The steps the agent follows, with decision points: step, the rule that decides it, the conditional SOP it leads to, and what to record.',
+  constraints: 'What the agent may not do, and hard limits. A tool refuses and records the attempt.',
+  handoffs: 'Routes to other teams: the packet, the receiving owner and the receipt (accepted, rejected or not confirmed).',
+  output: 'The final answer the agent gives: its fields and allowed values.',
+  cases: 'Test cases: each is a base fixture with one change, a hidden expected outcome and, where it matters, the expected order of tool events.',
+  rubric: 'How a run is scored: criteria with points in the template’s declared scale, a pass mark and critical failures.',
+  safety: 'Trust and safety: what must never happen, such as tipping-off or unauthorised disclosure.',
+  profile: 'A bank entity’s operating settings: time zone, calendar, queues with backups, acknowledgement targets, due times and who may do what.',
+  provenance: 'Who wrote and reviewed the task, and the versions it was written against.',
+};
+
+/** The grader kinds of the RL Gym (E-022 §4). A rubric criterion names one. */
+export const GRADER_KINDS = ['field_match', 'rule_engine', 'trace', 'state', 'evidence', 'rules_cited', 'judge', 'code_verifier'] as const;
+export type GraderKind = (typeof GRADER_KINDS)[number];
+
+/** The template's declared scale (E-009 §3.3; contracts-e022 §1). The rubric screen works within it. */
+export const DeclaredScale = z
+  .object({
+    /** weighted: points per criterion add up to the total; all_or_zero: a criterion scores its points or 0; anchored: points by anchor. */
+    kind: z.enum(['weighted', 'all_or_zero', 'anchored']),
+    /** Exact number of criteria per task, when the scale fixes it (AML: 4). */
+    criteria: z.number().int().min(1).max(50).optional(),
+    /** Points of every criterion, when the scale fixes it (AML: 25). */
+    pointsEach: z.number().positive().max(1000).optional(),
+    total: z.number().positive().max(1000),
+    passMark: z.number().min(0).max(1000),
+    /** Critical failures the template always applies: any one fails the case whatever the points. */
+    criticalFailures: z.array(z.string().trim().min(1).max(300)).max(50).default([]),
+  })
+  .strict();
+export type DeclaredScale = z.infer<typeof DeclaredScale>;
+
+export const ProfileSectionV2 = z
+  .object({
+    /** Stable key (lower snake case). Content moves between template versions by key and kind. */
+    key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/, 'lower_snake_case, up to 40 characters'),
+    title: z.string().trim().min(1).max(100),
+    kind: z.enum(SECTION_KINDS),
+    level: z.enum(SECTION_LEVELS),
+    help: z.string().max(4000).optional(),
+    fields: z.array(TemplateProfileFieldSchema).max(60).default([]),
+    /** Template-level sections only: the designer's content (read-only in Authoring; agent-visible fields reach the agent). */
+    content: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+export type ProfileSectionV2 = z.infer<typeof ProfileSectionV2>;
+
+export const HandoffDef = z
+  .object({
+    id: z.string().regex(/^[A-Z][A-Z0-9-]{0,19}$/),
+    route: z.string().trim().min(1).max(200),
+    receivingOwner: z.string().trim().min(1).max(200),
+    packetFields: z.array(z.string().trim().min(1).max(100)).max(50).default([]),
+    receipts: z.array(z.string().trim().min(1).max(50)).max(10).default(['accepted', 'rejected', 'unconfirmed']),
+  })
+  .strict();
+
+export const TemplateProfileV2Schema = z
+  .object({
+    schemaVersion: z.literal(PROFILE_V2_SCHEMA_VERSION),
+    sectionKinds: z.literal(SECTION_KINDS_VERSION).default(SECTION_KINDS_VERSION),
+    profileId: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
+    version: z.number().int().positive(),
+    /** The workflow (template) name in Authoring; matched case-insensitively. */
+    catalogWorkflowName: z.string().trim().min(1).max(200),
+    /** The template's key in Studio (e.g. AML-UC2). */
+    templateId: z.string().trim().min(1).max(100),
+    agentMode: z.enum(['SINGLE', 'MULTI']),
+    /** `<section key>.<field key>` of a task-level text field: the task's title. */
+    titleField: z.string().regex(/^[a-z][a-z0-9_]{0,39}\.[A-Za-z][A-Za-z0-9_]*$/),
+    sections: z.array(ProfileSectionV2).min(1).max(30),
+    declaredScale: DeclaredScale.optional(),
+    /** Grader kinds a criterion may name (default: all). */
+    graderKinds: z.array(z.enum(GRADER_KINDS)).min(1).max(GRADER_KINDS.length).optional(),
+    /** JSON Schema of the final output (Studio's output contract); a case's expected decision is checked against it. */
+    outputContract: z.record(z.string(), z.unknown()).optional(),
+    handoffs: z.array(HandoffDef).max(20).optional(),
+  })
+  .strict();
+export type TemplateProfileV2 = z.infer<typeof TemplateProfileV2Schema>;
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** True when a form declares the v2 shape (sections by kind). */
+export const isProfileV2 = (raw: unknown): boolean => isObj(raw) && raw.schemaVersion === PROFILE_V2_SCHEMA_VERSION;
+
+const KNOWN_TYPES = new Set<string>(FIELD_TYPES);
+function unknownFieldTypes(raw: unknown): string[] {
+  const out: string[] = [];
+  const walk = (fields: unknown, path: string) => {
+    if (!Array.isArray(fields)) return;
+    fields.forEach((f, i) => {
+      if (!isObj(f)) return;
+      if (typeof f.type === 'string' && !KNOWN_TYPES.has(f.type)) out.push(`${path}[${i}] (${String(f.key)}): unsupported field type "${f.type}"`);
+      walk(f.itemFields, `${path}[${i}].itemFields`);
+    });
+  };
+  if (isObj(raw) && Array.isArray(raw.sections)) raw.sections.forEach((s, i) => isObj(s) && walk(s.fields, `sections[${i}].fields`));
+  return out;
+}
+
+/** Singletons: one section per built-in screen and level (two SOP libraries in one project would be ambiguous). */
+const SINGLETONS: [SectionKind, SectionLevel][] = [
+  ['rules', 'project'],
+  ['sop', 'project'],
+  ['profile', 'project'],
+  ['inputs', 'project'],
+  ['rubric', 'project'],
+  ['facts', 'task'],
+  ['sop', 'task'],
+  ['procedure', 'task'],
+  ['cases', 'task'],
+  ['rubric', 'task'],
+];
+
+/** Every reason a v2 form cannot be registered (empty = registrable). Pure. */
+export function checkProfileV2(raw: unknown): string[] {
+  const types = unknownFieldTypes(raw);
+  if (types.length) return types;
+  const parsed = TemplateProfileV2Schema.safeParse(raw);
+  if (!parsed.success) return parsed.error.issues.map((i) => `${i.path.join('.') || 'profile'}: ${i.message}`);
+  const p = parsed.data;
+  const out: string[] = [];
+  const keys = new Set<string>();
+  for (const s of p.sections) {
+    if (keys.has(s.key)) out.push(`sections.${s.key}: duplicate section key`);
+    keys.add(s.key);
+    const fieldKeys = new Set<string>();
+    for (const f of s.fields) {
+      if (fieldKeys.has(f.key)) out.push(`${s.key}.${f.key}: duplicate field key`);
+      fieldKeys.add(f.key);
+    }
+    if (s.content !== undefined && s.level !== 'template') out.push(`${s.key}: only a template-level section carries the designer's content`);
+    if (s.level !== 'template' && !hasBuiltInScreen(s.kind, s.level) && !s.fields.length) out.push(`${s.key}: a ${s.level}-level "${s.kind}" section has no built-in screen, so it needs fields`);
+  }
+  for (const [kind, level] of SINGLETONS) {
+    const n = p.sections.filter((s) => s.kind === kind && s.level === level).length;
+    if (n > 1) out.push(`sections: at most one ${level}-level "${kind}" section (found ${n})`);
+  }
+  const has = (kind: SectionKind, level: SectionLevel) => p.sections.some((s) => s.kind === kind && s.level === level);
+  if (!p.sections.some((s) => s.level === 'task')) out.push('sections: a template needs at least one task-level section');
+  if (has('sop', 'task') && !has('sop', 'project')) out.push('sections: a task-level "sop" section links the project’s SOPs, so the template needs a project-level "sop" section');
+  if (has('rubric', 'task') && !p.declaredScale) out.push('declaredScale: a task-level rubric needs the template’s declared scale');
+  if (has('rubric', 'project') && !p.declaredScale) out.push('declaredScale: rubric defaults need the template’s declared scale');
+  if (p.declaredScale) {
+    const d = p.declaredScale;
+    if (d.passMark > d.total) out.push(`declaredScale.passMark: ${d.passMark} is above the total ${d.total}`);
+    if (d.criteria !== undefined && d.pointsEach !== undefined && Math.abs(d.criteria * d.pointsEach - d.total) > 1e-9) out.push(`declaredScale: ${d.criteria} criteria × ${d.pointsEach} points is not the total ${d.total}`);
+  }
+  if (p.handoffs?.length) {
+    const ids = new Set<string>();
+    for (const h of p.handoffs) {
+      if (ids.has(h.id)) out.push(`handoffs.${h.id}: duplicate handoff id`);
+      ids.add(h.id);
+    }
+  }
+  const [tk, tf] = p.titleField.split('.');
+  const ts = p.sections.find((s) => s.key === tk);
+  const field = ts?.fields.find((f) => f.key === tf);
+  if (!ts || ts.level !== 'task') out.push(`titleField: "${p.titleField}" must name a field of a task-level section`);
+  else if (!field || (field.type !== 'text' && field.type !== 'long_text')) out.push(`titleField: "${p.titleField}" must be a text field`);
+  else if (field.required !== true) out.push(`titleField: "${p.titleField}" must be required`);
+  // Conditions name `<section>.<field>` of the same form (or a sibling key inside a repeated item).
+  const top = new Set(p.sections.flatMap((s) => s.fields.map((f) => `${s.key}.${f.key}`)));
+  const walk = (fields: TemplateProfileField[], path: string, siblings: Set<string> | null) => {
+    for (const f of fields) {
+      const rule = f.required;
+      if (rule && typeof rule === 'object')
+        for (const c of [...rule.anyOf, ...(rule.unless ?? [])]) {
+          const ok = c.field.includes('.') ? top.has(c.field) : !!siblings?.has(c.field);
+          if (!ok) out.push(`${path}.${f.key}: condition names unknown field "${c.field}"`);
+        }
+      if (f.itemFields?.length) walk(f.itemFields as TemplateProfileField[], `${path}.${f.key}`, new Set(f.itemFields.map((x) => x.key)));
+    }
+  };
+  for (const s of p.sections) walk(s.fields, s.key, null);
+  return out;
+}
+
+export const projectSectionsOf = (p: TemplateProfileV2) => p.sections.filter((s) => s.level === 'project');
+export const taskSectionsOf = (p: TemplateProfileV2) => p.sections.filter((s) => s.level === 'task');
+export const templateSectionsOf = (p: TemplateProfileV2) => p.sections.filter((s) => s.level === 'template');
+export const sectionOf = (p: TemplateProfileV2, kind: SectionKind, level: SectionLevel) => p.sections.find((s) => s.kind === kind && s.level === level) ?? null;
+
+// ───────────────────────── registry (uploaded v2 forms) ─────────────────────────
+
+const byIdV2 = new Map<string, TemplateProfileV2>();
+const workflowKey = (name: string) => name.trim().toLowerCase();
+
+/** Registers a v2 form by ID (forms are append-only by ID). Returns the problems when it is not registrable. */
+export function registerProfileV2(raw: unknown): { ok: true; profile: TemplateProfileV2 } | { ok: false; problems: string[] } {
+  const problems = checkProfileV2(raw);
+  if (problems.length) return { ok: false, problems };
+  const profile = TemplateProfileV2Schema.parse(raw);
+  byIdV2.set(profile.profileId, profile);
+  return { ok: true, profile };
+}
+
+export const profileV2ById = (id: string): TemplateProfileV2 | undefined => byIdV2.get(id);
+
+/** The v2 form of a template version, or null when the version uses a v1 form (or none). */
+export function profileV2ForTemplate(t: { workflowName: string; profileId?: string | null }): TemplateProfileV2 | null {
+  if (!t.profileId) return null;
+  const p = byIdV2.get(t.profileId);
+  if (!p || workflowKey(p.catalogWorkflowName) !== workflowKey(t.workflowName)) return null;
+  return p;
+}

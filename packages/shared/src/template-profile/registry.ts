@@ -1,4 +1,5 @@
 import { builtInItemFields, CITATION_IDENTITY_FIELDS, itemFieldsOf, type ItemField } from './helpers';
+import { isProfileV2, registerProfileV2 } from './v2';
 import { FIELD_TYPES, SECTION_KEYS, TemplateProfileSchema, type ProfileCondition, type RequiredRule, type TemplateProfile } from './schema';
 
 /**
@@ -207,6 +208,13 @@ const uploaded = new Set<string>();
  * stored packs at start and after each upload. Returns the problems when the form is not supported.
  */
 export function registerUploadedProfile(raw: unknown): string[] {
+  // E-021: a v2 form (sections by kind) has its own registry; S1–S8 forms keep theirs.
+  if (isProfileV2(raw)) {
+    const v2 = registerProfileV2(raw);
+    if (!v2.ok) return v2.problems;
+    uploaded.add(v2.profile.profileId);
+    return [];
+  }
   const r = registerProfile(raw, { alternate: true });
   if (!r.ok) return r.problems;
   uploaded.add(r.profile.profileId);

@@ -19,12 +19,12 @@ export interface PolicyTab {
   content: ReactNode;
 }
 
-export function PolicyTabs({ tabs, initial }: { tabs: PolicyTab[]; initial: string }) {
+export function PolicyTabs({ tabs, initial, param = 'tab', label = 'Policy library steps', idPrefix = 'policy' }: { tabs: PolicyTab[]; initial: string; param?: string; label?: string; idPrefix?: string }) {
   const keys = tabs.map((t) => t.key);
   // Next keeps useSearchParams in step with history.pushState, router navigations and Back. `chosen` holds a choice
   // made here until the URL reflects it: on first load Next's router settles the URL after this component's effects,
   // so a tab opened from a #anchor is kept here and written to the URL once the router has settled.
-  const asked = useSearchParams()?.get('tab') ?? null;
+  const asked = useSearchParams()?.get(param) ?? null;
   const [chosen, setChosen] = useState<string | null>(null);
   const fromUrl = asked && keys.includes(asked) ? asked : initial;
   const current = chosen ?? fromUrl;
@@ -44,14 +44,14 @@ export function PolicyTabs({ tabs, initial }: { tabs: PolicyTab[]; initial: stri
   const select = useCallback((key: string, opts: { replace?: boolean; keepHash?: boolean } = {}) => {
     setChosen(key);
     const u = new URL(window.location.href);
-    u.searchParams.set('tab', key);
+    u.searchParams.set(param, key);
     if (!opts.keepHash) u.hash = '';
     const href = `${u.pathname}${u.search}${u.hash}`;
     if (opts.replace) window.history.replaceState(null, '', href);
     else window.history.pushState(null, '', href);
     // The pagers' URL hook (usePagedRows) listens for this.
     window.dispatchEvent(new Event('forge:urlchange'));
-  }, []);
+  }, [param]);
 
   // An anchor inside a hidden panel opens its panel, then scrolls to it.
   useEffect(() => {
@@ -72,7 +72,7 @@ export function PolicyTabs({ tabs, initial }: { tabs: PolicyTab[]; initial: stri
       timers.push(
         setTimeout(() => {
           const key = document.getElementById(decodeURIComponent(hash.slice(1)))?.closest<HTMLElement>('[data-tab-panel]')?.dataset.tabPanel;
-          if (key && new URLSearchParams(window.location.search).get('tab') !== key) select(key, { replace: true, keepHash: true });
+          if (key && new URLSearchParams(window.location.search).get(param) !== key) select(key, { replace: true, keepHash: true });
         }, 400),
       );
     }
@@ -98,22 +98,22 @@ export function PolicyTabs({ tabs, initial }: { tabs: PolicyTab[]; initial: stri
     if (next < 0) return;
     e.preventDefault();
     select(tabs[next]!.key);
-    document.getElementById(`policy-tab-${tabs[next]!.key}`)?.focus();
+    document.getElementById(`${idPrefix}-tab-${tabs[next]!.key}`)?.focus();
   };
 
   return (
     <div className="mt-6" data-policy-tabs>
-      <div role="tablist" aria-label="Policy library steps" className="flex flex-wrap gap-1 border-b border-line">
+      <div role="tablist" aria-label={label} className="flex flex-wrap gap-1 border-b border-line">
         {tabs.map((t, i) => {
           const on = t.key === current;
           return (
             <button
               key={t.key}
-              id={`policy-tab-${t.key}`}
+              id={`${idPrefix}-tab-${t.key}`}
               type="button"
               role="tab"
               aria-selected={on}
-              aria-controls={`policy-panel-${t.key}`}
+              aria-controls={`${idPrefix}-panel-${t.key}`}
               tabIndex={on ? 0 : -1}
               onClick={() => select(t.key)}
               onKeyDown={(e) => onKey(e, i)}
@@ -127,7 +127,7 @@ export function PolicyTabs({ tabs, initial }: { tabs: PolicyTab[]; initial: stri
         })}
       </div>
       {tabs.map((t) => (
-        <div key={t.key} id={`policy-panel-${t.key}`} role="tabpanel" aria-labelledby={`policy-tab-${t.key}`} hidden={t.key !== current} data-tab-panel={t.key} className="pt-4">
+        <div key={t.key} id={`${idPrefix}-panel-${t.key}`} role="tabpanel" aria-labelledby={`${idPrefix}-tab-${t.key}`} hidden={t.key !== current} data-tab-panel={t.key} className="pt-4">
           {t.content}
         </div>
       ))}

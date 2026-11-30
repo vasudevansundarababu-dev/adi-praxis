@@ -8,6 +8,7 @@ import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, 
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import type { ExportState } from '@/components/projects/export-panel';
 import { TemplateMovePanel, type TemplateMoveState } from '@/components/projects/template-move-panel';
+import { ProjectSetupTab, type SetupData } from '@/components/projects/setup/setup-tab';
 import type { SearchParams } from '@/components/pager';
 import { apiGet, getCurrentUser } from '@/lib/api';
 import { benchmarkTabCount, type WaitingBatch } from '@/lib/benchmark-waiting';
@@ -19,22 +20,28 @@ type People = { reviewRoute: ReviewRoute; requiredWorkers: number | null; items:
 /** The MVP1 project page: header and tabs Dashboard, Resource assignments, Tasks, Policies (`?tab=`). */
 export async function ForgeProjectPage({ project, tab, searchParams = {} }: { project: ProjectDto; tab: ProjectTab; searchParams?: SearchParams }) {
   const id = project.id;
-  const [peopleRes, tasksRes, setsRes, waitingRes] = await Promise.all([
+  const [peopleRes, tasksRes, setsRes, waitingRes, setupRes] = await Promise.all([
     apiGet<People>(`/projects/${id}/people`),
     apiGet<{ reviewRoute: ReviewRoute; items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: { version: number; ruleCount: number }[] }>(`/projects/${id}/policy/rule-sets`),
     apiGet<{ items: WaitingBatch[] }>('/run-reviews/waiting'),
+    apiGet<SetupData | { model: 'v1' }>(`/projects/${id}/setup`),
   ]);
+  // E-021: a template whose form declares sections by kind gives the project a Setup tab (sections and readiness).
+  const setup = setupRes.data?.model === 'v2' ? (setupRes.data as SetupData) : null;
   const people = peopleRes.data?.items ?? [];
   const tasks = tasksRes.data?.items ?? [];
   const reviewRoute: ReviewRoute = peopleRes.data?.reviewRoute ?? tasksRes.data?.reviewRoute ?? project.reviewRoute ?? 'SME_PM';
   const requiredWorkers = peopleRes.data?.requiredWorkers ?? project.requiredWorkers ?? null;
   const ruleSet = setsRes.data?.items[0] ?? null;
-  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id) };
+  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
   const failed = !peopleRes.data || !tasksRes.data;
 
   let body: React.ReactNode;
-  if (tab === 'people') {
+  if (tab === 'setup') {
+    const section = typeof searchParams.section === 'string' ? searchParams.section : undefined;
+    body = setup ? <ProjectSetupTab projectId={id} setup={setup} section={section} /> : <p className="card p-4 text-sm text-fg-muted">This project’s template has the fixed S1–S8 form, so it has no setup sections. Its policies are on the Policies tab.</p>;
+  } else if (tab === 'people') {
     body = <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
     const { data: exportState } = await apiGet<ExportState>(`/projects/${id}/export`);

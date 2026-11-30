@@ -1,0 +1,97 @@
+import { z } from 'zod';
+
+/**
+ * E-021 / E-022 content bodies Authoring owns (contracts-e022 §5–§9, Authoring's review of draft 1). Snake case: these
+ * bodies travel between the apps as content and are hashed with JCS.
+ */
+
+const text = (max = 300) => z.string().trim().min(1).max(max);
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD');
+
+/** An IANA time zone the runtime knows (for example Asia/Kolkata). */
+export const isTimeZone = (tz: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A time span the engine can count: business units skip the profile's weekend days and holidays. */
+export const WorkDuration = z.object({ amount: z.number().positive().max(100_000), unit: z.enum(['minutes', 'hours', 'business_hours', 'business_days']) }).strict();
+export type WorkDuration = z.infer<typeof WorkDuration>;
+export const WORK_DURATION_UNITS: Record<WorkDuration['unit'], [string, string]> = { minutes: ['minute', 'minutes'], hours: ['hour', 'hours'], business_hours: ['business hour', 'business hours'], business_days: ['business day', 'business days'] };
+export const durationWords = (d: WorkDuration) => `${d.amount} ${WORK_DURATION_UNITS[d.unit][d.amount === 1 ? 0 : 1]}`;
+
+const QueueId = z.string().regex(/^[A-Z][A-Z0-9-]{0,39}$/, 'capitals, digits and hyphens (IN-DUTY-OFFICER)');
+
+/** contracts-e022 §6 `profile` v1: a bank entity's operating settings (E-021 Profile kind). */
+export const BankProfileBody = z
+  .object({
+    name: text(200),
+    entity: z.string().regex(/^[A-Z][A-Z0-9-]{0,19}$/, 'capitals, digits and hyphens (NB-IN)'),
+    jurisdiction: z.string().regex(/^[A-Z]{2}(-[A-Z0-9]{1,3})?$/, 'ISO code, for example IN or US-NY'),
+    currency: z.string().regex(/^[A-Z]{3}$/, 'ISO currency code, for example INR'),
+    time_zone: z.string().refine(isTimeZone, 'an IANA time zone, for example Asia/Kolkata'),
+    calendar: z
+      .object({
+        name: text(200),
+        /** 0 = Sunday … 6 = Saturday. */
+        weekend_days: z.array(z.number().int().min(0).max(6)).max(7),
+        holidays: z.array(z.object({ date: isoDate, name: text(200) }).strict()).max(400),
+      })
+      .strict(),
+    queues: z.array(z.object({ queue_id: QueueId, purpose: text(200), backup_queue_id: QueueId.optional(), ack_target: WorkDuration }).strict()).max(50),
+    internal_due_times: z.array(z.object({ item: text(200), due: WorkDuration }).strict()).max(50),
+    delegated_authority: z.array(z.object({ role: text(100), may: z.array(text(200)).max(50), may_not: z.array(text(200)).max(50).default([]) }).strict()).max(50),
+    source_hierarchy: z.array(text(200)).max(20),
+  })
+  .strict();
+export type BankProfileBody = z.infer<typeof BankProfileBody>;
+
+/** Problems beyond the shape: unique queue ids, a backup that names a real queue, unique holiday dates. */
+export function bankProfileProblems(b: BankProfileBody): string[] {
+  const out: string[] = [];
+  const ids = new Set<string>();
+  for (const q of b.queues) {
+    if (ids.has(q.queue_id)) out.push(`Queue ${q.queue_id} appears twice`);
+    ids.add(q.queue_id);
+  }
+  for (const q of b.queues) {
+    if (q.backup_queue_id === q.queue_id) out.push(`Queue ${q.queue_id} can’t be its own backup`);
+    else if (q.backup_queue_id && !ids.has(q.backup_queue_id)) out.push(`Queue ${q.queue_id}: its backup ${q.backup_queue_id} is not one of the profile’s queues`);
+  }
+  const days = new Set<string>();
+  for (const h of b.calendar.holidays) {
+    if (days.has(h.date)) out.push(`Holiday ${h.date} appears twice`);
+    days.add(h.date);
+  }
+  return out;
+}
+
+/** The project-level "inputs" kind (Environment and data): the Studio-released versions this project binds. */
+export const InputsBinding = z
+  .object({
+    environment: z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,99}$/), version: z.string().regex(/^[0-9]{1,6}$/) }).strict(),
+    dataset: z.object({ alias: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,99}$/), version: z.number().int().positive() }).strict(),
+  })
+  .strict();
+export type InputsBinding = z.infer<typeof InputsBinding>;
+
+/** The project-level "rubric" kind: the defaults every new task's rubric starts from, inside the declared scale. */
+export const RubricDefaults = z
+  .object({
+    passMark: z.number().min(0).max(1000),
+    /** Added to the template's own critical failures. */
+    criticalFailures: z.array(text(300)).max(50).default([]),
+  })
+  .strict();
+export type RubricDefaults = z.infer<typeof RubricDefaults>;
+
+/** Any other project-level kind: the values of the section's declared fields. */
+export const FieldValues = z.object({ values: z.record(z.string(), z.unknown()) }).strict();
+export type FieldValues = z.infer<typeof FieldValues>;
+
+/** SOP ids (TRIAGE-01, ESC-03-URGENT): capitals, digits and hyphens. */
+export const SOP_ID = /^[A-Z][A-Z0-9-]{0,39}$/;

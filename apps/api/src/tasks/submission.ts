@@ -1,5 +1,8 @@
 import { evaluatorMap, JOINT_TEMPLATE_SPEC, jointTemplateSpec, jointToolIds } from '../anvil/joint-template';
 import { stepToolChecks } from '../anvil/tool-binding';
+import { agentViewV2 } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
+import { taskChecksV2, taskContextV2 } from '../projects/task-context';
 import { expectedWeightTotal, type WeightTotal } from './rubric/authoring-defaults';
 import { profileFor } from './profile-output';
 import { rubricSubmitChecks } from './rubric/service';
@@ -38,6 +41,12 @@ export interface StoredChecks {
 
 export const blocking = (c: TaskCheck) => !c.ok && c.severity !== 'warning';
 
+/** E-021: the text the near-duplicate search compares for a v2 task: its title and agent-visible content. */
+const v2Text = (form: Parameters<typeof agentViewV2>[0], output: unknown) => {
+  const v = agentViewV2(form, output);
+  return [v.title, ...v.sections.map((x) => JSON.stringify(x.content))].join('\n');
+};
+
 /** Every automated check for the task's current output (TASK-KYC section 5), without changing anything. */
 export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 'projectId' | 'taskType' | 'output' | 'input' | 'drafting' | 'revision'>, opts: { rubricChecks?: boolean; suggestionChecks?: boolean } = {}) {
   const project = await tx.project.findUniqueOrThrow({ where: { id: task.projectId }, include: { template: true } });
@@ -45,7 +54,12 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
   const def = definitionFor(template);
   const output = (task.output ?? {}) as Record<string, unknown>;
   const slot = task.taskType === 'AUTHORING' ? ((task.input as { slot?: SlotRef }).slot ?? null) : null;
-  const checks: TaskCheck[] = [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
+  // E-021: a template whose form declares sections by kind has its own checks, one set per kind; the S1–S8 families below
+  // do not apply to it.
+  const formV2 = task.taskType === 'AUTHORING' ? await formV2Of(tx, project.template) : null;
+  const checks: TaskCheck[] = formV2
+    ? [...taskChecksV2(formV2, output, await taskContextV2(tx, project.clientId, project, formV2)), ...draftingChecks(task)]
+    : [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
   const chat = chatOf(task);
   if (task.taskType === 'AUTHORING' && project.authoringExperience) checks.push({id:'authoring.consent',section:'W06',ok:!!chat.consent && !!chat.humanOnly,message:'Accept human-authorship terms and review this revision before submission'});
   if (chat.humanOnly) checks.push({id:'conversation.authorship',section:'W06',ok:chat.declaration?.revision===task.revision,message:'Confirm human authorship, no external LLM generation and authorised sources for this revision'});
@@ -54,19 +68,19 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
     const policy = await effectivePolicy(tx, project.clientId, task);
     checks.push({ id: 'conversation.policy_version', section: 'W06', ok: chat.policyDigest === (policy?.digest ?? 'none'), message: 'Reconcile conversation against current published project rules' });
   }
-  if (task.taskType === 'AUTHORING' && template.profileId) checks.push(...(await boundRuleChecks(tx, project.clientId, task, output)));
-  if (task.taskType === 'AUTHORING' && project.template.anvilSpec) {
+  if (task.taskType === 'AUTHORING' && template.profileId && !formV2) checks.push(...(await boundRuleChecks(tx, project.clientId, task, output)));
+  if (task.taskType === 'AUTHORING' && project.template.anvilSpec && !formV2) {
     // D-029: the S7 weight total from the live template (its field's weightTotal, else its criteria's weights, else none).
     const form = profileFor({ workflowName: template.workflowName, profileId: template.profileId });
     const declared = form?.sections.find((s) => s.key === 'S7')?.fields.find((f) => f.type === 'criterion')?.weightTotal;
     checks.push(...anvilSpecChecks(project.template.anvilSpec, output, expectedWeightTotal((project.template.anvilSpec as { execution?: unknown }).execution, template.profileId, declared)));
   }
   // D-016: each procedure step's tool fits its words; referral and findings are conditional; the procedure ends with recommend.
-  if (task.taskType === 'AUTHORING' && project.template.anvilSpec) checks.push(...stepToolChecks(jointTemplateSpec(project.template)?.execution, output.sections));
+  if (task.taskType === 'AUTHORING' && project.template.anvilSpec && !formV2) checks.push(...stepToolChecks(jointTemplateSpec(project.template)?.execution, output.sections));
   // RUBRIC_RECOMMENDATIONS_ENABLED: every template criterion present (D8); S4 references from the project library (D6).
-  if (task.taskType === 'AUTHORING' && opts.rubricChecks) checks.push(...(await rubricSubmitChecks(tx, { id: task.id, clientId: project.clientId, projectId: task.projectId, revision: task.revision, output: task.output, taskType: task.taskType, project: { template: project.template } })));
+  if (task.taskType === 'AUTHORING' && opts.rubricChecks && !formV2) checks.push(...(await rubricSubmitChecks(tx, { id: task.id, clientId: project.clientId, projectId: task.projectId, revision: task.revision, output: task.output, taskType: task.taskType, project: { template: project.template } })));
   // FIELD_SUGGESTIONS_ENABLED (owner decision 1): every section confirmed for its current content.
-  if (task.taskType === 'AUTHORING' && opts.suggestionChecks) checks.push(...suggestionChecks({ ...task, clientId: project.clientId, project: { template: project.template } }));
+  if (task.taskType === 'AUTHORING' && opts.suggestionChecks && !formV2) checks.push(...suggestionChecks({ ...task, clientId: project.clientId, project: { template: project.template } }));
   const coverage: CoverageTags | null = task.taskType === 'AUTHORING' ? finalCoverage(slot, output) : null;
   return {
     project,
@@ -75,7 +89,7 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
     flags: task.taskType === 'AUTHORING' ? scanForRealData(output) : ([] as DataFlag[]),
     coverage,
     keyInputs: def.keyInputs(output),
-    text: def.canonicalText(output),
+    text: formV2 ? v2Text(formV2, output) : def.canonicalText(output),
     threshold: Number(project.template.similarityThreshold),
     lineageId: project.template.lineageId,
   };

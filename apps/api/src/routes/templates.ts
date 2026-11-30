@@ -7,6 +7,7 @@ import {
   DomainDto,
   EdgeCaseCatalog,
   profileForTemplate,
+  profileV2ForTemplate,
   profileForWorkflow,
   publishProblems,
   SetTutorialRequest,
@@ -29,6 +30,8 @@ type TemplateWithDomain = Template & { domain: Domain };
 /** A chosen authoring form must be a registered profile of the same workflow (owner, 11 Nov 2026). */
 function assertProfile(workflowName: string, profileId: string | null | undefined) {
   if (!profileId) return;
+  // E-021: a v2 form (sections by kind) of the same workflow is a valid choice too.
+  if (profileV2ForTemplate({ workflowName, profileId })) return;
   const r = profileForTemplate({ workflowName, profileId });
   if (r.status !== 'ok') throw new AppError(400, 'UNKNOWN_PROFILE', r.status === 'unsupported' ? r.problems.join('; ') : `Unknown template profile ${profileId}`);
 }
@@ -38,6 +41,8 @@ function assertProfile(workflowName: string, profileId: string | null | undefine
  * makes the version multi-agent; clearing the form returns to the workflow's default form. Set only when the form is.
  */
 function agentModeFor(workflowName: string, profileId: string | null): 'SINGLE' | 'MULTI' {
+  const v2 = profileId ? profileV2ForTemplate({ workflowName, profileId }) : null;
+  if (v2) return v2.agentMode;
   const r = profileId ? profileForTemplate({ workflowName, profileId }) : profileForWorkflow(workflowName);
   return r.status === 'ok' ? r.profile.agentMode : 'SINGLE';
 }

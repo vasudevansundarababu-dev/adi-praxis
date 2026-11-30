@@ -130,11 +130,12 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
       skills = parsed.data.skills;
     }
   }
-  if (packBody && r.pack?.profile) {
+  const packForm = r.pack?.form ?? (r.pack?.profile ? { catalogWorkflowName: r.pack.profile.catalogWorkflowName } : null);
+  if (packBody && packForm) {
     // A new workflow needs its template in the pack; an existing one gets a new version.
-    const exists = await db.template.count({ where: { clientId, workflowName: { equals: r.pack.profile.catalogWorkflowName, mode: 'insensitive' } } });
+    const exists = await db.template.count({ where: { clientId, workflowName: { equals: packForm.catalogWorkflowName, mode: 'insensitive' } } });
     const hasTemplate = !!(packBody as { template?: unknown }).template;
-    if (!exists && !hasTemplate) r.errors.push({ code: 'TP_TEMPLATE_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: joint ? '/authoring/template' : '/pack/template', message: `The workflow "${r.pack.profile.catalogWorkflowName}" is new to Praxis and the proposal has no template block.`, fix: 'Add the template block (domain, primary work, verification criteria, human gate, TPT, coverage).' });
+    if (!exists && !hasTemplate) r.errors.push({ code: 'TP_TEMPLATE_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: joint ? '/authoring/template' : '/pack/template', message: `The workflow "${packForm.catalogWorkflowName}" is new to Praxis and the proposal has no template block.`, fix: 'Add the template block (domain, primary work, verification criteria, human gate, TPT, coverage).' });
     r.valid = r.errors.length === 0;
   }
   if (skills) r.praxisRequirements = await staffingAdvice(db, clientId, { skills });

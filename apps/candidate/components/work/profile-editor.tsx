@@ -130,7 +130,7 @@ function Messages({ id, problems }: { id: string; problems: ProfileProblem[] }) 
   );
 }
 
-function FieldControl({ field: given, value, path, problems, lookup, onChange }: FieldProps) {
+export function FieldControl({ field: given, value, path, problems, lookup, onChange }: FieldProps) {
   const v2 = useContext(FormV2);
   const stepTools = useContext(StepTools);
   const field = stepTools?.length && STEP_TOOL_PATH.test(path) && !isArrayType(given.type) ? stepToolField(given, value, stepTools) : given;

@@ -164,7 +164,9 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   // ───────── Documents (slice 1) ─────────
   app.get('/projects/:projectId/policy/documents', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
+    // E-021: SOP documents (libraryKind "sop") live in the SOP library on the project's setup, not among the documents
+    // rules are extracted from.
+    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null, OR: [{ libraryKind: null }, { libraryKind: { not: 'sop' } }] }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
     return {
       maxPages: policy.maxPages,
       items: docs.map((d) => ({ id: d.id, title: d.title, libraryKind: d.libraryKind, captureSourceUrl: d.captureSourceUrl, captureDownloadedOn: d.captureDownloadedOn?.toISOString().slice(0, 10) ?? null, category: d.category, language: d.language, jurisdiction: d.jurisdiction, effectiveFrom: d.effectiveFrom, effectiveTo: d.effectiveTo, latestVersion: d.latestVersion, versions: d.versions.map(versionDto) })),

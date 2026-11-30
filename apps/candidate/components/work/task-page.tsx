@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react';
 import { AUTHORSHIP_VERSION, exportStatusLine, EDGE_CASE_LABEL, EDGE_CASE_HELP } from '@praxis/shared';
 import { ProfileDiagnostic, ProfileEditor, profileRouteFor } from './profile-editor';
+import { SectionsEditor } from './sections-editor';
 import { call } from '@/lib/client';
 import { AuthoringConsent } from './authoring-controls';
 import { InvestigationMap } from './investigation-map';
@@ -90,6 +91,8 @@ export function TaskPage({ task, newFlow = false, blockPaste = task.taskType ===
 
 /** A registered template profile opens the Classic profile editor; everything else keeps the generic editor. */
 function ProfileOrGeneric({ task, onSubmitted }: { task: TaskView; onSubmitted: () => void }) {
+  // E-021: a template whose form declares sections by kind opens the sections editor.
+  if (task.taskType === 'AUTHORING' && task.sectionsForm && task.taskContext) return <SectionsEditor task={task} form={task.sectionsForm} ctx={task.taskContext} onSubmitted={onSubmitted} />;
   const route = profileRouteFor(task);
   if (route?.kind === 'editor') return <ProfileEditor task={task} profile={route.profile} onSubmitted={onSubmitted} />;
   if (route?.kind === 'diagnostic') return <ProfileDiagnostic workflow={route.workflow} problems={route.problems} />;

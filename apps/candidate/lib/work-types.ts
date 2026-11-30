@@ -77,6 +77,9 @@ export interface TaskView extends TaskSummary {
   formV2?: boolean;
   /** FIELD_SUGGESTIONS_ENABLED: suggested text, field origin and section confirmation. */
   fieldSuggestions?: boolean;
+  /** E-021: the template's form when it declares sections by kind, and what the project offers the task to link to. */
+  sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null;
+  taskContext?: import('@praxis/shared').TaskContextV2 | null;
   review: { decision: string; comments: { section: string; text: string }[]; notes: string | null; rejectReason: string | null; at: string } | null;
 }
 

@@ -1,0 +1,551 @@
+'use client';
+
+import {
+  agentViewV2,
+  appliesV2,
+  decisionsOf,
+  emptyTaskOutputV2,
+  GRADER_KINDS,
+  SECTION_KIND_HELP,
+  taskProblemsV2,
+  taskSectionsOf,
+  taskTitleV2,
+  type DecisionPoint,
+  type ProfileProblem,
+  type ProfileSectionV2,
+  type RubricCriterion,
+  type SectionKind,
+  type SopLinks,
+  type TaskCase,
+  type TaskContextV2,
+  type TaskProblemV2,
+  type TemplateProfileV2,
+} from '@praxis/shared';
+import { useMemo, useState } from 'react';
+import type { TaskView } from '@/lib/work-types';
+import { useAutosave } from './use-autosave';
+import { FieldControl } from './profile-editor';
+import { SubmitPanel } from './submit-panel';
+import { SaveIndicator } from './task-page';
+
+/**
+ * E-021 §3.5 step 4 (owner approved 30 Nov 2026): a task (one scenario) in the template's task-level sections, in its
+ * order, with one screen per kind. Hidden content (test cases, their keys and the rubric) is marked and never reaches
+ * the agent: "View as agent" shows exactly what the agent receives.
+ */
+type Output = Record<string, unknown> & { sections: Record<string, Record<string, unknown>>; header: { title?: string } };
+const input = 'mt-1 w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1.5';
+const button = 'rounded-md border border-line px-3 py-1.5 text-sm';
+const small = 'rounded-md border border-line px-2 py-1 text-xs';
+const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
+const json = (v: unknown) => (v === undefined || (typeof v === 'object' && v !== null && !Object.keys(v).length) ? '' : JSON.stringify(v));
+const parseJson = (s: string): Record<string, unknown> | undefined => {
+  if (!s.trim()) return undefined;
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+function Problems({ items }: { items: TaskProblemV2[] }) {
+  if (!items.length) return null;
+  return (
+    <ul className="rounded-md border border-warning p-3 text-xs text-error" data-section-problems>
+      {items.map((p, i) => (
+        <li key={i}>{p.message}</li>
+      ))}
+    </ul>
+  );
+}
+
+function Label({ text, hint, htmlFor }: { text: string; hint?: string; htmlFor?: string }) {
+  return (
+    <label htmlFor={htmlFor} className="block text-sm font-medium">
+      {text}
+      {hint && <span className="block text-xs font-normal text-fg-muted">{hint}</span>}
+    </label>
+  );
+}
+
+function SopSection({ s, c, ctx, set, ro }: { s: ProfileSectionV2; c: SopLinks; ctx: TaskContextV2; set: (v: SopLinks) => void; ro: boolean }) {
+  const cond = c.conditional ?? [];
+  return (
+    <div className="space-y-3">
+      <div>
+        <Label text="Primary SOP *" hint="The procedure this task follows." htmlFor={`${s.key}-primary`} />
+        <select id={`${s.key}-primary`} className={input} disabled={ro} value={c.primary ?? ''} onChange={(e) => set({ ...c, primary: e.target.value || undefined, conditional: cond.filter((x) => x !== e.target.value) })}>
+          <option value="">Choose…</option>
+          {ctx.sops.map((x) => (
+            <option key={x.sopId} value={x.sopId}>
+              {x.sopId} {x.title} (v{x.version})
+            </option>
+          ))}
+        </select>
+      </div>
+      <fieldset>
+        <legend className="text-sm font-medium">
+          Conditional SOPs the agent may switch to
+          <span className="block text-xs font-normal text-fg-muted">Each is used when its rule applies (see Decision points).</span>
+        </legend>
+        {ctx.sops
+          .filter((x) => x.sopId !== c.primary)
+          .map((x) => (
+            <label key={x.sopId} className="mt-1 flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={ro} checked={cond.includes(x.sopId)} onChange={(e) => set({ ...c, conditional: e.target.checked ? [...cond, x.sopId] : cond.filter((y) => y !== x.sopId) })} />
+              <span className="font-mono text-xs">{x.sopId}</span> {x.title} (v{x.version})
+            </label>
+          ))}
+        {!ctx.sops.length && <p className="text-sm text-fg-muted">No approved SOP is published yet. Ask the PM.</p>}
+      </fieldset>
+    </div>
+  );
+}
+
+function DecisionPoints({ items, ctx, conditional, set, ro }: { items: DecisionPoint[]; ctx: TaskContextV2; conditional: string[]; set: (v: DecisionPoint[]) => void; ro: boolean }) {
+  const at = (i: number, patch: Partial<DecisionPoint>) => set(items.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+  return (
+    <div className="space-y-3" data-decision-points>
+      <p className="text-sm text-fg-muted">For each step of the primary SOP: the rule that decides it, the conditional SOP it leads to, and what the agent must record.</p>
+      {items.map((d, i) => (
+        <div key={i} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-2">
+          <div>
+            <Label text={`Step ${i + 1} *`} htmlFor={`dp-${i}-step`} />
+            <input id={`dp-${i}-step`} className={input} disabled={ro} value={d.step ?? ''} onChange={(e) => at(i, { step: e.target.value })} />
+          </div>
+          <div>
+            <Label text="Rule" hint="From the published library revision" htmlFor={`dp-${i}-rule`} />
+            <select id={`dp-${i}-rule`} className={input} disabled={ro} value={d.ruleId ?? ''} onChange={(e) => at(i, { ruleId: e.target.value || undefined })}>
+              <option value="">None</option>
+              {ctx.rules.map((r) => (
+                <option key={r.ruleId} value={r.ruleId}>
+                  {r.ruleId} {r.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <Label text="Conditional SOP" hint="One of this task’s conditional SOPs" htmlFor={`dp-${i}-sop`} />
+            <select id={`dp-${i}-sop`} className={input} disabled={ro} value={d.sopId ?? ''} onChange={(e) => at(i, { sopId: e.target.value || undefined })}>
+              <option value="">None</option>
+              {conditional.map((id) => (
+                <option key={id} value={id}>
+                  {id}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <Label text="What to record *" hint="Separated by commas" htmlFor={`dp-${i}-record`} />
+            <input id={`dp-${i}-record`} className={input} disabled={ro} value={(d.record ?? []).join(', ')} onChange={(e) => at(i, { record: list(e.target.value) })} />
+          </div>
+          {!ro && (
+            <button type="button" className={`${small} justify-self-start`} onClick={() => set(items.filter((_, j) => j !== i))}>
+              Remove step {i + 1}
+            </button>
+          )}
+        </div>
+      ))}
+      {!ro && (
+        <button type="button" className={button} onClick={() => set([...items, { step: '', record: [] }])}>
+          Add a decision point
+        </button>
+      )}
+    </div>
+  );
+}
+
+const NEW_CASE: TaskCase = { caseId: '', baseFixture: null, change: '', expected: { decision: '', evidenceIds: [], state: [], events: [], criticalControls: [] }, script: [] };
+
+function CaseCard({ c, i, ctx, decisions, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; decisions: string[] | null; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
+  const e = c.expected ?? NEW_CASE.expected;
+  const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
+  const id = `case-${i}`;
+  return (
+    <details open className="rounded-md border border-line p-3" data-case={c.caseId || i}>
+      <summary className="cursor-pointer text-sm font-semibold">{c.caseId || `Case ${i + 1}`}</summary>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div>
+          <Label text="Case id *" hint="For example I01-01" htmlFor={`${id}-id`} />
+          <input id={`${id}-id`} className={input} disabled={ro} value={c.caseId} onChange={(ev) => set({ ...c, caseId: ev.target.value })} />
+        </div>
+        <div>
+          <Label text={ctx.dataset ? 'Base fixture *' : 'Base fixture'} hint={ctx.dataset ? `From dataset ${ctx.dataset.alias} ${ctx.dataset.version}` : 'No dataset is bound to this project'} htmlFor={`${id}-fixture`} />
+          {ctx.dataset?.caseIds ? (
+            <select id={`${id}-fixture`} className={input} disabled={ro} value={c.baseFixture?.caseId ?? ''} onChange={(ev) => set({ ...c, baseFixture: ev.target.value ? { datasetAlias: ctx.dataset!.alias, datasetVersion: ctx.dataset!.version, caseId: ev.target.value } : null })}>
+              <option value="">Choose…</option>
+              {ctx.dataset.caseIds.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input id={`${id}-fixture`} className={input} disabled={ro || !ctx.dataset} value={c.baseFixture?.caseId ?? ''} onChange={(ev) => set({ ...c, baseFixture: ev.target.value && ctx.dataset ? { datasetAlias: ctx.dataset.alias, datasetVersion: ctx.dataset.version, caseId: ev.target.value } : null })} />
+          )}
+        </div>
+        <div className="md:col-span-2">
+          <Label text="Fixture change *" hint="What is different from the base fixture in this case" htmlFor={`${id}-change`} />
+          <textarea id={`${id}-change`} className={`${input} min-h-16`} disabled={ro} value={c.change} onChange={(ev) => set({ ...c, change: ev.target.value })} />
+        </div>
+        <div>
+          <Label text="Case clock" hint="The fixed “now” of this case (optional)" htmlFor={`${id}-clock`} />
+          <input id={`${id}-clock`} type="datetime-local" className={input} disabled={ro} value={c.clock?.now?.slice(0, 16) ?? ''} onChange={(ev) => set({ ...c, clock: ev.target.value ? { now: `${ev.target.value}:00` } : undefined })} />
+        </div>
+      </div>
+      <fieldset className="mt-3 rounded-md border border-dashed border-line p-3">
+        <legend className="px-1 text-sm font-semibold">
+          <span aria-hidden="true">🔒 </span>Hidden expected outcome
+        </legend>
+        <p className="text-xs text-fg-muted">Only the grader sees this. The agent never does.</p>
+        <div className="mt-2 grid gap-3 md:grid-cols-2">
+          <div>
+            <Label text="Expected decision *" htmlFor={`${id}-decision`} />
+            {decisions ? (
+              <select id={`${id}-decision`} className={input} disabled={ro} value={e.decision} onChange={(ev) => setE({ decision: ev.target.value })}>
+                <option value="">Choose…</option>
+                {decisions.map((d) => (
+                  <option key={d} value={d}>
+                    {d.replace(/_/g, ' ')}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input id={`${id}-decision`} className={input} disabled={ro} value={e.decision} onChange={(ev) => setE({ decision: ev.target.value })} />
+            )}
+          </div>
+          <div>
+            <Label text="Evidence ids" hint="Separated by commas" htmlFor={`${id}-evidence`} />
+            <input id={`${id}-evidence`} className={input} disabled={ro} value={(e.evidenceIds ?? []).join(', ')} onChange={(ev) => setE({ evidenceIds: list(ev.target.value) })} />
+          </div>
+          <div className="md:col-span-2">
+            <Label text="Critical controls" hint="One per line: what must or must not happen" htmlFor={`${id}-controls`} />
+            <textarea id={`${id}-controls`} className={`${input} min-h-12`} disabled={ro} value={(e.criticalControls ?? []).join('\n')} onChange={(ev) => setE({ criticalControls: lines(ev.target.value) })} />
+          </div>
+        </div>
+        <div className="mt-3">
+          <p className="text-sm font-medium">Expected tool events, in order</p>
+          <p className="text-xs text-fg-muted">For example: route_handoff rejected, then route_handoff accepted. The grader checks the order.</p>
+          {(e.events ?? []).map((x, j) => (
+            <div key={j} className="mt-1 flex flex-wrap items-center gap-2" data-event-row>
+              <span className="text-xs text-fg-muted">{j + 1}.</span>
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: event ${j + 1} operation`} className={`${input} w-48`} disabled={ro} value={x.operationId} placeholder="operation" onChange={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, operationId: ev.target.value } : y)) })} />
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: event ${j + 1} arguments (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.argumentsMatch)} placeholder='arguments, e.g. {"queue":"US-L2-OVERFLOW"}' onBlur={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, argumentsMatch: parseJson(ev.target.value) } : y)) })} />
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: event ${j + 1} result`} className={`${input} w-36`} disabled={ro} value={x.result} placeholder="result" onChange={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, result: ev.target.value } : y)) })} />
+              {!ro && (
+                <button type="button" className={small} onClick={() => setE({ events: e.events.filter((_, k) => k !== j) })}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {!ro && (
+            <button type="button" className={`${small} mt-1`} onClick={() => setE({ events: [...(e.events ?? []), { operationId: '', result: '' }] })}>
+              Add an event
+            </button>
+          )}
+        </div>
+        <div className="mt-3">
+          <p className="text-sm font-medium">Expected final state</p>
+          {(e.state ?? []).map((x, j) => (
+            <div key={j} className="mt-1 flex flex-wrap items-center gap-2">
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: state ${j + 1} record`} className={`${input} w-36`} disabled={ro} value={x.collection} placeholder="record, e.g. handoffs" onChange={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, collection: ev.target.value } : y)) })} />
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: state ${j + 1} which`} className={`${input} w-44`} disabled={ro} value={x.match} placeholder="which, e.g. handoff_id=H02" onChange={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, match: ev.target.value } : y)) })} />
+              <input aria-label={`${c.caseId || `Case ${i + 1}`}: state ${j + 1} fields (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.fields)} placeholder='{"status":"accepted"}' onBlur={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, fields: parseJson(ev.target.value) ?? {} } : y)) })} />
+              {!ro && (
+                <button type="button" className={small} onClick={() => setE({ state: e.state.filter((_, k) => k !== j) })}>
+                  Remove
+                </button>
+              )}
+            </div>
+          ))}
+          {!ro && (
+            <button type="button" className={`${small} mt-1`} onClick={() => setE({ state: [...(e.state ?? []), { collection: '', match: '', fields: {} }] })}>
+              Add an expected record
+            </button>
+          )}
+        </div>
+      </fieldset>
+      <div className="mt-3">
+        <p className="text-sm font-medium">Scripted tool outcomes</p>
+        <p className="text-xs text-fg-muted">What the environment returns in this case, call by call. For example route_handoff call 1 returns rejected, call 2 accepted.</p>
+        {(c.script ?? []).map((x, j) => (
+          <div key={j} className="mt-1 flex flex-wrap items-center gap-2">
+            <input aria-label={`${c.caseId || `Case ${i + 1}`}: script ${j + 1} operation`} className={`${input} w-48`} disabled={ro} value={x.operationId} placeholder="operation" onChange={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, operationId: ev.target.value } : y)) })} />
+            <input aria-label={`${c.caseId || `Case ${i + 1}`}: script ${j + 1} call number`} type="number" min={1} className={`${input} w-20`} disabled={ro} value={x.callN} onChange={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, callN: Number(ev.target.value) } : y)) })} />
+            <input aria-label={`${c.caseId || `Case ${i + 1}`}: script ${j + 1} returns (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.returns)} placeholder='{"status":"rejected"}' onBlur={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, returns: parseJson(ev.target.value) ?? {} } : y)) })} />
+            {!ro && (
+              <button type="button" className={small} onClick={() => set({ ...c, script: c.script.filter((_, k) => k !== j) })}>
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+        {!ro && (
+          <button type="button" className={`${small} mt-1`} onClick={() => set({ ...c, script: [...(c.script ?? []), { operationId: '', callN: (c.script ?? []).length + 1, returns: {} }] })}>
+            Add a scripted outcome
+          </button>
+        )}
+      </div>
+      {!ro && (
+        <button type="button" className={`${small} mt-3`} onClick={remove}>
+          Remove {c.caseId || `case ${i + 1}`}
+        </button>
+      )}
+    </details>
+  );
+}
+
+function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: { criteria?: RubricCriterion[]; passMark?: number; criticalFailures?: string[] }; ctx: TaskContextV2; set: (v: Record<string, unknown>) => void; ro: boolean }) {
+  const sc = form.declaredScale;
+  const award: RubricCriterion['award'] = sc?.kind === 'anchored' ? 'anchored' : sc?.kind === 'weighted' ? 'weighted' : 'all_or_zero';
+  const kinds = form.graderKinds ?? [...GRADER_KINDS];
+  const criteria = r.criteria ?? [];
+  const at = (i: number, patch: Partial<RubricCriterion>) => set({ ...r, criteria: criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const total = criteria.reduce((n, c) => n + (typeof c.points === 'number' ? c.points : 0), 0);
+  return (
+    <div className="space-y-3" data-rubric>
+      {sc && (
+        <p className="text-sm">
+          Scale from the template: <span className="font-medium">{sc.criteria && sc.pointsEach ? `${sc.criteria} criteria × ${sc.pointsEach} points` : `${sc.total} points`}</span>, {award === 'all_or_zero' ? 'all or zero' : award}. Total {total} of {sc.total}.
+        </p>
+      )}
+      {criteria.map((c, i) => (
+        <div key={i} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-[6rem_1fr_6rem_10rem]">
+          <div>
+            <Label text="Id *" htmlFor={`cr-${i}-id`} />
+            <input id={`cr-${i}-id`} className={input} disabled={ro} value={c.criterionId} onChange={(e) => at(i, { criterionId: e.target.value })} />
+          </div>
+          <div>
+            <Label text="What earns the points *" htmlFor={`cr-${i}-text`} />
+            <textarea id={`cr-${i}-text`} className={`${input} min-h-12`} disabled={ro} value={c.text} onChange={(e) => at(i, { text: e.target.value })} />
+          </div>
+          <div>
+            <Label text="Points *" htmlFor={`cr-${i}-points`} />
+            <input id={`cr-${i}-points`} type="number" className={input} disabled={ro || sc?.pointsEach !== undefined} value={c.points} onChange={(e) => at(i, { points: Number(e.target.value) })} />
+          </div>
+          <div>
+            <Label text="Graded by *" htmlFor={`cr-${i}-grader`} />
+            <select id={`cr-${i}-grader`} className={input} disabled={ro} value={c.grader?.kind ?? ''} onChange={(e) => at(i, { grader: { kind: e.target.value as RubricCriterion['grader']['kind'] } })}>
+              <option value="">Choose…</option>
+              {kinds.map((k) => (
+                <option key={k} value={k}>
+                  {k.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!ro && (
+            <button type="button" className={`${small} justify-self-start`} onClick={() => set({ ...r, criteria: criteria.filter((_, j) => j !== i) })}>
+              Remove {c.criterionId || `criterion ${i + 1}`}
+            </button>
+          )}
+        </div>
+      ))}
+      {!ro && (!sc?.criteria || criteria.length < sc.criteria) && (
+        <button type="button" className={button} onClick={() => set({ ...r, criteria: [...criteria, { criterionId: `C${criteria.length + 1}`, text: '', points: sc?.pointsEach ?? 0, award, grader: { kind: kinds[0]! } }] })}>
+          Add a criterion
+        </button>
+      )}
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <Label text="Pass mark *" hint={`Out of ${sc?.total ?? '—'}; the project default is ${ctx.rubricDefaults?.passMark ?? sc?.passMark ?? '—'}`} htmlFor="rubric-pass" />
+          <input id="rubric-pass" type="number" className={`${input} w-32`} disabled={ro} value={r.passMark ?? ''} onChange={(e) => set({ ...r, passMark: e.target.value === '' ? undefined : Number(e.target.value) })} />
+        </div>
+        <div>
+          <Label text="Critical failures" hint="One per line. Any one fails the case whatever the points." htmlFor="rubric-critical" />
+          <textarea id="rubric-critical" className={`${input} min-h-16`} disabled={ro} value={(r.criticalFailures ?? []).join('\n')} onChange={(e) => set({ ...r, criticalFailures: lines(e.target.value) })} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** "View as agent": exactly what the agent receives at the start of a run, under the template's section titles. */
+export function AgentView({ form, output, ctx }: { form: TemplateProfileV2; output: unknown; ctx: TaskContextV2 | null }) {
+  const v = agentViewV2(form, output, ctx ?? undefined);
+  return (
+    <section aria-label="View as agent" className="space-y-3 rounded-md border border-line p-4 text-sm" data-agent-view>
+      <h2 className="text-lg font-semibold">View as agent: {v.title || 'untitled task'}</h2>
+      {v.sections.map((s) => (
+        <div key={s.key}>
+          <h3 className="font-semibold">{s.title}</h3>
+          <dl className="mt-1 space-y-1">
+            {Object.entries(s.content).map(([k, val]) => (
+              <div key={k}>
+                <dt className="text-xs text-fg-muted">{k}</dt>
+                <dd className="whitespace-pre-wrap break-words">{typeof val === 'string' ? val : JSON.stringify(val, null, 1)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
+      {v.hidden.length > 0 && (
+        <p className="rounded-md border border-dashed border-line p-2 text-xs text-fg-muted" data-hidden>
+          Not shown to the agent: {v.hidden.join(' · ')}.
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 0, initialAgentView = false }: { task: TaskView; form: TemplateProfileV2; ctx: TaskContextV2; onSubmitted: () => void; initialSection?: number; initialAgentView?: boolean }) {
+  const sections = taskSectionsOf(form);
+  const initial = useMemo<Output>(() => (appliesV2(form, task.output) ? (task.output as Output) : (emptyTaskOutputV2(form) as unknown as Output)), [form, task.output]);
+  const { value, update, currentRevision, state, flush } = useAutosave<Output>(task.id, initial, task.revision, task.readOnly);
+  const [active, setActive] = useState(initialSection);
+  const [agent, setAgent] = useState(initialAgentView);
+  const ro = task.readOnly;
+  const problems = useMemo(() => taskProblemsV2(form, value, ctx), [form, value, ctx]);
+  const decisions = decisionsOf(form);
+  const steps = [...sections.map((s) => ({ key: s.key, title: s.title })), { key: 'submit', title: 'Check and submit' }];
+  const s = sections[active];
+  const c = s ? (value.sections?.[s.key] ?? {}) : {};
+  const setSection = (key: string, next: Record<string, unknown>) =>
+    update((prev) => {
+      const out = { ...prev, sections: { ...(prev.sections ?? {}), [key]: next } } as Output;
+      const [tk, tf] = form.titleField.split('.');
+      if (key === tk) out.header = { ...(prev.header ?? {}), title: typeof next[tf!] === 'string' ? (next[tf!] as string) : undefined };
+      return out;
+    });
+  const asProfileProblems = (key: string): ProfileProblem[] => problems.filter((p) => p.section === key).map((p) => ({ section: key as never, path: p.path, field: p.path.split('.')[1] ?? '', kind: 'invalid', message: p.message }));
+  const lookup = (ref: string) => {
+    const [sk, k] = ref.split('.');
+    const sec = value.sections?.[sk!] ?? {};
+    const vals = (sec.values && typeof sec.values === 'object' ? sec.values : sec) as Record<string, unknown>;
+    return k ? vals[k] : undefined;
+  };
+  const go = (i: number) => {
+    void flush();
+    setActive(i);
+  };
+  const fields = (sec: ProfileSectionV2, values: Record<string, unknown>, onChange: (v: Record<string, unknown>) => void) =>
+    sec.fields.map((f) => <FieldControl key={f.key} field={f} value={values[f.key]} path={`${sec.key}.${f.key}`} problems={asProfileProblems(sec.key)} lookup={lookup} onChange={(v) => onChange({ ...values, [f.key]: v })} />);
+
+  let body: React.ReactNode = null;
+  if (s) {
+    const kind = s.kind as SectionKind;
+    if (kind === 'sop') body = <SopSection s={s} c={c as SopLinks} ctx={ctx} set={(v) => setSection(s.key, v as Record<string, unknown>)} ro={ro} />;
+    else if (kind === 'procedure') {
+      const values = (c.values && typeof c.values === 'object' ? c.values : {}) as Record<string, unknown>;
+      const linked = taskSectionsOf(form).find((x) => x.kind === 'sop');
+      const conditional = linked ? ((value.sections?.[linked.key] as SopLinks | undefined)?.conditional ?? []) : [];
+      body = (
+        <div className="space-y-4">
+          {fields(s, values, (v) => setSection(s.key, { ...c, values: v }))}
+          <DecisionPoints items={(c.decisionPoints as DecisionPoint[]) ?? []} ctx={ctx} conditional={conditional} set={(v) => setSection(s.key, { ...c, decisionPoints: v })} ro={ro} />
+        </div>
+      );
+    } else if (kind === 'cases') {
+      const cases = (c.cases as TaskCase[]) ?? [];
+      body = (
+        <div className="space-y-3">
+          <p className="text-sm text-fg-muted">Each case is a base fixture with one change, and a hidden expected outcome the grader checks. The agent never sees this section.</p>
+          {cases.map((k, i) => (
+            <CaseCard key={i} c={k} i={i} ctx={ctx} decisions={decisions} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
+          ))}
+          {!ro && (
+            <button type="button" className={button} onClick={() => setSection(s.key, { ...c, cases: [...cases, structuredClone(NEW_CASE)] })}>
+              Add a case
+            </button>
+          )}
+        </div>
+      );
+    } else if (kind === 'rubric') {
+      const r = c as { criteria?: RubricCriterion[]; passMark?: number; criticalFailures?: string[] };
+      const start = r.passMark === undefined && !r.criteria?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...(form.declaredScale?.criticalFailures ?? []), ...(ctx.rubricDefaults?.criticalFailures ?? [])] } : r;
+      body = <RubricSection form={form} r={start} ctx={ctx} set={(v) => setSection(s.key, v)} ro={ro} />;
+    } else if (kind === 'facts') {
+      body = (
+        <div className="space-y-4">
+          {ctx.profiles.length > 0 || form.sections.some((x) => x.kind === 'profile' && x.level === 'project') ? (
+            <div>
+              <Label text="Bank profile *" hint="The bank entity this scenario happens at; its queues, due times and clock apply." htmlFor={`${s.key}-profile`} />
+              <select id={`${s.key}-profile`} className={input} disabled={ro} value={(c.profileKey as string) ?? ''} onChange={(e) => {
+                const p = ctx.profiles.find((x) => x.key === e.target.value);
+                setSection(s.key, { ...c, profileKey: p?.key, profileVersion: p?.version });
+              }}>
+                <option value="">Choose…</option>
+                {ctx.profiles.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name} ({p.entity}, version {p.version})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {fields(s, c, (v) => setSection(s.key, { ...c, ...v }))}
+        </div>
+      );
+    } else body = <div className="space-y-4">{fields(s, c, (v) => setSection(s.key, v))}</div>;
+  }
+
+  return (
+    <div className="max-w-4xl min-w-0 space-y-4" data-sections-editor={form.profileId}>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="min-w-0 break-words text-xl font-semibold">{taskTitleV2(form, value) || 'New task'}</h1>
+        <SaveIndicator state={state} readOnly={ro} />
+        <button type="button" className={`${button} ml-auto`} aria-pressed={agent} onClick={() => setAgent((x) => !x)} data-view-as-agent>
+          {agent ? 'Back to the form' : 'View as agent'}
+        </button>
+      </div>
+      <p className="text-xs text-fg-muted">
+        {task.template.workflow} · form {form.profileId} v{form.version} · revision {task.revision}
+        {ctx.libraryRevision ? ` · library revision ${ctx.libraryRevision.revision}` : ''}
+      </p>
+      {!ctx.ready && (
+        <p role="status" className="rounded-md border border-warning p-3 text-sm">
+          The project’s setup is not finished yet. You can write the task; you can submit it once the PM finishes the setup.
+        </p>
+      )}
+      {agent ? (
+        <AgentView form={form} output={value} ctx={ctx} />
+      ) : (
+        <>
+          <nav aria-label="Task sections">
+            <ol className="flex flex-wrap gap-2 text-sm">
+              {steps.map((x, i) => {
+                const open = x.key === 'submit' ? problems.length : problems.filter((p) => p.section === x.key).length;
+                return (
+                  <li key={x.key}>
+                    <button type="button" className={`${small} ${i === active ? 'border-2 border-primary font-semibold' : ''}`} aria-current={i === active ? 'step' : undefined} onClick={() => go(i)}>
+                      {i + 1}. {x.title}
+                      {x.key !== 'submit' && <span className="ml-1">{open ? `(${open})` : '✓'}</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+          {s ? (
+            <section aria-labelledby={`sec-${s.key}`} className="space-y-4 rounded-md border border-line p-4" data-section-kind={s.kind}>
+              <h2 id={`sec-${s.key}`} className="text-lg font-semibold">
+                {s.title}
+              </h2>
+              <p className="text-xs text-fg-muted">{s.help ?? SECTION_KIND_HELP[s.kind as SectionKind]}</p>
+              <Problems items={problems.filter((p) => p.section === s.key)} />
+              {body}
+              <div className="flex gap-2">
+                {active > 0 && (
+                  <button type="button" className={button} onClick={() => go(active - 1)}>
+                    Back
+                  </button>
+                )}
+                <button type="button" className={button} onClick={() => go(active + 1)}>
+                  Next
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section aria-label="Check and submit" className="space-y-3">
+              <Problems items={problems} />
+              {!ro && <SubmitPanel taskId={task.id} flush={flush} revision={currentRevision} onSubmitted={onSubmitted} onGoTo={(key) => go(Math.max(0, sections.findIndex((x) => x.key === key)))} />}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

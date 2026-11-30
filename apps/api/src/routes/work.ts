@@ -1,5 +1,8 @@
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
 import { Prisma } from '@prisma/client';
+import { taskShapeProblemsV2 } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
+import { taskContextV2 } from '../projects/task-context';
 import { CAPPED_TASK_STATUSES, identityEligible, OPEN_TASK_STATUSES, SaveTaskRequest, SubmitTaskRequest } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -167,6 +170,8 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const template = await templateRef(db, t.project.templateId);
     const checks = t.checks as StoredChecks | null;
+    // E-021: a template whose form declares sections by kind: the form itself and what the project offers to link to.
+    const sectionsForm = t.taskType === 'AUTHORING' ? await formV2Of(db, t.project.template) : null;
     const review = t.reviews[0];
     return {
       ...taskSummary(t),
@@ -202,6 +207,8 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         // APR-13d: the tool IDs a procedure step may name (the S5 step Tool dropdown), or null when none are declared.
         stepTools: stepToolsOf(t.project.template),
       },
+      sectionsForm,
+      taskContext: sectionsForm ? await taskContextV2(db, t.clientId, t.project, sectionsForm) : null,
       input: t.input,
       output: t.quarantinedAt ? null : t.output,
       coverageTags: t.coverageTags,
@@ -267,12 +274,13 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       if (!ctx.ok) outstanding(ctx);
       if (!['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status)) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
       if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused. Your work is saved; you can continue when it resumes.');
-      const shape = t.taskType === 'AUTHORING' ? profileSaveProblems(t.project.template, req.body.output) : [];
+      const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
+      const shape = t.taskType === 'AUTHORING' ? (formV2 ? taskShapeProblemsV2(formV2, req.body.output) : profileSaveProblems(t.project.template, req.body.output)) : [];
       if (shape.length) throw new AppError(422, 'INVALID_PROFILE_OUTPUT', 'This draft does not match the template profile.', { problems: shape });
       const locked = t.taskType === 'AUTHORING' ? caseLockProblem(t.input, req.body.output) : null;
       if (locked) throw new AppError(422, 'CASE_SELECTOR_LOCKED', locked);
       // D9 (flag on): a mapped criterion's evaluator and version always come from the template (correct values unchanged).
-      const output = rubricEnabled && t.taskType === 'AUTHORING' ? normaliseRubricOutput(t, req.body.output) : req.body.output;
+      const output = rubricEnabled && t.taskType === 'AUTHORING' && !formV2 ? normaliseRubricOutput(t, req.body.output) : req.body.output;
       const now = new Date();
       const { count } = await tx.taskInstance.updateMany({
         where: { id: t.id, revision: req.body.expectedRevision },

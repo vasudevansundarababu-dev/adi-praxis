@@ -7,6 +7,7 @@ import { sourcePassage } from './source-text';
 import { textSha256 } from './text-hash';
 import { inheritedEffectiveFrom } from './rules';
 import { exportBacking, lineBacking, type Backing } from './backing';
+import { librarySops } from './library-sops';
 
 /**
  * KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1 policy-library.v1 at Studio 1ba841d): the project's policy library
@@ -158,13 +159,17 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
     });
   if (!out.length) problems.push('No approved rule to export yet.');
 
+  // E-021: the project's approved SOPs ship in the same revision as the rules. Written only when there are any, so a
+  // library without SOPs keeps format v1.1 and exactly the same bytes (KYC's published revisions cannot move).
+  const sops = await librarySops(tx, clientId, projectId, docText, problems, isoJurisdiction);
   const content = {
-    schema_version: 'adi.utility.policy-library.v1.1',
+    schema_version: sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
     library_id: `project-${projectId}.library`,
     fact_catalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : '',
     documents: docs,
     derived_facts: [...defined.values()].sort((a, b) => a.fact.id.localeCompare(b.fact.id)).map((d) => ({ id: d.fact.id, type: d.fact.type, ...(d.fact.allowed_values ? { allowed_values: d.fact.allowed_values } : {}), definition: d.fact.definition, defined_by: { rule_id: d.ruleKey, version: d.version }, ...(d.fact.description ? { description: d.fact.description } : {}) })),
     rules: out,
+    ...(sops.length ? { sops } : {}),
   };
-  return { content, problems, counts: { rules: out.length, versions: versionCount } };
+  return { content, problems, counts: { rules: out.length, versions: versionCount, sops: sops.length } };
 }

@@ -2972,6 +2972,8 @@ model PolicyDocument {
   latestVersion Int       @default(0) @map("latest_version")
   /// KYC Judgment v1 A4 (C1): official_text (statute or regulation) or bank_policy. Null until the PM sets it.
   libraryKind   String?   @map("library_kind")
+  /// E-021: an SOP's id within the project (TRIAGE-01, ESC-03…), set when libraryKind is "sop". Unique per project.
+  sopId         String?   @map("sop_id")
   /// C1 capture provenance of an official text: where and when it was downloaded (its sha256 is the version's).
   captureSourceUrl    String?   @map("capture_source_url")
   captureDownloadedOn DateTime? @map("capture_downloaded_on") @db.Date
@@ -3377,6 +3379,8 @@ model RlGymProjectExport {
   error         Json?
   /// E-007 phase 2: ADI Forge's own receipt for the export (praxis.export-receipt.v1): digests per task, unsigned for now.
   authoringReceipt Json? @map("authoring_receipt")
+  /// E-021: the RL Gym workspace this export went to (the project's own target, or the global setting when it has none).
+  workspace     String?
   requestedById String   @map("requested_by_id") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
 
@@ -3984,4 +3988,108 @@ model PolicyQuestionAnswer {
 
   @@index([ruleId])
   @@index([clientId, createdAt])
+}
+
+/// E-021 Profile kind: a bank profile of a project (entity, time zone, calendar, queues, due times, authority). Each save
+/// is a new immutable version; only a confirmed version (ProjectContentApproval) can be pinned by a task. Append-only.
+model ProjectProfile {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  /// Stable key within the project (next-bank-india).
+  profileKey  String   @map("profile_key")
+  version     Int
+  /// contracts-e022 §6 profile body.
+  body        Json
+  /// JCS SHA-256 of the body.
+  bodySha256  String   @map("body_sha256")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, profileKey, version])
+  @@index([clientId, projectId])
+}
+
+/// E-021: a project-level section's content for kinds without their own store (the Environment and data binding, the
+/// rubric defaults, and any kind filled through its declared fields). Each save is a new immutable version. Append-only.
+model ProjectSectionContent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  sectionKey    String   @map("section_key")
+  kind          String
+  version       Int
+  content       Json
+  contentSha256 String   @map("content_sha256")
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, sectionKey, version])
+  @@index([clientId, projectId])
+}
+
+/// E-021: a person's confirmation of a project content version: a profile version, a section content version, or an SOP
+/// document version. One per content version; it is never changed or removed. Append-only.
+model ProjectContentApproval {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  projectId    String   @map("project_id") @db.Uuid
+  /// profile | section | sop
+  contentType  String   @map("content_type")
+  /// ProjectProfile.id, ProjectSectionContent.id or PolicyDocumentVersion.id.
+  contentId    String   @map("content_id") @db.Uuid
+  approvedById String   @map("approved_by_id") @db.Uuid
+  approvedRole String   @map("approved_role")
+  note         String?
+  approvedAt   DateTime @default(now()) @map("approved_at")
+
+  @@unique([contentType, contentId])
+  @@index([clientId, projectId])
+}
+
+/// E-021 §3.5 step 6: the project's own RL Gym workspace target. The newest row is the target; earlier exports keep the
+/// workspace they went to (RlGymProjectExport.workspace). Append-only.
+model ProjectExportTarget {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String   @map("client_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  workspace String
+  setById   String   @map("set_by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
+}
+
+/// E-022: a dataset version Studio published (contracts-e022 §4: the manifest envelope, without rows), received through
+/// POST /integrations/studio/dataset-versions. Projects bound to the alias are offered it; binding stays a PM step. Append-only.
+model StudioDatasetVersion {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  alias      String
+  version    Int
+  sha256     String
+  envelope   Json
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  @@unique([clientId, alias, version])
+}
+
+/// E-022 §3: an SME's edge-case request to Studio (contracts-e022 §13), with Studio's answer. One row per attempt. Append-only.
+model EdgeCaseRequest {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  taskInstanceId String?  @map("task_instance_id") @db.Uuid
+  requestId      String   @unique @map("request_id")
+  body           Json
+  bodySha256     String   @map("body_sha256")
+  /// sent | failed | not_configured
+  outcome        String
+  httpStatus     Int?     @map("http_status")
+  receipt        Json?
+  error          Json?
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
 }

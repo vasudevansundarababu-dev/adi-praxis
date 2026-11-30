@@ -1,0 +1,181 @@
+import {
+  bankProfileProblems,
+  BankProfileBody,
+  durationWords,
+  FieldValues,
+  hasBuiltInScreen,
+  InputsBinding,
+  profileById,
+  profileV2ForTemplate,
+  projectSectionsOf,
+  RubricDefaults,
+  sectionFieldProblems,
+  taskSectionsOf,
+  templateSectionsOf,
+  type ProfileSectionV2,
+  type SectionKind,
+  type TemplateProfileV2,
+} from '@praxis/shared';
+import type { Db, Tx } from '../db';
+import { loadUploadedProfiles } from '../templates/uploaded-profiles';
+
+/**
+ * E-021 §3.5: a project built from its template's sections. The project pins one template version; when that version's
+ * form is v2 (sections by kind), the project's setup is one tab per project-level section, in the template's order, and a
+ * readiness check across them opens task authoring. A project whose template uses an S1–S8 form is unchanged (KYC).
+ */
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The v2 form of a template version, loading stored forms first when this instance has not registered it yet. */
+export async function formV2Of(db: Db | Tx, t: { workflowName: string; profileId: string | null }): Promise<TemplateProfileV2 | null> {
+  if (!t.profileId) return null;
+  let p = profileV2ForTemplate(t);
+  if (!p && !profileById(t.profileId)) {
+    await loadUploadedProfiles(db as Db);
+    p = profileV2ForTemplate(t);
+  }
+  return p;
+}
+
+/** The project's template version and its v2 form (null for an S1–S8 form). */
+export async function projectFormV2(db: Db | Tx, project: { templateId: string }) {
+  const template = await db.template.findUnique({ where: { id: project.templateId }, select: { id: true, workflowName: true, profileId: true, version: true, lineageId: true } });
+  if (!template) return null;
+  const form = await formV2Of(db, template);
+  return form ? { template, form } : null;
+}
+
+/** Kinds with their own store: their content is not a ProjectSectionContent row. */
+export const OWN_STORE_KINDS: readonly SectionKind[] = ['rules', 'sop', 'profile'];
+
+/** Why a project-level section's content cannot be saved (empty = it can). Pure. */
+export function sectionContentProblems(form: TemplateProfileV2, section: ProfileSectionV2, content: unknown): string[] {
+  if (section.kind === 'inputs') {
+    const r = InputsBinding.safeParse(content);
+    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.') || 'binding'}: ${i.message}`);
+  }
+  if (section.kind === 'rubric') {
+    const r = RubricDefaults.safeParse(content);
+    if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'defaults'}: ${i.message}`);
+    const total = form.declaredScale?.total ?? 0;
+    return r.data.passMark > total ? [`The pass mark ${r.data.passMark} is above the template’s total of ${total} points`] : [];
+  }
+  const r = FieldValues.safeParse(content);
+  if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'values'}: ${i.message}`);
+  const known = new Set(section.fields.map((f) => f.key));
+  const extra = Object.keys(r.data.values).filter((k) => !known.has(k));
+  return [...extra.map((k) => `${k}: not a field of ${section.title}`), ...sectionFieldProblems(section.key, section.fields, r.data.values).map((p) => p.message)];
+}
+
+/** Profile body problems (shape plus queue and calendar consistency). Pure. */
+export function profileBodyProblems(body: unknown): string[] {
+  const r = BankProfileBody.safeParse(body);
+  if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'profile'}: ${i.message}`);
+  return bankProfileProblems(r.data);
+}
+
+export interface SectionState {
+  key: string;
+  title: string;
+  kind: SectionKind;
+  help: string | null;
+  /** Authoring has a built-in screen for this kind; otherwise the section is filled through its declared fields. */
+  builtIn: boolean;
+  done: boolean;
+  summary: string;
+  /** What is still needed, in plain words (null when done). */
+  waitingFor: string | null;
+}
+
+/** The library SOPs of the newest revision: their document version ids. */
+function revisionSops(bytes: string | null | undefined): Set<string> {
+  if (!bytes) return new Set();
+  try {
+    const lib = JSON.parse(bytes) as { sops?: { document_version_id?: string }[] };
+    return new Set((lib.sops ?? []).map((s) => s.document_version_id).filter((x): x is string => typeof x === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The setup state of a v2 project: one entry per project-level section, in the template's order, and readiness. */
+export async function setupState(db: Db | Tx, clientId: string, project: { id: string; templateId: string }) {
+  const pf = await projectFormV2(db, project);
+  if (!pf) return { model: 'v1' as const };
+  const { form, template } = pf;
+  const [latestRev, sopDocs, approvals, profiles, contents] = await Promise.all([
+    db.policyLibraryExport.findFirst({ where: { clientId, projectId: project.id }, orderBy: { revision: 'desc' } }),
+    db.policyDocument.findMany({ where: { clientId, projectId: project.id, libraryKind: 'sop', archivedAt: null }, orderBy: { sopId: 'asc' }, include: { versions: { orderBy: { version: 'desc' }, select: { id: true, version: true } } } }),
+    db.projectContentApproval.findMany({ where: { clientId, projectId: project.id }, select: { contentType: true, contentId: true } }),
+    db.projectProfile.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }], select: { id: true, profileKey: true, version: true, body: true } }),
+    db.projectSectionContent.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ sectionKey: 'asc' }, { version: 'desc' }] }),
+  ]);
+  const approved = new Set(approvals.map((a) => `${a.contentType}:${a.contentId}`));
+  const inRevision = revisionSops(latestRev?.bytes);
+
+  const stateOf = (s: ProfileSectionV2): Omit<SectionState, 'key' | 'title' | 'kind' | 'help' | 'builtIn'> => {
+    switch (s.kind) {
+      case 'rules': {
+        const done = !!latestRev && latestRev.rules > 0;
+        return { done, summary: latestRev ? `Revision ${latestRev.revision} published (${plural(latestRev.rules, 'rule')})` : 'No library revision yet', waitingFor: done ? null : 'Approve the rules and publish a library revision.' };
+      }
+      case 'sop': {
+        if (!sopDocs.length) return { done: false, summary: 'No SOP yet', waitingFor: 'Upload the bank’s SOPs and approve them.' };
+        const drafts = sopDocs.filter((d) => !d.versions[0] || !approved.has(`sop:${d.versions[0].id}`));
+        const unpublished = sopDocs.filter((d) => d.versions[0] && approved.has(`sop:${d.versions[0].id}`) && !inRevision.has(d.versions[0].id));
+        const approvedCount = sopDocs.length - drafts.length;
+        const summary = `${approvedCount} of ${plural(sopDocs.length, 'SOP')} approved${drafts.length ? ` · ${drafts.map((d) => d.sopId).join(', ')} ${drafts.length === 1 ? 'is a draft' : 'are drafts'}` : ''}${unpublished.length ? ` · ${unpublished.length} not yet in a published revision` : ''}`;
+        const waiting = [drafts.length ? `approve ${drafts.map((d) => d.sopId).join(', ')}` : null, unpublished.length ? 'publish a library revision so the approved SOPs are in it' : null].filter(Boolean);
+        return { done: !drafts.length && !unpublished.length, summary, waitingFor: waiting.length ? `${waiting.join(', then ')}.`.replace(/^./, (c) => c.toUpperCase()) : null };
+      }
+      case 'profile': {
+        const latest = new Map<string, (typeof profiles)[number]>();
+        for (const p of profiles) if (!latest.has(p.profileKey)) latest.set(p.profileKey, p);
+        if (!latest.size) return { done: false, summary: 'No profile yet', waitingFor: 'Add a profile for each bank entity and confirm it.' };
+        const open = [...latest.values()].filter((p) => !approved.has(`profile:${p.id}`));
+        return {
+          done: !open.length,
+          summary: `${latest.size - open.length} of ${plural(latest.size, 'profile')} confirmed`,
+          waitingFor: open.length ? `Confirm ${open.map((p) => `${(p.body as { name?: string }).name ?? p.profileKey} (version ${p.version})`).join(', ')}.` : null,
+        };
+      }
+      default: {
+        const latest = contents.find((c) => c.sectionKey === s.key) ?? null;
+        if (!latest) return { done: false, summary: s.kind === 'inputs' ? 'Not bound yet' : 'Not filled in yet', waitingFor: s.kind === 'inputs' ? 'Bind the environment and dataset versions released in Studio.' : `Fill in ${s.title} and confirm it.` };
+        const problems = sectionContentProblems(form, s, latest.content);
+        const confirmed = approved.has(`section:${latest.id}`);
+        let summary = confirmed ? `Confirmed (version ${latest.version})` : `Version ${latest.version} is not confirmed`;
+        if (s.kind === 'inputs' && !problems.length) {
+          const b = latest.content as InputsBinding;
+          summary = `Environment ${b.environment.id} ${b.environment.version} and dataset ${b.dataset.alias} ${b.dataset.version}${confirmed ? ' bound' : ' (not confirmed)'}`;
+        }
+        if (s.kind === 'rubric' && !problems.length && form.declaredScale) {
+          const d = latest.content as RubricDefaults;
+          const sc = form.declaredScale;
+          summary = `${sc.criteria && sc.pointsEach ? `${sc.criteria} × ${sc.pointsEach}` : `${sc.total} points`}, ${sc.kind === 'all_or_zero' ? 'all or zero' : sc.kind}, pass ${d.passMark}${confirmed ? '' : ' (not confirmed)'}`;
+        }
+        if (problems.length) return { done: false, summary: `Version ${latest.version} has problems`, waitingFor: problems.slice(0, 3).join('; ') };
+        return { done: confirmed, summary, waitingFor: confirmed ? null : `Confirm version ${latest.version}.` };
+      }
+    }
+  };
+
+  const sections: SectionState[] = projectSectionsOf(form).map((s) => ({ key: s.key, title: s.title, kind: s.kind, help: s.help ?? null, builtIn: hasBuiltInScreen(s.kind, 'project'), ...stateOf(s) }));
+  const open = sections.filter((s) => !s.done);
+  return {
+    model: 'v2' as const,
+    template: { id: template.id, name: template.workflowName, version: template.version, profileId: form.profileId, studioKey: form.templateId },
+    declaredScale: form.declaredScale ?? null,
+    sections,
+    taskSections: taskSectionsOf(form).map((s) => ({ key: s.key, title: s.title, kind: s.kind })),
+    templateSections: templateSectionsOf(form).map((s) => ({ key: s.key, title: s.title, kind: s.kind })),
+    ready: open.length === 0,
+    waitingFor: open.map((s) => `${s.title}: ${s.waitingFor ?? 'not done'}`),
+  };
+}
+export type SetupState = Exclude<Awaited<ReturnType<typeof setupState>>, { model: 'v1' }>;
+
+/** Words for a profile's queue line (help and summaries). */
+export const queueWords = (q: { queue_id: string; backup_queue_id?: string; ack_target: { amount: number; unit: 'minutes' | 'hours' | 'business_hours' | 'business_days' } }) =>
+  `${q.queue_id}${q.backup_queue_id ? ` (backup ${q.backup_queue_id})` : ''}, acknowledged within ${durationWords(q.ack_target)}`;

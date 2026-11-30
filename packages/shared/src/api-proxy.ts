@@ -2,7 +2,12 @@
 export const JSON_REQUEST_LIMIT = 1024 * 1024;
 export const MULTIPART_REQUEST_LIMIT = 10 * 1024 * 1024 + 64 * 1024;
 
-export async function proxyApi(request: Request, apiBase: string, fetcher: typeof fetch = fetch): Promise<Response> {
+/** D-088: `allow` limits which API routes this proxy forwards (the SME app passes its allowlist; the console none). */
+export interface ProxyOptions {
+  allow?: (method: string, pathname: string) => boolean;
+}
+
+export async function proxyApi(request: Request, apiBase: string, fetcher: typeof fetch = fetch, opts: ProxyOptions = {}): Promise<Response> {
   const incoming = request.headers.get('x-request-id');
   const requestId = incoming && /^[\w-]{1,100}$/.test(incoming) ? incoming : crypto.randomUUID();
   const error = (status: number, code: string, message: string) => Response.json(
@@ -11,6 +16,8 @@ export async function proxyApi(request: Request, apiBase: string, fetcher: typeo
   );
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/api/v1/') || /%00/i.test(url.pathname)) return error(400, 'INVALID_ADDRESS', 'This address is invalid.');
+  // Refused here, never forwarded: the API is not asked, so it can't be reached through this app.
+  if (opts.allow && !opts.allow(request.method, url.pathname)) return error(404, 'NOT_FOUND', 'This address is not available here.');
   let upstream: URL;
   try {
     const origin = new URL(apiBase);

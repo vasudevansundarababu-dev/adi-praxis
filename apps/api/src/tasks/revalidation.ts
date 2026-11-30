@@ -79,8 +79,11 @@ export async function approvalExportBlocker(tx: Db | Tx, template: Template, tas
  * author's problems join the D18 checks (the task goes back with them pinned to their sections); a problem only the PM,
  * the template or ADI Forge can fix stops the approval with a plain message, since sending the task back would not help.
  */
-export async function approvalIntegrity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId' | 'taskType' | 'input' | 'output'> & { benchmark?: unknown; project: { template: Template } }) {
+export async function approvalIntegrity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId' | 'projectId' | 'taskType' | 'input' | 'output'> & { benchmark?: unknown; project: { template: Template } }) {
   if (t.taskType !== 'AUTHORING') return { authorChecks: [] as TaskCheck[], stop: null as string | null, report: null };
+  // D-153: a template-driven task is checked, and its versions pinned, against one library revision: the publish takes
+  // the same lock, so none lands between the checks and the pins.
+  if (await formV2Of(tx, t.project.template)) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + t.projectId}))`;
   const report = await taskCheckReport(tx, { id: t.id, clientId: t.clientId, input: t.input, benchmark: t.benchmark ?? null, project: { templateId: t.project.template.id, template: t.project.template } }, t.output);
   const { author, others } = splitByOwner(report.problems);
   const stop = others.length ? `This task can’t be approved yet: ${others.map((p) => `${p.section}: ${p.message} (to fix: ${OWNER_LABEL[p.owner]})`).join(' · ')}` : null;

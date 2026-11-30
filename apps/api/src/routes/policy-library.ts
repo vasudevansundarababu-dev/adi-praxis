@@ -78,7 +78,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       const library = { ...built.content, export: { export_id: exportId, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
       const bytes = jcs(library);
       const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
-      const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId } });
+      const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM' } });
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions } });
       return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
     });

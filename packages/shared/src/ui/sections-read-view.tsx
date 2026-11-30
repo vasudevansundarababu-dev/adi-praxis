@@ -80,6 +80,7 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
           const cases = (c.cases as TaskCase[] | undefined) ?? [];
           body = (
             <div className="overflow-x-auto">
+              <Fields fields={s.fields as ItemField[]} values={(c.values as Record<string, unknown>) ?? {}} FieldValue={FieldValue} />
               <table className="w-full text-sm" data-cases-table>
                 <thead>
                   <tr>
@@ -121,6 +122,7 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
           const total = (r.criteria ?? []).reduce((n, x) => n + (x.points ?? 0), 0);
           body = (
             <>
+              <Fields fields={s.fields as ItemField[]} values={(c.values as Record<string, unknown>) ?? {}} FieldValue={FieldValue} />
               <table className="w-full text-sm">
                 <thead>
                   <tr>

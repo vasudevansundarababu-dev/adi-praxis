@@ -1,7 +1,14 @@
 import { conditionFacts, conditionLabel, conditionProblems, derivedAsFact, FactCatalog, PolicyRuleBody, type DerivedFactDef } from '@praxis/shared';
 import type { Db, Tx } from '../db';
+import { checkPackageFor } from './rule-check';
 
 /** The project scope's latest fact catalog (fact-catalog.v1), or null when the PM has not set one up. */
+/** The rule-check package for a project (D-153): from the catalog its template binds and its own stored catalog. */
+export async function projectCheckPackage(tx: Db | Tx, projectId: string) {
+  const [catalog, project] = await Promise.all([projectFactCatalog(tx, projectId), tx.project.findUnique({ where: { id: projectId }, select: { template: { select: { anvilSpec: true } } } })]);
+  return { catalog, pkg: checkPackageFor(catalog, templateBoundFacts(project?.template?.anvilSpec ?? null)?.factCatalog || null) };
+}
+
 export async function projectFactCatalog(tx: Db | Tx, projectId: string): Promise<FactCatalog | null> {
   const row = await tx.projectFactCatalog.findFirst({ where: { projectId }, orderBy: { version: 'desc' } });
   if (!row) return null;

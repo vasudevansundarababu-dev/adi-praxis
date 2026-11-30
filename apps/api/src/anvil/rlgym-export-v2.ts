@@ -35,7 +35,8 @@ export async function buildRlGymExportV2(
   records: ApprovedTaskRecord[],
   ref: { id: string; version: number; specSha256: string },
   form: TemplateProfileV2,
-  opts: { exported: boolean },
+  /** `held`: a task waiting for the Studio item it needs (a sent new-case-kind need) is not sent, as in v1. */
+  opts: { exported: boolean; held?: Map<string, string> },
 ): Promise<BuiltExport> {
   const now = await taskContextV2(db, p.clientId, { id: p.id, templateId: p.templateId }, form);
   const tasks: ExportTask[] = [];
@@ -44,6 +45,11 @@ export async function buildRlGymExportV2(
   for (const r of records) {
     const title = taskTitleV2(form, r.output) || r.taskInstanceId;
     const skip = (code: string, message: string) => notSent.push({ recordId: r.id, taskId: r.taskInstanceId, title, code, message });
+    const waiting = opts.held?.get(r.taskInstanceId);
+    if (waiting) {
+      skip('WAITING_FOR_NEW_CASE_KIND', `Waiting for new case kind ${waiting}. Move the project to the template version that has it.`);
+      continue;
+    }
     if (!appliesV2(form, r.output)) {
       skip('NOT_THIS_FORM', `The task was approved in another version of the form; approve its revision on ${form.profileId} first.`);
       continue;

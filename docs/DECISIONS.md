@@ -3225,3 +3225,20 @@ The owner asked for no shortcuts. My review of stages 1–5 found these; each is
 - **Bank entity (Studio's P1):** the profile's entity takes Studio's code pattern; each case's fixture must belong to the task profile's entity when Studio's manifest says whose it is (`cases[].entity`). The SME's fixture list shows only that entity's fixtures. One dataset can serve both banks.
 - **SOPs (P5, my call):** the primary SOP's text reaches the agent in full; conditional SOPs by id, version and title with the decision points that lead to them. A conditional SOP no decision point leads to is refused at Check (its "applies when" would be unknown).
 - **Tools section:** kept in the shape Authoring built (draft 3 adopted it). **`config_ref`** removed from rubrics (draft 3 §9; the RL Gym blocks it).
+
+## D-153: fixes from an independent review of D-140 to D-151 (30 Nov 2026)
+A review by a separate agent, not anchored on mine, found these; each is fixed with a test.
+- **KYC's rule check after a catalog edit:** a project's stored catalog carries the project's own save counter as its version, so matching Studio's package by `id@version` lost KYC's package after any edit. Now: the package for the catalog the template binds (`policy_bindings.fact_catalog`, Studio's id and version), else the one for the stored catalog's id. A KYC project keeps Studio's package after an edit, and before it loads its own copy.
+- **Held tasks:** a v2 task waiting for a new case kind is not sent, as in v1.
+- **Export workspaces:** a PM picks among the workspaces the deployment exports to (`RLGYM_WORKSPACE` plus `RLGYM_WORKSPACES`); any other is refused, and an export to a target no longer on the list stops with a plain message. Every export is signed with Authoring's one key, so typing another team's workspace was a real gap.
+- **Readiness:** a section is done when it has something tasks can use (a published revision, a confirmed version). A newer version waiting for the PM is shown as pending and never closes authoring; tasks keep the confirmed one. (Before, any PM edit locked every SME out.)
+- **Approval and pins:** approval of a v2 task takes the project's library lock (the publish takes it too), so the checks and the pins see the same revision.
+- **Move:** a draft is carried only at the revision read (an author's save in between stops the move instead of being overwritten), and each carried draft is audited.
+- **Hidden sections:** declared fields on the cases and rubric sections are kept under `values`, editable, shown to reviewers, and never sent to the agent.
+- **Content API:** by-hash responses are `private` (each client's own); a library revision's approval role is the publisher's at publish time (`PolicyLibraryExport.published_role`, additive).
+- **Admin dataset correction:** refused for a v2 record (it is corrected on its task page, where every check runs).
+- Not changed: concurrent saves already answer 409 (the global unique-key handler), not 500. By-hash may return another task's envelope with an identical body (documented in the content API).
+
+## D-154: Studio's settlement of draft 3: authority and code systems (30 Nov 2026)
+- **`authority: [{operationId, reason}]`** (top-level in `praxis.template_profile.v2`): the operations the template's role may not perform. Registration refuses an operation that isn't a declared tool, or one listed twice. In cases, such an operation is never scripted (the environment refuses it first) and, as an expected event, its result is `denied`.
+- **Code systems in rule-check packages** (`value_codes[].code_system`: `iso3166-1-alpha2`, `usps-state`, `iso3166-2`, `iso4217`; any other refused): with them, the country-or-state question is asked only when the package has a US-state fact, in the catalog's words. KYC's package has none and keeps its question unchanged.

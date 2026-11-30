@@ -214,9 +214,14 @@ function lookupFor(output: unknown) {
   };
 }
 
-/** The procedure kind keeps its declared fields under `values`; every other kind keeps them at the top. */
+/** Kinds whose built-in content sits beside their declared fields: those fields go under `values`. */
+const WITH_VALUES = new Set(['procedure', 'cases', 'rubric']);
+/** Kinds the agent never sees, whatever their fields' visibility: the test cases (with their keys) and the rubric. */
+export const HIDDEN_KINDS = new Set(['cases', 'rubric']);
+
+/** The procedure, cases and rubric kinds keep their declared fields under `values`; every other kind keeps them at the top. */
 export function fieldValuesOf(section: Pick<ProfileSectionV2, 'kind'>, content: Record<string, unknown>): Record<string, unknown> {
-  return section.kind === 'procedure' ? (isObj(content.values) ? content.values : {}) : content;
+  return WITH_VALUES.has(section.kind) ? (isObj(content.values) ? content.values : {}) : content;
 }
 
 /** Case ids follow the shared content id rule (contracts-e022 draft 2). */
@@ -250,6 +255,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
   const decisions = decisionsOf(form);
   const withDecision = declaresDecision(form);
   const tools = templateToolIds(form);
+  // Operations the agent's role may not perform: the environment refuses them (answers `denied`) before any script.
+  const refused = new Set((form.authority ?? []).map((a) => a.operationId));
   const allowedGraders = new Set<string>(form.graderKinds ?? GRADER_KINDS);
   const procedure = taskSectionsOf(form).find((s) => s.kind === 'procedure');
   // The SOPs a decision point leads to: a conditional SOP no decision point names has no "applies when" (contracts-e022 §7).
@@ -350,6 +357,7 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           events.forEach((ev, j) => {
             if (!isObj(ev) || !str(ev.operationId) || !str(ev.result)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} needs the tool and its result`);
             else if (tools && !tools.includes(str(ev.operationId))) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} names ${str(ev.operationId)}, which is not one of the template’s tools`);
+            else if (refused.has(str(ev.operationId)) && str(ev.result) !== 'denied') push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}: the agent may not perform ${str(ev.operationId)}, so the environment answers "denied", never "${str(ev.result)}"`);
             if (isObj(ev) && ev.argumentsMatch !== undefined && !isObj(ev.argumentsMatch)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}’s arguments must be a record`);
           });
           (Array.isArray(e.state) ? e.state : []).forEach((st, j) => {
@@ -358,6 +366,7 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           script.forEach((sc, j) => {
             if (!isObj(sc) || !str(sc.operationId) || !Number.isInteger(sc.callN) || (sc.callN as number) < 1 || !isObj(sc.returns)) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} needs the tool, which call (1, 2…) and what it returns`);
             else if (tools && !tools.includes(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} names ${str(sc.operationId)}, which is not one of the template’s tools`);
+            else if (refused.has(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1}: the agent may not perform ${str(sc.operationId)}; the environment refuses it before any script, so it has no scripted response`);
           });
           const calls = new Set<string>();
           script.forEach((sc) => {
@@ -452,6 +461,8 @@ function visibleValues(fields: Field[], values: Record<string, unknown>) {
 export function taskBodySectionsV2(form: TemplateProfileV2, output: unknown): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {};
   for (const s of taskSectionsOf(form)) {
+    // D-153: the cases and the rubric never reach the agent, whatever their declared fields say.
+    if (HIDDEN_KINDS.has(s.kind)) continue;
     const values = visibleValues(s.fields as Field[], fieldValuesOf(s, sectionValue(output, s.key)));
     if (Object.keys(values).length) out[s.key] = values;
   }

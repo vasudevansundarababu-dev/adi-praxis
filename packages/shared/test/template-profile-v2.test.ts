@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -100,6 +100,14 @@ describe('the template form (checkProfileV2)', () => {
     // No grader returns fractions, so a weighted scale is not a scale this form can declare (D21).
     expect(checkProfileV2(form({ declaredScale: { kind: 'weighted', total: 20, passMark: 10, criticalFailures: [] } })).length).toBeGreaterThan(0);
   });
+  it('the template’s authority (operations its role may not perform): each a declared tool, listed once (draft 3 §1)', () => {
+    expect(checkProfileV2(form({ authority: [{ operationId: 'route_handoff', reason: 'Level 2 may not route (TEST)' }] }))).toEqual([]);
+    expect(checkProfileV2(form({ authority: [{ operationId: 'rating.change', reason: 'No (TEST)' }, { operationId: 'lookup', reason: 'a' }, { operationId: 'lookup', reason: 'b' }] }))).toEqual([
+      'authority[0]: rating.change is not one of the template’s tools (its template-level tools section)',
+      'authority[2]: lookup is listed twice',
+    ]);
+  });
+
   it('the template’s tools: options and the designer’s values of its template-level tools sections; none without one', () => {
     expect(templateToolIds(parsed(form()))?.sort()).toEqual(['lookup', 'request_edd', 'route_handoff']);
     expect(templateToolIds(parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'tools'))))).toBeNull();
@@ -127,6 +135,18 @@ describe('a task’s checks, one set per kind (taskProblemsV2)', () => {
     const noTools = parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'tools')));
     expect(messages(noTools, output())).toContain('author|C-1: this template declares no tools, so a case has no tool events or scripted responses');
   });
+  it('an operation the role may not perform is refused by the environment: never scripted, and expected as "denied"', () => {
+    const fa = parsed(form({ authority: [{ operationId: 'lookup', reason: 'Level 2 may not look up (TEST)' }] }));
+    const base = output().sections.cases.cases[0] as Record<string, unknown> & { expected: Record<string, unknown> };
+    const bad = output({ cases: [{ ...base, expected: { ...base.expected, events: [{ operationId: 'lookup', result: 'accepted' }] }, script: [{ operationId: 'lookup', callN: 1, returns: { status: 'ok' } }] }] });
+    expect(messages(fa, bad)).toEqual([
+      'author|C-1: event 1: the agent may not perform lookup, so the environment answers "denied", never "accepted"',
+      'author|C-1: scripted response 1: the agent may not perform lookup; the environment refuses it before any script, so it has no scripted response',
+    ]);
+    const ok = output({ cases: [{ ...base, expected: { ...base.expected, events: [{ operationId: 'lookup', result: 'denied' }] }, script: [] }] });
+    expect(messages(fa, ok)).toEqual([]);
+  });
+
   it('case ids are unique without regard to case; the fixture is the project’s and in the version Studio sent', () => {
     const base = output().sections.cases.cases[0] as Record<string, unknown>;
     const o = output({ cases: [base, { ...base, caseId: 'c-1' }, { ...base, caseId: 'C-3', baseFixture: { datasetAlias: 'cases-b', datasetVersion: 1, caseId: 'F-1' } }, { ...base, caseId: 'C-4', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 2, caseId: 'F-1' } }, { ...base, caseId: 'C-5', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-9' } }] });
@@ -205,6 +225,19 @@ describe('contracts-e022 draft 3: clock, entity, conditional SOPs (taskProblemsV
     expect(BankProfileBody.shape.entity.safeParse('NB_IN-2').success).toBe(true);
     expect(BankProfileBody.shape.entity.safeParse('9BANK').success).toBe(true);
     expect(BankProfileBody.shape.entity.safeParse('nb-in').success).toBe(false);
+  });
+});
+
+describe('hidden sections never reach the agent (D-153)', () => {
+  it('declared fields on the cases and rubric sections are kept under values and never sent, whatever their visibility', () => {
+    const sections = (form().sections as Record<string, unknown>[]).map((s) => (s.key === 'rubric' ? { ...s, fields: [field('graderNote', 'long_text', 'Note for the grader', { required: true })] } : s));
+    const f = parsed(form({}, sections));
+    const o = output();
+    expect(messages(f, o)).toContain('author|Note for the grader: required');
+    (o.sections.rubric as Record<string, unknown>).values = { graderNote: 'Score C2 on the explanation only (TEST).' };
+    expect(messages(f, o)).toEqual([]);
+    expect(taskBodySectionsV2(f, o)).not.toHaveProperty('rubric');
+    expect(JSON.stringify(taskBodySectionsV2(f, o))).not.toContain('Score C2');
   });
 });
 

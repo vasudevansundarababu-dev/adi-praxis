@@ -1,7 +1,7 @@
 import { PolicyRuleBody } from '@praxis/shared';
 import type { PolicyDocumentVersion } from '@prisma/client';
-import { checkPackageFor, type CheckPackage } from './rule-check';
-import { projectFactCatalog } from './fact-catalog';
+import type { CheckPackage } from './rule-check';
+import { projectCheckPackage } from './fact-catalog';
 import type { Db, Tx } from '../db';
 import type { AuditInput } from '../platform/audit';
 import { findDocumentWords } from './document-words';
@@ -216,6 +216,6 @@ export async function ruleCheckFor(tx: Db | Tx, projectId: string, ruleKey: stri
   });
   const derived = (defined ?? (await definedFacts(tx, projectId))).filter((d) => d.ruleKey !== ruleKey).map((d) => derivedAsFact(d.fact));
   // D-144: the package for this project's own fact catalog (never another dataset's codes).
-  const used = pkg !== undefined ? pkg : checkPackageFor(await projectFactCatalog(tx, projectId));
+  const used = pkg !== undefined ? pkg : (await projectCheckPackage(tx, projectId)).pkg;
   return checkRule({ ruleKey, body, documents, derived, hasApprovedBefore }, used);
 }

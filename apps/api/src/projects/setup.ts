@@ -93,6 +93,11 @@ export interface SectionState {
   summary: string;
   /** What is still needed, in plain words (null when done). */
   waitingFor: string | null;
+  /**
+   * A newer version waiting for the PM while the section is done (D-153): tasks keep using the confirmed or published
+   * one, and authoring stays open.
+   */
+  pending: string | null;
 }
 
 /** The library SOPs of the newest revision: their document version ids. */
@@ -121,50 +126,61 @@ export async function setupState(db: Db | Tx, clientId: string, project: { id: s
   const approved = new Set(approvals.map((a) => `${a.contentType}:${a.contentId}`));
   const inRevision = revisionSops(latestRev?.bytes);
 
+  // D-153: a section is done when it has something tasks can use (a published revision, a confirmed version). A newer
+  // version waiting for the PM is `pending`: tasks keep the confirmed one and authoring stays open meanwhile.
   const stateOf = (s: ProfileSectionV2): Omit<SectionState, 'key' | 'title' | 'kind' | 'help' | 'builtIn'> => {
     switch (s.kind) {
       case 'rules': {
         const done = !!latestRev && latestRev.rules > 0;
-        return { done, summary: latestRev ? `Revision ${latestRev.revision} published (${plural(latestRev.rules, 'rule')})` : 'No library revision yet', waitingFor: done ? null : 'Approve the rules and publish a library revision.' };
+        return { done, summary: latestRev ? `Revision ${latestRev.revision} published (${plural(latestRev.rules, 'rule')})` : 'No library revision yet', waitingFor: done ? null : 'Approve the rules and publish a library revision.', pending: null };
       }
       case 'sop': {
-        if (!sopDocs.length) return { done: false, summary: 'No SOP yet', waitingFor: 'Upload the bank’s SOPs and approve them.' };
+        if (!sopDocs.length) return { done: false, summary: 'No SOP yet', waitingFor: 'Upload the bank’s SOPs and approve them.', pending: null };
         const drafts = sopDocs.filter((d) => !d.versions[0] || !approved.has(`sop:${d.versions[0].id}`));
         const unpublished = sopDocs.filter((d) => d.versions[0] && approved.has(`sop:${d.versions[0].id}`) && !inRevision.has(d.versions[0].id));
         const approvedCount = sopDocs.length - drafts.length;
         const summary = `${approvedCount} of ${plural(sopDocs.length, 'SOP')} approved${drafts.length ? ` · ${drafts.map((d) => d.sopId).join(', ')} ${drafts.length === 1 ? 'is a draft' : 'are drafts'}` : ''}${unpublished.length ? ` · ${unpublished.length} not yet in a published revision` : ''}`;
         const waiting = [drafts.length ? `approve ${drafts.map((d) => d.sopId).join(', ')}` : null, unpublished.length ? 'publish a library revision so the approved SOPs are in it' : null].filter(Boolean);
-        return { done: !drafts.length && !unpublished.length, summary, waitingFor: waiting.length ? `${waiting.join(', then ')}.`.replace(/^./, (c) => c.toUpperCase()) : null };
+        const words = waiting.length ? `${waiting.join(', then ')}.`.replace(/^./, (c) => c.toUpperCase()) : null;
+        // Tasks link the SOPs of the published revision: once it carries approved SOPs, newer ones wait without closing authoring.
+        return inRevision.size ? { done: true, summary, waitingFor: null, pending: words } : { done: false, summary, waitingFor: words ?? 'Publish a library revision that includes the approved SOPs.', pending: null };
       }
       case 'profile': {
         const latest = new Map<string, (typeof profiles)[number]>();
         for (const p of profiles) if (!latest.has(p.profileKey)) latest.set(p.profileKey, p);
-        if (!latest.size) return { done: false, summary: 'No profile yet', waitingFor: 'Add a profile for each bank entity and confirm it.' };
+        if (!latest.size) return { done: false, summary: 'No profile yet', waitingFor: 'Add a profile for each bank entity and confirm it.', pending: null };
+        const usable = new Set(profiles.filter((p) => approved.has(`profile:${p.id}`)).map((p) => p.profileKey));
         const open = [...latest.values()].filter((p) => !approved.has(`profile:${p.id}`));
-        return {
-          done: !open.length,
-          summary: `${latest.size - open.length} of ${plural(latest.size, 'profile')} confirmed`,
-          waitingFor: open.length ? `Confirm ${open.map((p) => `${(p.body as { name?: string }).name ?? p.profileKey} (version ${p.version})`).join(', ')}.` : null,
-        };
+        const words = open.length ? `Confirm ${open.map((p) => `${(p.body as { name?: string }).name ?? p.profileKey} (version ${p.version})`).join(', ')}.` : null;
+        const summary = `${usable.size} of ${plural(latest.size, 'profile')} confirmed`;
+        return usable.size ? { done: true, summary, waitingFor: null, pending: words } : { done: false, summary, waitingFor: words, pending: null };
       }
       default: {
         // Content counts only under the kind it was written for (a key reused for another kind starts empty).
-        const latest = contents.find((c) => c.sectionKey === s.key && c.kind === s.kind) ?? null;
-        if (!latest) return { done: false, summary: s.kind === 'inputs' ? 'Not bound yet' : 'Not filled in yet', waitingFor: s.kind === 'inputs' ? 'Bind the environment and dataset versions released in Studio.' : `Fill in ${s.title} and confirm it.` };
-        const problems = sectionContentProblems(form, s, latest.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
-        const confirmed = approved.has(`section:${latest.id}`);
-        let summary = confirmed ? `Confirmed (version ${latest.version})` : `Version ${latest.version} is not confirmed`;
-        if (s.kind === 'inputs' && !problems.length) {
-          const b = latest.content as InputsBinding;
-          summary = `Environment ${b.environment.id} ${b.environment.version} and dataset ${b.dataset.alias} ${b.dataset.version}${confirmed ? ' bound' : ' (not confirmed)'}`;
+        const rows = contents.filter((c) => c.sectionKey === s.key && c.kind === s.kind);
+        const latest = rows[0] ?? null;
+        if (!latest) return { done: false, summary: s.kind === 'inputs' ? 'Not bound yet' : 'Not filled in yet', waitingFor: s.kind === 'inputs' ? 'Bind the environment and dataset versions released in Studio.' : `Fill in ${s.title} and confirm it.`, pending: null };
+        const check = (content: unknown) => sectionContentProblems(form, s, content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
+        const latestProblems = check(latest.content);
+        const used = rows.find((r) => approved.has(`section:${r.id}`)) ?? null;
+        if (!used) {
+          if (latestProblems.length) return { done: false, summary: `Version ${latest.version} has problems`, waitingFor: latestProblems.slice(0, 3).join('; '), pending: null };
+          return { done: false, summary: `Version ${latest.version} is not confirmed`, waitingFor: `Confirm version ${latest.version}.`, pending: null };
         }
-        if (s.kind === 'rubric' && !problems.length && form.declaredScale) {
-          const d = latest.content as RubricDefaults;
+        const usedProblems = used === latest ? latestProblems : check(used.content);
+        if (usedProblems.length) return { done: false, summary: `Version ${used.version} has problems`, waitingFor: usedProblems.slice(0, 3).join('; '), pending: null };
+        let summary = `Confirmed (version ${used.version})`;
+        if (s.kind === 'inputs') {
+          const b = used.content as InputsBinding;
+          summary = `Environment ${b.environment.id} ${b.environment.version} and dataset ${b.dataset.alias} ${b.dataset.version} bound`;
+        }
+        if (s.kind === 'rubric' && form.declaredScale) {
+          const d = used.content as RubricDefaults;
           const sc = form.declaredScale;
-          summary = `${sc.criteria && sc.pointsEach ? `${sc.criteria} × ${sc.pointsEach}` : `${sc.total} points`}, ${sc.kind === 'all_or_zero' ? 'all or zero' : sc.kind}, pass ${d.passMark}${confirmed ? '' : ' (not confirmed)'}`;
+          summary = `${sc.criteria && sc.pointsEach ? `${sc.criteria} × ${sc.pointsEach}` : `${sc.total} points`}, ${sc.kind === 'all_or_zero' ? 'all or zero' : 'three levels per criterion'}, pass ${d.passMark}`;
         }
-        if (problems.length) return { done: false, summary: `Version ${latest.version} has problems`, waitingFor: problems.slice(0, 3).join('; ') };
-        return { done: confirmed, summary, waitingFor: confirmed ? null : `Confirm version ${latest.version}.` };
+        const pending = used === latest ? null : latestProblems.length ? `Version ${latest.version} has problems: ${latestProblems.slice(0, 2).join('; ')}` : `Confirm version ${latest.version}; tasks use version ${used.version} until then.`;
+        return { done: true, summary, waitingFor: null, pending };
       }
     }
   };

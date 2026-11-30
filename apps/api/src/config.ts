@@ -106,6 +106,8 @@ const Env = z.object({
    */
   RLGYM_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'RLGYM_API_URL must be https (or http on localhost)').default(''),
   RLGYM_WORKSPACE: z.string().regex(/^$|^[a-z0-9][a-z0-9-]{0,62}$/, 'RLGYM_WORKSPACE must be the RL Gym workspace slug').default(''),
+  /** E-021 step 6 (D-153): the other RL Gym workspaces a project may export to, comma-separated slugs (none by default). */
+  RLGYM_WORKSPACES: z.string().regex(/^$|^[a-z0-9][a-z0-9-]{0,62}(,[a-z0-9][a-z0-9-]{0,62})*$/, 'RLGYM_WORKSPACES must be RL Gym workspace slugs, comma-separated').default(''),
   RLGYM_FORGE_CLIENT_KEY: z.string().default(''),
   /** Studio's API (next-version inbox for SME needs) and Authoring's key for it. Either blank = Studio not connected. */
   STUDIO_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'STUDIO_API_URL must be https (or http on localhost)').default(''),

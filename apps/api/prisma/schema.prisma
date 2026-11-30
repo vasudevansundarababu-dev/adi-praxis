@@ -3893,6 +3893,8 @@ model PolicyLibraryExport {
   rules         Int
   versions      Int
   createdById   String   @map("created_by_id") @db.Uuid
+  /// The publisher's role when they published (PM or ADMIN), for the content API's approval (D-153). Null before it was recorded.
+  publishedRole String?  @map("published_role")
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@unique([projectId, revision])

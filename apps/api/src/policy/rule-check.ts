@@ -19,10 +19,15 @@ import { US_STATE_CODES } from './condition-values';
  * "Export & publish" stays the hard stop for the whole library; this check only gets the rules there in good shape.
  */
 
+/** The code systems a rule-check package may name per fact (contracts-e022 draft 3 §16, P6; agreed with Studio). */
+export const CODE_SYSTEMS = ['iso3166-1-alpha2', 'usps-state', 'iso3166-2', 'iso4217'] as const;
+export type CodeSystem = (typeof CODE_SYSTEMS)[number];
 export interface ValueCode {
   pattern: string;
   expected: string;
   aliases?: Record<string, string>;
+  /** Which code system the fact's values belong to (optional; KYC's v1 package has none). */
+  code_system?: CodeSystem;
 }
 export interface CheckPackage {
   schema_version: 'adi.studio.rule-check-package.v1';
@@ -48,6 +53,7 @@ export function parseCheckPackage(raw: unknown): CheckPackage {
   if (!o || o.schema_version !== 'adi.studio.rule-check-package.v1') throw new Error('Not a rule-check package (adi.studio.rule-check-package.v1).');
   const { package_sha256, ...body } = o;
   if (!package_sha256 || jcsSha256(body) !== package_sha256) throw new Error('The rule-check package hash does not match its content.');
+  for (const [fact, c] of Object.entries(o.value_codes ?? {})) if (c.code_system !== undefined && !(CODE_SYSTEMS as readonly string[]).includes(c.code_system)) throw new Error(`The rule-check package gives ${fact} an unknown code system “${c.code_system}” (known: ${CODE_SYSTEMS.join(', ')}).`);
   return { ...(o as CheckPackage), fact_catalog: FactCatalog.parse(o.fact_catalog) };
 }
 
@@ -60,15 +66,20 @@ export function checkPackages(): Map<string, CheckPackage> {
 }
 
 /**
- * The package a project's rules are checked with (E-012 §3.4, made generic 30 Nov 2026, D-144):
- * - Studio's package for the project's own catalog when Authoring holds one (KYC: `kyc-judgment-openenv.facts@1`);
- * - otherwise a package made from the project's catalog, with no value codes (so no value is ever "corrected" to a code
+ * The package a project's rules are checked with (E-012 §3.4, made generic 30 Nov 2026, D-144; D-153):
+ * - Studio's package for the catalog the template binds (`policy_bindings.fact_catalog`, Studio's "<id>@<version>"),
+ *   when Authoring holds it (KYC: `kyc-judgment-openenv.facts@1`), with or without the project's own copy of it;
+ * - else Studio's package for the project's stored catalog's id (newest held version). The stored copy's `version` is
+ *   the project's own save counter, so an edit of the catalog never loses the package;
+ * - else a package made from the project's catalog, with no value codes (so no value is ever "corrected" to a code
  *   another dataset uses);
  * - null without a catalog (nothing is checked or corrected; the PM is told to load the catalog).
  */
-export function checkPackageFor(catalog: FactCatalog | null): CheckPackage | null {
+export function checkPackageFor(catalog: FactCatalog | null, bound: string | null = null): CheckPackage | null {
+  const held = checkPackages();
+  if (bound && held.has(bound)) return held.get(bound)!;
   if (!catalog) return null;
-  const studio = checkPackages().get(catalogKey(catalog));
+  const studio = [...held.values()].filter((p) => p.fact_catalog.catalog_id === catalog.catalog_id).sort((a, b) => b.fact_catalog.version - a.fact_catalog.version)[0];
   if (studio) return studio;
   const body = { schema_version: 'adi.studio.rule-check-package.v1' as const, package_id: `project:${catalog.catalog_id}`, package_version: catalog.version, published_at: '', publisher: 'project', library_format: 'adi.utility.policy-library.v1.1', fact_catalog: catalog, value_codes: {} };
   return { ...body, package_sha256: jcsSha256(body) };
@@ -257,6 +268,9 @@ function impossible(leaves: Leaf[], f: FactDef | undefined): { why: string; valu
   return null;
 }
 
+/** USPS codes that are also the same place's ISO 3166-1 code (territories): never ambiguous. */
+const US_TERRITORIES = new Set(['PR', 'GU', 'VI', 'AS', 'MP']);
+
 const NUMBER_WORDS = /\b(risk (?:score|rating|weight|level)s?|score of|threshold|points?)\b/i;
 
 /** Checks one rule version against the package. Pure: the caller applies `body` (the prepare pass) and lists the rest. */
@@ -290,7 +304,19 @@ export function checkRule(input: CheckInput, pkg: CheckPackage | null): CheckRes
     // facts and words come from it.
     const leaves = (c: ConditionPredicate): Leaf[] => (isCompare(c) ? [c] : 'all' in c ? c.all.flatMap(leaves) : 'any' in c ? c.any.flatMap(leaves) : leaves(c.not));
     const inOtherCodes = (fact: string, v: string) => Object.entries(pkg.value_codes).some(([k, c]) => k !== fact && c.expected !== pkg.value_codes[fact]?.expected && Object.values(c.aliases ?? {}).includes(v));
-    for (const l of leaves(body.condition)) {
+    const marked = Object.values(pkg.value_codes).some((c) => c.code_system);
+    // A package that marks its code systems (draft 3 §16): a country fact's value that is also a US state's code (not a
+    // territory, which is the same place either way) is asked about when the package also has a US-state fact. Words come
+    // from the catalog's labels. A package without them keeps the KYC question below, unchanged.
+    if (marked && Object.values(pkg.value_codes).some((c) => c.code_system === 'usps-state'))
+      for (const l of leaves(body.condition)) {
+        if (pkg.value_codes[l.fact]?.code_system !== 'iso3166-1-alpha2') continue;
+        for (const v of Array.isArray(l.value) ? l.value : [l.value]) {
+          if (typeof v !== 'string' || !US_STATE_CODES.has(v) || US_TERRITORIES.has(v)) continue;
+          questions.push({ code: 'country_or_state', question: `${input.ruleKey} (“${input.body.title}”) applies when ${labelOf(facts.get(l.fact), l.fact)} is “${v}”. As a country, “${v}” is a different place from the US state ${v}. Which does the rule mean?`, choices: [`The country “${v}”`, `The US state ${v}`] });
+        }
+      }
+    for (const l of marked ? [] : leaves(body.condition)) {
       if (l.fact !== 'residency' && l.fact !== 'citizenship') continue;
       for (const v of Array.isArray(l.value) ? l.value : [l.value]) {
         if (typeof v !== 'string' || !US_STATE_CODES.has(v) || !inOtherCodes(l.fact, v)) continue;

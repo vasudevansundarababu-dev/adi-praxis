@@ -21,6 +21,8 @@ export interface SetupSection {
   done: boolean;
   summary: string;
   waitingFor: string | null;
+  /** A newer version waiting for you while the section is done (tasks use the confirmed one meanwhile). */
+  pending?: string | null;
 }
 export interface SetupData {
   model: 'v2';
@@ -123,6 +125,11 @@ export async function ProjectSetupTab({ projectId, setup, section }: { projectId
             {s.summary}
             {s.waitingFor ? ` · ${s.waitingFor}` : ''}
           </p>
+          {s.pending && (
+            <p className="max-w-3xl text-sm text-warning" data-pending>
+              Waiting for you: {s.pending} Task authoring stays open meanwhile.
+            </p>
+          )}
           {body}
           {help(s.kind, s.help)}
         </section>

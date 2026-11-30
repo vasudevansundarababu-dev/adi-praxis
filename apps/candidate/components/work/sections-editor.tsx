@@ -600,6 +600,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
               ))}
             </datalist>
           )}
+          {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
           {cases.map((k, i) => (
             <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
           ))}
@@ -617,7 +618,12 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
       // project's own (numbered after them). The author says how each is detected.
       const own = form.declaredScale?.criticalFailures ?? [];
       const start: RubricDraft = r.passMark === undefined && !r.criteria?.length && !r.criticalFailures?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...(ctx.rubricDefaults?.criticalFailures ?? []).map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))] } : r;
-      body = <RubricSection form={form} r={start} ctx={ctx} set={(v) => setSection(s.key, v)} ro={ro} />;
+      body = (
+        <div className="space-y-4">
+          {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...start, values: v }))}
+          <RubricSection form={form} r={start} ctx={ctx} set={(v) => setSection(s.key, { ...v, ...(c.values ? { values: c.values } : {}) })} ro={ro} />
+        </div>
+      );
     } else if (kind === 'facts') {
       body = (
         <div className="space-y-4">

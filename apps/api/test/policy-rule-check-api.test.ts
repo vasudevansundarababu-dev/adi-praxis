@@ -82,7 +82,11 @@ describe('E-012 §3.4 through the API', () => {
     expect(res.checked).toBe(2);
     expect(res.pm.map((p: { ruleKey: string; code: string }) => `${p.ruleKey} ${p.code}`)).toEqual(['R-RISK library_details']);
     expect(res.questions.map((q: { ruleKeys: string[]; code: string }) => `${q.ruleKeys.join('+')} ${q.code}`)).toEqual(['R-RISK needs_number', 'R-TEEN never_applies']);
-    expect(res.package).toMatchObject({ catalog: 'kyc-judgment-openenv.facts@1', projectCatalog: 'kyc-judgment-openenv.facts@1', sha256: KYC().package_sha256, publisher: 'studio' });
+    expect(res.package).toMatchObject({ catalog: 'kyc-judgment-openenv.facts@1', catalogId: 'kyc-judgment-openenv.facts', projectCatalog: 'kyc-judgment-openenv.facts', sha256: KYC().package_sha256, publisher: 'studio' });
+    // D-153: the project's own save counter is not Studio's version: an edit of the catalog keeps Studio's package.
+    const edited = { ...KYC().fact_catalog, facts: KYC().fact_catalog.facts.map((f, i) => (i === 0 ? { ...f, description: `${f.description ?? ''} (edited, TEST)` } : f)) };
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: edited })).json()).toMatchObject({ version: 2 });
+    expect((await api.get(`/projects/${projectId}/policy/rule-check`)).json().package).toMatchObject({ publisher: 'studio', sha256: KYC().package_sha256 });
     expect(await db.policyRuleVersion.findMany({ orderBy: { id: 'asc' }, select: { id: true, contentHash: true } })).toEqual(before);
   });
 
@@ -110,7 +114,7 @@ describe('E-012 §3.4 through the API', () => {
       return (await api.get(`/projects/${id}/policy/rule-check`)).json();
     }
     const own = await project('AML UC2', aml);
-    expect(own.package).toMatchObject({ id: 'project:test-aml-uc2.facts', publisher: 'project', catalog: 'test-aml-uc2.facts@1', projectCatalog: 'test-aml-uc2.facts@1' });
+    expect(own.package).toMatchObject({ id: 'project:test-aml-uc2.facts', publisher: 'project', catalog: 'test-aml-uc2.facts@1', catalogId: 'test-aml-uc2.facts', projectCatalog: 'test-aml-uc2.facts' });
     // Only the document's in-force date is fixed: "India" stays as written (with the KYC package it would become "IN", a
     // code this project's cases may not use).
     const IN_FORCE = ['In force from 2026-01-01: the document says “effective January 1, 2026”.'];
@@ -120,6 +124,10 @@ describe('E-012 §3.4 through the API', () => {
     expect(own.questions).toEqual([]);
     const none = await project('no catalog', null);
     expect(none.package).toBeNull();
+    // A project whose template binds KYC's catalog gets Studio's package even before it loads its own copy (D-153).
+    const kycTemplate = await db.template.create({ data: { clientId: p0.clientId, domainId: domain.id, lineageId: randomUUID(), workflowName: 'TEST KYC bound', anvilSpec: { policies: { policy_bindings: { fact_catalog: 'kyc-judgment-openenv.facts@1', facts: [{ fact: 'process' }] } } } } });
+    const kycProject = (await db.project.create({ data: { clientId: p0.clientId, ownerId: p0.ownerId, templateId: kycTemplate.id, templateVersion: 1, name: 'TEST KYC no catalog yet' } })).id;
+    expect((await api.get(`/projects/${kycProject}/policy/rule-check`)).json().package).toMatchObject({ publisher: 'studio', sha256: KYC().package_sha256, projectCatalog: null });
     expect(none.checked).toBe(2);
     expect(none.willFix.map((w: { ruleKey: string; fixes: string[] }) => [w.ruleKey, w.fixes])).toEqual([['R-NAME', IN_FORCE], ['R-RES', IN_FORCE]]);
     expect(none.pm).toEqual([]);

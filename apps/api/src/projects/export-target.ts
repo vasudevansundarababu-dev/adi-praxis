@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
+import { AppError } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 
@@ -11,12 +12,20 @@ import { POLICY_ACCESS, policyProject } from '../policy/access';
  */
 export const WORKSPACE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+/**
+ * The workspaces this deployment may export to (D-153): the configured one and RLGYM_WORKSPACES. Every export is signed
+ * with the one Authoring key, so a PM picks among these and never types another team's workspace.
+ */
+export function allowedWorkspaces(config: { RLGYM_WORKSPACE: string; RLGYM_WORKSPACES: string }): string[] {
+  return [...new Set([config.RLGYM_WORKSPACE, ...config.RLGYM_WORKSPACES.split(',')].map((x) => x.trim()).filter(Boolean))];
+}
+
 export async function projectWorkspace(db: Db | Tx, projectId: string): Promise<string | null> {
   const row = await db.projectExportTarget.findFirst({ where: { projectId }, orderBy: { createdAt: 'desc' }, select: { workspace: true } });
   return row?.workspace ?? null;
 }
 
-export const exportTargetRoutes: FastifyPluginAsyncZod<{ db: Db; defaultWorkspace: string | null }> = async (app, { db, defaultWorkspace }) => {
+export const exportTargetRoutes: FastifyPluginAsyncZod<{ db: Db; defaultWorkspace: string | null; allowed: string[] }> = async (app, { db, defaultWorkspace, allowed }) => {
   const Params = z.object({ projectId: z.string().uuid() });
 
   app.get('/projects/:projectId/export-target', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: Params } }, async (req) => {
@@ -30,6 +39,7 @@ export const exportTargetRoutes: FastifyPluginAsyncZod<{ db: Db; defaultWorkspac
       workspace: rows[0]?.workspace ?? null,
       defaultWorkspace: defaultWorkspace || null,
       effective: rows[0]?.workspace ?? (defaultWorkspace || null),
+      allowedWorkspaces: allowed,
       history: rows.map((r) => ({ workspace: r.workspace, at: r.createdAt.toISOString(), by: users.get(r.setById) ?? null })),
       exports: runs.map((r) => ({ exportId: r.exportId, workspace: r.workspace, outcome: r.outcome, at: r.createdAt.toISOString() })),
     };
@@ -41,6 +51,7 @@ export const exportTargetRoutes: FastifyPluginAsyncZod<{ db: Db; defaultWorkspac
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
+        if (!allowed.includes(req.body.workspace)) throw new AppError(422, 'WORKSPACE_NOT_ALLOWED', allowed.length ? `Exports can go only to ${allowed.join(', ')}. Ask your Admin to add another workspace.` : 'No RL Gym workspace is set up for exports yet. Ask your Admin.', { allowed });
         const current = await projectWorkspace(tx, p.id);
         if (current === req.body.workspace) {
           await audit({ entityType: 'Project', entityId: p.id, action: 'project.export_target_unchanged', after: { workspace: current } });

@@ -135,11 +135,14 @@ export async function moveProjectV2(tx: Tx, project: { id: string; clientId: str
   if (!count) throw new AppError(409, 'STALE_PROJECT', 'The project changed while it was being moved. Reload and try again.');
 
   // Drafts: carried into the new form; an open editor reloads (the revision moves on).
-  const drafts = await tx.taskInstance.findMany({ where: { projectId: project.id, status: { in: [...DRAFT_STATUSES] } }, select: { id: true, output: true } });
+  const drafts = await tx.taskInstance.findMany({ where: { projectId: project.id, status: { in: [...DRAFT_STATUSES] } }, select: { id: true, output: true, revision: true } });
   let carried = 0;
   for (const t of drafts) {
     if (!appliesV2(from, t.output)) continue;
-    await tx.taskInstance.update({ where: { id: t.id }, data: { output: carryOutput(from, to, t.output as Record<string, unknown>) as Prisma.InputJsonValue, revision: { increment: 1 } } });
+    // Only at the revision read here: an author's save in between is never overwritten (the move stops instead).
+    const { count: moved } = await tx.taskInstance.updateMany({ where: { id: t.id, revision: t.revision, status: { in: [...DRAFT_STATUSES] } }, data: { output: carryOutput(from, to, t.output as Record<string, unknown>) as Prisma.InputJsonValue, revision: { increment: 1 } } });
+    if (!moved) throw new AppError(409, 'STALE_REVISION', 'A task changed while the project was being moved (its author saved). Reload and move again; nothing was moved.');
+    await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.carried_to_new_version', before: { revision: t.revision, profileId: from.profileId }, after: { revision: t.revision + 1, profileId: to.profileId, toTemplateId: toT.id, toVersion: toT.version } });
     carried++;
   }
 

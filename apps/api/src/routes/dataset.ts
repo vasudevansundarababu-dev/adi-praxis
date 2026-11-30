@@ -1,5 +1,6 @@
 import { graphContentHash, graphOf } from '../tasks/workflow-graph';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
+import { formV2Of } from '../projects/setup';
 import { checkWorkflowGraph, KYC_MCP_CATALOG_VERSION, KYC_MCP_TOOLS, replayBundle, type KycTask } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -159,6 +160,9 @@ export const datasetRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const r = await findRecord(tx, actor.clientId, req.params.id);
         if (await tx.approvedTaskRecord.count({ where: { supersedesId: r.id } })) throw new AppError(409, 'ALREADY_SUPERSEDED', 'This record was already corrected; correct the latest version.');
+        // D-153: a task built from a template with sections by kind is corrected on its task page, where every check runs and its versions are pinned again.
+        const owner = await tx.project.findUnique({ where: { id: r.projectId }, select: { template: { select: { workflowName: true, profileId: true } } } });
+        if (owner && (await formV2Of(tx, owner.template))) throw new AppError(409, 'CORRECT_ON_TASK_PAGE', 'This task was written in a template with sections by kind. Correct it on its task page (Correct this approved task), where every check runs.');
         const previous = r.output as Record<string, unknown>;
         if (previous && Object.hasOwn(previous, 'praxisContract') && req.body.output && !Object.hasOwn(req.body.output, 'praxisContract')) throw new AppError(422, 'CONTRACT_REQUIRED', 'A correction must retain the executable contract.');
         if (previous?.praxisContract && req.body.output?.praxisContract && stableStringify(previous.praxisContract) !== stableStringify(req.body.output.praxisContract)) {

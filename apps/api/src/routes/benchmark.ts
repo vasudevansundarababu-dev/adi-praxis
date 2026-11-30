@@ -203,7 +203,7 @@ export function waitingBatches(
   });
 }
 
-export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient() }) => {
+export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [] }) => {
   // ── Templates → version detail: edge cases and read-only checks (spec 1.4, 2.3) ──
   app.get('/templates/:id/benchmark', { config: { access: STAFF_REVIEW }, schema: { tags: ['templates'], params: Id } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
@@ -451,10 +451,13 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         if (s.reason || !s.ref || !rlgym) throw new AppError(409, 'NOT_EXPORTABLE', s.reason ?? 'The project cannot be exported yet.');
         // E-021 step 6: the project's own RL Gym workspace, when it has one (every project; earlier exports keep theirs).
         const workspace = rlgym.workspaceFor(await projectWorkspace(db, p.id));
+        // D-153: a target set before the deployment's list changed is not used until a PM picks an allowed one.
+        const allowed = workspaces;
+        if (!allowed.includes(workspace)) throw new AppError(409, 'WORKSPACE_NOT_ALLOWED', `This project's RL Gym workspace ${workspace} is not one this deployment exports to (${allowed.join(', ') || 'none'}). Choose another on the Benchmark tab.`);
         // E-021: a project built from a v2 template (sections by kind) exports content envelopes (rlgym.project-export.v2).
         const formV2 = await formV2Of(db, p.template);
         if (formV2) {
-          const built = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, { exported: s.runs.some((r) => r.outcome === 'received') });
+          const built = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, { exported: s.runs.some((r) => r.outcome === 'received'), held: s.held });
           if (!built.tasks.length) throw new AppError(422, 'NOTHING_TO_EXPORT', 'None of the approved tasks can be sent.', { notSent: built.notSent });
           const result = await rlgym.exportProject(rlgymProjectId(p.id), built.body, built.exportSha256, workspace);
           return { projectId: p.id, built, result, workspace };

@@ -226,6 +226,18 @@ describe('E-021: project setup from the template', () => {
       '4 × 25, all or zero, pass 75',
       'Confirmed (version 1)',
     ]);
+
+    // D-153: a newer version waiting for the PM never closes authoring: tasks keep the confirmed one meanwhile.
+    await post('/setup/profiles', { profileKey: 'next-bank-us', body: { ...NEXT_BANK_US, source_hierarchy: ['Verified bank records'] } });
+    await post('/setup/sections/rubric_defaults', { content: { passMark: 80, criticalFailures: [] } });
+    const sop2 = (await post('/setup/sops/text', { sopId: 'INV-01', title: 'Escalated investigation (TEST)', text: 'Steps, revised (TEST).' })).json();
+    s = (await get('/setup')).json();
+    expect(s.ready).toBe(true);
+    const by = Object.fromEntries(s.sections.map((x: { key: string; done: boolean; pending: string | null }) => [x.key, [x.done, x.pending]]));
+    expect(by.profiles).toEqual([true, 'Confirm Next Bank US (TEST) (version 2).']);
+    expect(by.rubric_defaults).toEqual([true, 'Confirm version 2; tasks use version 1 until then.']);
+    expect(by.sops).toEqual([true, 'Approve INV-01.']);
+    expect(sop2.versionId).toBeTruthy();
   });
 });
 

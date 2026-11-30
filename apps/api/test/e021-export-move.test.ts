@@ -45,7 +45,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
       db,
       pingRedis: async () => true,
       google,
@@ -133,6 +133,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(calls[0]!.url).toBe(`${RLGYM}/api/v1/workspaces/adi-labs-research/projects/${rlgymProjectId(pid)}/exports`);
 
     expect((await post(pm, `/projects/${pid}/export-target`, { workspace: 'Not A Slug' })).statusCode).toBe(400);
+    // D-153: only the workspaces this deployment exports to (the configured one and RLGYM_WORKSPACES).
+    expect((await get(pm, `/projects/${pid}/export-target`)).json().allowedWorkspaces).toEqual(['adi-labs-research', 'it-e2e-d84cdd91']);
+    const other = await post(pm, `/projects/${pid}/export-target`, { workspace: 'another-team' });
+    expect(other.statusCode).toBe(422);
+    expect(other.json()).toMatchObject({ error: 'WORKSPACE_NOT_ALLOWED', message: 'Exports can go only to adi-labs-research, it-e2e-d84cdd91. Ask your Admin to add another workspace.' });
     expect((await post(pm, `/projects/${pid}/export-target`, { workspace: 'it-e2e-d84cdd91' })).statusCode).toBe(201);
     expect((await post(pm, `/projects/${pid}/export-target`, { workspace: 'it-e2e-d84cdd91' })).json()).toEqual({ workspace: 'it-e2e-d84cdd91', changed: false });
     expect((await post(pm, `/projects/${pid}/rlgym-exports`)).statusCode).toBe(201);
@@ -142,6 +147,13 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(target.exports.map((e: { workspace: string }) => e.workspace)).toEqual(['it-e2e-d84cdd91', 'adi-labs-research']);
     // Append-only: the earlier target is kept.
     expect(await db.projectExportTarget.count({ where: { projectId: pid } })).toBe(1);
+    // A target the deployment no longer exports to (its list changed) is not used: the PM chooses another.
+    const pmUser = await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'PM' } } });
+    await db.projectExportTarget.create({ data: { clientId, projectId: pid, workspace: 'retired-team', setById: pmUser.id } });
+    const refused = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: 'WORKSPACE_NOT_ALLOWED' });
+    expect(calls).toHaveLength(2);
   });
 
   it('approval pins every version and issues the three envelopes; the v2 export sends them unchanged, keys only in task_cases', async () => {
@@ -195,7 +207,10 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const versions = await asGym(`/content/task/${taskId}/versions`);
     expect(versions.json()).toMatchObject({ total: 1, items: [{ version: '1', sha256: t.task.sha256 }] });
     expect((await asGym(`/content/task_cases/${taskId}.cases/versions/1`)).json().sha256).toBe(t.task_cases.sha256);
-    expect((await asGym(`/content/by-hash/${t.rubric.sha256}`)).json()).toMatchObject({ content_type: 'rubric', id: `${taskId}.rubric` });
+    const byHash = await asGym(`/content/by-hash/${t.rubric.sha256}`);
+    expect(byHash.json()).toMatchObject({ content_type: 'rubric', id: `${taskId}.rubric` });
+    // Each client's own content: never kept by a shared cache.
+    expect(byHash.headers['cache-control']).toBe('private, max-age=31536000, immutable');
     const profile = (await asGym(`/content/profile/${rlgymProjectId(pid)}.next-bank-us/versions/1`)).json();
     expect(profile).toMatchObject({ content_type: 'profile', approval: { state: 'approved', by_role: 'pm' }, sha256: t.pins.profiles[0].sha256 });
     expect(jcsSha256(profile.body)).toBe(profile.sha256);
@@ -259,6 +274,19 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(env.map((e) => e.version)).toEqual([2, 2, 2]);
     expect((await post(pm, `/projects/${pid}/rlgym-exports`)).statusCode).toBe(201);
     expect(calls[0]!.body.tasks[0].task).toMatchObject({ version: '2', body: { sections: { scenario: { brief } } } });
+  });
+
+  it('D-153: a task waiting for a new case kind is not sent; the admin dataset correction is refused for a v2 record (corrected on its task page)', async () => {
+    const { pid, template, taskId, record } = await exportableProject();
+    const author = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId }, include: { assignedTo: true } });
+    await db.smeNeed.create({ data: { clientId, projectId: pid, taskInstanceId: taskId, raisedBySmeUserId: author.assignedTo!.smeUserId!, kind: 'new_case_kind', content: { note: 'TEST' }, state: 'sent', studioItemId: 'si-test-1', sentAt: new Date(), templateId: template.id } });
+    const held = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(held.statusCode).toBe(422);
+    expect(held.json().details.notSent).toEqual([expect.objectContaining({ taskId, code: 'WAITING_FOR_NEW_CASE_KIND' })]);
+    expect(calls).toEqual([]);
+    const fix = await post(admin, `/dataset/records/${record.id}/corrections`, { reason: 'TEST correction', output: record.output as object });
+    expect(fix.statusCode).toBe(409);
+    expect(fix.json()).toMatchObject({ error: 'CORRECT_ON_TASK_PAGE' });
   });
 
   it('UC1’s two projects: one template version, Next Bank India and Next Bank US, each with its own profile, SOPs, rules and dataset, one environment, exported separately', async () => {
@@ -350,6 +378,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(out.profile.id).toBe(V2);
     expect(out.sections.handoffs).toEqual({});
     expect((out.sections.cases as { cases: unknown[] }).cases).toHaveLength(2);
+    // Each carried draft is on the record (D-153).
+    expect(await db.auditEvent.count({ where: { entityId: draft.id, action: 'task.carried_to_new_version' } })).toBe(1);
     // The approved task is with its author again, with the reason; its approved record is unchanged.
     const back = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
     expect(back.status).not.toBe('ACCEPTED');

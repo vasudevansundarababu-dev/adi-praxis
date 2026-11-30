@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PolicyRuleBody } from '@praxis/shared';
 import { describe, expect, it } from 'vitest';
 import { FactCatalog } from '@praxis/shared';
+import { jcsSha256 } from '../src/anvil/jcs';
 import { checkPackageFor, checkPackages, checkRule, conflictQuestions, parseCheckPackage, PACKAGE_FILES, statedEffectiveDate, type CheckDoc } from '../src/policy/rule-check';
 import { planPrepare } from '../src/policy/prepare';
 
@@ -50,6 +51,37 @@ const AML = FactCatalog.parse({
     { id: 'residency', label: 'Country of residence', type: 'string', availability: 'case_data' },
     { id: 'alert_amount', label: 'Alert amount', type: 'number', unit: 'INR', availability: 'case_data' },
   ],
+});
+
+/** A Studio package that marks its code systems (draft 3 §16, P6): an AML catalog with a country fact and a US-state fact. */
+function markedPackage(withState = true) {
+  const catalog = FactCatalog.parse({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'test-aml-us.facts', version: 1, owner: { kind: 'environment_version', id: 'test-aml-us-env@1' }, facts: [{ id: 'residency', label: 'Country of residence', type: 'string', availability: 'case_data' }, { id: 'customer_state', label: 'Customer state', type: 'string', availability: 'case_data' }] });
+  const value_codes: Record<string, unknown> = { residency: { pattern: '^[A-Z]{2}$', expected: 'an ISO country code, such as US', code_system: 'iso3166-1-alpha2' } };
+  if (withState) value_codes.customer_state = { pattern: '^[A-Z]{2}$', expected: 'a two-letter state code, such as CA', code_system: 'usps-state' };
+  const body = { schema_version: 'adi.studio.rule-check-package.v1', package_id: 'test-aml.rule-check', package_version: 1, published_at: '2026-11-30T00:00:00.000Z', publisher: 'studio', library_format: 'adi.utility.policy-library.v1.2', fact_catalog: catalog, value_codes };
+  return { body, pkg: parseCheckPackage({ ...body, package_sha256: jcsSha256(body) }) };
+}
+
+describe('code systems marked in the package (draft 3 §16, P6)', () => {
+  const rule = (value: string) => base({ condition: { fact: 'residency', op: 'eq', value } });
+  it('a country that is also a US state is asked about only when the package has a US-state fact; the words come from the catalog', () => {
+    const { pkg } = markedPackage();
+    expect(checkRule({ ruleKey: 'R-IN', body: rule('IN'), documents: [doc] }, pkg).questions).toEqual([
+      { code: 'country_or_state', question: 'R-IN (“California joint accounts”) applies when country of residence is “IN”. As a country, “IN” is a different place from the US state IN. Which does the rule mean?', choices: ['The country “IN”', 'The US state IN'] },
+    ]);
+    // A territory is the same place either way; a country that is no state's code is never asked about.
+    expect(checkRule({ ruleKey: 'R-GU', body: rule('GU'), documents: [doc] }, pkg).questions).toEqual([]);
+    expect(checkRule({ ruleKey: 'R-GB', body: rule('GB'), documents: [doc] }, pkg).questions).toEqual([]);
+    // An India project's package (no US-state fact): "IN" is India.
+    expect(checkRule({ ruleKey: 'R-IN', body: rule('IN'), documents: [doc] }, markedPackage(false).pkg).questions).toEqual([]);
+  });
+  it('the loader accepts the four agreed code systems and refuses any other; KYC’s package (none marked) is unchanged', () => {
+    const { body } = markedPackage();
+    const odd = { ...body, value_codes: { ...body.value_codes, residency: { pattern: '^[A-Z]{2}$', expected: 'x', code_system: 'iso-3166' } } };
+    expect(() => parseCheckPackage({ ...odd, package_sha256: jcsSha256(odd) })).toThrow('The rule-check package gives residency an unknown code system “iso-3166” (known: iso3166-1-alpha2, usps-state, iso3166-2, iso4217).');
+    expect(Object.values(KYC().value_codes).every((c) => c.code_system === undefined)).toBe(true);
+    expect(run(base({ condition: { fact: 'residency', op: 'eq', value: 'CA' } })).questions.map((q) => q.code)).toEqual(['country_or_state']);
+  });
 });
 
 describe('the package is the one for the project’s own fact catalog (D-144)', () => {

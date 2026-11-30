@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, r
  */
 const text = (m: string) => m.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ');
 const DATA: RuleCheckData = {
-  package: { id: 'kyc-judgment-openenv.rule-check', version: 1, sha256: '118d97a525c3b9dead87859c900ef9b6f8b9b452d0047aa8800b190a84416ed8', publisher: 'authoring-copy', catalog: 'kyc-judgment-openenv.facts@1', projectCatalog: 'kyc-judgment-openenv.facts@1' },
+  package: { id: 'kyc-judgment-openenv.rule-check', version: 1, sha256: '118d97a525c3b9dead87859c900ef9b6f8b9b452d0047aa8800b190a84416ed8', publisher: 'authoring-copy', catalog: 'kyc-judgment-openenv.facts@1', catalogId: 'kyc-judgment-openenv.facts', projectCatalog: 'kyc-judgment-openenv.facts' },
   checked: 3,
   willFix: [{ ruleId: 'r1', ruleKey: 'R-CA-1', title: 'California', fixes: ['When it applies: governing state “California” is written as its code “CA”, the value the cases carry.'] }],
   pm: [{ ruleId: 'r2', ruleKey: 'R-NO-DATE', title: 'No date', state: 'DRAFT', code: 'no_in_force_date', words: 'No date it is in force from, on the rule or its document.', action: 'Set the in-force date of “Bank rules” on the Documents tab (it covers every rule from that document).' }],
@@ -44,7 +44,7 @@ describe('E-012 §3.4: the rule check for the PM', () => {
   });
 
   it('D-144: a package made from the project’s own catalog, and a project with no catalog yet', () => {
-    const own = text(renderToStaticMarkup(<RuleCheckPanel projectId="p1" initial={{ ...DATA, package: { id: 'project:test-aml-uc2.facts', version: 1, sha256: 'a'.repeat(64), publisher: 'project', catalog: 'test-aml-uc2.facts@1', projectCatalog: 'test-aml-uc2.facts@1' } }} />));
+    const own = text(renderToStaticMarkup(<RuleCheckPanel projectId="p1" initial={{ ...DATA, package: { id: 'project:test-aml-uc2.facts', version: 1, sha256: 'a'.repeat(64), publisher: 'project', catalog: 'test-aml-uc2.facts@1', catalogId: 'test-aml-uc2.facts', projectCatalog: 'test-aml-uc2.facts' } }} />));
     expect(own).toContain('Checked 3 rules against test-aml-uc2.facts@1');
     expect(own).toContain('made from this project’s fact catalog: Studio has no check package for it yet, so no value is changed to a code');
     expect(own).not.toContain('a different fact catalog');

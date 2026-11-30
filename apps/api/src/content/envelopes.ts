@@ -1,5 +1,6 @@
 import { sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
+import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
 import { rlgymProjectId } from '../anvil/project-ids';
 import type { Db, Tx } from '../db';
@@ -121,7 +122,7 @@ const contentIds = (taskId: string) => ({ task: taskId, task_cases: `${taskId}.c
  */
 export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, form: TemplateProfileV2, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }) {
   const pins = (record.output as { pins?: TaskPinsV2 }).pins;
-  if (!pins) throw new Error('A template-driven record is approved with its pins');
+  if (!pins) throw new AppError(409, 'NOT_PINNED', 'A task built from a template with sections by kind is approved through its review, which pins the versions it was checked against.');
   const version = await tx.approvedTaskRecord.count({ where: { taskInstanceId: record.taskInstanceId, seq: { lte: record.seq } } });
   const hashes = new Map<string, Awaited<ReturnType<typeof datasetVersions>>>();
   const cases = ((record.output as { sections?: Record<string, { cases?: TaskCase[] }> }).sections ?? {})[taskSectionsOf(form).find((s) => s.kind === 'cases')?.key ?? '']?.cases ?? [];

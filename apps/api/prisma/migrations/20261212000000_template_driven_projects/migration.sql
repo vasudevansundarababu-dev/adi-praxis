@@ -141,3 +141,6 @@ CREATE TRIGGER "EdgeCaseRequest_append_only" BEFORE UPDATE OR DELETE ON "EdgeCas
 CREATE TRIGGER "EdgeCaseRequest_no_truncate" BEFORE TRUNCATE ON "EdgeCaseRequest" FOR EACH STATEMENT EXECUTE FUNCTION praxis_no_truncate();
 REVOKE UPDATE, DELETE ON "ProjectProfile", "ProjectSectionContent", "ProjectContentApproval", "ProjectExportTarget", "StudioDatasetVersion", "EdgeCaseRequest", "ContentEnvelope" FROM PUBLIC;
 REVOKE UPDATE, DELETE ON "ProjectProfile", "ProjectSectionContent", "ProjectContentApproval", "ProjectExportTarget", "StudioDatasetVersion", "EdgeCaseRequest", "ContentEnvelope" FROM CURRENT_USER;
+
+-- D-153: the publisher's role at publish time, so a library revision's approval (content API) never changes later.
+ALTER TABLE "PolicyLibraryExport" ADD COLUMN "published_role" TEXT;

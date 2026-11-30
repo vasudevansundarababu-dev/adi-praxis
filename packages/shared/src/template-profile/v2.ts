@@ -132,6 +132,11 @@ export const TemplateProfileV2Schema = z
     /** JSON Schema of the final output (Studio's output contract); a case's expected decision is checked against it. */
     outputContract: z.record(z.string(), z.unknown()).optional(),
     handoffs: z.array(HandoffDef).max(20).optional(),
+    /**
+     * contracts-e022 draft 3 §1: the operations the template's role may not perform. The environment refuses each one
+     * (it answers `denied` and records the attempt); the activation sends this list as `refuse`. Each is a declared tool.
+     */
+    authority: z.array(z.object({ operationId: z.string().min(1).max(200), reason: z.string().trim().min(1).max(500) }).strict()).max(200).optional(),
   })
   .strict();
 export type TemplateProfileV2 = z.infer<typeof TemplateProfileV2Schema>;
@@ -227,6 +232,15 @@ export function checkProfileV2(given: unknown): string[] {
       if (cf.has(c.id.toLowerCase())) out.push(`declaredScale.criticalFailures: ${c.id} is used twice`);
       cf.add(c.id.toLowerCase());
     }
+  }
+  if (p.authority?.length) {
+    const tools = templateToolIds(p);
+    const seen = new Set<string>();
+    p.authority.forEach((a, i) => {
+      if (seen.has(a.operationId)) out.push(`authority[${i}]: ${a.operationId} is listed twice`);
+      seen.add(a.operationId);
+      if (!tools?.includes(a.operationId)) out.push(`authority[${i}]: ${a.operationId} is not one of the template’s tools (its template-level tools section)`);
+    });
   }
   if (p.handoffs?.length) {
     const ids = new Set<string>();

@@ -10,7 +10,7 @@ import { ShortHash } from '@/components/hash';
 
 export interface RuleCheckData {
   /** Null when the project has no fact catalog yet (D-144). */
-  package: { id: string; version: number; sha256: string; publisher: string; catalog: string; projectCatalog: string | null } | null;
+  package: { id: string; version: number; sha256: string; publisher: string; catalog: string; catalogId: string; projectCatalog: string | null } | null;
   checked: number;
   willFix: { ruleId: string; ruleKey: string; title: string; fixes: string[] }[];
   pm: { ruleId: string; ruleKey: string; title: string; state: string; code: string; words: string; action: string }[];
@@ -64,7 +64,7 @@ export function RuleCheckPanel({ projectId, initial }: { projectId: string; init
               Checked {data.checked} rules against {data.package.catalog} (rule-check package v{data.package.version}, <ShortHash value={data.package.sha256} label="rule-check package SHA-256" />
               {data.package.publisher === 'authoring-copy' ? ', a copy kept here until Studio publishes it' : ''}
               {data.package.publisher === 'project' ? ', made from this project’s fact catalog: Studio has no check package for it yet, so no value is changed to a code' : ''}).
-              {data.package.projectCatalog && data.package.projectCatalog !== data.package.catalog && <span className="text-warning"> The project uses {data.package.projectCatalog}, a different fact catalog.</span>}
+              {data.package.projectCatalog && data.package.projectCatalog !== data.package.catalogId && <span className="text-warning"> The project uses {data.package.projectCatalog}, a different fact catalog.</span>}
             </p>
           ) : (
             <p className="mt-2 text-xs text-warning" data-check-package="none">

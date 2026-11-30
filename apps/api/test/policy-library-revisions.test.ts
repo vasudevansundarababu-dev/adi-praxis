@@ -88,6 +88,8 @@ describe('E-012 §3.1: library revisions', () => {
     expect(list[0]).toMatchObject({ revision: 2, rules: 3, byName: 'Priya Menon', sha256: r2.json().sha256, diff: { added: ['R-VIDEO'], removed: [], changed: [] }, diffWords: 'Rules: 1 added.' });
     expect(list[1]).toMatchObject({ revision: 1, rules: 2, diff: null, diffWords: 'First revision.' });
     expect(list[0].sha256).toMatch(/^[0-9a-f]{64}$/);
+    // The publisher's role at the time, so the content API's approval of a revision never changes later (D-153).
+    expect((await db.policyLibraryExport.findMany({ where: { projectId }, orderBy: { revision: 'asc' }, select: { publishedRole: true } })).map((x) => x.publishedRole)).toEqual(['PM', 'PM']);
   });
 
   it('a revision is never edited or removed (enforced in the database)', async () => {

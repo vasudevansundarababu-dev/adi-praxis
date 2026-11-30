@@ -26,7 +26,8 @@ export const contentRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
   const libraryEnvelopes = async (clientId: string, projectId: string): Promise<ContentEnvelope[]> => {
     const rows = await db.policyLibraryExport.findMany({ where: { clientId, projectId }, orderBy: { revision: 'asc' } });
     const roles = new Map((await db.user.findMany({ where: { id: { in: rows.map((r) => r.createdById) } }, select: { id: true, roles: true } })).map((u) => [u.id, u.roles]));
-    return rows.map((r) => envelope('library_revision', `project-${projectId}.library`, r.revision, JSON.parse(r.bytes) as Record<string, unknown>, r.createdAt, { state: 'approved', by_role: roles.get(r.createdById)?.includes('ADMIN') ? 'admin' : 'pm', at: r.createdAt.toISOString() }));
+    // The publisher's role when they published (D-153); a revision published before it was recorded reads it now.
+    return rows.map((r) => envelope('library_revision', `project-${projectId}.library`, r.revision, JSON.parse(r.bytes) as Record<string, unknown>, r.createdAt, { state: 'approved', by_role: r.publishedRole ? r.publishedRole.toLowerCase() : roles.get(r.createdById)?.includes('ADMIN') ? 'admin' : 'pm', at: r.createdAt.toISOString() }));
   };
   const profileEnvelopes = async (clientId: string, projectId: string, key: string): Promise<ContentEnvelope[]> => {
     const rows = await db.projectProfile.findMany({ where: { clientId, projectId, profileKey: key }, orderBy: { version: 'asc' } });
@@ -87,6 +88,7 @@ export const contentRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
       if (prof) found = (await profileEnvelopes(clientId, prof.projectId, prof.profileKey)).find((e) => e.sha256 === sha);
     }
     if (!found) throw notFound('Content not found');
-    return reply.header('Cache-Control', 'public, max-age=31536000, immutable').header('x-content-sha256', found.sha256).send(found);
+    // Immutable, but each client's own: never a shared cache (D-153).
+    return reply.header('Cache-Control', 'private, max-age=31536000, immutable').header('x-content-sha256', found.sha256).send(found);
   });
 };

@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { PolicyRuleBody } from '@praxis/shared';
 import type { PolicyDocumentVersion } from '@prisma/client';
 import type { Db, Tx } from '../db';
-import { definedFacts, projectFactCatalog } from './fact-catalog';
+import { definedFacts, projectCheckPackage } from './fact-catalog';
 import { projectDocs, ruleCheckFor } from './prepare';
-import { checkPackageFor, conflictQuestions } from './rule-check';
+import { conflictQuestions } from './rule-check';
 
 /**
  * E-012 §3.4: the rule check over the whole project, for the PM (Review rules tab). Read-only.
@@ -13,9 +13,8 @@ import { checkPackageFor, conflictQuestions } from './rule-check';
  * - questions: one batched list in plain language, one choice per question, to send to the expert in one sitting.
  */
 export async function projectRuleCheck(tx: Db | Tx, clientId: string, projectId: string, loadText: (v: PolicyDocumentVersion) => Promise<{ text: string; pages: string[] }>) {
-  const catalog = await projectFactCatalog(tx, projectId);
-  // D-144: the package for this project's own fact catalog.
-  const pkg = checkPackageFor(catalog);
+  // D-144, D-153: the package for the catalog the project's template binds, or its own catalog's.
+  const { catalog, pkg } = await projectCheckPackage(tx, projectId);
   const rules = await tx.policyRule.findMany({
     where: { clientId, projectId },
     orderBy: { ruleKey: 'asc' },
@@ -50,7 +49,8 @@ export async function projectRuleCheck(tx: Db | Tx, clientId: string, projectId:
     questions.push({ id: qid(c.question.code, c.question.question), ruleIds: ids, ruleKeys: c.ruleKeys, ...c.question });
   }
   return {
-    package: pkg ? { id: pkg.package_id, version: pkg.package_version, sha256: pkg.package_sha256, publisher: pkg.publisher ?? 'studio', catalog: `${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`, projectCatalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : null } : null,
+    // projectCatalog: the project's catalog id (its stored version is the project's own counter, not Studio's).
+    package: pkg ? { id: pkg.package_id, version: pkg.package_version, sha256: pkg.package_sha256, publisher: pkg.publisher ?? 'studio', catalog: `${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`, catalogId: pkg.fact_catalog.catalog_id, projectCatalog: catalog?.catalog_id ?? null } : null,
     checked,
     willFix,
     pm,

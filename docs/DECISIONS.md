@@ -3138,3 +3138,8 @@ Design: adi-labs-design `shared/enhancements/E-012-policy-library-decoupling.md`
 - "When it applies" and a derived fact's "True when" are rows: the fact (with its label), how it compares (only the operators the fact allows), and the value. Facts with allowed values are a dropdown, or ticks for "is one of"; yes/no is a dropdown; "between" takes a low and a high value. Several rows combine as "all of these" or "any of these".
 - The facts come from the project's fact list (`GET /policy/facts`), so a rule's defined facts can be used; a definition can use case facts only.
 - A condition deeper than one level ("not", nested groups) is kept exactly as it is and edited as written under "Advanced (Admin)". Saving is the same rule edit as before, with every server check unchanged; incomplete rows are named and nothing is saved.
+
+## D-139: the remaining D-121 list fixes (29 Nov 2026)
+- **Approved task exports (`/dataset`):** a search the API runs (record number, record id, workflow, source hash; `GET /dataset/records?q=`), page 1 on each search, "No matches for 'x'. Clear search", and an empty state that says what creates the first record.
+- **Similar tasks on the task review page:** chosen from a "Compare with" dropdown (UI standard §3.11), not a row of buttons.
+- **Left as they are:** held tasks (off-limits panel). The Policy page's tables were done in D-134.

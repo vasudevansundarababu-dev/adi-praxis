@@ -860,6 +860,16 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         expect(l.inputProvider).toMatchObject({ kind: 'API', itemCount: 1, apiClient: { name: 'Bank intake system', kind: 'CLIENT_API' } });
       });
 
+      it('D-121: searches the records by number, id, workflow or source hash', async () => {
+        const { records } = await acceptedRecords(2);
+        const ids = (q: string) => get(admin, `/dataset/records?q=${encodeURIComponent(q)}`).then((r) => r.json().items.map((x: { id: string }) => x.id));
+        expect(await ids(String(records[1]!.seq))).toEqual([records[1]!.id]);
+        expect(await ids(records[0]!.id.toUpperCase())).toEqual([records[0]!.id]);
+        expect(await ids(records[1]!.contentHash.slice(0, 12))).toEqual([records[1]!.id]);
+        expect(await ids(records[0]!.workflow.slice(1, 6).toUpperCase())).toEqual(records.map((r) => r.id));
+        expect(await ids('no such workflow')).toEqual([]);
+      });
+
       it('lists and exports read-only in chain order; RL Gym reads with its key, others cannot', async () => {
         const { records } = await acceptedRecords(3);
         const page = (await get(admin, '/dataset/records?limit=2')).json();

@@ -315,13 +315,18 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
               <p className="text-fg-muted">No similar tasks in this workflow.</p>
             ) : (
               <>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {d.similar.map((m, i) => (
-                    <button key={m.taskId} type="button" onClick={() => setCompare(i)} aria-pressed={compare === i} className={`rounded-full border px-3 py-1 ${m.flagged ? 'border-warning' : 'border-line'} ${compare === i ? 'bg-surface font-medium' : ''}`}>
-                      {Math.round(m.embeddingScore * 100)}% text · {Math.round(m.structuredScore * 100)}% structure
-                    </button>
-                  ))}
-                </div>
+                {/* D-121 (UI standard §3.11): the choice is a dropdown, not a row of buttons. */}
+                <label className="mt-2 inline-flex flex-wrap items-center gap-2" data-similar-select>
+                  <span>Compare with</span>
+                  <select className="rounded-md border border-line bg-surface px-2 py-1" value={compare} onChange={(e) => setCompare(Number(e.target.value))}>
+                    {d.similar.map((m, i) => (
+                      <option key={m.taskId} value={i}>
+                        {`${i + 1}. ${Math.round(m.embeddingScore * 100)}% text · ${Math.round(m.structuredScore * 100)}% structure${m.flagged ? ' · likely duplicate' : ''}${m.project ? ` · ${m.project}` : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-fg-muted">{d.similar.length === 1 ? '1 similar task' : `${d.similar.length} similar tasks`}</span>
+                </label>
                 {match && (
                   <div className="mt-3 grid gap-3 md:grid-cols-2">
                     <div>

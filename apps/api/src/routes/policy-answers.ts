@@ -17,6 +17,7 @@ import { currentExclusions } from '../policy/exclusion';
 import { storeSuggestion } from '../policy/suggestions';
 import { editRule } from '../policy/rules';
 import { prepareRule } from '../policy/prepare';
+import { projectRuleCheck } from '../policy/project-rule-check';
 import { CLARIFY_QUESTION } from '../policy/answers';
 import { LINE_OF_FIELD } from '../policy/backing';
 
@@ -121,6 +122,13 @@ export const policyAnswerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       return { status: 200, body: out };
     });
     return reply;
+  });
+
+  // E-012 §3.4 (owner, 28 Nov 2026): the rule check over the project, for the PM. Read only: the fixes the system makes
+  // when a draft opens, the fixes it can't make with certainty, and one batched list of plain-language questions.
+  app.get('/projects/:projectId/policy/rule-check', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: z.object({ projectId: z.string().uuid() }) } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    return projectRuleCheck(db, req.actor!.clientId, p.id, loadText);
   });
 
   // Owner, 27 Nov 2026: the experts' clarifications ("Change something") and answers, per project, verbatim, with what

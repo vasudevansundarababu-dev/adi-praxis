@@ -3102,3 +3102,19 @@ rolling out is final".
   - published versions show a loading line instead of "No rule set published yet." while they load.
   - The list pieces live in one file, `components/table/record-table.tsx`, so the coming shared table component replaces them in one place.
 - **Help.** Each tab ends with help in plain words, with an example (`POLICY_TAB_HELP`). The page help, which the Support Bot reads, describes the tabs and the export's file SHA-256.
+
+## D-135: E-012 §3.4, the rule check on every rule before the expert sees it (owner, 28 Nov 2026; built 29 Nov)
+Design: adi-labs-design `shared/enhancements/E-012-policy-library-decoupling.md` (approved 28 Nov, decisions §8.5).
+- **What runs.** Studio's format check, read-only and local, on every rule (`apps/api/src/policy/rule-check.ts`). It checks against the rule-check package Studio publishes (`adi.studio.rule-check-package.v1`: the fact catalog and the codes the cases carry), not a network call.
+  - Studio accepted the contract and built it (29 Nov). `src/policy/check-package/` holds **Studio's own v1 file**, copied as is (package_sha256 `cf3eebb6…c807`, publisher studio, Studio's C2 catalog `kyc-judgment-openenv.facts@1`, 24 facts). The hash is checked on load. Studio serves it at `GET /api/v1/integrations/authoring/rule-check-packages/kyc-judgment-openenv.rule-check` (and `/versions/{n}`); a pull from there can replace the copy once Studio is deployed and its key is set. A new catalog or code is package_version 2, never a rebuilt v1.
+  - The project's stored catalog has lost C2's `cardinality` (citizenship and document_kinds are "many"); the package keeps Studio's. `scripts/rule-check-package.ts` remains for making a stand-in package from a catalog file.
+- **Mechanical problems: the system fixes them.** They are part of the existing prepare pass when a draft opens (one audited system edit, `preparedBy: system`, `checkFixes` in the audit), and the review screen shows them as "Fixed for you" in plain words:
+  - a value spelled out instead of its code ("California" → "CA", "US-CA" → "CA", "United States" → "US", "Adult Joint" → "adult_joint");
+  - a number or yes/no written as text; one value written as a list; several values with "is" (→ "is one of"); "is one of" with one value;
+  - no in-force date on the rule or its document: the one date the document states ("Effective January 1, 2026"); none or several, and it goes to the PM.
+  - An approved version is never changed: its fix is listed for the PM ("make a new version").
+- **Fixes it can't make for certain go to the PM, never the expert:** an unknown fact (with the near one), a value no case carries, no in-force date anywhere (set the document's date on the Documents tab), library details missing, a new version that doesn't say how it changes.
+- **Meaning problems are one batched question list** in plain language, one choice per question, which the PM copies and sends in one sitting: a condition that can never be true; a country code that is also a US state; two rules that say opposite things in the same situation about the same thing; a rule that needs a number the cases don't carry (a risk score).
+- **Nothing blocks the expert.** The review screen's buttons and checks are unchanged. Export & publish stays the hard stop.
+- **Where.** `GET /projects/:id/policy/rule-check` (PM or Admin, read only) and the "Rule check" panel at the top of the Review rules tab. Help: "RULE CHECK" (E-012 §6) and the Review rules tab help.
+- **On a copy of 605fed3e (29 Nov):** 201 rules checked; 0 mechanical fixes and 0 PM items (the library already passed export); 7 questions (5 risk-rating rules the cases can't grade, 2 possible conflicts: AB 60 accept vs "alone does not satisfy §1.3", RC-3 information request vs the minor-passport exclusion). The first conflict rule matched 8 pairs; it now needs the two rules' words to be mostly the same.

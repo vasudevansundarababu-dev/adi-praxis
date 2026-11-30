@@ -513,6 +513,17 @@ export function SimpleReview({ projectId, items, rule }: { projectId: string; it
                 {msg.text}
               </p>
             )}
+            {(rule.checkFixes ?? []).length > 0 && (
+              <div className="mt-3 rounded border border-success/40 bg-success/5 p-2 text-sm" data-check-fixes>
+                <p className="font-medium">Fixed for you by the rule check</p>
+                <p className="text-xs text-fg-muted">The system corrected these before you saw the rule. They are already in the rule above; nothing for you to do.</p>
+                <ul className="mt-1 list-disc pl-5">
+                  {(rule.checkFixes ?? []).map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {doneForYou(rule).length > 0 && (
               <p className="mt-3 text-xs text-fg-muted" data-done>
                 Done for you:{' '}

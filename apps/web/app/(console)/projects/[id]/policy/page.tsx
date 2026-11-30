@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { Documents, Extraction, PolicyWorkspace, Publish, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import { DocumentDetailsList, ExportLibraryButton, ExportList, LibrarySetupPanel, LoadCatalogButton, type LibraryDocument, type LibraryExportRow } from '@/components/policy/library-setup';
 import { AiPreparation, ReviewQueuePanel, type QueueData } from '@/components/policy/review-queue';
+import { RuleCheckPanel } from '@/components/policy/rule-check-panel';
 import { PolicyTabs } from '@/components/policy/policy-tabs';
 import { SetupChecklist, checklistSteps } from '@/components/policy/setup-checklist';
 import { FactsTable } from '@/components/policy/facts-table';
@@ -183,6 +184,8 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
             </Link>{' '}
             <span className="text-sm text-fg-muted">The simple way: one rule, the document beside it, and three buttons.</span>
           </p>
+          {/* E-012 §3.4: the rule check (the system fixes, the PM's list, the batched questions). */}
+          <RuleCheckPanel projectId={id} />
           <ReviewQueuePanel projectId={id} initial={q} enrichment={enrichment.data as never} initialFact={initialFact} showAiSuggestions={false} />
           {help('review')}
         </div>

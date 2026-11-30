@@ -8,6 +8,9 @@ import { resolveCitation } from './extraction/normalise';
 import { editRule, type CitationEdit } from './rules';
 import { storeSuggestion } from './suggestions';
 import { clarifiedLines } from './backing';
+import { definedFacts } from './fact-catalog';
+import { checkRule, type Fixed } from './rule-check';
+import { derivedAsFact } from '@praxis/shared';
 
 /**
  * Owner, 27 Nov 2026: before the expert clicks "✓ Correct, approve", the system does what it can for every line, so
@@ -27,7 +30,7 @@ export interface PrepDoc {
   text: string;
   pages: string[];
   format: string;
-  document: { libraryKind: string | null; jurisdiction: string | null; title: string };
+  document: { libraryKind: string | null; jurisdiction: string | null; title: string; effectiveFrom?: string | null };
 }
 type Cite = { documentVersionId: string; fieldPath: string; role: string; quote: string; resolution: string; section: string | null };
 
@@ -163,7 +166,7 @@ export async function projectDocs(tx: Db | Tx, projectId: string, loadText: (v: 
   const out: PrepDoc[] = [];
   for (const v of latest) {
     const t = await loadText(v).catch(() => null);
-    if (t) out.push({ versionId: v.id, text: t.text, pages: t.pages, format: v.format, document: { libraryKind: v.document.libraryKind, jurisdiction: v.document.jurisdiction, title: v.document.title } });
+    if (t) out.push({ versionId: v.id, text: t.text, pages: t.pages, format: v.format, document: { libraryKind: v.document.libraryKind, jurisdiction: v.document.jurisdiction, title: v.document.title, effectiveFrom: v.document.effectiveFrom ? v.document.effectiveFrom.toISOString().slice(0, 10) : null } });
   }
   return out;
 }
@@ -176,16 +179,20 @@ export async function prepareRule(
   audit: (a: AuditInput) => Promise<void>,
 ) {
   const cur = await tx.policyRuleVersion.findFirst({ where: { ruleId: input.ruleId, clientId: input.clientId, rule: { projectId: input.projectId } }, orderBy: { version: 'desc' }, include: { citations: true, rule: { select: { ruleKey: true } } } });
-  if (!cur || (cur.state !== 'DRAFT' && cur.state !== 'NEEDS_DEFINITION')) return { changed: false, changes: [] as string[], contentHash: cur?.contentHash ?? null };
-  if (input.expectedContentHash && cur.contentHash !== input.expectedContentHash) return { changed: false, changes: [] as string[], contentHash: cur.contentHash };
+  if (!cur || (cur.state !== 'DRAFT' && cur.state !== 'NEEDS_DEFINITION')) return { changed: false, changes: [] as string[], contentHash: cur?.contentHash ?? null, checkFixes: [] as Fixed[] };
+  if (input.expectedContentHash && cur.contentHash !== input.expectedContentHash) return { changed: false, changes: [] as string[], contentHash: cur.contentHash, checkFixes: [] as Fixed[] };
   const docs = deps.docs ?? (await projectDocs(tx, input.projectId, deps.loadText));
   const process = deps.process !== undefined ? deps.process : boundProcess((await tx.project.findUnique({ where: { id: input.projectId }, select: { template: { select: { anvilSpec: true } } } }))?.template?.anvilSpec ?? null);
   const cites = cur.citations.map((c) => ({ documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role, quote: c.quote, resolution: c.resolution, section: (c.locator as { section?: string | null } | null)?.section ?? null }));
   const before = await tx.policyRuleVersion.findFirst({ where: { ruleId: input.ruleId, state: 'REVIEWED', id: { not: cur.id } }, orderBy: { version: 'desc' }, select: { body: true } });
   const clarified = (await clarifiedLines(tx, input.clientId, input.ruleId)).map((c) => c.line);
-  const plan = planPrepare(PolicyRuleBody.parse(cur.body), cites, docs, { process, approvedBefore: before ? PolicyRuleBody.parse(before.body) : null, clarified });
-  if (!plan.changes.length || input.dryRun) return { changed: false, changes: plan.changes, contentHash: cur.contentHash };
-  const v = await editRule(tx, { loadText: deps.loadText }, { clientId: input.clientId, projectId: input.projectId, ruleId: input.ruleId, actorId: PREPARE_ACTOR, expectedContentHash: cur.contentHash, body: plan.body, citations: plan.citations }, (a) => audit({ ...a, after: { ...(a.after as object), preparedBy: 'system', changes: plan.changes, ruleKey: cur.rule.ruleKey } }));
+  const planned = planPrepare(PolicyRuleBody.parse(cur.body), cites, docs, { process, approvedBefore: before ? PolicyRuleBody.parse(before.body) : null, clarified });
+  // E-012 §3.4: Studio's rule check; its mechanical fixes are part of the same system edit, shown in plain words.
+  const check = await ruleCheckFor(tx, input.projectId, cur.rule.ruleKey, planned.body, cites, docs, !!before);
+  const checkFixes: Fixed[] = check.fixed;
+  const plan = { ...planned, body: check.body, changes: [...planned.changes, ...checkFixes.map((f) => `check: ${f.words}`)] };
+  if (!plan.changes.length || input.dryRun) return { changed: false, changes: plan.changes, contentHash: cur.contentHash, checkFixes };
+  const v = await editRule(tx, { loadText: deps.loadText }, { clientId: input.clientId, projectId: input.projectId, ruleId: input.ruleId, actorId: PREPARE_ACTOR, expectedContentHash: cur.contentHash, body: plan.body, citations: plan.citations }, (a) => audit({ ...a, after: { ...(a.after as object), preparedBy: 'system', changes: plan.changes, checkFixes, ruleKey: cur.rule.ruleKey } }));
   // The AI's suggestions on this rule (its understood lines, open questions, exclusion suggestions) describe the same
   // rule: the system's edit only attached words and defaults, so they carry over to the prepared version (new rows; the
   // old ones stay). Without this an open question would silently disappear.
@@ -194,6 +201,17 @@ export async function prepareRule(
     for (const u of rows) await storeSuggestion(tx, { clientId: u.clientId, projectId: u.projectId, ruleId: u.ruleId, ruleVersionId: v.id, contentHash: v.contentHash, source: u.source as never, model: u.model, promptVersion: u.promptVersion, content: u.content as Record<string, unknown>, problems: Array.isArray(u.problems) ? (u.problems as string[]) : [], createdById: u.createdById });
   }
   // Every system pass is on the record, even when its edit came to the same content.
-  if (v.contentHash === cur.contentHash) await audit({ entityType: 'PolicyRuleVersion', entityId: cur.id, action: 'policy.rule_prepared_no_change', after: { preparedBy: 'system', changes: plan.changes, ruleKey: cur.rule.ruleKey } });
-  return { changed: v.contentHash !== cur.contentHash, changes: plan.changes, contentHash: v.contentHash };
+  if (v.contentHash === cur.contentHash) await audit({ entityType: 'PolicyRuleVersion', entityId: cur.id, action: 'policy.rule_prepared_no_change', after: { preparedBy: 'system', changes: plan.changes, checkFixes, ruleKey: cur.rule.ruleKey } });
+  return { changed: v.contentHash !== cur.contentHash, changes: plan.changes, contentHash: v.contentHash, checkFixes };
+}
+
+/** The rule check (E-012 §3.4) for one rule body, with the documents its quotes come from and the project's derived facts. */
+export async function ruleCheckFor(tx: Db | Tx, projectId: string, ruleKey: string, body: PolicyRuleBody, cites: readonly { documentVersionId: string }[], docs: readonly PrepDoc[], hasApprovedBefore: boolean, defined?: Awaited<ReturnType<typeof definedFacts>>) {
+  const cited = [...new Set(cites.map((c) => c.documentVersionId))];
+  const documents = cited.flatMap((id) => {
+    const d = docs.find((x) => x.versionId === id);
+    return d ? [{ versionId: d.versionId, title: d.document.title, effectiveFrom: d.document.effectiveFrom ?? null, text: d.text }] : [];
+  });
+  const derived = (defined ?? (await definedFacts(tx, projectId))).filter((d) => d.ruleKey !== ruleKey).map((d) => derivedAsFact(d.fact));
+  return checkRule({ ruleKey, body, documents, derived, hasApprovedBefore });
 }

@@ -10,6 +10,7 @@ import type { Config } from '../config';
 import type { Db } from '../db';
 import { AppError, badRequest, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
+import { checkFixesFor } from '../policy/project-rule-check';
 import { POLICY_ACCESS, isAdmin, policyProject, policyTask, requireAdmin } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { caseSelectorOf } from '../tasks/task-service';
@@ -328,7 +329,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     return {
       library,
       // Owner, 27 Nov 2026: the rule page's aids (field links, the answer box and "Fill from my answer") and the answers.
-      ...(route === 'review_queue' ? { aids: await ruleAids(db, config, clientId), answers: await answersFor(db, clientId, v.ruleId), understanding: await currentUnderstanding(db, projectId, v.id, v.contentHash) } : {}),
+      ...(route === 'review_queue' ? { aids: await ruleAids(db, config, clientId), answers: await answersFor(db, clientId, v.ruleId), understanding: await currentUnderstanding(db, projectId, v.id, v.contentHash), checkFixes: await checkFixesFor(db, clientId, v.id) } : {}),
       ...ann,
       approvalRoute: route,
       queueFlags,

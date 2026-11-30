@@ -22,7 +22,8 @@ export type StudioResult = { ok: true; httpStatus: number; data: Record<string, 
 
 /** Only these fields are sent: Studio refuses unknown fields. */
 export interface InboxItemBody {
-  kind: 'more_data' | 'new_case_kind' | 'new_edge_case_family' | 'new_edge_case_variant';
+  /** E-022 §3 / contracts-e022 §13: `edge_case_request` from a template-driven (v2) task. */
+  kind: 'more_data' | 'new_case_kind' | 'new_edge_case_family' | 'new_edge_case_variant' | 'edge_case_request';
   source: 'adi-forge';
   template_id: string;
   version: number;

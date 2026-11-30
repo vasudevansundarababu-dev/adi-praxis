@@ -1,53 +1,60 @@
 /**
- * E-021 help (E-012 §6: every new term explained, in plain words for a PM): the project Setup tab of a project built
- * from a template whose sections are chosen by the template. One source for the page and the Support Bot.
+ * E-021 / E-022 help (E-012 §6: every new term explained, in plain words). One source for the pages and the Support Bot.
+ * Written for the offline bot too: plain banking words for SMEs (no system words such as queue, grader or lower-case
+ * "ids"), and wording that does not compete with other pages' paragraphs for the bot's real questions.
  */
-export const PROJECT_SETUP_HELP = `PROJECT SETUP (PM, Admin). Some templates choose their own sections (for example the AML templates). A project built from one has a Setup tab: one tab for each project-level section of the template, in the template's order, with a readiness check above them. Example: an AML project shows Profiles, Rules, SOPs, Environment and data, and Rubric defaults.
+export const PROJECT_SETUP_HELP = `PROJECT SETUP (PM, Admin). Some templates choose their own sections (for instance the AML templates). A project built from one has a Setup tab: one tab for each project-level section of the template, in the template's order, with a readiness summary above them. For instance, an AML project lists Profiles, Rules, SOPs, Environment and data, and Rubric defaults.
 
-SECTION KIND. What a section is: for example Rules, SOP, Profile, Test cases or Rubric. Each kind has its own screen and checks in Authoring, so a new template can arrange kinds without any change to Authoring. Only the template designer in Studio adds, removes or reorders sections; each change is a new template version.
+SECTION KIND. What a section is: for instance Rules, SOP, Profile, Test cases or Rubric. Each kind has its own screen in Authoring, so a new template can arrange kinds without any change to Authoring. Only the template designer in Studio adds, removes or reorders sections; each change is a new template version.
 
-PROJECT READINESS. The check across the project's setup sections. Each section is either done or says what it still needs, and the one to do next is marked Next. Task authoring opens when every section passes. Example: "4 of 5 sections pass. Next: SOPs."
+PROJECT READINESS. The summary across the project's setup sections. Each section is either done or says what it still needs, and the one to do next is marked Next. Task authoring opens when every section passes; until then the project's tasks are read-only for their authors. For instance: "4 of 5 sections pass. Next: SOPs."
 
 CONFIRM A VERSION. Every save of a profile or setup section is a new version; nothing is overwritten. A version counts only once the PM or an Admin confirms it, and only the newest version can be confirmed. Tasks keep the version they were written against.
 
-BANK PROFILE. A bank entity's operating settings for the tasks: entity, jurisdiction, currency, time zone, business calendar (weekend days and holidays), queues with their backup queues and acknowledgement targets, internal due times, who may do what, and which evidence wins when sources disagree. A task picks its profile through its Facts. Example: "Next Bank India: IN-DUTY-OFFICER, backup IN-DUTY-OFFICER-BACKUP, acknowledged within 30 minutes."
+OPERATING PROFILE. A bank entity's operating settings for the tasks: entity, jurisdiction, currency, time zone, business calendar (weekend days, working hours and holidays), work queues with their backup queues and acknowledgement targets, internal due times, who may do what, and which evidence wins when sources disagree. A template may instead declare its own profile fields (for instance a market profile); then the profile is those fields. A task picks its profile through its Facts.
 
-BUSINESS HOURS AND BUSINESS DAYS. Time counted on the profile's calendar: weekend days and holidays don't count. Example: "1 business day" from a Friday afternoon ends on Monday afternoon.
+BUSINESS HOURS AND BUSINESS DAYS. Time counted on the profile's calendar: only the working hours of working days count. For instance, "1 business day" from a Friday afternoon ends on Monday afternoon.
 
-SOP. A standard operating procedure of the bank, uploaded in the project's SOP library (never part of the template, because SOPs are bank-specific). Each SOP has an id such as INV-01 or EDD-REQ, and every upload with the same id is its next version.
+SOP. A standard operating procedure of the bank, uploaded in the project's SOP library (never part of the template, because SOPs are bank-specific). Each SOP has an identifier such as INV-01 or EDD-REQ, and every upload with the same identifier is its next version.
 
-SOP LIBRARY. The project's SOPs, with each version's status. The PM or an Admin approves the newest version. Approved SOPs go out with the next Publish library revision, in the same revision as the rules, so a task pins one library revision for both. Example: "INV-01 v2, Approved, Revision 3."
+SOP LIBRARY. The project's SOPs, with each version's status. The PM or an Admin approves the newest version. Approved SOPs go out with the next Publish library revision, in the same revision as the rules, so a task pins one library revision for both. For instance: "INV-01 v2, Approved, Revision 3."
 
-PRIMARY AND CONDITIONAL SOPS. A task links one primary SOP (the procedure it follows) and the conditional SOPs it may switch to when a rule applies, from the project's approved SOPs. Whether an SOP is primary or conditional is chosen per task, not in the library. Example: primary INV-01; conditional EDD-REQ (customer facts are missing) and ROUTE-FALLBACK (the receiving queue rejects).
+PRIMARY AND CONDITIONAL SOPS. A task links one primary SOP (the procedure it follows) and the conditional SOPs it may switch to when a rule applies, from the project's approved SOPs. Whether an SOP is primary or conditional is chosen per task, not in the library.
 
-ENVIRONMENT AND DATA. The Studio-released environment version and dataset version the project uses. Studio qualifies and releases them; the project only binds them. When Studio sends a new dataset version it is offered here, and binding it is the PM's choice.
+ENVIRONMENT AND DATA. The Studio-released environment version and dataset version the project uses. Studio qualifies and releases them; the project only binds them. The environment must be the template's own. When Studio sends a new dataset version it is offered here, and binding it is the PM's choice.
 
-RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside the scale the template declares. Every new task's rubric starts from them. Example: "4 × 25, all or zero, pass 75."
+RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside the scale the template declares. Every new task's rubric starts from them. For instance: "4 × 25, all or nothing, pass 75."
 
-DECLARED SCALE. How the template scores a run: the number of criteria and their points, how a criterion is awarded (all or zero, weighted or anchored), the pass mark, and the critical failures that fail a case whatever the points. Set by the template designer in Studio.`;
+DECLARED SCALE. How the template scores a run: the number of criteria and their points, whether a criterion is all or nothing or anchored at three levels, the pass mark in points, and the critical failures that fail a case whatever the points. Set by the template designer in Studio.`;
 
 /** E-021 §3.5 step 4: the task form built from the template's sections, for task authors (SMEs) and reviewers. */
-export const TASK_SECTIONS_HELP = `TASK SECTIONS. Some templates choose their own task sections (for example the AML templates: Scenario, Facts, Primary and conditional SOPs, Decision points, Test cases, Rubric). Your task shows them in the template's order, one at a time, with Back and Next, and "Check and submit" last. A number next to a section is how many things it still needs; a tick means it is complete.
+export const TASK_SECTIONS_HELP = `TASK SECTIONS. Some templates choose their own task sections (for instance the AML templates: Scenario, Facts, Primary and conditional SOPs, Decision points, Test cases, Rubric). Your task lists them in the template's order, one at a time, with Back and Next; the last step is where you submit. A number next to a section is how many things it still needs; a tick means it is complete. Until the project manager finishes the project's setup, your task is read-only.
 
-BANK PROFILE ON A TASK. In Facts you choose the bank entity the scenario happens at (for example Next Bank US). Its queues, due times, calendar and clock apply to the task. If the project manager confirms a newer version of that profile, choose it again.
+BANK PROFILE ON A TASK. In Facts you choose the bank entity the scenario happens at (for instance Next Bank US). Its routing, due times, calendar and clock apply to the task. If the project manager confirms a newer version of that profile, choose it again.
 
 PRIMARY AND CONDITIONAL SOPS ON A TASK. Choose the one procedure the task follows (primary) and the procedures the agent may switch to when a rule applies (conditional), from the SOPs the project has approved and published.
 
-DECISION POINT. One step of the primary SOP where the agent must decide: the step, the rule that decides it, the conditional SOP it leads to, and what the agent must record. Example: "4. Decide next action · rule R-UC2-SCOPE · EDD-REQ · record the H03 request, owner and due time."
+DECISION POINT. One step of the primary SOP where the agent has a choice to make: the step, the rule that settles it, the conditional SOP it leads to, and what the agent must record. For instance: "4. Next action · rule R-UC2-SCOPE · EDD-REQ · record the H03 request, owner and due time."
 
-TEST CASE. One variant of the scenario the agent is run on: a base fixture from the project's dataset with one change, and its hidden expected outcome. Example: "I01-05: the receiving queue rejects the handoff."
+TEST CASE. One variant of the scenario the agent is run on: a starting case from the project's data with one change, and its hidden expected outcome. For instance: "I01-05: the receiving team rejects the handoff."
 
-HIDDEN EXPECTED OUTCOME. What a correct run looks like for one test case: the decision, the evidence ids, the final state of the records, the tool events in order and the critical controls. Only the grader sees it; the agent never does. Example: "route_handoff rejected, then route_handoff accepted on US-L2-OVERFLOW."
+HIDDEN EXPECTED OUTCOME. What a correct run looks like for one test case: the outcome, the evidence references, the final state of the records, the system actions in order, and the controls that must hold. It is used only to score the run; the agent never sees it. For instance: "routing rejected, then routing to the backup accepted."
 
-SCRIPTED TOOL OUTCOME. What the environment answers in one test case, call by call, so the case happens as you wrote it. Example: "route_handoff, call 1, returns rejected; call 2 returns accepted."
+SCRIPTED SYSTEM RESPONSES. What the simulated systems answer in one test case, call by call, so the case happens as you wrote it. For instance: "routing, first call, rejected; second call, accepted." Each action must be one of the template's tools.
 
-RUBRIC IN THE DECLARED SCALE. The criteria for scoring a run, in the template's scale: the number of criteria, the points of each, how each is awarded and graded, the pass mark and the critical failures. Example: "4 criteria × 25 points, all or zero, pass at 75."
+RUBRIC IN THE TEMPLATE'S SCALE. How a run is scored, in the template's scale: the number of criteria, the points of each, whether each is all or nothing or anchored at three levels, how it is scored, the pass mark and the critical failures (each with how it is detected). For instance: "4 criteria × 25 points, all or nothing, pass at 75."
 
-VIEW AS AGENT. Shows exactly what the agent receives at the start of a run, under the template's section titles. It leaves out the test cases, their hidden outcomes, the rubric and any private field, and says what it left out. Use it to check that no answer leaks into the task.`;
+VIEW AS AGENT. Displays exactly what the agent receives at the start of a run, under the template's section titles. It leaves out the test cases, their hidden outcomes, the rubric and any private field, and says what it left out. Use it to make sure no answer leaks into the task.
 
-/** E-021 §3.5 step 6 and the move by kind, for PMs and Admins. */
-export const PROJECT_EXPORT_HELP = `PROJECT EXPORT TARGET (PM, Admin). On the Benchmark tab: the RL Gym workspace this project's approved tasks are exported to. Changing it affects only this project, and only its next export; earlier exports keep the workspace they went to. Without one, exports go to the configured workspace. Example: a rehearsal project exports to it-e2e-d84cdd91.
+EDGE-CASE REQUEST. When the project's data has no starting case for one you need, ask Studio for one from the Test cases section ("Ask Studio for one"): say what the case is and, if you can, give an instance. It goes straight to Studio. Studio adds it as a new variant and publishes a new version of the data; nothing needs rebuilding. Once your project manager binds that version, add the case and its hidden outcome to your task.`;
 
-EXPORTED TASK CONTENT. For a template with its own sections, each approved task is exported as three parts, each with its own fingerprint (SHA-256): the task the agent works from, the test cases with their hidden outcomes (for the grader only), and the rubric. With them go the exact versions the task was written against: the library revision (rules and SOPs), the bank profile, the environment and the dataset. A task that no longer passes its checks (for example an SOP it links was withdrawn) is not sent, and the reason is shown.
+/** E-021 §3.5 step 6, the move by kind and E-022 §3, for PMs and Admins. */
+export const PROJECT_EXPORT_HELP = `PROJECT EXPORT TARGET (PM, Admin). On the Benchmark tab: the RL Gym workspace this project's approved tasks are exported to. Changing it affects only this project, and only its next export; earlier exports keep the workspace they went to. Without one, exports go to the configured workspace. For instance, a rehearsal project exports to it-e2e-d84cdd91.
 
-MOVE TO THE NEWER VERSION (PM, Admin). On the Setup tab, when the template designer releases a newer version: content moves by section. A section that is unchanged keeps its content and confirmations; a new section starts empty (the project's readiness or each task's Submit waits for it); a removed section is kept read-only in the history. Approved tasks and earlier exports never change. The move waits while tasks are in review.`;
+EXPORTED TASK CONTENT. For a template with its own sections, each approved task is exported as three parts, each with its own fingerprint (SHA-256): the task the agent works from, the test cases with their hidden outcomes (scoring only), and the rubric. With them go the exact versions recorded when the task was approved: the library revision (rules and SOPs), the operating profile, the environment and the dataset. A task that no longer passes its own versions is not sent, and the reason is given; a newer library revision the task was not written against is reported as a warning.
+
+MOVE TO THE NEWER VERSION (PM, Admin). On the Setup tab, when the template designer releases a newer version: content moves by section. A section that is unchanged keeps its content and confirmations; a new section starts empty (the project's readiness or each task's Submit waits for it); a removed section is kept read-only in the history. Approved tasks and earlier exports never change. The move waits while tasks are in review.
+
+EDGE-CASE REQUESTS (PM, Admin). On the Benchmark tab: the cases the project's SMEs asked Studio for, each with Studio's answer. One that didn't reach Studio (Studio was down or not connected) can be sent again; every attempt is kept.
+
+NEW DATASET VERSION FROM STUDIO. When Studio publishes a dataset version (for instance with a case an SME asked for), it is listed on the Setup tab under Environment and data. Binding it is the PM's choice: save the new binding and confirm it.`;

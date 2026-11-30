@@ -77,6 +77,7 @@ import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } fro
 import { policyLibraryRoutes } from './routes/policy-library';
 import { projectSetupRoutes } from './routes/project-setup';
 import { contentRoutes } from './routes/content';
+import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
 import { exportTargetRoutes } from './projects/export-target';
 import { templateEditClosed, TEMPLATE_READ_ONLY_MESSAGE } from './templates/read-only';
 import { defaultDispositionSuggester, type DispositionSuggester } from './policy/dispositions';
@@ -389,6 +390,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null });
         await v1.register(contentRoutes, { db: deps.db });
+        await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
         await v1.register(edgeOutcomeRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
       }
       await v1.register(anvilTemplateRoutes, { db: deps.db, anvil: { environment: deps.config.ANVIL_ENVIRONMENT, exportBaseUrl: deps.config.ANVIL_EXPORT_BASE_URL } });

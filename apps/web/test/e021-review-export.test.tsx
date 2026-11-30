@@ -62,6 +62,24 @@ describe('E-021: the reviewer reads a v2 task by kind', () => {
   });
 });
 
+describe('E-022: the PM’s edge-case requests', () => {
+  it('lists each request with Studio’s answer; only one that didn’t reach Studio can be sent again', async () => {
+    const { EdgeCaseRequestsPanel } = await import('@/components/projects/edge-case-requests-panel');
+    const items = [
+      { id: 'a', requestId: 'ecr-2', taskId: 't', task: { title: 'I01 (TEST)' }, wanted: 'H02 times out (TEST)', outcome: 'failed' as const, studioItemId: null, error: { message: 'Studio is restarting' }, at: '2026-11-30T12:00:00Z', canResend: true },
+      { id: 'b', requestId: 'ecr-1', taskId: 't', task: { title: 'I01 (TEST)' }, wanted: 'Backup never acknowledges (TEST)', outcome: 'sent' as const, studioItemId: 'inbox-1', error: null, at: '2026-11-30T11:00:00Z', canResend: false },
+    ];
+    const m = renderToStaticMarkup(<EdgeCaseRequestsPanel projectId="p" items={items} connected />);
+    const t = text(m);
+    expect(t).toContain('Studio did not take it');
+    expect(t).toContain('Studio is restarting');
+    expect(t).toContain('Studio item inbox-1');
+    expect((m.match(/Send again/g) ?? []).length).toBe(1);
+    expect(a11yProblems(m)).toEqual([]);
+    expect(renderToStaticMarkup(<EdgeCaseRequestsPanel projectId="p" items={[]} connected />)).toBe('');
+  });
+});
+
 describe('E-021: export target and Move to the newer version', () => {
   it('the export target says where the next export goes and where earlier ones went', () => {
     const m = renderToStaticMarkup(<ExportTargetPanel projectId="p" state={{ workspace: null, defaultWorkspace: 'adi-labs-research', effective: 'adi-labs-research', history: [], exports: [{ exportId: 'exp-1', workspace: 'adi-labs-research', outcome: 'received', at: '2026-11-30T12:00:00Z' }] }} />);

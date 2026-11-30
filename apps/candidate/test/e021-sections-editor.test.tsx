@@ -109,6 +109,10 @@ describe('E-021: the sections editor', () => {
     expect(cases).toMatch(/<option value="pending_approval" selected="">pending approval<\/option>/);
     expect(cases).toMatch(/<option value="RPT-301" selected="">/);
     expect(cases).toContain('data-event-row');
+    // E-022 §3: the SME asks Studio for a missing fixture from here.
+    expect(cases).toContain('data-edge-case-request');
+    expect(text(cases)).toContain('Ask Studio for one');
+    expect(text(cases)).toContain('of dataset uc3-cases');
     const rubric = render(5);
     expect(text(rubric)).toMatch(/Scale from the template: 4 criteria × 25 points ?, all or zero\. Total 0 of 100\./);
     expect(text(rubric)).toContain('Rubric: add the criteria');

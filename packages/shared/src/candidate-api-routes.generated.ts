@@ -91,6 +91,7 @@ export const CANDIDATE_API_ROUTES: readonly (readonly [string, string])[] = [
   ['GET', '/me/tasks/:id/drafting'],
   ['POST', '/me/tasks/:id/drafts'],
   ['GET', '/me/tasks/:id/drafts/:runId'],
+  ['POST', '/me/tasks/:id/edge-case-requests'],
   ['POST', '/me/tasks/:id/fields/coach'],
   ['POST', '/me/tasks/:id/help'],
   ['POST', '/me/tasks/:id/interview/messages'],

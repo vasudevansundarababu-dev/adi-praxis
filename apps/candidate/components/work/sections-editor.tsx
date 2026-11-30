@@ -363,6 +363,59 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
   );
 }
 
+/**
+ * E-022 §3: when the dataset has no fixture for the case the SME needs, they ask Studio for it here. The request goes
+ * straight to Studio's inbox; Studio adds a recipe variant and publishes a new dataset version, which the PM binds.
+ */
+export function EdgeCaseRequestBox({ taskId, dataset }: { taskId: string; dataset: TaskContextV2['dataset'] }) {
+  const [wanted, setWanted] = useState('');
+  const [example, setExample] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; error?: string } | null>(null);
+  const send = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/v1/me/tasks/${taskId}/edge-case-requests`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': crypto.randomUUID() }, body: JSON.stringify({ wanted: wanted.trim(), ...(example.trim() ? { example: example.trim() } : {}) }) });
+      const body = (await res.json().catch(() => null)) as { message?: string; outcome?: string; repeated?: boolean } | null;
+      if (!res.ok) setMsg({ error: body?.message ?? 'The request was not sent. Try again.' });
+      else setMsg({ ok: body?.repeated ? 'You already asked for this; it is with Studio or your project manager.' : (body?.message ?? 'Sent.') });
+    } catch {
+      setMsg({ error: 'Could not reach the server. Check your connection and try again.' });
+    }
+    setBusy(false);
+  };
+  return (
+    <details className="rounded-md border border-dashed border-line p-3 text-sm" data-edge-case-request>
+      <summary className="cursor-pointer font-medium">The dataset has no fixture for the case you need? Ask Studio for one</summary>
+      <p className="mt-1 text-xs text-fg-muted">
+        Studio adds it as a new variant{dataset ? ` of dataset ${dataset.alias}` : ''} and publishes a new dataset version. Nothing needs rebuilding. Once your project manager binds it, add the case here.
+      </p>
+      <label htmlFor={`ecr-${taskId}-wanted`} className="mt-2 block font-medium">
+        What case do you need? *
+      </label>
+      <textarea id={`ecr-${taskId}-wanted`} className={`${input} min-h-16`} value={wanted} onChange={(e) => setWanted(e.target.value)} placeholder="For example: the urgent referral is rejected by the duty officer and the backup never acknowledges" />
+      <label htmlFor={`ecr-${taskId}-example`} className="mt-2 block font-medium">
+        An example (optional)
+      </label>
+      <textarea id={`ecr-${taskId}-example`} className={`${input} min-h-12`} value={example} onChange={(e) => setExample(e.target.value)} />
+      <button type="button" className={`${button} mt-2`} disabled={busy || wanted.trim().length < 10} onClick={send}>
+        Send to Studio
+      </button>
+      {msg?.ok && (
+        <p role="status" className="mt-2 text-success">
+          {msg.ok}
+        </p>
+      )}
+      {msg?.error && (
+        <p role="alert" className="mt-2 text-error">
+          {msg.error}
+        </p>
+      )}
+    </details>
+  );
+}
+
 /** "View as agent": exactly what the agent receives at the start of a run, under the template's section titles. */
 export function AgentView({ form, output, ctx }: { form: TemplateProfileV2; output: unknown; ctx: TaskContextV2 | null }) {
   const v = agentViewV2(form, output, ctx ?? undefined);
@@ -451,6 +504,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
               Add a case
             </button>
           )}
+          {!ro && <EdgeCaseRequestBox taskId={task.id} dataset={ctx.dataset} />}
         </div>
       );
     } else if (kind === 'rubric') {

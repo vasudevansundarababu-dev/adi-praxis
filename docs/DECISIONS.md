@@ -3133,3 +3133,8 @@ Design: adi-labs-design `shared/enhancements/E-012-policy-library-decoupling.md`
 - **The list** (`candidate-api-routes.generated.ts`, 131 method + path patterns) is generated from the API's own route table: every route declared `access: 'candidate'` or `'public'`, built with every route-registering flag on (field suggestions, rubric recommendations, SME supply), minus provider webhooks, `/integrations/*` and the OpenAPI file. `apps/api/test/candidate-api-routes.test.ts` fails when the list drifts (`UPDATE_CANDIDATE_ROUTES=1` rewrites it) and checks that no staff, partner or service-key route is on it.
 - **Paths are matched strictly:** `:param` is one non-empty segment; an encoded slash or backslash, or a dot segment, is refused; HEAD counts as GET; OPTIONS is not forwarded.
 - **The SME app's own calls:** a test scans its browser code for every literal API call and checks each one is on the list.
+
+## D-138: the rule page's condition and defined fact as rows, not JSON (D-122; 29 Nov 2026)
+- "When it applies" and a derived fact's "True when" are rows: the fact (with its label), how it compares (only the operators the fact allows), and the value. Facts with allowed values are a dropdown, or ticks for "is one of"; yes/no is a dropdown; "between" takes a low and a high value. Several rows combine as "all of these" or "any of these".
+- The facts come from the project's fact list (`GET /policy/facts`), so a rule's defined facts can be used; a definition can use case facts only.
+- A condition deeper than one level ("not", nested groups) is kept exactly as it is and edited as written under "Advanced (Admin)". Saving is the same rule edit as before, with every server check unchanged; incomplete rows are named and nothing is saved.

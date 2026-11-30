@@ -2,7 +2,9 @@
 
 import { ISO_JURISDICTION, jurisdictionProblem, LIBRARY_CHANGE_KINDS, LIBRARY_CHANNELS, LIBRARY_CUSTOMER_TYPES, LIBRARY_ISSUERS, LIBRARY_PROCESSES, LIBRARY_PRODUCT_LINES, LIBRARY_RULE_KINDS, LIBRARY_SUBJECTS, type PolicyRuleBody } from '@praxis/shared';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ConditionBuilder } from './condition-builder';
+import type { FactOption } from './condition-builder-logic';
 import { mutate } from '@/lib/client-api';
 import { fixesFor, type FixField, type FixItem } from './fix-logic';
 import { FIX_OUTLINE, FixHint, fixOpen } from './fix-nav';
@@ -106,9 +108,20 @@ export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, app
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof LibraryForm>(k: K, v: LibraryForm[K]) => setF((x) => ({ ...x, [k]: v }));
   const toggle = (k: 'customerTypes' | 'productLines' | 'channels', v: string) => set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
+  // D-122: the project's facts (case facts and the ones its rules define), for the condition rows.
+  const [facts, setFacts] = useState<(FactOption & { origin: string })[] | null>(null);
+  const [conditionProblems, setConditionProblems] = useState<string[]>([]);
+  const [definesProblems, setDefinesProblems] = useState<string[]>([]);
+  useEffect(() => {
+    void fetch(`/api/v1/projects/${projectId}/policy/facts`, { cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<{ items: { id: string; label: string | null; type: FactOption['type']; allowedValues: FactOption['allowedValues']; origin: string }[] }>) : Promise.reject(new Error(String(r.status)))))
+      .then((d) => setFacts(d.items.map((x) => ({ id: x.id, label: x.label, type: x.type, allowedValues: x.allowedValues ?? [], origin: x.origin }))))
+      .catch(() => setFacts([]));
+  }, [projectId]);
   async function save() {
     const out = libraryBody(body, f);
-    if (out.problems.length) return setMsg({ kind: 'error', text: out.problems.join(' ') });
+    const rows = [...(f.always ? [] : conditionProblems), ...(f.definesId.trim() ? definesProblems : [])];
+    if (out.problems.length || rows.length) return setMsg({ kind: 'error', text: [...rows, ...out.problems].join(' ') });
     setBusy(true);
     const r = await mutate('PUT', `/projects/${projectId}/policy/rules/${ruleId}`, { expectedContentHash: contentHash, body: out.body });
     setBusy(false);
@@ -189,12 +202,8 @@ export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, app
             This also removes the “when it applies” sentence: “{body.applicability.conditionText}”. Saving makes the rule apply to every case in its process, so that sentence no longer needs a quote.
           </p>
         )}
-        {!f.always && (
-          <label htmlFor="lib-condition" className="mt-2 flex flex-col text-sm">
-            <span className="font-medium">Condition over the case’s facts (JSON, for example {'{"fact":"us_person","op":"eq","value":true}'})</span>
-            <textarea id="lib-condition" rows={6} className="mt-1 rounded-md border border-line bg-surface px-2 py-1.5 font-mono text-xs" value={f.condition} onChange={(e) => set('condition', e.target.value)} />
-          </label>
-        )}
+        {/* D-122: rows (fact, how it compares, value), not JSON. */}
+        {!f.always && <ConditionBuilder id="lib-condition" label="When it applies, over the case’s facts" value={f.condition} onChange={(j) => set('condition', j)} facts={facts} onProblems={setConditionProblems} />}
         <FixHint fixes={fixes} field="condition" value={valueFor('condition')} />
       </div>
       <details className="mt-3 text-sm">
@@ -203,10 +212,7 @@ export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, app
           <span>Fact name (lower case, e.g. us_person)</span>
           <input id="lib-defines-id" data-focus="defines" className="input mt-1" value={f.definesId} onChange={(e) => set('definesId', e.target.value.trim())} />
         </label>
-        <label htmlFor="lib-defines-def" className="mt-2 flex flex-col">
-          <span>True when (JSON over catalog facts only, e.g. {'{"fact":"citizenship","op":"in","value":["US"]}'})</span>
-          <textarea id="lib-defines-def" rows={4} className="mt-1 rounded-md border border-line bg-surface px-2 py-1.5 font-mono text-xs" value={f.definesDefinition} onChange={(e) => set('definesDefinition', e.target.value)} />
-        </label>
+        <ConditionBuilder id="lib-defines-def" label="True when (facts of the case only, not other defined facts)" value={f.definesDefinition} onChange={(j) => set('definesDefinition', j)} facts={facts ? facts.filter((x) => x.origin !== 'derived') : null} onProblems={setDefinesProblems} />
       </details>
       {msg && (
         <p role={msg.kind === 'error' ? 'alert' : 'status'} className={`mt-2 text-sm ${msg.kind === 'error' ? 'text-error' : ''}`}>

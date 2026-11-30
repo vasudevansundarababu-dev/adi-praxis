@@ -1,5 +1,8 @@
 import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
+import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
+import { formV2Of } from '../projects/setup';
+import { projectWorkspace } from '../projects/export-target';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
@@ -431,7 +434,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     };
   });
 
-  type ExportPrep = { projectId: string; built: BuiltExport; result: RlGymResult };
+  type ExportPrep = { projectId: string; built: BuiltExport; result: RlGymResult; workspace: string };
   app.post('/projects/:id/rlgym-exports', { config: { access: PM }, schema: { tags: ['projects'], params: Id, body: z.object({}).strict() } }, async (req, reply) => {
     await runCommandPrepared<ExportPrep, unknown>(
       db,
@@ -442,6 +445,16 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         const p = await loadProject(db, req.params.id, actor);
         const s = await exportState(actor.clientId, p);
         if (s.reason || !s.ref || !rlgym) throw new AppError(409, 'NOT_EXPORTABLE', s.reason ?? 'The project cannot be exported yet.');
+        // E-021 step 6: the project's own RL Gym workspace, when it has one (every project; earlier exports keep theirs).
+        const workspace = rlgym.workspaceFor(await projectWorkspace(db, p.id));
+        // E-021: a project built from a v2 template (sections by kind) exports content envelopes (rlgym.project-export.v2).
+        const formV2 = await formV2Of(db, p.template);
+        if (formV2) {
+          const built = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, { exported: s.runs.some((r) => r.outcome === 'received') });
+          if (!built.tasks.length) throw new AppError(422, 'NOTHING_TO_EXPORT', 'None of the approved tasks can be sent.', { notSent: built.notSent });
+          const result = await rlgym.exportProject(rlgymProjectId(p.id), built.body, built.exportSha256, workspace);
+          return { projectId: p.id, built, result, workspace };
+        }
         const batches = await correctionBatches(db, actor.clientId, s.records.map((r) => r.taskInstanceId));
         // E-007 phase 2: every approved record is checked on its frozen snapshot first; a failing one is not sent.
         const reports = await recordReports(db, s.records);
@@ -457,10 +470,10 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         }
         const built = await db.$transaction((tx) => buildRlGymExport(tx, { id: p.id, name: p.name, template: p.template, testOnly: p.testOnly }, s.records, s.ref!, { exported: s.runs.some((r) => r.outcome === 'received'), held: s.held, batches, reports, familyTags }));
         if (!built.tasks.length) throw new AppError(422, 'NOTHING_TO_EXPORT', 'None of the approved tasks can be sent.', { notSent: built.notSent });
-        const result = await rlgym.exportProject(rlgymProjectId(p.id), built.body, built.exportSha256);
-        return { projectId: p.id, built, result };
+        const result = await rlgym.exportProject(rlgymProjectId(p.id), built.body, built.exportSha256, workspace);
+        return { projectId: p.id, built, result, workspace };
       },
-      async ({ tx, actor, audit }, { built, result, projectId }) => {
+      async ({ tx, actor, audit }, { built, result, projectId, workspace }) => {
         const run = await tx.rlGymProjectExport.create({
           data: {
             clientId: actor.clientId,
@@ -472,6 +485,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
             tasks: built.tasks as unknown as Prisma.InputJsonValue,
             notSent: built.notSent as unknown as Prisma.InputJsonValue,
             authoringReceipt: exportReceipt(built, new Date()) as Prisma.InputJsonValue,
+            workspace,
             outcome: result.ok ? 'received' : result.kind,
             httpStatus: result.httpStatus,
             requestId: result.requestId,
@@ -479,7 +493,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
             requestedById: actor.userId,
           },
         });
-        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: { runId: run.id, exportId: run.exportId, exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null, outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt: receiptOf(result.data) } : { error: result.code }) } });
+        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: { runId: run.id, workspace, exportId: run.exportId, exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null, outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt: receiptOf(result.data) } : { error: result.code }) } });
         return { status: 201, body: runDto(run, await tx.rlGymProjectExport.findMany({ where: { clientId: actor.clientId, projectId } })) };
       },
     );

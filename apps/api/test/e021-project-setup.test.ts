@@ -238,4 +238,16 @@ describe('E-021: help for every new term', () => {
     for (const h of ['PROJECT SETUP (PM, Admin)', 'SECTION KIND', 'PROJECT READINESS', 'CONFIRM A VERSION', 'BANK PROFILE', 'BUSINESS HOURS AND BUSINESS DAYS', 'SOP', 'SOP LIBRARY', 'PRIMARY AND CONDITIONAL SOPS', 'ENVIRONMENT AND DATA', 'RUBRIC DEFAULTS', 'DECLARED SCALE']) expect(headings).toContain(h);
     expect(PROJECT_SETUP_HELP).not.toMatch(/praxis|anvil|adi-labs/i);
   });
+
+  it('task authors (SME pack) and staff get the task-section terms; staff get the export and move terms', async () => {
+    const { TASK_SECTIONS_HELP, PROJECT_EXPORT_HELP, policyHelpSections } = await import('@praxis/shared');
+    const { STAFF_HELP, SME_HELP } = await import('../src/support/help-pack');
+    expect(SME_HELP).toContain(TASK_SECTIONS_HELP);
+    expect(STAFF_HELP).toContain(TASK_SECTIONS_HELP);
+    expect(STAFF_HELP).toContain(PROJECT_EXPORT_HELP);
+    expect(SME_HELP).not.toContain(PROJECT_EXPORT_HELP);
+    const headings = [...policyHelpSections(TASK_SECTIONS_HELP), ...policyHelpSections(PROJECT_EXPORT_HELP)].map((s) => s.heading);
+    for (const h of ['TASK SECTIONS', 'DECISION POINT', 'TEST CASE', 'HIDDEN EXPECTED OUTCOME', 'SCRIPTED TOOL OUTCOME', 'VIEW AS AGENT', 'PROJECT EXPORT TARGET (PM, Admin)', 'EXPORTED TASK CONTENT', 'MOVE TO THE NEWER VERSION (PM, Admin)']) expect(headings).toContain(h);
+    expect(`${TASK_SECTIONS_HELP}${PROJECT_EXPORT_HELP}`).not.toMatch(/praxis|anvil|adi-labs/i);
+  });
 });

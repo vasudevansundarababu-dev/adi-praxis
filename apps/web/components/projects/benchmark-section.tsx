@@ -2,18 +2,21 @@ import { apiGet } from '@/lib/api';
 import { CoveragePanel, HeldTasksPanel } from './clause-panels';
 import { EdgeOutcomesPanel, OutcomeTimeReport, type EdgeOutcomesState, type TimeRow } from './edge-outcomes-panel';
 import { BenchmarkReviewPanel, RlGymExportPanel, SmeNeedsPanel, type NeedRow, type ReviewBatch, type RlGymExportState } from './rlgym-panel';
+import { ExportTargetPanel, type ExportTargetState } from './export-target-panel';
 
 /** Project → Benchmark: RL Gym export, SME needs and Benchmark review, each loaded from its own route. */
 export async function BenchmarkSection({ projectId }: { projectId: string }) {
-  const [exp, needs, reviews, outcomes, time] = await Promise.all([
+  const [exp, needs, reviews, outcomes, time, target] = await Promise.all([
     apiGet<RlGymExportState>(`/projects/${projectId}/rlgym-export`),
     apiGet<{ items: NeedRow[]; studioConnected: boolean }>(`/projects/${projectId}/needs`),
     apiGet<{ items: ReviewBatch[]; connected: boolean; canDecide?: boolean }>(`/projects/${projectId}/run-reviews`),
     apiGet<EdgeOutcomesState>(`/projects/${projectId}/edge-outcomes`),
     apiGet<{ rows: TimeRow[] }>(`/projects/${projectId}/edge-outcomes/time`),
+    apiGet<ExportTargetState>(`/projects/${projectId}/export-target`),
   ]);
   return (
     <div className="space-y-6" aria-label="Benchmark">
+      {target.data && <ExportTargetPanel projectId={projectId} state={target.data} />}
       {exp.data && <RlGymExportPanel projectId={projectId} initial={exp.data} />}
       {exp.data && <HeldTasksPanel projectId={projectId} held={exp.data.tasks.filter((t) => t.waitingFor).map((t) => ({ taskId: t.taskId, title: t.title, waitingFor: t.waitingFor! }))} />}
       <CoveragePanel projectId={projectId} />

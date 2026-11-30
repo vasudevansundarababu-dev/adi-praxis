@@ -14,6 +14,7 @@ import { POLICY_ACCESS, isAdmin, policyProject } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion } from '../policy/documents';
 import { OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
+import { moveProjectV2, moveStateV2 } from '../projects/move-v2';
 
 /**
  * E-021 §3.5 steps 2–3: the setup of a project built from a v2 template (sections by kind). PM (owner) or Admin only,
@@ -55,6 +56,24 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   app.get('/projects/:projectId/setup', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     return setupState(db, req.actor!.clientId, p);
+  });
+
+  // ───────── Move to the newer version (E-021 §3.5, by section key and kind; PM or Admin) ─────────
+  app.get('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const state = await moveStateV2(db, p);
+    if (!state) throw new AppError(409, 'NOT_A_SECTIONS_TEMPLATE', 'This project’s template has the fixed S1–S8 form.');
+    return state;
+  });
+
+  app.post('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: z.object({ toTemplateId: z.string().uuid() }).strict() } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
+      const r = await moveProjectV2(tx, p, req.body.toTemplateId, audit);
+      return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, changes: r.changes } };
+    });
+    return reply;
   });
 
   // ───────── Bank profiles (kind "profile") ─────────
@@ -138,7 +157,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const { form, section } = await contentSection(db, p, req.params.sectionKey);
     const [rows, approvals, datasets] = await Promise.all([
-      db.projectSectionContent.findMany({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' } }),
+      db.projectSectionContent.findMany({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind }, orderBy: { version: 'desc' } }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'section' } }),
       section.kind === 'inputs' ? db.studioDatasetVersion.findMany({ where: { clientId: req.actor!.clientId }, orderBy: [{ alias: 'asc' }, { version: 'desc' }], select: { alias: true, version: true, sha256: true, receivedAt: true } }) : Promise.resolve([]),
     ]);
@@ -165,7 +184,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `${section.title} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
         const sha = jcsSha256(req.body.content);
         const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' } });
-        if (latest?.contentSha256 === sha) {
+        if (latest?.contentSha256 === sha && latest.kind === section.kind) {
           await audit({ entityType: 'ProjectSectionContent', entityId: latest.id, action: 'project_section.unchanged', after: { projectId: p.id, sectionKey: latest.sectionKey, version: latest.version } });
           return { status: 200, body: { sectionKey: section.key, version: latest.version, contentSha256: sha, created: false } };
         }
@@ -184,7 +203,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
         const { form, section } = await contentSection(tx, p, req.params.sectionKey);
-        const row = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key, version: req.params.version } });
+        const row = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind, version: req.params.version } });
         if (!row) throw notFound('Section version not found');
         const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' }, select: { version: true } });
         if (latest && latest.version !== row.version) throw conflict(`Version ${row.version} is not the newest; confirm version ${latest.version}.`);

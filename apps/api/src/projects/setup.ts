@@ -141,7 +141,8 @@ export async function setupState(db: Db | Tx, clientId: string, project: { id: s
         };
       }
       default: {
-        const latest = contents.find((c) => c.sectionKey === s.key) ?? null;
+        // Content counts only under the kind it was written for (a key reused for another kind starts empty).
+        const latest = contents.find((c) => c.sectionKey === s.key && c.kind === s.kind) ?? null;
         if (!latest) return { done: false, summary: s.kind === 'inputs' ? 'Not bound yet' : 'Not filled in yet', waitingFor: s.kind === 'inputs' ? 'Bind the environment and dataset versions released in Studio.' : `Fill in ${s.title} and confirm it.` };
         const problems = sectionContentProblems(form, s, latest.content);
         const confirmed = approved.has(`section:${latest.id}`);

@@ -12,7 +12,7 @@ export async function taskContextV2(db: Db | Tx, clientId: string, project: { id
     db.policyLibraryExport.findFirst({ where: { clientId, projectId: project.id }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } }),
     db.projectProfile.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }], select: { id: true, profileKey: true, version: true, body: true } }),
     db.projectContentApproval.findMany({ where: { clientId, projectId: project.id }, select: { contentType: true, contentId: true } }),
-    db.projectSectionContent.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ sectionKey: 'asc' }, { version: 'desc' }], select: { id: true, sectionKey: true, version: true, content: true } }),
+    db.projectSectionContent.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ sectionKey: 'asc' }, { version: 'desc' }], select: { id: true, sectionKey: true, kind: true, version: true, content: true } }),
   ]);
   const approved = new Set(approvals.map((a) => `${a.contentType}:${a.contentId}`));
 
@@ -37,15 +37,15 @@ export async function taskContextV2(db: Db | Tx, clientId: string, project: { id
   }
 
   // The newest confirmed content of a project-level section.
-  const confirmedContent = (key: string | undefined) => (key ? (contents.find((c) => c.sectionKey === key && approved.has(`section:${c.id}`)) ?? null) : null);
+  const confirmedContent = (key: string | undefined, kind: string) => (key ? (contents.find((c) => c.sectionKey === key && c.kind === kind && approved.has(`section:${c.id}`)) ?? null) : null);
   let dataset: TaskContextV2['dataset'] = null;
-  const binding = InputsBinding.safeParse(confirmedContent(sectionOf(form, 'inputs', 'project')?.key)?.content);
+  const binding = InputsBinding.safeParse(confirmedContent(sectionOf(form, 'inputs', 'project')?.key, 'inputs')?.content);
   if (binding.success) {
     const sent = await db.studioDatasetVersion.findUnique({ where: { clientId_alias_version: { clientId, alias: binding.data.dataset.alias, version: binding.data.dataset.version } }, select: { envelope: true } });
     const ids = (sent?.envelope as { body?: { case_ids?: unknown } } | undefined)?.body?.case_ids;
     dataset = { alias: binding.data.dataset.alias, version: binding.data.dataset.version, caseIds: Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : null };
   }
-  const defaults = RubricDefaults.safeParse(confirmedContent(sectionOf(form, 'rubric', 'project')?.key)?.content);
+  const defaults = RubricDefaults.safeParse(confirmedContent(sectionOf(form, 'rubric', 'project')?.key, 'rubric')?.content);
 
   const setup = await setupState(db, clientId, project);
   return {

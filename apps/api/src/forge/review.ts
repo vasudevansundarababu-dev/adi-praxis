@@ -1,5 +1,6 @@
 import { followUpsOf, provenanceSummary, stepToolWarnings, toolOptionLabel } from '@praxis/shared';
 import { jointTemplateSpec } from '../anvil/joint-template';
+import { formV2Of } from '../projects/setup';
 import { declaredToolIds } from '../anvil/tool-binding';
 import { sectionsProfile, suggestionStateOf } from '../tasks/suggestions/service';
 import { CoverageDimensions, forgeSlotSelector, normEmail, smeTaskStatus, type ForgeDecisionRequest, type ForgeSendBackRequest, type ForgeCorrectRequest, type ForgeTaskSelector, type SelectorSlot, type ForgePerson, type ForgeTaskRow, type ReviewerDecisionRequest, type ReviewerTaskStatus } from '@praxis/shared';
@@ -127,10 +128,13 @@ async function templateView(tx: Db | Tx, t: StageTask) {
   const template = await templateRef(tx, t.project.templateId);
   // The template's chosen form, or its workflow's default form.
   const profile = profileFor({ workflowName: template.workflowName, profileId: template.profileId });
+  // E-021: a template whose form declares sections by kind; the review page reads the task by kind.
+  const sectionsForm = await formV2Of(tx, { workflowName: template.workflowName, profileId: template.profileId ?? null });
   return {
     workflow: template.workflowName,
     profileId: profile?.profileId ?? template.profileId ?? null,
     profile,
+    sectionsForm,
     coverageDimensions: template.coverageDimensions,
   };
 }

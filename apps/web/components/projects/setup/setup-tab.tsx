@@ -2,6 +2,7 @@ import { SECTION_KIND_HELP, type SectionKind } from '@praxis/shared';
 import Link from 'next/link';
 import { PolicyTabs } from '@/components/policy/policy-tabs';
 import { apiGet } from '@/lib/api';
+import { MovePanel, type MoveState } from './move-panel';
 import { ProfilesPanel, type ProfileItem } from './profiles-panel';
 import { SectionContentPanel, type SectionData } from './section-content';
 import { SopLibrary, type SopItem } from './sop-library';
@@ -76,10 +77,11 @@ const help = (kind: SectionKind, own: string | null) => (
 
 export async function ProjectSetupTab({ projectId, setup, section }: { projectId: string; setup: SetupData; section?: string }) {
   const kinds = new Set(setup.sections.map((s) => s.kind));
-  const [profiles, sops, contents] = await Promise.all([
+  const [profiles, sops, contents, move] = await Promise.all([
     kinds.has('profile') ? apiGet<{ items: ProfileItem[] }>(`/projects/${projectId}/setup/profiles`) : Promise.resolve(null),
     kinds.has('sop') ? apiGet<{ items: SopItem[]; latestRevision: number | null }>(`/projects/${projectId}/setup/sops`) : Promise.resolve(null),
     Promise.all(setup.sections.filter((s) => !['rules', 'sop', 'profile'].includes(s.kind)).map(async (s) => [s.key, (await apiGet<SectionData>(`/projects/${projectId}/setup/sections/${s.key}`)).data] as const)),
+    apiGet<MoveState>(`/projects/${projectId}/setup/move`),
   ]);
   const content = new Map(contents);
 
@@ -134,6 +136,7 @@ export async function ProjectSetupTab({ projectId, setup, section }: { projectId
       <p className="max-w-3xl text-sm text-fg-muted">
         This project is built from <span className="font-medium text-fg">{setup.template.name}</span>, version {setup.template.version}. The template decides these setup sections and the sections of every task ({setup.taskSections.map((t) => t.title).join(' · ')}).
       </p>
+      {move.data?.successor && <MovePanel projectId={projectId} state={move.data} />}
       <Readiness setup={setup} />
       {tabs.length > 0 && <PolicyTabs tabs={tabs} initial={initial} param="section" label="Project setup sections" idPrefix="setup" />}
     </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { getFieldValue, isArrayType, itemFieldsOf, PROFILE_SECTIONS, scoreKeysFor, type ForgeComment, type ItemField, type ProjectPersonDto, type RubricView, type SectionKey, type TemplateProfile, type ValidationRunDto, publicText, ISSUE_OWNER_LABEL } from '@praxis/shared';
+import { SectionsReadView } from './sections-read-view';
 import { RubricReadOnly } from './rubric-readonly';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -41,7 +42,7 @@ export interface ForgeTaskView {
   project: { id: string; name: string };
   author: { name: string; email: string | null } | null;
   reviewer: { name: string; email: string | null } | null;
-  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null };
+  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null; sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null };
   output: Record<string, unknown> | null;
   outputVersion: number | null;
   versions: { version: number; submittedAt: string }[];
@@ -491,7 +492,7 @@ export function DecisionBox({ projectId, view }: { projectId: string; view: Forg
   const [f, setF] = useState<DecisionForm>(() => ({ ...emptyForm(), edgeCase: view.coverageTags?.edgeCase ?? '' }));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const sections = view.template.profile?.sections.map((s) => ({ key: s.key, title: s.title })) ?? PROFILE_SECTIONS.map((s) => ({ key: s.key, title: s.title }));
+  const sections = view.template.sectionsForm ? view.template.sectionsForm.sections.filter((s) => s.level === 'task').map((s) => ({ key: s.key, title: s.title })) : (view.template.profile?.sections.map((s) => ({ key: s.key, title: s.title })) ?? PROFILE_SECTIONS.map((s) => ({ key: s.key, title: s.title })));
   const needs = {
     checklistKeys: view.checklist.map((c) => c.key),
     checklistRequired: view.checklistRequired,
@@ -889,7 +890,7 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
 
       <ChangeAuthor projectId={projectId} view={view} people={people} />
 
-      <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />
+      {view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
 
       {view.status === 'ACCEPTED' && recordId && <ValidateCard projectId={projectId} recordId={recordId} initial={exportState?.runs ?? []} />}
 

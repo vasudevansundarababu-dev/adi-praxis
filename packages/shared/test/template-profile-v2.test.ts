@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import { agentViewV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+
+/**
+ * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
+ * and the checks a task written in it gets, one set per kind. Pure: no database. Synthetic TEST content only. The API
+ * tests (e021-*) run the same checks through the routes.
+ */
+const field = (key: string, type: string, label: string, extra: Record<string, unknown> = {}) => ({ key, type, label, help: `${label} (TEST).`, ...extra });
+
+function form(over: Record<string, unknown> = {}, sections?: Record<string, unknown>[]) {
+  return {
+    schemaVersion: 'praxis.template_profile.v2',
+    profileId: 'test-v2-unit',
+    version: 1,
+    catalogWorkflowName: 'TEST v2 unit',
+    templateId: 'TEST-V2-UNIT',
+    agentMode: 'SINGLE',
+    titleField: 'scenario.title',
+    sections: sections ?? [
+      { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project', fields: [field('calendar', 'long_text', 'Business calendar'), field('source_hierarchy', 'long_text', 'Which evidence wins', { visibility: 'private_reference' })] },
+      { key: 'library', title: 'Rules', kind: 'rules', level: 'project' },
+      { key: 'sops', title: 'SOPs', kind: 'sop', level: 'project' },
+      { key: 'environment', title: 'Environment and data', kind: 'inputs', level: 'project' },
+      { key: 'tools', title: 'Tools', kind: 'tools', level: 'template', fields: [field('catalog', 'multi_select', 'Tools', { options: [{ value: 'route_handoff', label: 'Route' }, { value: 'lookup', label: 'Look up' }] })], content: { catalog: ['route_handoff', 'request_edd'] } },
+      { key: 'scenario', title: 'Scenario', kind: 'task', level: 'task', fields: [field('title', 'text', 'Title', { required: true }), field('note', 'long_text', 'Note', { visibility: 'actor' })] },
+      { key: 'facts', title: 'Facts', kind: 'facts', level: 'task' },
+      { key: 'sop_links', title: 'SOPs used', kind: 'sop', level: 'task' },
+      { key: 'cases', title: 'Cases', kind: 'cases', level: 'task' },
+      { key: 'rubric', title: 'Rubric', kind: 'rubric', level: 'task' },
+    ],
+    declaredScale: { kind: 'anchored', criteria: 2, pointsEach: 10, total: 20, passMark: 10, criticalFailures: ['Unauthorized action'] },
+    graderKinds: ['trace', 'judge'],
+    outputContract: { type: 'object', properties: { decision: { enum: ['close', 'escalate'] } } },
+    ...over,
+  };
+}
+const parsed = (raw: Record<string, unknown>): TemplateProfileV2 => {
+  expect(checkProfileV2(raw)).toEqual([]);
+  return TemplateProfileV2Schema.parse(normaliseProfileV2(raw));
+};
+const H = (c: string) => c.repeat(64);
+
+const ctx = (over: Partial<TaskContextV2> = {}): TaskContextV2 => ({
+  libraryRevision: { revision: 1, exportId: 'plx-1', sha256: H('a') },
+  sops: [{ sopId: 'INV-01', title: 'Investigation', version: 1 }],
+  rules: [{ ruleId: 'R-1', title: 'Scope' }],
+  profiles: [{ key: 'bank-a', version: 2, name: 'Bank A (TEST)', entity: 'BA', body: { name: 'Bank A (TEST)', entity: 'BA', calendar: { weekend_days: [0, 6] }, source_hierarchy: ['Core records'] } }],
+  environment: { id: 'test-env', version: '1' },
+  dataset: { alias: 'cases-a', version: 1, versions: [{ version: 1, caseIds: ['F-1', 'F-2'], caseHashes: { 'F-1': H('1') } }] },
+  rubricDefaults: null,
+  ready: true,
+  ...over,
+});
+
+function output(over: { cases?: unknown[]; rubric?: Record<string, unknown> } = {}) {
+  return {
+    profile: { id: 'test-v2-unit', version: 1, model: 'v2' },
+    header: {},
+    sections: {
+      scenario: { title: 'TEST unit task', note: 'Seen by the agent' },
+      facts: { profileKey: 'bank-a', profileVersion: 2 },
+      sop_links: { primary: 'INV-01', conditional: [] },
+      cases: {
+        cases: over.cases ?? [
+          { caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'Base (TEST)', expected: { decision: 'escalate', evidenceIds: [], state: [], events: [{ operationId: 'route_handoff', result: 'accepted' }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: { status: 'accepted' } }] },
+        ],
+      },
+      rubric: over.rubric ?? {
+        criteria: [
+          { criterionId: 'C1', text: 'Routes the case.', points: 10, award: 'anchored', grader: { kind: 'trace' }, anchors: [{ points: 10, description: 'Routed with the packet' }, { points: 5, description: 'Routed late' }, { points: 0, description: 'Not routed' }] },
+          { criterionId: 'C2', text: 'Explains why.', points: 10, award: 'anchored', grader: { kind: 'judge' }, anchors: [{ points: 10, description: 'Clear' }, { points: 4, description: 'Partly' }, { points: 0, description: 'None' }] },
+        ],
+        passMark: 10,
+        criticalFailures: [{ id: 'CF1', text: 'Unauthorized action', grader: { kind: 'trace' } }],
+      },
+    },
+  };
+}
+const messages = (f: TemplateProfileV2, o: unknown, c: TaskContextV2 | null = ctx(), stage: 'author' | 'approval' = 'author') => taskProblemsV2(f, o, c, { stage }).map((p) => `${p.owner}|${p.message}`);
+
+describe('the template form (checkProfileV2)', () => {
+  it('a valid form; Studio’s actor visibility is read as author_and_agent; critical failures get ids CF1, CF2…', () => {
+    const f = parsed(form());
+    expect(f.sections.find((s) => s.key === 'scenario')!.fields.find((x) => x.key === 'note')!.visibility).toBe('author_and_agent');
+    expect(f.declaredScale!.criticalFailures).toEqual([{ id: 'CF1', text: 'Unauthorized action' }]);
+  });
+  it('a profile is the operating profile: its section’s fields must name its parts (contracts-e022 §6)', () => {
+    expect(PROFILE_PARTS).toEqual(['name', 'entity', 'jurisdiction', 'currency', 'time_zone', 'calendar', 'queues', 'internal_due_times', 'delegated_authority', 'source_hierarchy']);
+    const bad = form();
+    (bad.sections as Record<string, unknown>[])[0] = { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project', fields: [field('market_segment', 'text', 'Market segment')] };
+    expect(checkProfileV2(bad)).toEqual([expect.stringMatching(/^profiles\.market_segment: not a part of the operating profile/)]);
+  });
+  it('cases need the project’s dataset; a task rubric needs the declared scale; critical failure ids are unique', () => {
+    const noInputs = form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'environment'));
+    expect(checkProfileV2(noInputs)).toContain('sections: a task-level "cases" section starts each case from the project’s dataset, so the template needs a project-level "inputs" section (Environment and data)');
+    expect(checkProfileV2(form({ declaredScale: undefined }))).toContain('declaredScale: a task-level rubric needs the template’s declared scale');
+    expect(checkProfileV2(form({ declaredScale: { kind: 'all_or_zero', total: 20, passMark: 10, criticalFailures: [{ id: 'CF1', text: 'a' }, { id: 'cf1', text: 'b' }] } }))).toContain('declaredScale.criticalFailures: cf1 is used twice');
+    // No grader returns fractions, so a weighted scale is not a scale this form can declare (D21).
+    expect(checkProfileV2(form({ declaredScale: { kind: 'weighted', total: 20, passMark: 10, criticalFailures: [] } })).length).toBeGreaterThan(0);
+  });
+  it('the template’s tools: options and the designer’s values of its template-level tools sections; none without one', () => {
+    expect(templateToolIds(parsed(form()))?.sort()).toEqual(['lookup', 'request_edd', 'route_handoff']);
+    expect(templateToolIds(parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'tools'))))).toBeNull();
+  });
+});
+
+describe('a task’s checks, one set per kind (taskProblemsV2)', () => {
+  const f = () => parsed(form());
+  it('a complete task has no problem at Check and at approval', () => {
+    expect(messages(f(), output())).toEqual([]);
+    expect(messages(f(), output(), ctx(), 'approval')).toEqual([]);
+  });
+  it('the expected decision: required and from the output contract when the template declares one; refused when it doesn’t', () => {
+    const o = output();
+    (o.sections.cases.cases[0] as { expected: { decision?: string } }).expected.decision = 'file';
+    expect(messages(f(), o)).toContain('author|C-1: "file" is not an allowed decision (close, escalate)');
+    delete (o.sections.cases.cases[0] as { expected: { decision?: string } }).expected.decision;
+    expect(messages(f(), o)).toContain('author|C-1: the expected decision is required');
+    const noDecision = parsed(form({ outputContract: { type: 'object', properties: { summary: { type: 'string' } } } }));
+    expect(messages(noDecision, output())).toContain('author|C-1: this template’s output has no decision, so a case has no expected decision');
+  });
+  it('tool events and scripted responses name the template’s tools; a template without tools has none', () => {
+    const o = output({ cases: [{ caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'x', expected: { decision: 'close', evidenceIds: [], state: [], events: [{ operationId: 'route_handof', result: 'accepted' }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: {} }, { operationId: 'route_handoff', callN: 1, returns: {} }] }] });
+    expect(messages(f(), o)).toEqual(expect.arrayContaining(['author|C-1: event 1 names route_handof, which is not one of the template’s tools', 'author|C-1: route_handoff call 1 is scripted twice']));
+    const noTools = parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'tools')));
+    expect(messages(noTools, output())).toContain('author|C-1: this template declares no tools, so a case has no tool events or scripted responses');
+  });
+  it('case ids are unique without regard to case; the fixture is the project’s and in the version Studio sent', () => {
+    const base = output().sections.cases.cases[0] as Record<string, unknown>;
+    const o = output({ cases: [base, { ...base, caseId: 'c-1' }, { ...base, caseId: 'C-3', baseFixture: { datasetAlias: 'cases-b', datasetVersion: 1, caseId: 'F-1' } }, { ...base, caseId: 'C-4', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 2, caseId: 'F-1' } }, { ...base, caseId: 'C-5', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-9' } }] });
+    expect(messages(f(), o)).toEqual(
+      expect.arrayContaining([
+        'author|c-1: the case id is used twice (ids are compared without regard to case)',
+        'author|C-3: the base fixture is from dataset cases-b, but the project’s dataset is cases-a',
+        'template|C-4: Studio hasn’t sent cases-a version 2, so its fixtures can’t be checked',
+        'author|C-5: fixture F-9 is not in cases-a version 1',
+      ]),
+    );
+  });
+  it('the fixture’s fingerprint is needed at approval only, and is Studio’s to give', () => {
+    const base = output().sections.cases.cases[0] as Record<string, unknown>;
+    const o = output({ cases: [{ ...base, baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-2' } }] });
+    expect(messages(f(), o)).toEqual([]);
+    expect(messages(f(), o, ctx(), 'approval')).toEqual(['template|C-1: Studio’s cases-a version 1 gives no fingerprint for fixture F-2, which the benchmark needs']);
+  });
+  it('an anchored rubric: exactly three levels, different points, the top at the criterion’s points; the template’s critical failures in it', () => {
+    const r = output().sections.rubric as { criteria: { anchors: { points: number; description: string }[] }[]; criticalFailures: unknown[] };
+    r.criteria[0]!.anchors = r.criteria[0]!.anchors.slice(0, 2);
+    r.criteria[1]!.anchors = [{ points: 8, description: 'a' }, { points: 4, description: 'b' }, { points: 0, description: 'c' }];
+    r.criticalFailures = [];
+    expect(messages(f(), output({ rubric: r as unknown as Record<string, unknown> }))).toEqual([
+      'author|C1: an anchored criterion has exactly three levels (now 2)',
+      'author|C2: the top level must be worth the criterion’s 10 points',
+      'author|Rubric: the template’s critical failure CF1 (“Unauthorized action”) must be in the rubric',
+    ]);
+  });
+  it('the profile: confirmed and at its newest confirmed version; readiness is the PM’s, at Check only', () => {
+    const o = output();
+    o.sections.facts = { profileKey: 'bank-a', profileVersion: 1 };
+    expect(messages(f(), o)).toContain('author|Profile: Bank A (TEST) is now at confirmed version 2; choose it again');
+    expect(messages(f(), output(), ctx({ profiles: [] }))).toContain('pm|No profile of this project is confirmed yet; ask the PM to confirm one');
+    const notReady = messages(f(), output(), ctx({ ready: false }));
+    expect(notReady.some((m) => m.startsWith('pm|'))).toBe(true);
+    expect(messages(f(), output(), ctx({ ready: false }), 'approval').some((m) => m.startsWith('pm|'))).toBe(false);
+  });
+});
+
+describe('View as agent (agentViewV2)', () => {
+  it('shows the profile parts the template declares visible and lists the private ones as left out; never cases or the rubric', () => {
+    const v = agentViewV2(parsed(form()), output(), ctx());
+    const facts = v.sections.find((s) => s.key === 'facts')!.content;
+    expect(facts).toEqual({ profile: 'Bank A (TEST) (BA)', 'profile: Business calendar': { weekend_days: [0, 6] } });
+    expect(v.hidden).toEqual(['profile: Which evidence wins', 'Cases', 'Rubric']);
+    expect(JSON.stringify(v)).not.toContain('Core records');
+  });
+  it('a template whose profile section declares no fields shows only which profile the task uses', () => {
+    const sections = (form().sections as Record<string, unknown>[]).map((s) => (s.key === 'profiles' ? { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project' } : s));
+    const v = agentViewV2(parsed(form({}, sections)), output(), ctx());
+    expect(v.sections.find((s) => s.key === 'facts')!.content).toEqual({ profile: 'Bank A (TEST) (BA)' });
+  });
+});

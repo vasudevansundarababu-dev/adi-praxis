@@ -16,6 +16,7 @@ import {
   type SectionKind,
   type TemplateProfileV2,
 } from '@praxis/shared';
+import { templateEnvironmentKey } from '../anvil/coverage-client';
 import type { Db, Tx } from '../db';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
 
@@ -40,7 +41,7 @@ export async function formV2Of(db: Db | Tx, t: { workflowName: string; profileId
 
 /** The project's template version and its v2 form (null for an S1–S8 form). */
 export async function projectFormV2(db: Db | Tx, project: { templateId: string }) {
-  const template = await db.template.findUnique({ where: { id: project.templateId }, select: { id: true, workflowName: true, profileId: true, version: true, lineageId: true } });
+  const template = await db.template.findUnique({ where: { id: project.templateId }, select: { id: true, workflowName: true, profileId: true, version: true, lineageId: true, anvilSpec: true } });
   if (!template) return null;
   const form = await formV2Of(db, template);
   return form ? { template, form } : null;
@@ -49,11 +50,17 @@ export async function projectFormV2(db: Db | Tx, project: { templateId: string }
 /** Kinds with their own store: their content is not a ProjectSectionContent row. */
 export const OWN_STORE_KINDS: readonly SectionKind[] = ['rules', 'sop', 'profile'];
 
+/** The environment family a template declares (`aml-uc2-env@1` → `aml-uc2-env`), or null when it declares none. */
+export const environmentFamilyOf = (anvilSpec: unknown) => templateEnvironmentKey(anvilSpec)?.split('@')[0] ?? null;
+
 /** Why a project-level section's content cannot be saved (empty = it can). Pure. */
-export function sectionContentProblems(form: TemplateProfileV2, section: ProfileSectionV2, content: unknown): string[] {
+export function sectionContentProblems(form: TemplateProfileV2, section: ProfileSectionV2, content: unknown, opts: { environmentFamily?: string | null } = {}): string[] {
   if (section.kind === 'inputs') {
     const r = InputsBinding.safeParse(content);
-    return r.success ? [] : r.error.issues.map((i) => `${i.path.join('.') || 'binding'}: ${i.message}`);
+    if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'binding'}: ${i.message}`);
+    // E-021 §3.5 2d: the environment released in Studio for this template (any of its released versions).
+    if (opts.environmentFamily && r.data.environment.id !== opts.environmentFamily) return [`The environment must be ${opts.environmentFamily}, the template’s own (not ${r.data.environment.id})`];
+    return [];
   }
   if (section.kind === 'rubric') {
     const r = RubricDefaults.safeParse(content);
@@ -144,7 +151,7 @@ export async function setupState(db: Db | Tx, clientId: string, project: { id: s
         // Content counts only under the kind it was written for (a key reused for another kind starts empty).
         const latest = contents.find((c) => c.sectionKey === s.key && c.kind === s.kind) ?? null;
         if (!latest) return { done: false, summary: s.kind === 'inputs' ? 'Not bound yet' : 'Not filled in yet', waitingFor: s.kind === 'inputs' ? 'Bind the environment and dataset versions released in Studio.' : `Fill in ${s.title} and confirm it.` };
-        const problems = sectionContentProblems(form, s, latest.content);
+        const problems = sectionContentProblems(form, s, latest.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
         const confirmed = approved.has(`section:${latest.id}`);
         let summary = confirmed ? `Confirmed (version ${latest.version})` : `Version ${latest.version} is not confirmed`;
         if (s.kind === 'inputs' && !problems.length) {

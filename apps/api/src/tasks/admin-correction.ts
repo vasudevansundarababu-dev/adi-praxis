@@ -1,5 +1,6 @@
 import type { Prisma, TaskInstance, Template } from '@prisma/client';
-import { jsonDiff } from '@praxis/shared';
+import { jsonDiff, taskSectionsOf, taskShapeProblemsV2 } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
 import { jointTemplateSpec } from '../anvil/joint-template';
 import { writeApprovedRecord } from '../dataset/approved-records';
 import type { Tx } from '../db';
@@ -53,14 +54,17 @@ export async function correctApproved(
   const changes = jsonDiff(current, next);
   if (!changes.length) throw new AppError(400, 'NO_CHANGE', 'The correction changes nothing.');
   const template = t.project.template;
-  // A Studio (joint) template's form is in its spec; the package check below compares the task with that form.
-  const shape = jointTemplateSpec(template) ? [] : profileSaveProblems(template, next);
+  // D-147: a form with sections by kind is checked as the author's save is (its task-level sections, its shape); a Studio
+  // (joint) template's S1–S8 form is in its spec, compared by the package check below.
+  const formV2 = await formV2Of(tx, template);
+  if (formV2 && !taskSectionsOf(formV2).some((s) => s.key === body.section)) throw new AppError(422, 'UNKNOWN_FIELD', `The task has no section ${body.section}.`);
+  const shape = formV2 ? taskShapeProblemsV2(formV2, next) : jointTemplateSpec(template) ? [] : profileSaveProblems(template, next);
   if (shape.length) throw new AppError(422, 'INVALID_PROFILE_OUTPUT', `This correction does not fit the template’s form: ${shape.join(' ')}`, { problems: shape });
   const locked = caseLockProblem(t.input, next);
   if (locked) throw new AppError(422, 'CASE_SELECTOR_LOCKED', locked);
 
   // Every check runs on the corrected content; any blocking problem stops the correction and nothing changes.
-  const blocker = approvalExportBlocker(template, t, next);
+  const blocker = await approvalExportBlocker(tx, template, t, next);
   if (blocker) throw new AppError(409, 'NOT_EXPORTABLE', blocker);
   const corrected = { ...t, output: next as Prisma.JsonValue };
   const integrity = await approvalIntegrity(tx, corrected);

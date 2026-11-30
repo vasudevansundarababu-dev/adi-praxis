@@ -1,17 +1,21 @@
-import { agentViewV2, sectionValue, taskSectionsOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TemplateProfileV2 } from '@praxis/shared';
-import type { ApprovedTaskRecord } from '@prisma/client';
+import { sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, type CriticalFailure, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { jcsSha256 } from '../anvil/jcs';
+import { rlgymProjectId } from '../anvil/project-ids';
 import type { Db, Tx } from '../db';
-import { rlgymProjectId } from '../anvil/rlgym-export';
+import { datasetVersions } from '../projects/task-context';
 
 /**
- * E-022 content as data (contracts-e022 §0): every piece of content travels in one envelope with a JCS SHA-256 of its
- * body, its owner app, its approval and the exact versions it pins. Authoring owns library_revision, profile, task,
- * task_cases and rubric. The bodies are built only from immutable rows (the approved record, the form by id, versions
- * chosen by the approval time), so an envelope's hash never changes once issued.
+ * E-022 content as data (contracts-e022 §0, agreed with Studio and the RL Gym on 30 Nov 2026): every piece of content
+ * travels in one envelope: its schema, id, version, the JCS SHA-256 of its body, its owner app, its approval and the exact
+ * versions it pins. Authoring owns library_revision, profile, task, task_cases and rubric.
+ * A template-driven task's three envelopes are issued once, at approval (`issueTaskEnvelopes`), from the approved record
+ * and the pins written into it, and stored (`ContentEnvelope`). Export and the content API serve the stored envelopes:
+ * nothing is recomputed, so an envelope's hash never changes once issued.
  */
 export const CONTENT_ENVELOPE = 'adi.content.v1' as const;
 export type ContentType = 'library_revision' | 'profile' | 'task' | 'task_cases' | 'rubric';
+export const bodySchemaOf = (type: ContentType) => `urn:adi-labs:content:${type}:v1`;
 export interface ContentPin {
   content_type: string;
   id: string;
@@ -21,6 +25,7 @@ export interface ContentPin {
 export interface ContentEnvelope {
   schema_version: typeof CONTENT_ENVELOPE;
   content_type: ContentType;
+  body_schema: string;
   id: string;
   version: string;
   sha256: string;
@@ -32,110 +37,121 @@ export interface ContentEnvelope {
 }
 
 export function envelope(content_type: ContentType, id: string, version: number | string, body: Record<string, unknown>, created: Date, approval: ContentEnvelope['approval'], pins: ContentPin[] = []): ContentEnvelope {
-  return { schema_version: CONTENT_ENVELOPE, content_type, id, version: String(version), sha256: jcsSha256(body), owner_app: 'authoring', created_at: created.toISOString(), approval, pins, body };
+  return { schema_version: CONTENT_ENVELOPE, content_type, body_schema: bodySchemaOf(content_type), id, version: String(version), sha256: jcsSha256(body), owner_app: 'authoring', created_at: created.toISOString(), approval, pins, body };
 }
 
-const snakeEvent = (e: TaskCase['expected']['events'][number]) => ({ operation_id: e.operationId, ...(e.argumentsMatch && Object.keys(e.argumentsMatch).length ? { arguments_match: e.argumentsMatch } : {}), result: e.result });
+/** The declared scale as the RL Gym compares it with the pinned template's (snake case; equal on both sides). */
+export function declaredScaleBody(form: TemplateProfileV2) {
+  const d = form.declaredScale;
+  if (!d) return null;
+  return { kind: d.kind, ...(d.criteria !== undefined ? { criteria: d.criteria } : {}), ...(d.pointsEach !== undefined ? { points_each: d.pointsEach } : {}), total: d.total, pass_mark: d.passMark, critical_failures: d.criticalFailures.map((c) => ({ id: c.id, text: c.text })) };
+}
 
-/** The three bodies of a v2 task: what the agent works from, the hidden cases with their keys, and the rubric. Pure. */
-export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }) {
-  const view = agentViewV2(form, output);
-  const sections = Object.fromEntries(view.sections.map((s) => [s.key, { title: s.title, kind: s.kind, content: s.content }]));
+/** The task's pins as envelope pins (contracts-e022 §0.1). */
+export function pinList(projectId: string, pins: TaskPinsV2): ContentPin[] {
+  return [
+    ...(pins.libraryRevision ? [{ content_type: 'library_revision', id: pins.libraryRevision.id, version: String(pins.libraryRevision.revision), sha256: pins.libraryRevision.sha256 }] : []),
+    ...(pins.profile ? [{ content_type: 'profile', id: `${rlgymProjectId(projectId)}.${pins.profile.key}`, version: String(pins.profile.version), sha256: pins.profile.sha256 }] : []),
+    ...(pins.environment ? [{ content_type: 'environment_spec', id: pins.environment.id, version: pins.environment.version }] : []),
+    ...(pins.dataset ? [{ content_type: 'dataset_version', id: pins.dataset.alias, version: String(pins.dataset.version) }] : []),
+  ];
+}
+
+/**
+ * The three bodies of a v2 task (contracts-e022 §7–§9 as agreed with the RL Gym). Pure.
+ * - task: the template reference, the title, `sections` (task-level, declared agent-visible fields only), the SOP links,
+ *   the decision points and the profile. No case, key or rubric.
+ * - task_cases: per case the base fixture with its envelope's SHA-256, the change, the clock, the hidden expected
+ *   outcome and the scripted responses. The engine gets the script and clock; the grader gets `expected`.
+ * - rubric: criteria in the declared scale, the pass mark in points, the critical failures with their detectors.
+ */
+export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null) {
   const of = (kind: string) => taskSectionsOf(form).find((s) => s.kind === kind) ?? null;
-  const links = of('sop') ? (sectionValue(output, of('sop')!.key) as SopLinks) : {};
+  const links = (of('sop') ? sectionValue(output, of('sop')!.key) : {}) as SopLinks;
   const procedure = of('procedure') ? sectionValue(output, of('procedure')!.key) : {};
   const facts = of('facts') ? sectionValue(output, of('facts')!.key) : {};
   const casesSec = of('cases') ? sectionValue(output, of('cases')!.key) : {};
   const rubricSec = (of('rubric') ? sectionValue(output, of('rubric')!.key) : {}) as Partial<RubricContent>;
   const task = {
     template: { id: template.studioKey, forge_template_id: template.forgeTemplateId, forge_version: template.forgeVersion, profile_id: form.profileId, profile_version: form.version },
-    title: view.title,
-    sections,
+    title: taskTitleV2(form, output),
+    sections: taskBodySectionsV2(form, output),
     ...(links.primary ? { primary_sop: links.primary } : {}),
     conditional_sops: links.conditional ?? [],
     decision_points: ((procedure.decisionPoints as DecisionPoint[] | undefined) ?? []).map((d) => ({ step: d.step, ...(d.ruleId ? { rule_id: d.ruleId } : {}), ...(d.sopId ? { sop_id: d.sopId } : {}), record: d.record ?? [] })),
-    facts: Object.fromEntries(Object.entries(facts).filter(([k]) => k !== 'profileKey' && k !== 'profileVersion')),
-    ...(typeof facts.profileKey === 'string' ? { profile: { key: facts.profileKey, version: facts.profileVersion ?? null } } : {}),
+    ...(typeof facts.profileKey === 'string' && typeof facts.profileVersion === 'number' ? { profile: { key: facts.profileKey, version: facts.profileVersion } } : {}),
   };
   const task_cases = {
-    cases: ((casesSec.cases as TaskCase[] | undefined) ?? []).map((c) => ({
-      case_id: c.caseId,
-      ...(c.baseFixture ? { case_ref: { dataset_alias: c.baseFixture.datasetAlias, dataset_version: c.baseFixture.datasetVersion, case_id: c.baseFixture.caseId } } : {}),
-      change: c.change,
-      ...(c.variant ? { variant: c.variant } : {}),
-      ...(c.clock?.now ? { clock: { now: c.clock.now } } : {}),
-      expected: {
-        decision: c.expected.decision,
-        evidence_ids: c.expected.evidenceIds ?? [],
-        state: (c.expected.state ?? []).map((s) => ({ collection: s.collection, match: s.match, fields: s.fields })),
-        events: (c.expected.events ?? []).map(snakeEvent),
-        critical_controls: c.expected.criticalControls ?? [],
-      },
-      script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
-    })),
+    cases: ((casesSec.cases as TaskCase[] | undefined) ?? []).map((c) => {
+      const f = c.baseFixture;
+      const sha = f ? caseHash(f.datasetAlias, f.datasetVersion, f.caseId) : null;
+      return {
+        case_id: c.caseId,
+        ...(f ? { case_ref: { dataset_alias: f.datasetAlias, dataset_version: f.datasetVersion, case_id: f.caseId, ...(sha ? { sha256: sha } : {}) } } : {}),
+        change: c.change,
+        ...(c.variant ? { variant: c.variant } : {}),
+        ...(c.clock?.now ? { clock: { now: c.clock.now } } : {}),
+        expected: {
+          ...(c.expected.decision ? { decision: c.expected.decision } : {}),
+          evidence_ids: c.expected.evidenceIds ?? [],
+          state: (c.expected.state ?? []).map((s) => ({ collection: s.collection, match: s.match, fields: s.fields })),
+          events: (c.expected.events ?? []).map((e) => ({ operation_id: e.operationId, ...(e.argumentsMatch && Object.keys(e.argumentsMatch).length ? { arguments_match: e.argumentsMatch } : {}), result: e.result })),
+          critical_controls: c.expected.criticalControls ?? [],
+        },
+        script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
+      };
+    }),
   };
   const rubric = {
-    criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, grader: { kind: c.grader?.kind, ...(c.grader?.configRef ? { config_ref: c.grader.configRef } : {}) }, ...(c.anchors?.length ? { anchors: c.anchors } : {}) })),
+    criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: { kind: c.grader.kind, ...(c.grader.configRef ? { config_ref: c.grader.configRef } : {}) } })),
     pass_mark: rubricSec.passMark ?? null,
-    critical_failures: rubricSec.criticalFailures ?? [],
-    declared_scale: form.declaredScale ?? null,
+    critical_failures: ((rubricSec.criticalFailures ?? []) as CriticalFailure[]).map((f) => ({ id: f.id, text: f.text, grader: { kind: f.grader.kind } })),
+    declared_scale: declaredScaleBody(form),
   };
   return { task, task_cases, rubric };
 }
 
-/** A record's revision: its place in its task's chain of approved records (1 for the first). */
-export async function recordRevision(db: Db | Tx, r: Pick<ApprovedTaskRecord, 'taskInstanceId' | 'seq'>) {
-  return db.approvedTaskRecord.count({ where: { taskInstanceId: r.taskInstanceId, seq: { lte: r.seq } } });
-}
+const contentIds = (taskId: string) => ({ task: taskId, task_cases: `${taskId}.cases`, rubric: `${taskId}.rubric` }) as const;
 
 /**
- * The versions a task pins, chosen by its approval time: the newest library revision published before it, its bank
- * profile version (from its facts), and the environment and dataset binding confirmed before it.
+ * Issues the three envelopes of an approved v2 record (at approval, inside its transaction) and stores them. The
+ * version is the record's place in its task's chain of approved records.
  */
-export async function recordPins(db: Db | Tx, projectId: string, r: Pick<ApprovedTaskRecord, 'reviewDecisionAt' | 'clientId'>, output: unknown, form: TemplateProfileV2): Promise<ContentPin[]> {
-  const at = r.reviewDecisionAt;
-  const pins: ContentPin[] = [];
-  const rev = await db.policyLibraryExport.findFirst({ where: { clientId: r.clientId, projectId, createdAt: { lte: at } }, orderBy: { revision: 'desc' }, select: { revision: true, bytes: true, bytesSha256: true } });
-  if (rev) {
-    let id = `project-${projectId}.library`;
-    try {
-      id = (JSON.parse(rev.bytes) as { library_id?: string }).library_id ?? id;
-    } catch {
-      /* keep the default id */
-    }
-    pins.push({ content_type: 'library_revision', id, version: String(rev.revision), sha256: rev.bytesSha256 });
-  }
-  const factsKey = taskSectionsOf(form).find((s) => s.kind === 'facts')?.key;
-  const facts = factsKey ? sectionValue(output, factsKey) : {};
-  if (typeof facts.profileKey === 'string' && typeof facts.profileVersion === 'number') {
-    const p = await db.projectProfile.findFirst({ where: { projectId, profileKey: facts.profileKey, version: facts.profileVersion }, select: { bodySha256: true } });
-    if (p) pins.push({ content_type: 'profile', id: `${rlgymProjectId(projectId)}.${facts.profileKey}`, version: String(facts.profileVersion), sha256: p.bodySha256 });
-  }
-  const inputsKey = form.sections.find((s) => s.kind === 'inputs' && s.level === 'project')?.key;
-  if (inputsKey) {
-    const confirmed = await db.projectContentApproval.findMany({ where: { projectId, contentType: 'section', approvedAt: { lte: at } }, select: { contentId: true } });
-    const binding = await db.projectSectionContent.findFirst({ where: { projectId, sectionKey: inputsKey, kind: 'inputs', id: { in: confirmed.map((c) => c.contentId) } }, orderBy: { version: 'desc' }, select: { content: true } });
-    const b = binding?.content as { environment?: { id: string; version: string }; dataset?: { alias: string; version: number } } | undefined;
-    if (b?.environment) pins.push({ content_type: 'environment_spec', id: b.environment.id, version: b.environment.version });
-    if (b?.dataset) pins.push({ content_type: 'dataset_version', id: b.dataset.alias, version: String(b.dataset.version) });
-  }
-  return pins;
+export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, form: TemplateProfileV2, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }) {
+  const pins = (record.output as { pins?: TaskPinsV2 }).pins;
+  if (!pins) throw new Error('A template-driven record is approved with its pins');
+  const version = await tx.approvedTaskRecord.count({ where: { taskInstanceId: record.taskInstanceId, seq: { lte: record.seq } } });
+  const hashes = new Map<string, Awaited<ReturnType<typeof datasetVersions>>>();
+  const cases = ((record.output as { sections?: Record<string, { cases?: TaskCase[] }> }).sections ?? {})[taskSectionsOf(form).find((s) => s.kind === 'cases')?.key ?? '']?.cases ?? [];
+  for (const alias of new Set(cases.map((c) => c.baseFixture?.datasetAlias).filter((x): x is string => !!x))) hashes.set(alias, await datasetVersions(tx, record.clientId, alias));
+  const caseHash = (alias: string, v: number, caseId: string) => hashes.get(alias)?.find((x) => x.version === v)?.caseHashes[caseId] ?? null;
+  const bodies = taskBodies(form, record.output, template, caseHash);
+  const approver = await tx.user.findUnique({ where: { id: record.reviewerId }, select: { roles: true } });
+  const approval = { state: 'approved' as const, by_role: approver?.roles.includes('ADMIN') ? 'admin' : approver?.roles.includes('PM') ? 'pm' : 'reviewer', at: record.reviewDecisionAt.toISOString() };
+  const ids = contentIds(record.taskInstanceId);
+  const pinned = pinList(record.projectId, pins);
+  const task = envelope('task', ids.task, version, bodies.task, record.createdAt, approval, pinned);
+  const taskPin = { content_type: 'task', id: task.id, version: task.version, sha256: task.sha256 };
+  const caseVersions = [...new Set(cases.filter((c) => c.baseFixture).map((c) => `${c.baseFixture!.datasetAlias}@${c.baseFixture!.datasetVersion}`))].map((x) => {
+    const [alias, v] = x.split('@');
+    return { content_type: 'dataset_version', id: alias!, version: v! };
+  });
+  const out = {
+    task,
+    task_cases: envelope('task_cases', ids.task_cases, version, bodies.task_cases, record.createdAt, approval, [taskPin, ...caseVersions]),
+    rubric: envelope('rubric', ids.rubric, version, bodies.rubric, record.createdAt, approval, [taskPin]),
+  };
+  for (const e of [out.task, out.task_cases, out.rubric])
+    await tx.contentEnvelope.create({ data: { clientId: record.clientId, projectId: record.projectId, recordId: record.id, contentType: e.content_type, contentId: e.id, version, sha256: e.sha256, envelope: e as unknown as Prisma.InputJsonValue } });
+  return { ...out, version, pins };
 }
 
-/** The task, task_cases and rubric envelopes of one approved v2 record. */
-export async function recordEnvelopes(db: Db | Tx, projectId: string, r: ApprovedTaskRecord, form: TemplateProfileV2, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }) {
-  const revision = await recordRevision(db, r);
-  const bodies = taskBodies(form, r.output, template);
-  const pins = await recordPins(db, projectId, r, r.output, form);
-  const approver = await db.user.findUnique({ where: { id: r.reviewerId }, select: { roles: true } });
-  const approval = { state: 'approved' as const, by_role: approver?.roles.includes('ADMIN') ? 'admin' : approver?.roles.includes('PM') ? 'pm' : 'reviewer', at: r.reviewDecisionAt.toISOString() };
-  const task = envelope('task', r.taskInstanceId, revision, bodies.task, r.createdAt, approval, pins);
-  const taskPin = { content_type: 'task', id: task.id, version: task.version, sha256: task.sha256 };
-  return {
-    revision,
-    task,
-    task_cases: envelope('task_cases', `${r.taskInstanceId}.cases`, revision, bodies.task_cases, r.createdAt, approval, [taskPin, ...pins.filter((p) => p.content_type === 'dataset_version')]),
-    rubric: envelope('rubric', `${r.taskInstanceId}.rubric`, revision, bodies.rubric, r.createdAt, approval, [taskPin]),
-    pins,
-  };
+/** The stored envelopes of one approved record (task, task_cases, rubric), or null when it has none. */
+export async function recordEnvelopes(db: Db | Tx, recordId: string) {
+  const rows = await db.contentEnvelope.findMany({ where: { recordId } });
+  const one = (t: string) => rows.find((r) => r.contentType === t)?.envelope as unknown as ContentEnvelope | undefined;
+  const task = one('task');
+  const cases = one('task_cases');
+  const rubric = one('rubric');
+  return task && cases && rubric ? { task, task_cases: cases, rubric, version: Number(task.version) } : null;
 }

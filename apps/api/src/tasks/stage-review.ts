@@ -183,7 +183,7 @@ export async function decideStageFor(tx: Tx, t: StageTask, reviewer: ReviewerIde
     // Owner, 23 Nov 2026: the approval that creates the dataset record first runs Validate's package check, so a task
     // the benchmark could not receive is never approved. The Expert's pass is not held up by a form problem.
     if (body.stage === 'PM_APPROVAL') {
-      const notExportable = approvalExportBlocker(t.project.template, t, authoredContent(t.output));
+      const notExportable = await approvalExportBlocker(tx, t.project.template, t, authoredContent(t.output));
       if (notExportable) throw new AppError(409, 'NOT_EXPORTABLE', notExportable);
     }
     const integrity = await approvalIntegrity(tx, t);

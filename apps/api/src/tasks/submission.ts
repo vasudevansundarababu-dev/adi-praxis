@@ -48,7 +48,7 @@ const v2Text = (form: Parameters<typeof agentViewV2>[0], output: unknown) => {
 };
 
 /** Every automated check for the task's current output (TASK-KYC section 5), without changing anything. */
-export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 'projectId' | 'taskType' | 'output' | 'input' | 'drafting' | 'revision'>, opts: { rubricChecks?: boolean; suggestionChecks?: boolean } = {}) {
+export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 'projectId' | 'taskType' | 'output' | 'input' | 'drafting' | 'revision'>, opts: { rubricChecks?: boolean; suggestionChecks?: boolean; skipV2Checks?: boolean } = {}) {
   const project = await tx.project.findUniqueOrThrow({ where: { id: task.projectId }, include: { template: true } });
   const template = await templateRef(tx, project.templateId);
   const def = definitionFor(template);
@@ -58,7 +58,7 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
   // do not apply to it.
   const formV2 = task.taskType === 'AUTHORING' ? await formV2Of(tx, project.template) : null;
   const checks: TaskCheck[] = formV2
-    ? [...taskChecksV2(formV2, output, await taskContextV2(tx, project.clientId, project, formV2)), ...draftingChecks(task)]
+    ? [...(opts.skipV2Checks ? [] : taskChecksV2(formV2, output, await taskContextV2(tx, project.clientId, project, formV2))), ...draftingChecks(task)]
     : [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
   const chat = chatOf(task);
   if (task.taskType === 'AUTHORING' && project.authoringExperience) checks.push({id:'authoring.consent',section:'W06',ok:!!chat.consent && !!chat.humanOnly,message:'Accept human-authorship terms and review this revision before submission'});
@@ -92,6 +92,8 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
     text: formV2 ? v2Text(formV2, output) : def.canonicalText(output),
     threshold: Number(project.template.similarityThreshold),
     lineageId: project.template.lineageId,
+    // D-146: a template-driven project is its own benchmark context, so near-duplicates are looked for in it alone.
+    similarProjectId: formV2 ? project.id : null,
   };
 }
 
@@ -150,8 +152,8 @@ export async function submitTask(
 }
 
 /** Near-duplicate search for the task's current text; replaces the task's stored similarity rows and embedding. */
-export async function refreshSimilarity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId'>, ev: Pick<Awaited<ReturnType<typeof evaluateTask>>, 'lineageId' | 'coverage' | 'keyInputs' | 'threshold'>, embedding: number[]) {
-  const similar = await findSimilar(tx, { taskId: t.id, lineageId: ev.lineageId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold });
+export async function refreshSimilarity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId'>, ev: Pick<Awaited<ReturnType<typeof evaluateTask>>, 'lineageId' | 'similarProjectId' | 'coverage' | 'keyInputs' | 'threshold'>, embedding: number[]) {
+  const similar = await findSimilar(tx, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold });
   await storeEmbedding(tx, t.id, embedding);
   await tx.similarityCheck.deleteMany({ where: { taskInstanceId: t.id } });
   await tx.similarityCheck.createMany({

@@ -11,7 +11,7 @@ import { MemoryEmailSender } from '../src/lib/email';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, login, resetDb, testConfig } from './helpers';
-import { UC2_PROFILE_ID, i01Output, makeReady, publishV2Template } from './e021-fixtures';
+import { NEXT_BANK_US, UC2_CASE_HASHES, UC2_PROFILE_ID, i01Output, makeReady, publishV2Template } from './e021-fixtures';
 
 /**
  * E-021 §3.5 step 4 (owner approved 30 Nov 2026): a task (one scenario) authored in the template's task-level sections,
@@ -76,8 +76,8 @@ describe('E-021: task forms built from the template', () => {
       libraryRevision: { revision: 1, exportId: 'plx-test-r1' },
       sops: [{ sopId: 'EDD-REQ', version: 1 }, { sopId: 'INV-01', version: 1 }],
       rules: [{ ruleId: 'R-UC2-SCOPE' }],
-      profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US' }],
-      dataset: { alias: 'uc2-cases', version: 1, caseIds: ['INV-101', 'INV-201'] },
+      profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US', body: NEXT_BANK_US }],
+      dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101', 'INV-201'], caseHashes: UC2_CASE_HASHES }] },
       rubricDefaults: { passMark: 75 },
       ready: true,
     });
@@ -99,12 +99,15 @@ describe('E-021: task forms built from the template', () => {
     expect(failing).toEqual(
       expect.arrayContaining([
         'facts: Case date: required',
-        'facts: Bank profile: required',
+        'facts: Profile: required',
         'sop_links: Primary SOP: required',
-        'decisions: Decision points: add at least one (step, the rule that decides it, the SOP it leads to, what to record)',
+        'decisions: Decision points: add at least one (step, the rule that settles it, the SOP it leads to, what to record)',
         'cases: Test cases: add at least one case with its hidden expected outcome',
         'rubric: Rubric: add the criteria',
         'rubric: Rubric: the pass mark is required',
+        // The template's critical failures must each be in the rubric, with how it is detected.
+        'rubric: Rubric: the template’s critical failure CF1 (“Unauthorized action or disclosure”) must be in the rubric',
+        'rubric: Rubric: the template’s critical failure CF4 (“False completion”) must be in the rubric',
       ]),
     );
 
@@ -120,11 +123,18 @@ describe('E-021: task forms built from the template', () => {
     expect((after.output as { sections: { cases: { cases: unknown[] } } }).sections.cases.cases).toHaveLength(2);
   });
 
-  it('a task can’t be submitted until the project’s setup is finished', async () => {
-    const { taskId, sme } = await assignedTask(false);
+  it('task authoring opens when the project’s setup is finished (E-021 §3.5 step 3): until then a save is refused, plainly', async () => {
+    const { pid, taskId, sme } = await assignedTask(false);
+    const before = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
+    const refused = await save(sme, taskId, i01Output());
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: 'PROJECT_NOT_READY', message: 'Task authoring opens when the project’s setup is finished (the PM’s Setup tab). Nothing you wrote is lost.' });
+    expect(refused.json().details.waitingFor.length).toBeGreaterThan(0);
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).revision).toBe(before.revision);
+    // The task can still be read (its form and what the project offers so far).
+    expect((await get(sme, `/me/tasks/${taskId}`)).json().taskContext.ready).toBe(false);
+    await makeReady(app, pm, pid);
     expect((await save(sme, taskId, i01Output())).statusCode).toBe(200);
-    const checks = (await post(sme, `/me/tasks/${taskId}/check`)).json().checks as { id: string; ok: boolean; message: string }[];
-    expect(checks.find((c) => c.id === 'sections.project.ready')).toMatchObject({ ok: false, message: 'The project’s setup is not finished yet (Setup tab); the PM finishes it before tasks are submitted' });
   });
 });
 
@@ -133,8 +143,9 @@ describe('E-021: the v2 checks and the agent view (pure)', () => {
     libraryRevision: { revision: 1, exportId: 'plx', sha256: 'a'.repeat(64) },
     sops: [{ sopId: 'EDD-REQ', title: 'EDD', version: 1 }, { sopId: 'INV-01', title: 'Investigation', version: 1 }],
     rules: [{ ruleId: 'R-UC2-SCOPE', title: 'Scope' }],
-    profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US' }],
-    dataset: { alias: 'uc2-cases', version: 1, caseIds: ['INV-101'] },
+    profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US', body: NEXT_BANK_US }],
+    environment: { id: 'aml-uc2-env', version: '1' },
+    dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101'], caseHashes: { 'INV-101': UC2_CASE_HASHES['INV-101']! } }] },
     rubricDefaults: { passMark: 75, criticalFailures: [] },
     ready: true,
   };
@@ -160,11 +171,13 @@ describe('E-021: the v2 checks and the agent view (pure)', () => {
         'C1: each criterion is worth 25 points in this template',
         'Rubric: points must add up to 100 (now 105)',
         'Conditional SOPs: INV-01 is already the primary SOP',
-        'Conditional SOPs: ESC-99 is not an approved SOP of the published library revision',
-        'Decision point 2: rule R-NOPE is not in the published library revision',
+        'Conditional SOPs: ESC-99 is not an approved SOP of the library revision',
+        'Decision point 2: rule R-NOPE is not in the library revision',
+        // EDD-REQ is no longer among the conditional SOPs, so the decision point can't lead to it.
+        'Decision point 2: EDD-REQ is not one of this task’s conditional SOPs',
         'I01-01: "file_sar" is not an allowed decision (recommend_closure, route_filing_review, keep_open_for_evidence)',
-        'I01-01: fixture INV-999 is not in dataset uc2-cases 1',
-        'I01-01: scripted outcome 1 needs the operation, which call (1, 2…) and what it returns',
+        'I01-01: fixture INV-999 is not in uc2-cases version 1',
+        'I01-01: scripted response 1 needs the tool, which call (1, 2…) and what it returns',
       ]),
     );
   });
@@ -174,9 +187,13 @@ describe('E-021: the v2 checks and the agent view (pure)', () => {
     const v = agentViewV2(form, i01Output(), ctx);
     expect(v.sections.map((x) => x.key)).toEqual(['tools', 'scenario', 'facts', 'sop_links', 'decisions']);
     expect(v.sections.find((x) => x.key === 'sop_links')!.content).toEqual({ primary: 'INV-01 Investigation (v1)', conditional: ['EDD-REQ EDD (v1)'] });
-    expect(v.sections.find((x) => x.key === 'facts')!.content.bankProfile).toBe('Next Bank US (TEST) (NB-US)');
+    const facts = v.sections.find((x) => x.key === 'facts')!.content;
+    expect(facts.profile).toBe('Next Bank US (TEST) (NB-US)');
+    // contracts-e022 §6: the profile parts the template declares visible, and not the private one.
+    expect(facts['profile: Business calendar']).toEqual(NEXT_BANK_US.calendar);
+    expect(facts['profile: Who may do what']).toEqual(NEXT_BANK_US.delegated_authority);
     const json = JSON.stringify(v.sections);
-    for (const secret of ['route_filing_review', 'TX1', 'Private: base case', 'Reconcile scope', 'rejected']) expect(json).not.toContain(secret);
-    expect(v.hidden).toEqual(['Scenario: private fields', 'Test cases', 'Rubric']);
+    for (const secret of ['route_filing_review', 'TX1', 'Private: base case', 'Reconcile scope', 'rejected', 'Verified bank records']) expect(json).not.toContain(secret);
+    expect(v.hidden).toEqual(['Scenario: private fields', 'profile: Which evidence wins', 'Test cases', 'Rubric']);
   });
 });

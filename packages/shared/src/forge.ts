@@ -156,7 +156,8 @@ export type ForgeSendBackRequest = z.infer<typeof ForgeSendBackRequest>;
 /** Owner, 24 Nov 2026: a PM or Admin corrects one field of an approved task (a small fix, no SME); record kept. */
 export const ForgeCorrectRequest = z
   .object({
-    section: z.string().regex(/^S\d{1,2}$/),
+    /** S1–S8 for the fixed form; a task-level section key (lower_snake) for a form with sections by kind (D-147). */
+    section: z.string().regex(/^(S\d{1,2}|[a-z][a-z0-9_]{0,63})$/),
     field: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
     value: z.unknown(),
     reason: z.string().trim().min(10, 'Say what you corrected and why.').max(2000),

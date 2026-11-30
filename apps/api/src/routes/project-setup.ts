@@ -13,7 +13,7 @@ import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, isAdmin, policyProject } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion } from '../policy/documents';
-import { OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
+import { environmentFamilyOf, OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
 import { moveProjectV2, moveStateV2 } from '../projects/move-v2';
 
 /**
@@ -70,8 +70,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
-      const r = await moveProjectV2(tx, p, req.body.toTemplateId, audit);
-      return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, changes: r.changes } };
+      const r = await moveProjectV2(tx, p, req.body.toTemplateId, actor.userId, audit);
+      return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, resubmitted: r.resubmitted, sentBack: r.sentBack, changes: r.changes } };
     });
     return reply;
   });
@@ -155,7 +155,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
 
   app.get('/projects/:projectId/setup/sections/:sectionKey', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ sectionKey: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) }) } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const { form, section } = await contentSection(db, p, req.params.sectionKey);
+    const { form, section, template } = await contentSection(db, p, req.params.sectionKey);
     const [rows, approvals, datasets] = await Promise.all([
       db.projectSectionContent.findMany({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind }, orderBy: { version: 'desc' } }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'section' } }),
@@ -166,9 +166,10 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       section: { key: section.key, title: section.title, kind: section.kind, help: section.help ?? null, fields: section.fields },
       declaredScale: form.declaredScale ?? null,
       datasets: datasets.map((d) => ({ alias: d.alias, version: d.version, sha256: d.sha256, receivedAt: d.receivedAt.toISOString() })),
+      environmentFamily: environmentFamilyOf(template.anvilSpec),
       versions: rows.map((r) => {
         const a = byId.get(r.id);
-        return { version: r.version, content: r.content, contentSha256: r.contentSha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null, problems: sectionContentProblems(form, section, r.content) };
+        return { version: r.version, content: r.content, contentSha256: r.contentSha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null, problems: sectionContentProblems(form, section, r.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }) };
       }),
     };
   });
@@ -179,8 +180,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
-        const { form, section } = await contentSection(tx, p, req.params.sectionKey);
-        const problems = sectionContentProblems(form, section, req.body.content);
+        const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
+        const problems = sectionContentProblems(form, section, req.body.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `${section.title} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
         const sha = jcsSha256(req.body.content);
         const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' } });
@@ -202,12 +203,12 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
-        const { form, section } = await contentSection(tx, p, req.params.sectionKey);
+        const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
         const row = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind, version: req.params.version } });
         if (!row) throw notFound('Section version not found');
         const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' }, select: { version: true } });
         if (latest && latest.version !== row.version) throw conflict(`Version ${row.version} is not the newest; confirm version ${latest.version}.`);
-        const problems = sectionContentProblems(form, section, row.content);
+        const problems = sectionContentProblems(form, section, row.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `Version ${row.version} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
         if (await tx.projectContentApproval.findUnique({ where: { contentType_contentId: { contentType: 'section', contentId: row.id } } })) throw conflict(`Version ${row.version} is already confirmed.`);
         const a = await tx.projectContentApproval.create({ data: { clientId: actor.clientId, projectId: p.id, contentType: 'section', contentId: row.id, approvedById: actor.userId, approvedRole: role(actor), note: noteOf(req.body) } });

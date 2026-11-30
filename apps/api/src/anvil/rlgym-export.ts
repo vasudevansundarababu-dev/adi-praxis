@@ -25,12 +25,8 @@ const snake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[
  * and Authoring's IDs are UUIDs, so the export sends `prj_` + the UUID's 32 hex digits. Reversible: the RL Gym's calls
  * back (run reviews) name the same ID, and `projectIdFromRlGym` turns it into the UUID again.
  */
-export const rlgymProjectId = (uuid: string) => `prj_${uuid.toLowerCase().replace(/-/g, '')}`;
-export function projectIdFromRlGym(id: string): string | null {
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return id.toLowerCase();
-  const m = /^prj_([0-9a-f]{32})$/.exec(id);
-  return m ? m[1]!.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5') : null;
-}
+import { projectIdFromRlGym, rlgymProjectId } from './project-ids';
+export { projectIdFromRlGym, rlgymProjectId };
 
 export const titleOf = (r: ApprovedTaskRecord) => String((r.output as { header?: { title?: unknown } } | null)?.header?.title ?? '') || `Task ${r.taskInstanceId.slice(0, 8)}`;
 

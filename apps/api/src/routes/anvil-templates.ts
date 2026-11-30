@@ -1,4 +1,4 @@
-import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
+import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
 import type { Prisma, Template } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -110,12 +110,11 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
     const taken = await formIdTaken(db, j.pack, { clientId });
     const pack = checkGoldenPack(j.pack, () => taken);
     const errors = [...j.issues, ...packIssues(pack.problems, '/authoring')];
-    if (pack.profile) {
-      const s3 = pack.profile.sections.find((s) => s.key === 'S3');
-      const offered = (s3?.fields.find((f) => f.key === 'tools')?.options ?? []).map((o) => o.value);
-      const described = new Set(jointToolIds(j.parts));
-      for (const t of offered) if (!described.has(t)) errors.push({ code: 'TP_TOOL_SCHEMA_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: '/execution/tools', message: `Tool "${t}" is offered by the form but has no schemas in the execution part.`, fix: 'Add the tool (id, input_schema, output_schema, error_schema) to execution.tools.' });
-    }
+    // The tools the form offers: S3's tools list (S1–S8), or the template-level tools sections of a form with sections by
+    // kind (D20, D-148). Each must be described in the execution part, or a case naming it could never run.
+    const offered = pack.profile ? ((pack.profile.sections.find((s) => s.key === 'S3')?.fields.find((f) => f.key === 'tools')?.options ?? []).map((o) => o.value)) : pack.profileV2 ? (templateToolIds(pack.profileV2) ?? []) : [];
+    const described = new Set(jointToolIds(j.parts));
+    for (const t of offered) if (!described.has(t)) errors.push({ code: 'TP_TOOL_SCHEMA_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: '/execution/tools', message: `Tool "${t}" is offered by the form but has no schemas in the execution part.`, fix: 'Add the tool (id, input_schema, output_schema, error_schema) to execution.tools.' });
     r = { valid: errors.length === 0, errors, praxisRequirements: [], pack };
     joint = j.parts;
     packBody = j.pack;

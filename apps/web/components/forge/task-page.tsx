@@ -633,7 +633,8 @@ export function correctableFields(output: unknown): { section: string; field: st
   if (!sections || typeof sections !== 'object') return [];
   return Object.entries(sections)
     .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
-    .sort(([a], [b]) => Number(a.slice(1)) - Number(b.slice(1)))
+    // S1–S8 in number order; a form with sections by kind keeps its own order (the template's).
+    .sort(([a], [b]) => (/^S\d+$/.test(a) && /^S\d+$/.test(b) ? Number(a.slice(1)) - Number(b.slice(1)) : 0))
     .flatMap(([section, fields]) =>
       Object.entries(fields).map(([field, value]) => ({ section, field, value, kind: typeof value === 'string' ? ('text' as const) : Array.isArray(value) && value.every((x) => typeof x === 'string') ? ('lines' as const) : ('json' as const) })),
     );

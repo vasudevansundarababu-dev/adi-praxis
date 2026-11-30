@@ -128,7 +128,7 @@ export async function decideOneStep(
   if (body.decision === 'ACCEPT' && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before accepting.');
   if (body.decision === 'ACCEPT') {
     // D18: the approval re-runs the submit and export checks; a blocking failure sends the task back to its author.
-    const notExportable = approvalExportBlocker(t.project.template, t, authoredContent(t.output));
+    const notExportable = await approvalExportBlocker(tx, t.project.template, t, authoredContent(t.output));
     if (notExportable) throw new AppError(409, 'NOT_EXPORTABLE', notExportable);
     const integrity = await approvalIntegrity(tx, t);
     if (integrity.stop) throw new AppError(409, 'NOT_APPROVABLE', integrity.stop);

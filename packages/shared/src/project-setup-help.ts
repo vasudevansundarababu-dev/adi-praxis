@@ -11,7 +11,7 @@ PROJECT READINESS. The summary across the project's setup sections. Each section
 
 CONFIRM A VERSION. Every save of a profile or setup section is a new version; nothing is overwritten. A version counts only once the PM or an Admin confirms it, and only the newest version can be confirmed. Tasks keep the version they were written against.
 
-OPERATING PROFILE. A bank entity's operating settings for the tasks: entity, jurisdiction, currency, time zone, business calendar (weekend days, working hours and holidays), work queues with their backup queues and acknowledgement targets, internal due times, who may do what, and which evidence wins when sources disagree. A template may instead declare its own profile fields (for instance a market profile); then the profile is those fields. A task picks its profile through its Facts.
+OPERATING PROFILE. A bank entity's operating settings for the tasks: entity, jurisdiction, currency, time zone, business calendar (weekend days, working hours and holidays), work queues with their backup queues and acknowledgement targets, internal due times, who may do what, and which evidence wins when sources disagree. A template may name parts of the profile on its profile section; those named as seen by the agent (for instance the calendar or who may do what) are shown to the agent, the others are not. Other settings for the whole project are their own project section. A task picks its profile through its Facts.
 
 BUSINESS HOURS AND BUSINESS DAYS. Time counted on the profile's calendar: only the working hours of working days count. For instance, "1 business day" from a Friday afternoon ends on Monday afternoon.
 

@@ -3,7 +3,8 @@ import { CoverageDimensions, EdgeCaseCatalog } from '../templates';
 import { profileProblems, profileShapeProblems } from './helpers';
 import { checkProfile, profileById } from './registry';
 import { TemplateProfileSchema, type TemplateProfile } from './schema';
-import { checkProfileV2, isProfileV2, TemplateProfileV2Schema, type TemplateProfileV2 } from './v2';
+import { checkProfileV2, isProfileV2, normaliseProfileV2, TemplateProfileV2Schema, type TemplateProfileV2 } from './v2';
+import { taskProblemsV2, taskShapeProblemsV2 } from './v2-task';
 
 /**
  * Golden task pack (owner, 12 Nov 2026: "an utility to upload it later, hopefully without any code changes"). An Admin
@@ -121,13 +122,15 @@ export function checkGoldenPack(raw: unknown, isTaken: (profileId: string) => bo
 
 /**
  * A pack whose form is v2 (sections by kind, E-021). The case selector and validate hints belong to S1–S8 forms: a v2
- * template carries its test cases in a task-level "cases" section instead. Examples must name the form; their content is
- * checked by the v2 task checks once task forms are built from the sections.
+ * template carries its test cases in a task-level "cases" section instead. A worked example is a complete task in the
+ * form: its shape and every check that needs no project (the project's library, profiles and dataset are checked when
+ * a task is written in a project). D-148.
  */
 function checkGoldenPackV2(pack: GoldenPack, isTaken: (profileId: string) => boolean): GoldenPackCheck {
   const problems = checkProfileV2(pack.profile).map((p) => `profile: ${p}`);
   if (problems.length) return { ok: false, problems, profile: null, profileV2: null, form: null, examples: [] };
-  const profile = TemplateProfileV2Schema.parse(pack.profile);
+  // Studio's `actor` visibility is stored as author_and_agent (the stored form never carries the alias).
+  const profile = TemplateProfileV2Schema.parse(normaliseProfileV2(pack.profile));
   if (isTaken(profile.profileId)) problems.push(`profile: the form ID "${profile.profileId}" is already in use; give a changed form a new ID (e.g. ${profile.profileId}-v2)`);
   if (pack.template?.caseSelector) problems.push('template.caseSelector: a sections-by-kind form (v2) has no case selector; its test cases are authored in a task-level "cases" section');
   if (pack.template?.validateHints?.length) problems.push('template.validateHints: validate hints name S1–S8 fields and do not apply to a sections-by-kind form (v2)');
@@ -138,6 +141,7 @@ function checkGoldenPackV2(pack: GoldenPack, isTaken: (profileId: string) => boo
     names.add(e.name);
     const ref = e.output.profile as { id?: unknown } | undefined;
     if (ref?.id !== profile.profileId) out.push(`output.profile.id must be "${profile.profileId}"`);
+    else out.push(...taskShapeProblemsV2(profile, e.output), ...taskProblemsV2(profile, e.output, null).map((p) => `${p.section}: ${p.message}`));
     return { name: e.name, problems: out };
   });
   for (const e of examples) if (e.problems.length) problems.push(`example "${e.name}": ${e.problems.join('; ')}`);

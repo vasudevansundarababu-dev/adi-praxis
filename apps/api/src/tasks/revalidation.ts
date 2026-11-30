@@ -1,9 +1,10 @@
 import type { ApprovedTaskRecord, Prisma, TaskInstance, Template } from '@prisma/client';
 import { EXECUTABLE_WORKFLOW, praxisContractChecks, type TaskCheck } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
 import { jointTemplateSpec } from '../anvil/joint-template';
 import { AUTHOR_FIXABLE_PACKAGE, taskPackageProblem } from '../anvil/generic-package';
 import { STEP_TOOL_SECTION, TOOL_UNDECLARED } from '../anvil/tool-binding';
-import type { Tx } from '../db';
+import type { Db, Tx } from '../db';
 import type { AuditInput } from '../platform/audit';
 import { authoredContent, compileForSubmission } from './profile-output';
 import { blocking, evaluateTask, type StoredChecks } from './submission';
@@ -63,8 +64,10 @@ export function exportPackageChecks(template: Template, task: Pick<TaskInstance,
  * check (the task goes back to them, D18); any other problem (the template's form, or Authoring itself) stops the
  * approval with a plain message instead, because sending the task to its author would not help.
  */
-export function approvalExportBlocker(template: Template, task: Pick<TaskInstance, 'id' | 'taskType' | 'input'>, output: unknown): string | null {
+export async function approvalExportBlocker(tx: Db | Tx, template: Template, task: Pick<TaskInstance, 'id' | 'taskType' | 'input'>, output: unknown): Promise<string | null> {
   if (task.taskType !== 'AUTHORING' || !output || typeof output !== 'object' || !jointTemplateSpec(template)) return null;
+  // E-021: a template-driven task has no S1–S8 package; what the benchmark needs is checked by the integrity report.
+  if (await formV2Of(tx, template)) return null;
   const pseudo = { id: `pending-${task.id}`, taskInstanceId: task.id, output, input: task.input, contentHash: '0'.repeat(64) } as unknown as ApprovedTaskRecord;
   const p = taskPackageProblem({ record: pseudo, template });
   if (!p || AUTHOR_FIXABLE_PACKAGE.has(p.code)) return null;
@@ -92,11 +95,14 @@ const sectionOf = (path: string) => /^(S\d+)\b/.exec(path)?.[1] ?? (path.startsW
  */
 export async function revalidateTask(tx: Tx, t: RevalidationTask, output: unknown = t.output, record?: Pick<ApprovedTaskRecord, 'id' | 'contentHash'>) {
   const authored = authoredContent(output);
-  const ev = await evaluateTask(tx, { ...t, output: authored as Prisma.JsonValue }, checkOptions(t.checks));
+  // E-021: a template-driven task's kind checks come from the integrity report (approvalIntegrity), each with who can
+  // fix it; the S1–S8 executable contract and package checks do not apply to it.
+  const v2 = t.taskType === 'AUTHORING' && !!(await formV2Of(tx, t.project.template));
+  const ev = await evaluateTask(tx, { ...t, output: authored as Prisma.JsonValue }, { ...checkOptions(t.checks), skipV2Checks: v2 });
   const all = [
     ...ev.checks.filter((c) => !AUTHOR_ATTESTATION(c.id)),
-    ...praxisContractChecks((output ?? {}) as Record<string, unknown>, t.project.template.workflowName === EXECUTABLE_WORKFLOW),
-    ...exportPackageChecks(t.project.template, t, output, record),
+    ...(v2 ? [] : praxisContractChecks((output ?? {}) as Record<string, unknown>, t.project.template.workflowName === EXECUTABLE_WORKFLOW)),
+    ...(v2 ? [] : exportPackageChecks(t.project.template, t, output, record)),
   ];
   const seen = new Set<string>();
   const checks = all.filter((c) => {

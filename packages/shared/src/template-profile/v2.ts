@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { FIELD_TYPES, TemplateProfileFieldSchema, type TemplateProfileField } from './schema';
+import { PROFILE_PARTS } from './v2-content';
 
 /**
  * TemplateProfile v2: sections chosen by the template (E-021, approved by the owner 30 Nov 2026: "approve both, start
@@ -57,19 +58,31 @@ export const SECTION_KIND_HELP: Record<SectionKind, string> = {
 export const GRADER_KINDS = ['field_match', 'rule_engine', 'trace', 'state', 'evidence', 'rules_cited', 'judge', 'code_verifier'] as const;
 export type GraderKind = (typeof GRADER_KINDS)[number];
 
-/** The template's declared scale (E-009 §3.3; contracts-e022 §1). The rubric screen works within it. */
+/** A critical failure the template always applies: any one fails the case whatever the points. */
+export const CriticalFailureDef = z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), text: z.string().trim().min(1).max(300) }).strict();
+export type CriticalFailureDef = z.infer<typeof CriticalFailureDef>;
+
+/**
+ * The template's declared scale (E-009 §3.3; contracts-e022 §1, agreed with the RL Gym and Studio on 30 Nov 2026).
+ * - all_or_zero: a criterion scores its points or nothing (criteria may differ in points unless `pointsEach` is set);
+ * - anchored: a criterion scores one of exactly three anchored levels, the top one at its points.
+ * There is no fractional "weighted" kind: no RL Gym grader returns a fraction.
+ */
 export const DeclaredScale = z
   .object({
-    /** weighted: points per criterion add up to the total; all_or_zero: a criterion scores its points or 0; anchored: points by anchor. */
-    kind: z.enum(['weighted', 'all_or_zero', 'anchored']),
+    kind: z.enum(['all_or_zero', 'anchored']),
     /** Exact number of criteria per task, when the scale fixes it (AML: 4). */
     criteria: z.number().int().min(1).max(50).optional(),
     /** Points of every criterion, when the scale fixes it (AML: 25). */
     pointsEach: z.number().positive().max(1000).optional(),
     total: z.number().positive().max(1000),
     passMark: z.number().min(0).max(1000),
-    /** Critical failures the template always applies: any one fails the case whatever the points. */
-    criticalFailures: z.array(z.string().trim().min(1).max(300)).max(50).default([]),
+    /** Critical failures the template always applies. A plain text is numbered CF1, CF2… in order. */
+    criticalFailures: z
+      .array(z.union([z.string().trim().min(1).max(300), CriticalFailureDef]))
+      .max(50)
+      .default([])
+      .transform((list) => list.map((c, i) => (typeof c === 'string' ? { id: `CF${i + 1}`, text: c } : c))),
   })
   .strict();
 export type DeclaredScale = z.infer<typeof DeclaredScale>;
@@ -128,6 +141,19 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 /** True when a form declares the v2 shape (sections by kind). */
 export const isProfileV2 = (raw: unknown): boolean => isObj(raw) && raw.schemaVersion === PROFILE_V2_SCHEMA_VERSION;
 
+/**
+ * Studio writes field visibility `actor`; Authoring's word is `author_and_agent`. Normalised (at every depth) before the
+ * form is checked or stored, so a stored form never carries the alias. Returns a copy; anything else is unchanged.
+ */
+export function normaliseProfileV2(raw: unknown): unknown {
+  if (!isObj(raw) || !Array.isArray(raw.sections)) return raw;
+  const fix = (fields: unknown): unknown =>
+    Array.isArray(fields)
+      ? fields.map((f) => (isObj(f) ? { ...f, ...(f.visibility === 'actor' ? { visibility: 'author_and_agent' } : {}), ...(Array.isArray(f.itemFields) ? { itemFields: fix(f.itemFields) } : {}) } : f))
+      : fields;
+  return { ...raw, sections: raw.sections.map((s) => (isObj(s) && Array.isArray(s.fields) ? { ...s, fields: fix(s.fields) } : s)) };
+}
+
 const KNOWN_TYPES = new Set<string>(FIELD_TYPES);
 function unknownFieldTypes(raw: unknown): string[] {
   const out: string[] = [];
@@ -158,7 +184,8 @@ const SINGLETONS: [SectionKind, SectionLevel][] = [
 ];
 
 /** Every reason a v2 form cannot be registered (empty = registrable). Pure. */
-export function checkProfileV2(raw: unknown): string[] {
+export function checkProfileV2(given: unknown): string[] {
+  const raw = normaliseProfileV2(given);
   const types = unknownFieldTypes(raw);
   if (types.length) return types;
   const parsed = TemplateProfileV2Schema.safeParse(raw);
@@ -176,6 +203,9 @@ export function checkProfileV2(raw: unknown): string[] {
     }
     if (s.content !== undefined && s.level !== 'template') out.push(`${s.key}: only a template-level section carries the designer's content`);
     if (s.level !== 'template' && !hasBuiltInScreen(s.kind, s.level) && !s.fields.length) out.push(`${s.key}: a ${s.level}-level "${s.kind}" section has no built-in screen, so it needs fields`);
+    // contracts-e022 §6: a profile is the operating profile; the section's fields only say which of its parts the agent sees.
+    if (s.kind === 'profile' && s.level === 'project')
+      for (const f of s.fields) if (!PROFILE_PARTS.includes(f.key)) out.push(`${s.key}.${f.key}: not a part of the operating profile (${PROFILE_PARTS.join(', ')}). A profile section’s fields only say which parts the agent sees; other per-project settings go in a project-level section of their own`);
   }
   for (const [kind, level] of SINGLETONS) {
     const n = p.sections.filter((s) => s.kind === kind && s.level === level).length;
@@ -185,11 +215,18 @@ export function checkProfileV2(raw: unknown): string[] {
   if (!p.sections.some((s) => s.level === 'task')) out.push('sections: a template needs at least one task-level section');
   if (has('sop', 'task') && !has('sop', 'project')) out.push('sections: a task-level "sop" section links the project’s SOPs, so the template needs a project-level "sop" section');
   if (has('rubric', 'task') && !p.declaredScale) out.push('declaredScale: a task-level rubric needs the template’s declared scale');
+  // E-021 §3.5 4a: every case starts from a base fixture of the project's bound dataset.
+  if (has('cases', 'task') && !has('inputs', 'project')) out.push('sections: a task-level "cases" section starts each case from the project’s dataset, so the template needs a project-level "inputs" section (Environment and data)');
   if (has('rubric', 'project') && !p.declaredScale) out.push('declaredScale: rubric defaults need the template’s declared scale');
   if (p.declaredScale) {
     const d = p.declaredScale;
     if (d.passMark > d.total) out.push(`declaredScale.passMark: ${d.passMark} is above the total ${d.total}`);
     if (d.criteria !== undefined && d.pointsEach !== undefined && Math.abs(d.criteria * d.pointsEach - d.total) > 1e-9) out.push(`declaredScale: ${d.criteria} criteria × ${d.pointsEach} points is not the total ${d.total}`);
+    const cf = new Set<string>();
+    for (const c of d.criticalFailures) {
+      if (cf.has(c.id.toLowerCase())) out.push(`declaredScale.criticalFailures: ${c.id} is used twice`);
+      cf.add(c.id.toLowerCase());
+    }
   }
   if (p.handoffs?.length) {
     const ids = new Set<string>();
@@ -232,7 +269,8 @@ const byIdV2 = new Map<string, TemplateProfileV2>();
 const workflowKey = (name: string) => name.trim().toLowerCase();
 
 /** Registers a v2 form by ID (forms are append-only by ID). Returns the problems when it is not registrable. */
-export function registerProfileV2(raw: unknown): { ok: true; profile: TemplateProfileV2 } | { ok: false; problems: string[] } {
+export function registerProfileV2(given: unknown): { ok: true; profile: TemplateProfileV2 } | { ok: false; problems: string[] } {
+  const raw = normaliseProfileV2(given);
   const problems = checkProfileV2(raw);
   if (problems.length) return { ok: false, problems };
   const profile = TemplateProfileV2Schema.parse(raw);
@@ -248,4 +286,28 @@ export function profileV2ForTemplate(t: { workflowName: string; profileId?: stri
   const p = byIdV2.get(t.profileId);
   if (!p || workflowKey(p.catalogWorkflowName) !== workflowKey(t.workflowName)) return null;
   return p;
+}
+
+/**
+ * The tool ids the template declares (its template-level "tools" sections): the options of their pick-list and
+ * multi-select fields, and those fields' values in the designer's content. Case events and scripted responses must name
+ * one of them, and the template's execution must describe each one. Null when the template declares no tools.
+ */
+export function templateToolIds(p: Pick<TemplateProfileV2, 'sections'>): string[] | null {
+  const ids = new Set<string>();
+  for (const s of p.sections.filter((x) => x.kind === 'tools' && x.level === 'template')) {
+    for (const f of s.fields) {
+      if (f.type !== 'pick_list' && f.type !== 'multi_select') continue;
+      for (const o of f.options ?? []) ids.add(o.value);
+      const v = s.content?.[f.key];
+      for (const x of Array.isArray(v) ? v : [v]) if (typeof x === 'string' && x) ids.add(x);
+    }
+  }
+  return ids.size ? [...ids].sort() : null;
+}
+
+/** True when the template's output contract declares a `decision` field (then every case's expected decision is required). */
+export function declaresDecision(p: Pick<TemplateProfileV2, 'outputContract'>): boolean {
+  const props = (p.outputContract as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return !!props && Object.hasOwn(props, 'decision');
 }

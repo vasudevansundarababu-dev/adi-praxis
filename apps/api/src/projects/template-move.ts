@@ -377,7 +377,7 @@ export async function moveToSuccessor(
       output: authored as Prisma.JsonValue,
       project: { ...t.project, template: successor },
     };
-    const blocker = approvalExportBlocker(successor, t, authored);
+    const blocker = await approvalExportBlocker(tx, successor, t, authored);
     if (blocker) {
       problems.push(`${m.title}: ${blocker}`);
       continue;

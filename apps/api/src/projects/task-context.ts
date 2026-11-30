@@ -1,67 +1,137 @@
-import { InputsBinding, RubricDefaults, sectionOf, taskProblemsV2, type TaskCheck, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
+import { InputsBinding, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
 /**
- * E-021 §3.5 step 4: what a project offers its tasks to link to, read from its setup: the newest published library
- * revision (its approved SOPs and rules), the confirmed bank profiles, the bound dataset (and the fixture ids Studio sent
- * for it), the confirmed rubric defaults and the project's readiness.
+ * E-021 §3.5 step 4: what a project offers its tasks to link to, read from its setup. Two modes:
+ * - **now** (authoring): the newest published library revision (its approved SOPs and rules), the newest confirmed
+ *   profiles, the confirmed environment and dataset binding (with every version Studio has sent of that dataset), the
+ *   confirmed rubric defaults and the project's readiness;
+ * - **pinned** (approval already made: export, the content API): exactly the versions written into the approved record.
  */
-export async function taskContextV2(db: Db | Tx, clientId: string, project: { id: string; templateId: string }, form: TemplateProfileV2): Promise<TaskContextV2> {
-  const [rev, profiles, approvals, contents] = await Promise.all([
-    db.policyLibraryExport.findFirst({ where: { clientId, projectId: project.id }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } }),
-    db.projectProfile.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }], select: { id: true, profileKey: true, version: true, body: true } }),
-    db.projectContentApproval.findMany({ where: { clientId, projectId: project.id }, select: { contentType: true, contentId: true } }),
-    db.projectSectionContent.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ sectionKey: 'asc' }, { version: 'desc' }], select: { id: true, sectionKey: true, kind: true, version: true, content: true } }),
+type Project = { id: string; templateId: string };
+
+/** Every version Studio has sent of a dataset: case ids and, when Studio's manifest gives them, each case's SHA-256. */
+export async function datasetVersions(db: Db | Tx, clientId: string, alias: string): Promise<DatasetVersionView[]> {
+  const rows = await db.studioDatasetVersion.findMany({ where: { clientId, alias }, orderBy: { version: 'asc' }, select: { version: true, envelope: true } });
+  return rows.map((r) => {
+    const body = ((r.envelope as { body?: Record<string, unknown> } | null)?.body ?? {}) as { case_ids?: unknown; cases?: unknown };
+    const ids = new Set<string>(Array.isArray(body.case_ids) ? body.case_ids.filter((x): x is string => typeof x === 'string') : []);
+    const caseHashes: Record<string, string> = {};
+    if (Array.isArray(body.cases))
+      for (const c of body.cases as { case_id?: unknown; sha256?: unknown }[]) {
+        if (typeof c?.case_id !== 'string') continue;
+        ids.add(c.case_id);
+        if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) caseHashes[c.case_id] = c.sha256;
+      }
+    return { version: r.version, caseIds: [...ids], caseHashes };
+  });
+}
+
+/** A library revision's SOPs and rules, and its id (the library id the content API serves it under). */
+async function revisionParts(db: Db | Tx, clientId: string, projectId: string, revision: number | null) {
+  const rev = await db.policyLibraryExport.findFirst({ where: { clientId, projectId, ...(revision === null ? {} : { revision }) }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } });
+  if (!rev) return null;
+  try {
+    const lib = JSON.parse(rev.bytes) as { library_id?: string; sops?: { sop_id: string; title: string; version: number }[]; rules?: { rule_id: string; title?: string }[] };
+    return {
+      rev,
+      libraryId: lib.library_id ?? `project-${projectId}.library`,
+      sops: (lib.sops ?? []).map((s) => ({ sopId: s.sop_id, title: s.title, version: s.version })),
+      rules: (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id })),
+    };
+  } catch {
+    return { rev, libraryId: `project-${projectId}.library`, sops: [], rules: [] };
+  }
+}
+
+/** The newest confirmed version of each profile (or, with `at`, confirmed by then). */
+async function confirmedProfiles(db: Db | Tx, clientId: string, projectId: string) {
+  const [profiles, approvals] = await Promise.all([
+    db.projectProfile.findMany({ where: { clientId, projectId }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }], select: { id: true, profileKey: true, version: true, body: true, bodySha256: true } }),
+    db.projectContentApproval.findMany({ where: { clientId, projectId, contentType: 'profile' }, select: { contentId: true } }),
   ]);
-  const approved = new Set(approvals.map((a) => `${a.contentType}:${a.contentId}`));
+  const ok = new Set(approvals.map((a) => a.contentId));
+  return profiles.filter((p) => ok.has(p.id));
+}
+const profileView = (p: { profileKey: string; version: number; body: unknown }) => {
+  const b = p.body as { name?: string; entity?: string };
+  return { key: p.profileKey, version: p.version, name: b.name ?? p.profileKey, entity: b.entity ?? '', body: p.body as Record<string, unknown> };
+};
 
-  let sops: TaskContextV2['sops'] = [];
-  let rules: TaskContextV2['rules'] = [];
-  if (rev) {
-    try {
-      const lib = JSON.parse(rev.bytes) as { sops?: { sop_id: string; title: string; version: number }[]; rules?: { rule_id: string; title?: string }[] };
-      sops = (lib.sops ?? []).map((s) => ({ sopId: s.sop_id, title: s.title, version: s.version }));
-      rules = (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id }));
-    } catch {
-      /* an unreadable revision offers nothing to link */
-    }
-  }
+/** The newest confirmed content of a project-level section of a kind. */
+async function confirmedSection(db: Db | Tx, clientId: string, projectId: string, key: string | undefined, kind: string) {
+  if (!key) return null;
+  const [rows, approvals] = await Promise.all([
+    db.projectSectionContent.findMany({ where: { clientId, projectId, sectionKey: key, kind }, orderBy: { version: 'desc' }, select: { id: true, content: true } }),
+    db.projectContentApproval.findMany({ where: { clientId, projectId, contentType: 'section' }, select: { contentId: true } }),
+  ]);
+  const ok = new Set(approvals.map((a) => a.contentId));
+  return rows.find((r) => ok.has(r.id)) ?? null;
+}
 
-  // The newest confirmed version of each profile.
-  const confirmed = new Map<string, TaskContextV2['profiles'][number]>();
-  for (const p of profiles) {
-    if (confirmed.has(p.profileKey) || !approved.has(`profile:${p.id}`)) continue;
-    const b = p.body as { name?: string; entity?: string };
-    confirmed.set(p.profileKey, { key: p.profileKey, version: p.version, name: b.name ?? p.profileKey, entity: b.entity ?? '' });
-  }
-
-  // The newest confirmed content of a project-level section.
-  const confirmedContent = (key: string | undefined, kind: string) => (key ? (contents.find((c) => c.sectionKey === key && c.kind === kind && approved.has(`section:${c.id}`)) ?? null) : null);
-  let dataset: TaskContextV2['dataset'] = null;
-  const binding = InputsBinding.safeParse(confirmedContent(sectionOf(form, 'inputs', 'project')?.key, 'inputs')?.content);
-  if (binding.success) {
-    const sent = await db.studioDatasetVersion.findUnique({ where: { clientId_alias_version: { clientId, alias: binding.data.dataset.alias, version: binding.data.dataset.version } }, select: { envelope: true } });
-    const ids = (sent?.envelope as { body?: { case_ids?: unknown } } | undefined)?.body?.case_ids;
-    dataset = { alias: binding.data.dataset.alias, version: binding.data.dataset.version, caseIds: Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : null };
-  }
-  const defaults = RubricDefaults.safeParse(confirmedContent(sectionOf(form, 'rubric', 'project')?.key, 'rubric')?.content);
-
+export async function taskContextV2(db: Db | Tx, clientId: string, project: Project, form: TemplateProfileV2): Promise<TaskContextV2> {
+  const lib = await revisionParts(db, clientId, project.id, null);
+  const latestPerKey = new Map<string, ReturnType<typeof profileView>>();
+  for (const p of await confirmedProfiles(db, clientId, project.id)) if (!latestPerKey.has(p.profileKey)) latestPerKey.set(p.profileKey, profileView(p));
+  const binding = InputsBinding.safeParse((await confirmedSection(db, clientId, project.id, sectionOf(form, 'inputs', 'project')?.key, 'inputs'))?.content);
+  const defaults = RubricDefaults.safeParse((await confirmedSection(db, clientId, project.id, sectionOf(form, 'rubric', 'project')?.key, 'rubric'))?.content);
   const setup = await setupState(db, clientId, project);
   return {
-    libraryRevision: rev ? { revision: rev.revision, exportId: rev.exportId, sha256: rev.bytesSha256 } : null,
-    sops,
-    rules,
-    profiles: [...confirmed.values()],
-    dataset,
+    libraryRevision: lib ? { revision: lib.rev.revision, exportId: lib.rev.exportId, sha256: lib.rev.bytesSha256 } : null,
+    sops: lib?.sops ?? [],
+    rules: lib?.rules ?? [],
+    profiles: [...latestPerKey.values()],
+    environment: binding.success ? binding.data.environment : null,
+    dataset: binding.success ? { alias: binding.data.dataset.alias, version: binding.data.dataset.version, versions: await datasetVersions(db, clientId, binding.data.dataset.alias) } : null,
     rubricDefaults: defaults.success ? defaults.data : null,
     ready: setup.model === 'v2' && setup.ready,
   };
 }
 
+/** The context an approved task was checked against, rebuilt from the pins in its record. */
+export async function pinnedContextV2(db: Db | Tx, clientId: string, project: Project, pins: TaskPinsV2): Promise<TaskContextV2> {
+  const lib = pins.libraryRevision ? await revisionParts(db, clientId, project.id, pins.libraryRevision.revision) : null;
+  const confirmed = await confirmedProfiles(db, clientId, project.id);
+  const profile = pins.profile ? confirmed.find((p) => p.profileKey === pins.profile!.key && p.version === pins.profile!.version) : undefined;
+  return {
+    libraryRevision: lib ? { revision: lib.rev.revision, exportId: lib.rev.exportId, sha256: lib.rev.bytesSha256 } : null,
+    sops: lib?.sops ?? [],
+    rules: lib?.rules ?? [],
+    profiles: profile ? [profileView(profile)] : [],
+    environment: pins.environment,
+    dataset: pins.dataset ? { ...pins.dataset, versions: await datasetVersions(db, clientId, pins.dataset.alias) } : null,
+    rubricDefaults: null,
+    ready: true,
+  };
+}
+
+/**
+ * The pins written into an approved record at approval: the newest published library revision, the profile the task
+ * names (key and version, with its body's SHA-256), and the confirmed environment and dataset binding.
+ */
+export async function pinsNow(db: Db | Tx, clientId: string, project: Project, form: TemplateProfileV2, output: unknown, at: Date): Promise<TaskPinsV2> {
+  const lib = await revisionParts(db, clientId, project.id, null);
+  const factsKey = taskSectionsOf(form).find((s) => s.kind === 'facts')?.key;
+  const facts = factsKey ? sectionValue(output, factsKey) : {};
+  let profile: TaskPinsV2['profile'] = null;
+  if (typeof facts.profileKey === 'string' && typeof facts.profileVersion === 'number') {
+    const p = await db.projectProfile.findFirst({ where: { clientId, projectId: project.id, profileKey: facts.profileKey, version: facts.profileVersion }, select: { bodySha256: true } });
+    if (p) profile = { key: facts.profileKey, version: facts.profileVersion, sha256: p.bodySha256 };
+  }
+  const binding = InputsBinding.safeParse((await confirmedSection(db, clientId, project.id, sectionOf(form, 'inputs', 'project')?.key, 'inputs'))?.content);
+  return {
+    libraryRevision: lib ? { id: lib.libraryId, revision: lib.rev.revision, sha256: lib.rev.bytesSha256 } : null,
+    profile,
+    environment: binding.success ? binding.data.environment : null,
+    dataset: binding.success ? binding.data.dataset : null,
+    pinnedAt: at.toISOString(),
+  };
+}
+
 /** The task's checks in the shape every workbench shows (one failing check per problem, or one passing check). */
-export function taskChecksV2(form: TemplateProfileV2, output: unknown, ctx: TaskContextV2): TaskCheck[] {
-  const problems = taskProblemsV2(form, output, ctx);
+export function taskChecksV2(form: TemplateProfileV2, output: unknown, ctx: TaskContextV2, opts: V2CheckOptions = {}): TaskCheck[] {
+  const problems = taskProblemsV2(form, output, ctx, opts);
   if (!problems.length) return [{ id: 'sections.complete', section: 'submit', ok: true, message: `Every section of ${form.catalogWorkflowName} is complete` }];
   return problems.map((p) => ({ id: `sections.${p.path}`, section: p.section, ok: false, message: p.message }));
 }

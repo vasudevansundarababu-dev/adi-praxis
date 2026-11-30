@@ -121,6 +121,29 @@ describe('joint template object and revocation events', () => {
     expect((await anvil('POST', '/validate', noTool)).json().data.errors.map((e: { code: string }) => e.code)).toContain('TP_TOOL_SCHEMA_MISSING');
   });
 
+  it('a form with sections by kind (E-021, D-148): each tool its tools section declares needs its schemas; a worked example must be a complete task', async () => {
+    const { uc2Profile, i01Output } = await import('./e021-fixtures');
+    const id = `anvil-joint-v2-${randomUUID().slice(0, 8)}`;
+    // A plain copy: this proposal carries a v2 form, not the S1–S8 one the helper is typed with.
+    const p = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: { tools: Record<string, unknown>[] } };
+    const example = { ...i01Output(), profile: { id, version: 1, model: 'v2' } };
+    p.authoring = { ...p.authoring, profile: uc2Profile({ profileId: id, catalogWorkflowName: `Joint v2 ${id}` }), examples: [{ name: 'I01 (TEST)', output: example }] };
+    const tool = p.execution.tools[0]!;
+    p.execution.tools = [{ ...tool, id: 'case_manager' }];
+    const missing = (await anvil('POST', '/validate', p)).json().data.errors as { code: string; message: string }[];
+    expect(missing.filter((e) => e.code === 'TP_TOOL_SCHEMA_MISSING').map((e) => e.message)).toEqual(['Tool "route_handoff" is offered by the form but has no schemas in the execution part.']);
+    p.execution.tools = [{ ...tool, id: 'case_manager' }, { ...tool, id: 'route_handoff' }];
+    const ok = await anvil('POST', '/validate', p);
+    expect(ok.json().data.errors ?? []).toEqual([]);
+    // An example missing its cases' keys is not a worked example.
+    const partial = structuredClone(example) as { sections: { cases: { cases: { expected: Record<string, unknown> }[] } } };
+    partial.sections.cases.cases[0]!.expected = { evidenceIds: [], state: [], events: [], criticalControls: [] };
+    p.authoring = { ...p.authoring, examples: [{ name: 'I01 (TEST)', output: partial }] };
+    const bad = (await anvil('POST', '/validate', p)).json().data.errors as { code: string; message: string }[];
+    expect(bad.map((e) => e.code)).toEqual(['TP_EXAMPLE_INVALID']);
+    expect(bad[0]!.message).toContain('I01-01: the expected decision is required');
+  });
+
   it('qualification by (template_id, version, whole hash); revocation envelope: applied once, acknowledged, per-receipt', async () => {
     const { d, g } = await published();
     const hash = g.template_sha256 as string;

@@ -39,6 +39,8 @@ export const BankProfileBody = z
         name: text(200),
         /** 0 = Sunday … 6 = Saturday. */
         weekend_days: z.array(z.number().int().min(0).max(6)).max(7),
+        /** Profile local time. Required when any duration counts business hours (Studio, contracts-e022 §6 draft 2). */
+        working_hours: z.object({ start: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'HH:MM'), end: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'HH:MM') }).strict().optional(),
         holidays: z.array(z.object({ date: isoDate, name: text(200) }).strict()).max(400),
       })
       .strict(),
@@ -67,8 +69,21 @@ export function bankProfileProblems(b: BankProfileBody): string[] {
     if (days.has(h.date)) out.push(`Holiday ${h.date} appears twice`);
     days.add(h.date);
   }
+  const wh = b.calendar.working_hours;
+  if (wh && wh.start >= wh.end) out.push(`Working hours: the start ${wh.start} must be before the end ${wh.end}`);
+  const usesBusinessHours = [...b.queues.map((q) => q.ack_target), ...b.internal_due_times.map((d) => d.due)].some((d) => d.unit === 'business_hours');
+  if (usesBusinessHours && !wh) out.push('Working hours: required, because a target or due time counts business hours');
+  if (b.calendar.weekend_days.length === 7) out.push('Weekend days: at least one day must be a working day');
   return out;
 }
+
+/**
+ * The parts of a profile (its top-level keys). contracts-e022 §6: a profile is always this operating profile (what the
+ * engine reads: calendar, queues, authority); a template's profile section may declare fields named after these parts,
+ * and their visibility says which parts the agent sees. Other per-project settings are a project-level section with
+ * declared fields, not a different profile shape (D-145).
+ */
+export const PROFILE_PARTS: readonly string[] = Object.keys(BankProfileBody.shape);
 
 /** The project-level "inputs" kind (Environment and data): the Studio-released versions this project binds. */
 export const InputsBinding = z

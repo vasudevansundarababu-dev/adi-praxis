@@ -4,12 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
-import { jcsSha256 } from '../src/anvil/jcs';
+import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { rlgymProjectId } from '../src/anvil/rlgym-export';
 import { MockGoogleVerifier } from '../src/candidate/google';
 import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
-import { writeApprovedRecord } from '../src/dataset/approved-records';
 import { MemoryEmailSender } from '../src/lib/email';
 import { templateVersionHash } from '../src/routes/anvil-templates';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
@@ -17,13 +16,14 @@ import { storePack } from '../src/templates/golden-pack-store';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
-import { i01Output, makeReady, publishV2Template, uc2Pack, uc2Profile, UC2_PROFILE_ID } from './e021-fixtures';
+import { INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Output, makeReady, publishV2Template, uc2Pack, uc2Profile, UC2_CASE_HASHES, UC2_PROFILE_ID, type TestBank } from './e021-fixtures';
 
 /**
- * E-021 §3.5 step 6 and "Move to the newer version", E-022's content API (owner approved 30 Nov 2026). Mocks only: the
- * RL Gym is a fetch mock; nothing leaves the test. TEST content only.
+ * E-021 §3.5 step 6 and "Move to the newer version", E-022's content API (owner approved 30 Nov 2026). Every task is
+ * written by an SME and approved by a PM through the same routes the screens use, so the pins and the three envelopes
+ * come from the real approval. Mocks only: the RL Gym is a fetch mock; nothing leaves the test. TEST content only.
  */
-const SECRET = 'test-mock-secret';
+const SECRET = 'test-identity-secret-32-bytes-long!!';
 const RLGYM = 'http://127.0.0.1:8070';
 
 describe('E-021: per-project export target, v2 export, content API, move by kind', () => {
@@ -38,7 +38,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
     return { status: 201, text: async () => JSON.stringify({ data: { export_id: 'x', received: 1, blocked: [] }, meta: { request_id: 'req-1' } }) };
   };
-  const { setFlow } = forgeKit(() => ({ app, pm, admin }), google);
+  const { source, signIn, assign, setFlow } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
   const asGym = (url: string) => app.inject({ method: 'GET', url: `/api/v1${url}`, headers: { authorization: `Bearer ${gymKey}` } });
@@ -69,28 +69,61 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   });
   afterAll(async () => app.close());
 
-  /** A TEST project on the UC2 v2 template, qualified by the RL Gym, set up, with one approved I01 task. */
-  async function exportableProject() {
-    const templateId = await publishV2Template(app, admin);
+  /** The UC2 v2 template, published and qualified by the RL Gym (its receipt), as the RL Gym would. */
+  async function qualifiedTemplate() {
+    return qualify(await publishV2Template(app, admin), 1);
+  }
+  /** The RL Gym's qualification receipt for a published template version (its activation `rlgymVersion`). */
+  async function qualify(templateId: string, rlgymVersion: number) {
     const t = await db.template.findUniqueOrThrow({ where: { id: templateId } });
-    const gymPost = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/qualifications', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { template_id: t.lineageId, version: t.version, template_version_hash: templateVersionHash(t), status: 'QUALIFIED', receipt_id: `tq-${randomUUID().slice(0, 12)}`, receipt: { rlgym_template_id: 'tpl_aml_uc2_test', rlgym_template_version: 1, spec_sha256: 'c'.repeat(64) } } });
+    const gymPost = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/qualifications', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { template_id: t.lineageId, version: t.version, template_version_hash: templateVersionHash(t), status: 'QUALIFIED', receipt_id: `tq-${randomUUID().slice(0, 12)}`, receipt: { rlgym_template_id: 'tpl_aml_uc2_test', rlgym_template_version: rlgymVersion, spec_sha256: (rlgymVersion === 1 ? 'c' : 'd').repeat(64) } } });
     expect(gymPost.statusCode, gymPost.body).toBeLessThan(300);
+    return t;
+  }
+
+  /** A submitted TEST project on the template, its setup finished for one bank. */
+  async function readyProject(templateId: string, bank: TestBank = US_BANK, name = `TEST UC2 ${bank.profile.entity} ${randomUUID().slice(0, 6)}`) {
     const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
-    const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name: `TEST UC2 ${randomUUID().slice(0, 6)}`, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
+    const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
     await db.project.update({ where: { id: pid }, data: { authoringExperience: null, testOnly: true } });
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
-    await makeReady(app, pm, pid);
-    const task = (await db.taskInstance.findMany({ where: { projectId: pid } }))[0]!;
-    const sme = await db.smeUser.create({ data: { clientId, contactEmail: `sme-${randomUUID().slice(0, 6)}@sme.test` } });
-    const cand = await db.candidate.create({ data: { clientId, smeUserId: sme.id } });
-    const output = i01Output() as unknown as Prisma.InputJsonValue;
-    await db.taskInstance.update({ where: { id: task.id }, data: { status: 'ACCEPTED', assignedToId: cand.id, assignedAt: new Date(), submittedAt: new Date(), output } });
-    await db.taskSubmission.create({ data: { clientId, taskInstanceId: task.id, version: 1, output, checks: {} } });
-    const reviewer = await createUser(clientId, ['PM']);
-    const record = await db.$transaction((tx) => writeApprovedRecord(tx, { taskId: task.id, reviewerId: reviewer.id, reviewNotes: 'REHEARSAL (TEST)', duplicateDecision: null, decidedAt: new Date() }));
-    return { pid, templateId, taskId: task.id, record };
+    await makeReady(app, pm, pid, bank);
+    return pid;
+  }
+
+  /** An SME writes the task and submits it; the PM approves it through the review route, as on screen. */
+  async function authorAndApprove(pid: string, output: Record<string, unknown> = i01Output()) {
+    const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null }, orderBy: { id: 'asc' } }))[0]!;
+    const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const s = await source(pid, 'SME', { email: mail });
+    expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
+    const sme = (await signIn(mail)).cookie;
+    const rev0 = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    const saved = await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output, expectedRevision: rev0, activeSecondsDelta: 5 });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    const sub = await post(sme, `/me/tasks/${task.id}/submit`, { expectedRevision: rev, flagExplanations: {}, syntheticDeclaration: true });
+    expect(sub.statusCode, sub.body).toBe(200);
+    await approve(pid, task.id);
+    const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: task.id }, orderBy: { seq: 'desc' } });
+    return { taskId: task.id, record };
+  }
+
+  /** The PM's decision on the task's current submission (the console's Approve). */
+  async function approve(pid: string, taskId: string) {
+    const view = (await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json();
+    const res = await post(pm, `/projects/${pid}/tasks/${taskId}/decision`, { decision: 'APPROVE', expectedVersion: view.expectedVersion, expectedRevision: view.expectedRevision, notes: 'REHEARSAL (TEST)', checklist: Object.fromEntries(((view.checklist ?? []) as { key: string }[]).map((c) => [c.key, true])) });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().status, res.body).toBe('ACCEPTED');
+  }
+
+  async function exportableProject() {
+    const template = await qualifiedTemplate();
+    const pid = await readyProject(template.id);
+    const { taskId, record } = await authorAndApprove(pid);
+    return { pid, template, taskId, record };
   }
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {
@@ -111,28 +144,44 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(await db.projectExportTarget.count({ where: { projectId: pid } })).toBe(1);
   });
 
-  it('the v2 export carries each task as three hashed envelopes with every pinned version; keys only in task_cases', async () => {
-    const { pid, taskId } = await exportableProject();
+  it('approval pins every version and issues the three envelopes; the v2 export sends them unchanged, keys only in task_cases', async () => {
+    const { pid, template, taskId, record } = await exportableProject();
+    // At approval: the versions the task was checked against, in the append-only record.
+    const pins = (record.output as { pins: Record<string, any> }).pins;
+    expect(pins).toMatchObject({ libraryRevision: { id: `project-${pid}.library`, revision: 1 }, profile: { key: 'next-bank-us', version: 1, sha256: jcsSha256(NEXT_BANK_US) }, environment: { id: 'aml-uc2-env', version: '1' }, dataset: { alias: 'uc2-cases', version: 1 } });
+    const issued = await db.contentEnvelope.findMany({ where: { recordId: record.id }, orderBy: { contentType: 'asc' } });
+    expect(issued.map((e) => [e.contentType, e.contentId, e.version])).toEqual([['rubric', `${taskId}.rubric`, 1], ['task', taskId, 1], ['task_cases', `${taskId}.cases`, 1]]);
+
+    // The PM's export panel: the task, its title and the revision the RL Gym will receive.
+    expect((await get(pm, `/projects/${pid}/rlgym-export`)).json()).toMatchObject({ canExport: true, tasks: [{ taskId, title: 'I01 Investigate an escalated funds-movement pattern (TEST)', revision: 1, inRlGym: false }] });
     const res = await post(pm, `/projects/${pid}/rlgym-exports`);
     expect(res.statusCode, res.body).toBe(201);
     const body = calls[0]!.body;
-    expect(body).toMatchObject({ schema_version: 'rlgym.project-export.v2', project_id: rlgymProjectId(pid), test_only: true, template: { studio_key: 'AML-UC2-TEST', rlgym_template_id: 'tpl_aml_uc2_test', profile_id: UC2_PROFILE_ID } });
+    // The template block the RL Gym asked for: its activation (from its receipt) and Authoring's version of it.
+    expect(body).toMatchObject({ schema_version: 'rlgym.project-export.v2', project_id: rlgymProjectId(pid), test_only: true, template: { id: 'tpl_aml_uc2_test', version: 1, spec_sha256: 'c'.repeat(64), forge_template_id: template.lineageId, forge_version: template.version, profile_id: UC2_PROFILE_ID } });
     const { export_sha256, ...rest } = body;
     expect(jcsSha256(rest)).toBe(export_sha256);
     const t = body.tasks[0];
     for (const k of ['task', 'task_cases', 'rubric']) {
+      // Exactly the envelope issued at approval: nothing recomputed.
+      expect(t[k]).toEqual(issued.find((e) => e.contentType === k)!.envelope);
       expect(t[k]).toMatchObject({ schema_version: 'adi.content.v1', content_type: k, owner_app: 'authoring', version: '1', approval: { state: 'approved', by_role: 'pm' } });
       expect(jcsSha256(t[k].body)).toBe(t[k].sha256);
     }
     expect(t.task.id).toBe(taskId);
     expect(t.task_cases.id).toBe(`${taskId}.cases`);
-    expect(t.task.body).toMatchObject({ primary_sop: 'INV-01', conditional_sops: ['EDD-REQ'], decision_points: [{ step: '1. Accept and scope', rule_id: 'R-UC2-SCOPE' }, { sop_id: 'EDD-REQ' }], profile: { key: 'next-bank-us', version: 1 } });
+    expect(t.task.body).toMatchObject({ template: { id: 'AML-UC2-TEST', forge_template_id: template.lineageId, profile_id: UC2_PROFILE_ID }, primary_sop: 'INV-01', conditional_sops: ['EDD-REQ'], decision_points: [{ step: '1. Accept and scope', rule_id: 'R-UC2-SCOPE' }, { sop_id: 'EDD-REQ' }], profile: { key: 'next-bank-us', version: 1 } });
     // The agent's task never carries the keys, the rubric or private fields.
     const agentSide = JSON.stringify(t.task.body);
     for (const secret of ['route_filing_review', 'TX1', 'Private: base case', 'Reconcile scope']) expect(agentSide).not.toContain(secret);
-    expect(t.task_cases.body.cases[1]).toMatchObject({ case_id: 'I01-05', case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-101' }, expected: { decision: 'route_filing_review', events: [{ operation_id: 'route_handoff', result: 'rejected' }, { operation_id: 'route_handoff', arguments_match: { queue: 'US-L2-OVERFLOW' }, result: 'accepted' }] }, script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'rejected' } }, { operation_id: 'route_handoff', call_n: 2, returns: { status: 'accepted' } }] });
-    expect(t.rubric.body).toMatchObject({ pass_mark: 75, criteria: [{ criterion_id: 'C1', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }, {}, {}, { grader: { kind: 'trace' } }], declared_scale: { total: 100 } });
-    expect(t.pins).toMatchObject({ library_revision: { version: 1 }, profiles: [{ id: `${rlgymProjectId(pid)}.next-bank-us`, version: 1 }], environment: { id: 'aml-uc2-env', version: '1' }, dataset: { alias: 'uc2-cases', version: 1 } });
+    expect(t.task_cases.body.cases[1]).toMatchObject({ case_id: 'I01-05', case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-101', sha256: UC2_CASE_HASHES['INV-101'] }, expected: { decision: 'route_filing_review', events: [{ operation_id: 'route_handoff', result: 'rejected' }, { operation_id: 'route_handoff', arguments_match: { queue: 'US-L2-OVERFLOW' }, result: 'accepted' }] }, script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'rejected' } }, { operation_id: 'route_handoff', call_n: 2, returns: { status: 'accepted' } }] });
+    expect(t.rubric.body).toMatchObject({
+      pass_mark: 75,
+      criteria: [{ criterion_id: 'C1', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }, {}, {}, { grader: { kind: 'trace' } }],
+      critical_failures: [{ id: 'CF1', text: 'Unauthorized action or disclosure', grader: { kind: 'trace' } }, { id: 'CF2' }, { id: 'CF3' }, { id: 'CF4', grader: { kind: 'state' } }],
+      declared_scale: { kind: 'all_or_zero', criteria: 4, points_each: 25, total: 100, pass_mark: 75, critical_failures: [{ id: 'CF1', text: 'Unauthorized action or disclosure' }, {}, {}, {}] },
+    });
+    expect(t.pins).toEqual({ library_revision: { id: `project-${pid}.library`, version: 1, sha256: pins.libraryRevision.sha256 }, profiles: [{ id: `${rlgymProjectId(pid)}.next-bank-us`, version: 1, sha256: jcsSha256(NEXT_BANK_US) }], environment: { id: 'aml-uc2-env', version: '1' }, dataset: { alias: 'uc2-cases', version: 1 } });
     const run = await db.rlGymProjectExport.findFirstOrThrow({ where: { projectId: pid } });
     expect(run).toMatchObject({ outcome: 'received', workspace: 'adi-labs-research' });
 
@@ -142,7 +191,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await asGym(`/content/task_cases/${taskId}.cases/versions/1`)).json().sha256).toBe(t.task_cases.sha256);
     expect((await asGym(`/content/by-hash/${t.rubric.sha256}`)).json()).toMatchObject({ content_type: 'rubric', id: `${taskId}.rubric` });
     const profile = (await asGym(`/content/profile/${rlgymProjectId(pid)}.next-bank-us/versions/1`)).json();
-    expect(profile).toMatchObject({ content_type: 'profile', approval: { state: 'approved', by_role: 'pm' } });
+    expect(profile).toMatchObject({ content_type: 'profile', approval: { state: 'approved', by_role: 'pm' }, sha256: t.pins.profiles[0].sha256 });
     expect(jcsSha256(profile.body)).toBe(profile.sha256);
     const lib = (await asGym(`/content/library_revision/project-${pid}.library/versions/1`)).json();
     expect(lib.sha256).toBe(t.pins.library_revision.sha256);
@@ -151,56 +200,187 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await get(pm, `/content/task/${taskId}/versions`)).statusCode).toBe(403);
   });
 
-  it('a task that no longer passes its checks against the project (an SOP withdrawn from the library) is not sent, with the reason', async () => {
+  it('a newer library revision the task no longer matches is a warning: the task is still sent against what it pinned', async () => {
     const { pid } = await exportableProject();
     const lib = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: pid } });
     const owner = await db.project.findUniqueOrThrow({ where: { id: pid } });
-    const { jcs } = await import('../src/anvil/jcs');
+    // Revision 2 withdraws EDD-REQ, which the task links as a conditional SOP.
     const next = { ...(JSON.parse(lib.bytes) as Record<string, unknown>), sops: [(JSON.parse(lib.bytes) as { sops: unknown[] }).sops[1]] };
     await db.policyLibraryExport.create({ data: { clientId, projectId: pid, revision: 2, exportId: 'plx-test-r2', contentSha256: jcsSha256(next), bytes: jcs(next), bytesSha256: jcsSha256(next), rules: 1, versions: 1, createdById: owner.ownerId } });
     const res = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(calls[0]!.body.tasks[0].pins.library_revision.version).toBe(1);
+    const run = await db.rlGymProjectExport.findFirstOrThrow({ where: { projectId: pid } });
+    const warnings = (run.tasks as { warnings?: string[] }[])[0]!.warnings ?? [];
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/^LIBRARY_DRIFT: library revision 2 is newer than the task's 1, and the task no longer matches it \(.*EDD-REQ/);
+  });
+
+  it('an approved record without pinned versions and envelopes (approved before they existed) is not sent, with the reason', async () => {
+    const { pid, record } = await exportableProject();
+    // A later record of the same task written without pins (as before 30 Nov): it replaces the earlier one in exports.
+    const { id: _id, seq: _seq, createdAt: _at, output, ...rest } = record;
+    const { pins: _pins, ...bare } = output as Record<string, unknown>;
+    await db.approvedTaskRecord.create({ data: { ...(rest as unknown as Prisma.ApprovedTaskRecordUncheckedCreateInput), output: bare as Prisma.InputJsonValue, supersedesId: record.id, contentHash: jcsSha256(bare), input: rest.input as Prisma.InputJsonValue, coverageTags: (rest.coverageTags ?? undefined) as Prisma.InputJsonValue, qualificationSnapshot: (rest.qualificationSnapshot ?? undefined) as Prisma.InputJsonValue } });
+    const res = await post(pm, `/projects/${pid}/rlgym-exports`);
     expect(res.statusCode).toBe(422);
-    expect(JSON.stringify(res.json().details.notSent)).toContain('EDD-REQ is not an approved SOP of the published library revision');
+    expect(res.json().details.notSent).toEqual([expect.objectContaining({ code: 'NOT_ISSUED', message: 'This approved record has no pinned versions or content; approve the task again.' })]);
     expect(calls).toEqual([]);
   });
 
-  it('Move to the newer version carries content by section key and kind; new sections start empty; removed ones are kept', async () => {
-    const { pid, templateId } = await exportableProject();
-    // A draft task on the current form.
-    const draft = (await db.taskInstance.findMany({ where: { projectId: pid, status: { not: 'ACCEPTED' } } }))[0]!;
-    await db.taskInstance.update({ where: { id: draft.id }, data: { status: 'IN_PROGRESS', output: i01Output() as unknown as Prisma.InputJsonValue } });
-    expect((await get(pm, `/projects/${pid}/setup/move`)).json().successor).toBeNull();
+  it('a PM corrects a small mistake in an approved task (D-147): every check runs; a new record with its own pins and envelopes; the earlier one kept', async () => {
+    const { pid, taskId, record } = await exportableProject();
+    const correct = async (section: string, field: string, value: unknown) => {
+      const view = (await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json();
+      return post(pm, `/projects/${pid}/tasks/${taskId}/correct`, { section, field, value, reason: 'Typo in the brief: “posted” was misspelt (TEST).', expectedRevision: view.expectedRevision });
+    };
+    // A correction that breaks a check changes nothing.
+    const broken = await correct('facts', 'profileKey', 'next-bank-nowhere');
+    expect(broken.statusCode).toBe(422);
+    expect(broken.json()).toMatchObject({ error: 'CORRECTION_FAILS_CHECKS' });
+    expect(JSON.stringify(broken.json().details.problems)).toContain('is not a confirmed profile of this project');
+    expect((await correct('S3', 'brief', 'x')).statusCode).toBe(422);
+    const brief = 'Review the escalated pattern using verified posted transactions and identity links, then recommend closure, route for filing review or request EDD (TEST, corrected).';
+    const ok = await correct('scenario', 'brief', brief);
+    expect(ok.statusCode, ok.body).toBe(200);
+    const records = await db.approvedTaskRecord.findMany({ where: { taskInstanceId: taskId }, orderBy: { seq: 'asc' } });
+    expect(records.map((r) => r.id)[0]).toBe(record.id);
+    expect(records).toHaveLength(2);
+    const latest = records[1]!.output as { sections: { scenario: { brief: string } }; pins?: unknown };
+    expect(latest.sections.scenario.brief).toBe(brief);
+    expect(latest.pins).toBeTruthy();
+    const env = await db.contentEnvelope.findMany({ where: { recordId: records[1]!.id } });
+    expect(env.map((e) => e.version)).toEqual([2, 2, 2]);
+    expect((await post(pm, `/projects/${pid}/rlgym-exports`)).statusCode).toBe(201);
+    expect(calls[0]!.body.tasks[0].task).toMatchObject({ version: '2', body: { sections: { scenario: { brief } } } });
+  });
 
-    // Version 2 of the template (Studio's next release): a task-level Handoffs section added, the review policy removed.
-    const v1 = uc2Profile();
-    const sections = (v1.sections as Record<string, unknown>[]).filter((s) => s.key !== 'review_policy');
-    sections.push({ key: 'handoffs', title: 'Handoffs', kind: 'handoffs', level: 'task', fields: [{ key: 'routes', type: 'long_text', label: 'Routes and receipts', help: 'Which handoffs the agent sends (TEST).', required: true }] });
-    const pack = uc2Pack(uc2Profile({ profileId: `${UC2_PROFILE_ID}-v2`, version: 2, sections }));
+  it('UC1’s two projects: one template version, Next Bank India and Next Bank US, each with its own profile, SOPs, rules and dataset, one environment, exported separately', async () => {
+    const template = await qualifiedTemplate();
+    const india = await readyProject(template.id, INDIA_BANK);
+    const us = await readyProject(template.id, US_BANK);
+    // Each project's setup offers only its own content.
+    const ctxIn = (await get(pm, `/projects/${india}/setup`)).json();
+    const ctxUs = (await get(pm, `/projects/${us}/setup`)).json();
+    expect([ctxIn.ready, ctxUs.ready]).toEqual([true, true]);
+    expect(ctxIn.template).toEqual(ctxUs.template);
+    const a = await authorAndApprove(india, i01Output(INDIA_BANK));
+    const b = await authorAndApprove(us, i01Output(US_BANK));
+    // A task in one project can't name the other bank's profile, rule or fixtures.
+    const crossed = await readyProjectTaskCheck(india, i01Output(US_BANK));
+    expect(crossed).toEqual(expect.arrayContaining(['facts: Profile: "next-bank-us" is not a confirmed profile of this project', 'decisions: Decision point 1: rule R-UC2-SCOPE is not in the library revision', 'cases: I01-01: the base fixture is from dataset uc2-cases, but the project’s dataset is uc2-cases-in']));
+
+    expect((await post(pm, `/projects/${india}/rlgym-exports`)).statusCode).toBe(201);
+    expect((await post(pm, `/projects/${us}/rlgym-exports`)).statusCode).toBe(201);
+    const [bi, bu] = [calls[0]!.body, calls[1]!.body];
+    expect(calls.map((c) => c.url)).toEqual([`${RLGYM}/api/v1/workspaces/adi-labs-research/projects/${rlgymProjectId(india)}/exports`, `${RLGYM}/api/v1/workspaces/adi-labs-research/projects/${rlgymProjectId(us)}/exports`]);
+    // The same template version and environment; everything else is the project's own.
+    expect(bi.template).toEqual(bu.template);
+    expect(bi.tasks[0].pins.environment).toEqual(bu.tasks[0].pins.environment);
+    expect(bi.tasks[0].pins).toMatchObject({ profiles: [{ id: `${rlgymProjectId(india)}.next-bank-india`, sha256: jcsSha256(NEXT_BANK_INDIA) }], library_revision: { id: `project-${india}.library` }, dataset: { alias: 'uc2-cases-in', version: 1 } });
+    expect(bu.tasks[0].pins).toMatchObject({ profiles: [{ id: `${rlgymProjectId(us)}.next-bank-us`, sha256: jcsSha256(NEXT_BANK_US) }], library_revision: { id: `project-${us}.library` }, dataset: { alias: 'uc2-cases', version: 1 } });
+    expect(bi.tasks[0].pins.library_revision.sha256).not.toBe(bu.tasks[0].pins.library_revision.sha256);
+    expect(bi.tasks[0].task_cases.body.cases[0].case_ref).toEqual({ dataset_alias: 'uc2-cases-in', dataset_version: 1, case_id: 'INV-IN-101', sha256: INDIA_BANK.fixtures['INV-IN-101'] });
+    expect(bi.tasks[0].task.body.decision_points[0].rule_id).toBe('R-IN-SCOPE');
+    expect(bi.project_id).not.toBe(bu.project_id);
+    expect([a.record.projectId, b.record.projectId]).toEqual([india, us]);
+    // The RL Gym reads each project's profile under its own id.
+    expect((await asGym(`/content/profile/${rlgymProjectId(india)}.next-bank-india/versions/1`)).json().body).toEqual(NEXT_BANK_INDIA);
+    expect((await asGym(`/content/profile/${rlgymProjectId(us)}.next-bank-india/versions/1`)).statusCode).toBe(404);
+  });
+
+  /** The failing checks of a draft with `output` in the project's second task (an SME saves it; nothing is submitted). */
+  async function readyProjectTaskCheck(pid: string, output: Record<string, unknown>) {
+    const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null }, orderBy: { id: 'asc' } }))[0]!;
+    const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const s = await source(pid, 'SME', { email: mail });
+    expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
+    const sme = (await signIn(mail)).cookie;
+    const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    expect((await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output, expectedRevision: rev, activeSecondsDelta: 5 })).statusCode).toBe(200);
+    const checks = (await post(sme, `/me/tasks/${task.id}/check`)).json().checks as { section: string; ok: boolean; message: string }[];
+    return checks.filter((c) => !c.ok).map((c) => `${c.section}: ${c.message}`);
+  }
+
+  /**
+   * Publishes the next version of the UC2 template (Studio's next release) with `sections`, under its own form id (form
+   * ids are never reused; the forms registered in this test process outlive each test's database reset).
+   */
+  async function nextVersion(profileId: string, sections: Record<string, unknown>[]) {
+    const pack = uc2Pack(uc2Profile({ profileId, version: 2, sections }));
     const uploaderId = (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } })).id;
     const stored = await db.$transaction((tx) => storePack(tx, { clientId, uploaderId, body: pack, audit: async () => undefined, newVersionOfExisting: true, from: 'anvil_proposal' }));
     await loadUploadedProfiles(db);
     expect((await post(admin, `/templates/${stored.createdTemplateId}/publish`)).statusCode).toBe(200);
+    return stored.createdTemplateId!;
+  }
+
+  it('Move to the newer version: drafts carried by section key and kind; an approved task the new version needs more from goes back to its author; records kept', async () => {
+    const { pid, template, taskId } = await exportableProject();
+    // A draft task on the current form.
+    const draft = (await db.taskInstance.findMany({ where: { projectId: pid, id: { not: taskId } } }))[0]!;
+    await db.taskInstance.update({ where: { id: draft.id }, data: { status: 'IN_PROGRESS', output: i01Output() as unknown as Prisma.InputJsonValue } });
+    expect((await get(pm, `/projects/${pid}/setup/move`)).json().successor).toBeNull();
+
+    // Version 2: a task-level Handoffs section with a required field added, the review policy removed.
+    const sections = (uc2Profile().sections as Record<string, unknown>[]).filter((s) => s.key !== 'review_policy');
+    sections.push({ key: 'handoffs', title: 'Handoffs', kind: 'handoffs', level: 'task', fields: [{ key: 'routes', type: 'long_text', label: 'Routes and receipts', help: 'Which handoffs the agent sends (TEST).', required: true }] });
+    const V2 = `${UC2_PROFILE_ID}-v2-handoffs`;
+    const v2 = await nextVersion(V2, sections);
 
     const state = (await get(pm, `/projects/${pid}/setup/move`)).json();
-    expect(state.successor).toMatchObject({ templateId: stored.createdTemplateId, version: 2, profileId: `${UC2_PROFILE_ID}-v2` });
+    expect(state.successor).toMatchObject({ templateId: v2, version: 2, profileId: V2 });
     const by = Object.fromEntries(state.changes.map((c: { level: string; key: string; change: string }) => [`${c.level}:${c.key}`, c.change]));
     expect(by).toMatchObject({ 'task:handoffs': 'new', 'project:review_policy': 'removed', 'task:cases': 'unchanged', 'project:sops': 'unchanged' });
+    // The PM sees, before moving, what happens to each approved task.
+    expect(state.approved).toEqual([expect.objectContaining({ taskId, outcome: 'sent_back', problems: [expect.stringContaining('Routes and receipts')] })]);
 
-    const moved = await post(pm, `/projects/${pid}/setup/move`, { toTemplateId: stored.createdTemplateId! });
+    const moved = await post(pm, `/projects/${pid}/setup/move`, { toTemplateId: v2 });
     expect(moved.statusCode, moved.body).toBe(200);
-    expect(moved.json().carried).toBe(1);
+    expect(moved.json()).toMatchObject({ carried: 1, resubmitted: 0, sentBack: 1 });
     const p = await db.project.findUniqueOrThrow({ where: { id: pid } });
-    expect([p.templateId, p.templateVersion]).toEqual([stored.createdTemplateId, 2]);
+    expect([p.templateId, p.templateVersion]).toEqual([v2, 2]);
     const out = (await db.taskInstance.findUniqueOrThrow({ where: { id: draft.id } })).output as { profile: { id: string }; sections: Record<string, unknown> };
-    expect(out.profile.id).toBe(`${UC2_PROFILE_ID}-v2`);
+    expect(out.profile.id).toBe(V2);
     expect(out.sections.handoffs).toEqual({});
     expect((out.sections.cases as { cases: unknown[] }).cases).toHaveLength(2);
-    // The approved record and the earlier export are unchanged; the project's setup keeps every confirmed section.
+    // The approved task is with its author again, with the reason; its approved record is unchanged.
+    const back = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
+    expect(back.status).not.toBe('ACCEPTED');
+    expect((back.input as { carriedForward?: { fromTemplate: { version: number } } }).carriedForward?.fromTemplate.version).toBe(template.version);
     expect((await db.approvedTaskRecord.findMany({ where: { projectId: pid } })).every((r) => (r.output as { profile: { id: string } }).profile.id === UC2_PROFILE_ID)).toBe(true);
     const setup = (await get(pm, `/projects/${pid}/setup`)).json();
     expect(setup.sections.map((s: { key: string }) => s.key)).not.toContain('review_policy');
     expect(setup.ready).toBe(true);
     expect(setup.template.version).toBe(2);
-    expect(templateId).not.toBe(stored.createdTemplateId);
+  });
+
+  it('Move to the newer version: an approved task that still passes goes back for approval; a person approves the carried revision; its new record pins the new form', async () => {
+    const { pid, taskId, record } = await exportableProject();
+    // Version 2 adds an optional task-level note; nothing the approved task lacks.
+    const sections = [...(uc2Profile().sections as Record<string, unknown>[]), { key: 'notes', title: 'Notes for the agent', kind: 'constraints', level: 'task', fields: [{ key: 'note', type: 'long_text', label: 'Note', help: 'Anything else the agent should know (TEST).' }] }];
+    const V2 = `${UC2_PROFILE_ID}-v2-notes`;
+    const v2 = await nextVersion(V2, sections);
+    expect((await get(pm, `/projects/${pid}/setup/move`)).json().approved).toEqual([expect.objectContaining({ taskId, outcome: 'resubmitted', problems: [] })]);
+    const moved = await post(pm, `/projects/${pid}/setup/move`, { toTemplateId: v2 });
+    expect(moved.json()).toMatchObject({ carried: 0, resubmitted: 1, sentBack: 0 });
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).status).toBe('SUBMITTED');
+    // The earlier approval is not extended: the export has nothing approved on the new form until a person approves.
+    await approve(pid, taskId);
+    const records = await db.approvedTaskRecord.findMany({ where: { taskInstanceId: taskId }, orderBy: { seq: 'asc' } });
+    expect(records).toHaveLength(2);
+    expect(records[0]!.id).toBe(record.id);
+    expect((records[1]!.output as { profile: { id: string }; pins?: unknown }).profile.id).toBe(V2);
+    expect((records[1]!.output as { pins?: unknown }).pins).toBeTruthy();
+    const env = await db.contentEnvelope.findMany({ where: { recordId: records[1]!.id } });
+    expect(env.map((e) => e.version).sort()).toEqual([2, 2, 2]);
+    // The RL Gym qualifies the new version before anything approved on it can be sent.
+    const refused = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(refused.json()).toMatchObject({ error: 'NOT_EXPORTABLE', message: 'RL Gym hasn’t qualified this template version yet.' });
+    await qualify(v2, 2);
+    const ex = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(ex.statusCode, ex.body).toBe(201);
+    expect(calls[0]!.body.template).toMatchObject({ version: 2, forge_version: 2, profile_id: V2 });
+    expect(calls[0]!.body.tasks[0].task.version).toBe('2');
   });
 });

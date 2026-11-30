@@ -1,4 +1,4 @@
-import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, type TemplateVerifiers } from '@praxis/shared';
+import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, taskTitleV2, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
 import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
 import { formV2Of } from '../projects/setup';
@@ -421,7 +421,11 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     const p = await loadProject(db, req.params.id, req.actor!);
     const s = await exportState(req.actor!.clientId, p);
     const sent = inRlGym(s.runs);
-    const packages = new Map((await db.authoredTaskPackage.findMany({ where: { recordId: { in: s.records.map((r) => r.id) } }, select: { recordId: true, revision: true } })).map((x) => [x.recordId, x.revision]));
+    // A task's revision: its stored package's (S1–S8), or the version of the task envelope issued at its approval (a form
+    // with sections by kind, E-021): the revision the RL Gym receives either way.
+    const formV2 = await formV2Of(db, p.template);
+    const ids = s.records.map((r) => r.id);
+    const packages = new Map(formV2 ? (await db.contentEnvelope.findMany({ where: { recordId: { in: ids }, contentType: 'task' }, select: { recordId: true, version: true } })).map((x) => [x.recordId, x.version]) : (await db.authoredTaskPackage.findMany({ where: { recordId: { in: ids } }, select: { recordId: true, revision: true } })).map((x) => [x.recordId, x.revision]));
     return {
       connected: !!rlgym,
       rlgymProjectId: rlgymProjectId(p.id),
@@ -429,7 +433,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
       reason: s.reason,
       rlgymTemplate: s.ref,
       exported: s.runs.some((r) => r.outcome === 'received'),
-      tasks: s.records.map((r: ApprovedTaskRecord) => ({ recordId: r.id, taskId: r.taskInstanceId, title: titleOf(r), revision: packages.get(r.id) ?? null, inRlGym: sent.has(r.id), waitingFor: s.held.get(r.taskInstanceId) ?? null })),
+      tasks: s.records.map((r: ApprovedTaskRecord) => ({ recordId: r.id, taskId: r.taskInstanceId, title: (formV2 && taskTitleV2(formV2, r.output)) || titleOf(r), revision: packages.get(r.id) ?? null, inRlGym: sent.has(r.id), waitingFor: s.held.get(r.taskInstanceId) ?? null })),
       runs: s.runs.slice(0, 20).map((r) => runDto(r, s.runs)),
     };
   });

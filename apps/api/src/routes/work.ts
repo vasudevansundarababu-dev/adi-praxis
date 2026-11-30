@@ -1,7 +1,7 @@
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
 import { Prisma } from '@prisma/client';
 import { taskShapeProblemsV2 } from '@praxis/shared';
-import { formV2Of } from '../projects/setup';
+import { formV2Of, setupState } from '../projects/setup';
 import { taskContextV2 } from '../projects/task-context';
 import { CAPPED_TASK_STATUSES, identityEligible, OPEN_TASK_STATUSES, SaveTaskRequest, SubmitTaskRequest } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -275,6 +275,11 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       if (!['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status)) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
       if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused. Your work is saved; you can continue when it resumes.');
       const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
+      // E-021 §3.5 step 3: task authoring opens when every project-level section of the setup passes.
+      if (formV2) {
+        const setup = await setupState(tx, t.clientId, t.project);
+        if (setup.model === 'v2' && !setup.ready) throw new AppError(409, 'PROJECT_NOT_READY', 'Task authoring opens when the project’s setup is finished (the PM’s Setup tab). Nothing you wrote is lost.', { waitingFor: setup.waitingFor });
+      }
       const shape = t.taskType === 'AUTHORING' ? (formV2 ? taskShapeProblemsV2(formV2, req.body.output) : profileSaveProblems(t.project.template, req.body.output)) : [];
       if (shape.length) throw new AppError(422, 'INVALID_PROFILE_OUTPUT', 'This draft does not match the template profile.', { problems: shape });
       const locked = t.taskType === 'AUTHORING' ? caseLockProblem(t.input, req.body.output) : null;
@@ -309,7 +314,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const ev = await evaluateTask(db, t, { rubricChecks: rubricEnabled, suggestionChecks: suggestionsEnabled });
     let similar: { brief: string | null; score: number; flagged: boolean }[] = [];
     if (t.taskType === 'AUTHORING' && t.output) {
-      const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, embedding: await embeddings.embed(ev.text), coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
+      const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding: await embeddings.embed(ev.text), coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
       const others = await db.taskInstance.findMany({ where: { id: { in: matches.map((m) => m.taskId) } }, select: { id: true, input: true } });
       similar = matches.map((m) => ({ brief: ((others.find((o) => o.id === m.taskId)?.input ?? {}) as { slot?: { brief?: string } }).slot?.brief ?? null, score: Math.round(Math.max(m.embeddingScore, m.structuredScore) * 100) / 100, flagged: m.flagged }));
     }

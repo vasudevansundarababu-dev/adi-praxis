@@ -1,5 +1,8 @@
 import type { ApprovedTaskRecord, Template } from '@prisma/client';
 import { agentProjection, followUpsOf, typeSpecificWording, type TaskCheck, type TemplateProfile } from '@praxis/shared';
+import { appliesV2, taskProblemsV2, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
+import { pinnedContextV2, taskContextV2 } from '../projects/task-context';
 import { caseSelectorOf as templateCaseSelector, selectorField } from './task-service';
 import { citedClauseVersions, citedRuleIdentities, citedRules, citedRuleVersions } from '../anvil/clause-export';
 import { actorProjection } from '../anvil/generic-package';
@@ -366,6 +369,8 @@ export async function taskCheckReport(
   record: Pick<ApprovedTaskRecord, 'id' | 'templateId' | 'templateVersion' | 'createdAt'> | null = null,
 ): Promise<TaskCheckReport> {
   const template = t.project.template;
+  const formV2 = await formV2Of(tx, template);
+  if (formV2) return v2Report(tx, t, formV2, output, record);
   const found = [...snapshotProblems(template, output, t.benchmark ?? null), ...(await referenceProblems(tx, { clientId: t.clientId, taskId: t.id, projectTemplateId: t.project.templateId ?? template.id, output, record }))];
   const gap = record && record.createdAt < STRONGER_CHECKS_FROM ? CHECKS_GAP : null;
   const problems = gap ? found.map((p) => ({ ...p, severity: 'warning' as const, message: `${p.message} (Approved before the stronger checks: shown as a warning; the task still exports and runs.)` })) : found;
@@ -394,3 +399,41 @@ export function splitByOwner(problems: TaskProblem[]) {
 }
 
 export const OWNER_LABEL: Record<ProblemOwner, string> = { author: 'the author', pm: 'the PM', template: 'the template (Studio)', authoring: 'ADI Forge support', rlgym: 'RL Gym' };
+
+/**
+ * E-021: a template-driven task's report: the kind checks at the approval stage (readiness left out; the fingerprints the
+ * benchmark needs required), each with who can fix it. An approved record is checked against the versions it pinned at
+ * approval; a task being approved, against the project as it is now.
+ */
+async function v2Report(
+  tx: Db | Tx,
+  t: { id: string; clientId: string; input: unknown; project: { templateId?: string | null; template: Template } },
+  form: TemplateProfileV2,
+  output: unknown,
+  record: Pick<ApprovedTaskRecord, 'id' | 'templateId' | 'templateVersion' | 'createdAt'> | null,
+): Promise<TaskCheckReport> {
+  const template = t.project.template;
+  const task = await tx.taskInstance.findUnique({ where: { id: t.id }, select: { projectId: true } });
+  const project = { id: task?.projectId ?? '', templateId: t.project.templateId ?? template.id };
+  const pins = (output as { pins?: TaskPinsV2 } | null)?.pins;
+  const problems: TaskProblem[] = [];
+  if (!appliesV2(form, output)) problems.push({ code: 'V2_NOT_THIS_FORM', section: 'submit', field: null, severity: 'blocking', owner: 'author', retryHelps: false, message: `The task is not written in this template's form (${form.profileId}).` });
+  else {
+    const ctx = record && pins ? await pinnedContextV2(tx, t.clientId, project, pins) : await taskContextV2(tx, t.clientId, project, form);
+    if (record && !pins) problems.push({ code: 'V2_NO_PINS', section: 'submit', field: null, severity: 'blocking', owner: 'pm', retryHelps: false, message: 'This approved record carries no pinned versions; approve the task again.' });
+    for (const p of taskProblemsV2(form, output, ctx, { stage: 'approval' })) problems.push({ code: `V2_${p.section.toUpperCase()}`, section: p.section, field: p.path, severity: 'blocking', owner: p.owner, retryHelps: false, message: p.message });
+  }
+  return {
+    schema: TASK_CHECK_REPORT_SCHEMA,
+    checker: TASK_CHECKER,
+    checkerVersion: TASK_CHECKER_VERSION,
+    taskId: t.id,
+    recordId: record?.id ?? null,
+    templateId: template.id,
+    templateVersion: template.version,
+    snapshotSha256: snapshotOf(template, output, t.input),
+    status: problems.length ? 'fail' : 'pass',
+    gap: null,
+    problems,
+  };
+}

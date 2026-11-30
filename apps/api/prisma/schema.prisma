@@ -4093,3 +4093,23 @@ model EdgeCaseRequest {
 
   @@index([projectId, createdAt])
 }
+
+/// E-022 content issued at approval (contracts-e022 §0): the task, task_cases and rubric envelopes of an approved record
+/// of a template-driven project. Stored once, so the content API serves them by version and by hash. Append-only.
+model ContentEnvelope {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  recordId    String   @map("record_id") @db.Uuid
+  /// task | task_cases | rubric
+  contentType String   @map("content_type")
+  contentId   String   @map("content_id")
+  version     Int
+  sha256      String
+  envelope    Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([clientId, contentType, contentId, version])
+  @@index([clientId, sha256])
+  @@index([recordId])
+}

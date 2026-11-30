@@ -104,7 +104,29 @@ CREATE TABLE "EdgeCaseRequest" (
 CREATE UNIQUE INDEX "EdgeCaseRequest_request_id_key" ON "EdgeCaseRequest"("request_id");
 CREATE INDEX "EdgeCaseRequest_project_id_created_at_idx" ON "EdgeCaseRequest"("project_id", "created_at");
 
+-- E-022 content issued at approval (contracts-e022 §0): the task, task_cases and rubric envelopes of each approved record
+-- of a template-driven project, stored once so the content API serves them by version and by hash without recomputing.
+CREATE TABLE "ContentEnvelope" (
+    "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+    "client_id" UUID NOT NULL,
+    "project_id" UUID NOT NULL,
+    "record_id" UUID NOT NULL,
+    "content_type" TEXT NOT NULL,
+    "content_id" TEXT NOT NULL,
+    "version" INTEGER NOT NULL,
+    "sha256" TEXT NOT NULL,
+    "envelope" JSONB NOT NULL,
+    "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "ContentEnvelope_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "ContentEnvelope_type_check" CHECK ("content_type" IN ('task', 'task_cases', 'rubric') AND "version" >= 1 AND "sha256" ~ '^[0-9a-f]{64}$')
+);
+CREATE UNIQUE INDEX "ContentEnvelope_client_id_content_type_content_id_version_key" ON "ContentEnvelope"("client_id", "content_type", "content_id", "version");
+CREATE INDEX "ContentEnvelope_client_id_sha256_idx" ON "ContentEnvelope"("client_id", "sha256");
+CREATE INDEX "ContentEnvelope_record_id_idx" ON "ContentEnvelope"("record_id");
+
 -- Append-only, enforced in the database (the same functions as the library revisions and the approved records).
+CREATE TRIGGER "ContentEnvelope_append_only" BEFORE UPDATE OR DELETE ON "ContentEnvelope" FOR EACH ROW EXECUTE FUNCTION praxis_append_only();
+CREATE TRIGGER "ContentEnvelope_no_truncate" BEFORE TRUNCATE ON "ContentEnvelope" FOR EACH STATEMENT EXECUTE FUNCTION praxis_no_truncate();
 CREATE TRIGGER "ProjectProfile_append_only" BEFORE UPDATE OR DELETE ON "ProjectProfile" FOR EACH ROW EXECUTE FUNCTION praxis_append_only();
 CREATE TRIGGER "ProjectProfile_no_truncate" BEFORE TRUNCATE ON "ProjectProfile" FOR EACH STATEMENT EXECUTE FUNCTION praxis_no_truncate();
 CREATE TRIGGER "ProjectSectionContent_append_only" BEFORE UPDATE OR DELETE ON "ProjectSectionContent" FOR EACH ROW EXECUTE FUNCTION praxis_append_only();
@@ -117,4 +139,5 @@ CREATE TRIGGER "StudioDatasetVersion_append_only" BEFORE UPDATE OR DELETE ON "St
 CREATE TRIGGER "StudioDatasetVersion_no_truncate" BEFORE TRUNCATE ON "StudioDatasetVersion" FOR EACH STATEMENT EXECUTE FUNCTION praxis_no_truncate();
 CREATE TRIGGER "EdgeCaseRequest_append_only" BEFORE UPDATE OR DELETE ON "EdgeCaseRequest" FOR EACH ROW EXECUTE FUNCTION praxis_append_only();
 CREATE TRIGGER "EdgeCaseRequest_no_truncate" BEFORE TRUNCATE ON "EdgeCaseRequest" FOR EACH STATEMENT EXECUTE FUNCTION praxis_no_truncate();
-REVOKE UPDATE, DELETE ON "ProjectProfile", "ProjectSectionContent", "ProjectContentApproval", "ProjectExportTarget", "StudioDatasetVersion", "EdgeCaseRequest" FROM PUBLIC;
+REVOKE UPDATE, DELETE ON "ProjectProfile", "ProjectSectionContent", "ProjectContentApproval", "ProjectExportTarget", "StudioDatasetVersion", "EdgeCaseRequest", "ContentEnvelope" FROM PUBLIC;
+REVOKE UPDATE, DELETE ON "ProjectProfile", "ProjectSectionContent", "ProjectContentApproval", "ProjectExportTarget", "StudioDatasetVersion", "EdgeCaseRequest", "ContentEnvelope" FROM CURRENT_USER;

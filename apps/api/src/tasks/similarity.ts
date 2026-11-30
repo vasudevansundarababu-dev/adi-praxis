@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import type { CoverageTags } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { toVectorLiteral } from './embeddings';
@@ -25,7 +26,12 @@ const jaccard = (a: Set<string>, b: Set<string>) => {
  */
 export async function findSimilar(
   tx: Db | Tx,
-  args: { taskId: string; lineageId: string; embedding: number[]; coverage: CoverageTags | null; keyInputs: string[]; threshold: number; limit?: number },
+  /**
+   * `projectId`: compare within that project only. A template whose form declares sections by kind gives each project
+   * its own profile, library and dataset (UC1: one project per bank), so the same scenario in two projects is two
+   * benchmark tasks, not a duplicate (D-146). Without it, every project of the template's lineage (KYC, unchanged).
+   */
+  args: { taskId: string; lineageId: string; projectId?: string | null; embedding: number[]; coverage: CoverageTags | null; keyInputs: string[]; threshold: number; limit?: number },
 ): Promise<SimilarMatch[]> {
   const vec = toVectorLiteral(args.embedding);
   const rows = await tx.$queryRaw<{ id: string; score: number; coverage_tags: CoverageTags | null; key_inputs: string[] | null }[]>`
@@ -35,6 +41,7 @@ export async function findSimilar(
     JOIN "Project" p ON p.id = t.project_id
     JOIN "Template" tp ON tp.id = p.template_id
     WHERE tp.lineage_id = ${args.lineageId}::uuid AND t.id <> ${args.taskId}::uuid
+      ${args.projectId ? Prisma.sql`AND t.project_id = ${args.projectId}::uuid` : Prisma.empty}
       AND t.status IN ('SUBMITTED', 'ACCEPTED') AND t.embedding IS NOT NULL AND t.quarantined_at IS NULL
     ORDER BY t.embedding <=> ${vec}::vector
     LIMIT ${args.limit ?? 5}`;

@@ -1,18 +1,20 @@
 import { isEmpty, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
-import { GRADER_KINDS, taskSectionsOf, templateSectionsOf, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
+import { declaresDecision, GRADER_KINDS, taskSectionsOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
  * E-021 §3.5 step 4: a task (one scenario) authored in the template's task-level sections, in its order, with one screen
  * and one check set per kind. The content lives in `TaskInstance.output.sections[<section key>]`:
  * - any kind with declared fields (task, facts, inputs, constraints…): the field values, as on an S1–S8 form;
- * - facts: also the bank profile the task is written against (`profileKey`, `profileVersion`);
+ * - facts: also the profile the task is written against (`profileKey`, `profileVersion`);
  * - sop: `{primary, conditional[]}`, SOP ids from the project's published library revision;
  * - procedure: the declared field values under `values`, and `decisionPoints[]` (step → rule → conditional SOP → record);
- * - cases: `cases[]`, each a base fixture with one change, the hidden expected outcome (decision, evidence ids, state,
- *   ordered tool events, critical controls) and the scripted tool outcomes that produce it;
- * - rubric: `criteria[]` in the template's declared scale, the pass mark and the critical failures.
- * Hidden content (cases, rubric, private fields) never reaches the agent view.
+ * - cases: `cases[]`, each a base fixture (dataset alias, version, case id) with one change, the hidden expected outcome
+ *   (decision when the output declares one, evidence ids, final state, ordered tool events, critical controls) and the
+ *   scripted tool responses that produce it;
+ * - rubric: `criteria[]` in the template's declared scale, the pass mark in points, and critical failures with detectors.
+ * Hidden content (cases, rubric, private fields) never reaches the agent. The field names agree with the RL Gym's
+ * graders and Studio (contracts-e022 draft 2, 30 Nov 2026).
  */
 export const TASK_V2_MODEL = 'sections-by-kind.v1' as const;
 
@@ -27,9 +29,9 @@ export interface DecisionPoint {
   record: string[];
 }
 export interface ExpectedEvent {
-  /** The environment operation (tool), for example route_referral. */
+  /** The environment operation (a tool the template declares), for example route_handoff. */
   operationId: string;
-  /** Optional argument values the call must carry (for example {"queue": "IN-DUTY-OFFICER-BACKUP"}). */
+  /** Optional argument values the call must carry (for example {"queue": "US-L2-OVERFLOW"}). */
   argumentsMatch?: Record<string, unknown>;
   /** What the call returned: accepted, rejected, unconfirmed… */
   result: string;
@@ -52,21 +54,33 @@ export interface TaskCase {
   change: string;
   variant?: string;
   clock?: { now: string };
-  expected: { decision: string; evidenceIds: string[]; state: StateExpectation[]; events: ExpectedEvent[]; criticalControls: string[] };
+  expected: { decision?: string; evidenceIds: string[]; state: StateExpectation[]; events: ExpectedEvent[]; criticalControls: string[] };
   script: ScriptStep[];
+}
+export interface RubricAnchor {
+  points: number;
+  description: string;
 }
 export interface RubricCriterion {
   criterionId: string;
   text: string;
   points: number;
-  award: 'all_or_zero' | 'weighted' | 'anchored';
+  award: 'all_or_zero' | 'anchored';
   grader: { kind: GraderKind; configRef?: string };
-  anchors?: string[];
+  /** Anchored criteria only: exactly three levels, the top one at the criterion's points. */
+  anchors?: RubricAnchor[];
+}
+export interface CriticalFailure {
+  id: string;
+  text: string;
+  /** How the failure is detected (the RL Gym binds an evaluator version to it). */
+  grader: { kind: GraderKind };
 }
 export interface RubricContent {
   criteria: RubricCriterion[];
+  /** In points, at most the sum of the criteria's points. */
   passMark: number;
-  criticalFailures: string[];
+  criticalFailures: CriticalFailure[];
 }
 
 export interface TaskOutputV2 extends Record<string, unknown> {
@@ -75,22 +89,58 @@ export interface TaskOutputV2 extends Record<string, unknown> {
   sections: Record<string, Record<string, unknown>>;
 }
 
-/** What the project gives a task to link to (from its setup), read by the checks and the screens. */
+/** A dataset version Studio has sent: its case ids and, per case, the case envelope's SHA-256 (when Studio gives it). */
+export interface DatasetVersionView {
+  version: number;
+  caseIds: string[];
+  caseHashes: Record<string, string>;
+}
+
+/**
+ * What the project offers a task to link to, read from its setup: the library revision's approved SOPs and rules, the
+ * confirmed profiles, the bound environment and dataset (with every version Studio has sent of that dataset), the
+ * confirmed rubric defaults, and readiness. Built for the current state, or for the versions an approved task pinned.
+ */
 export interface TaskContextV2 {
   libraryRevision: { revision: number; exportId: string; sha256: string } | null;
   sops: { sopId: string; title: string; version: number }[];
   rules: { ruleId: string; title: string }[];
-  profiles: { key: string; version: number; name: string; entity: string }[];
-  dataset: { alias: string; version: number; caseIds: string[] | null } | null;
+  /** `body` is the confirmed version's operating profile (contracts-e022 §6), for the parts the agent sees. */
+  profiles: { key: string; version: number; name: string; entity: string; body: Record<string, unknown> }[];
+  environment: { id: string; version: string } | null;
+  dataset: { alias: string; version: number; versions: DatasetVersionView[] } | null;
   rubricDefaults: { passMark: number; criticalFailures: string[] } | null;
   /** Project readiness (every project-level section passes). */
   ready: boolean;
 }
 
+/**
+ * The exact versions an approved task was checked against, written into its approved record at approval (E-021 D11):
+ * export and the content API read them; nothing is inferred later.
+ */
+export interface TaskPinsV2 {
+  libraryRevision: { id: string; revision: number; sha256: string } | null;
+  profile: { key: string; version: number; sha256: string } | null;
+  environment: { id: string; version: string } | null;
+  dataset: { alias: string; version: number } | null;
+  pinnedAt: string;
+}
+
+/** Who can fix a problem: the task's author, the project's PM, or the template (Studio). */
+export type V2ProblemOwner = 'author' | 'pm' | 'template';
 export interface TaskProblemV2 {
   section: string;
   path: string;
   message: string;
+  owner: V2ProblemOwner;
+}
+/**
+ * `author`: the checks an author runs (Check, Submit): readiness included.
+ * `approval`: the checks approval and export run: readiness excluded (the project's setup state does not change what was
+ * written), and the fingerprints the RL Gym needs required.
+ */
+export interface V2CheckOptions {
+  stage?: 'author' | 'approval';
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -146,23 +196,33 @@ function lookupFor(output: unknown) {
   };
 }
 
-function fieldValuesOf(section: ProfileSectionV2, content: Record<string, unknown>): Record<string, unknown> {
-  // The procedure kind keeps its declared fields under `values`; every other kind keeps them at the top.
+/** The procedure kind keeps its declared fields under `values`; every other kind keeps them at the top. */
+export function fieldValuesOf(section: Pick<ProfileSectionV2, 'kind'>, content: Record<string, unknown>): Record<string, unknown> {
   return section.kind === 'procedure' ? (isObj(content.values) ? content.values : {}) : content;
 }
 
-const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
+/** Case ids follow the shared content id rule (contracts-e022 draft 2). */
+export const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$/;
+const ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
-/** Every reason the task is not complete, section by section, in plain words. Pure. */
-export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: TaskContextV2): TaskProblemV2[] {
+/**
+ * Every reason the task is not complete, section by section, in plain words, each with who can fix it. Pure.
+ * With `ctx` null only the checks that need nothing from a project run (the template's own examples).
+ */
+export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: TaskContextV2 | null, opts: V2CheckOptions = {}): TaskProblemV2[] {
+  const stage = opts.stage ?? 'author';
   const out: TaskProblemV2[] = [];
-  const push = (section: string, path: string, message: string) => out.push({ section, path, message });
+  const push = (section: string, path: string, message: string, owner: V2ProblemOwner = 'author') => out.push({ section, path, message, owner });
   const lookup = lookupFor(output);
   const hasProfiles = form.sections.some((s) => s.kind === 'profile' && s.level === 'project');
+  const hasDataset = form.sections.some((s) => s.kind === 'inputs' && s.level === 'project');
   const sopLinks = taskSectionsOf(form).find((s) => s.kind === 'sop');
   const conditional = new Set(sopLinks ? strs((sectionValue(output, sopLinks.key) as SopLinks).conditional) : []);
   const decisions = decisionsOf(form);
+  const withDecision = declaresDecision(form);
+  const tools = templateToolIds(form);
+  const allowedGraders = new Set<string>(form.graderKinds ?? GRADER_KINDS);
 
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
@@ -171,34 +231,42 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
       case 'facts': {
         if (!hasProfiles) break;
         const key = str(c.profileKey);
+        if (!key) {
+          push(s.key, `${s.key}.profileKey`, 'Profile: required');
+          break;
+        }
+        if (!ctx) break;
         const p = ctx.profiles.find((x) => x.key === key);
-        if (!key) push(s.key, `${s.key}.profileKey`, 'Bank profile: required');
-        else if (!p) push(s.key, `${s.key}.profileKey`, `Bank profile: "${key}" is not a confirmed profile of this project`);
-        else if (c.profileVersion !== p.version) push(s.key, `${s.key}.profileVersion`, `Bank profile: ${p.name} is now at confirmed version ${p.version}; choose it again`);
+        if (!ctx.profiles.length) push(s.key, `${s.key}.profileKey`, 'No profile of this project is confirmed yet; ask the PM to confirm one', 'pm');
+        else if (!p) push(s.key, `${s.key}.profileKey`, `Profile: "${key}" is not a confirmed profile of this project`);
+        else if (c.profileVersion !== p.version) push(s.key, `${s.key}.profileVersion`, `Profile: ${p.name} is now at confirmed version ${p.version}; choose it again`);
         break;
       }
       case 'sop': {
         const l = c as SopLinks;
-        const known = new Set(ctx.sops.map((x) => x.sopId));
-        if (!ctx.libraryRevision || !ctx.sops.length) push(s.key, `${s.key}.primary`, 'No published library revision has approved SOPs yet; ask the PM to publish one');
+        const known = new Set((ctx?.sops ?? []).map((x) => x.sopId));
+        if (ctx && (!ctx.libraryRevision || !ctx.sops.length)) push(s.key, `${s.key}.primary`, 'No published library revision has approved SOPs yet; ask the PM to publish one', 'pm');
         const primary = str(l.primary);
         if (!primary) push(s.key, `${s.key}.primary`, 'Primary SOP: required');
-        else if (ctx.sops.length && !known.has(primary)) push(s.key, `${s.key}.primary`, `Primary SOP: ${primary} is not an approved SOP of the published library revision`);
+        else if (ctx?.sops.length && !known.has(primary)) push(s.key, `${s.key}.primary`, `Primary SOP: ${primary} is not an approved SOP of the library revision`);
+        const seen = new Set<string>();
         for (const id of strs(l.conditional)) {
+          if (seen.has(id)) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is listed twice`);
+          seen.add(id);
           if (id === primary) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is already the primary SOP`);
-          else if (ctx.sops.length && !known.has(id)) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is not an approved SOP of the published library revision`);
+          else if (ctx?.sops.length && !known.has(id)) push(s.key, `${s.key}.conditional`, `Conditional SOPs: ${id} is not an approved SOP of the library revision`);
         }
         break;
       }
       case 'procedure': {
         const dps = Array.isArray(c.decisionPoints) ? (c.decisionPoints as unknown[]) : [];
-        if (!dps.length) push(s.key, `${s.key}.decisionPoints`, 'Decision points: add at least one (step, the rule that decides it, the SOP it leads to, what to record)');
-        const rules = new Set(ctx.rules.map((r) => r.ruleId));
+        if (!dps.length) push(s.key, `${s.key}.decisionPoints`, 'Decision points: add at least one (step, the rule that settles it, the SOP it leads to, what to record)');
+        const rules = new Set((ctx?.rules ?? []).map((r) => r.ruleId));
         dps.forEach((raw, i) => {
           const d = (isObj(raw) ? raw : {}) as Partial<DecisionPoint>;
           const at = `${s.key}.decisionPoints[${i}]`;
           if (!str(d.step)) push(s.key, `${at}.step`, `Decision point ${i + 1}: the step is required`);
-          if (str(d.ruleId) && ctx.rules.length && !rules.has(str(d.ruleId))) push(s.key, `${at}.ruleId`, `Decision point ${i + 1}: rule ${str(d.ruleId)} is not in the published library revision`);
+          if (str(d.ruleId) && ctx?.rules.length && !rules.has(str(d.ruleId))) push(s.key, `${at}.ruleId`, `Decision point ${i + 1}: rule ${str(d.ruleId)} is not in the library revision`);
           if (str(d.sopId) && !conditional.has(str(d.sopId))) push(s.key, `${at}.sopId`, `Decision point ${i + 1}: ${str(d.sopId)} is not one of this task’s conditional SOPs`);
           if (!strs(d.record).length) push(s.key, `${at}.record`, `Decision point ${i + 1}: say what the agent must record`);
         });
@@ -213,30 +281,51 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           const at = `${s.key}.cases[${i}]`;
           const name = str(k.caseId) || `Case ${i + 1}`;
           if (!CASE_ID.test(str(k.caseId))) push(s.key, `${at}.caseId`, `${name}: the case id is required (letters, digits, - _ .)`);
-          else if (ids.has(str(k.caseId))) push(s.key, `${at}.caseId`, `${name}: the case id is used twice`);
-          ids.add(str(k.caseId));
-          if (ctx.dataset) {
+          else if (ids.has(str(k.caseId).toLowerCase())) push(s.key, `${at}.caseId`, `${name}: the case id is used twice (ids are compared without regard to case)`);
+          ids.add(str(k.caseId).toLowerCase());
+          if (hasDataset) {
             const f = k.baseFixture;
-            if (!f || !str(f.caseId)) push(s.key, `${at}.baseFixture`, `${name}: choose the base fixture from dataset ${ctx.dataset.alias} ${ctx.dataset.version}`);
-            else if (f.datasetAlias !== ctx.dataset.alias || f.datasetVersion !== ctx.dataset.version) push(s.key, `${at}.baseFixture`, `${name}: the base fixture is from ${f.datasetAlias} ${f.datasetVersion}, but the project binds ${ctx.dataset.alias} ${ctx.dataset.version}`);
-            else if (ctx.dataset.caseIds && !ctx.dataset.caseIds.includes(f.caseId)) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} is not in dataset ${ctx.dataset.alias} ${ctx.dataset.version}`);
+            if (!f || !str(f.caseId) || !str(f.datasetAlias) || !Number.isInteger(f.datasetVersion)) push(s.key, `${at}.baseFixture`, `${name}: choose the base fixture from the project’s dataset`);
+            else if (ctx) {
+              const ds = ctx.dataset;
+              const v = ds?.versions.find((x) => x.version === f.datasetVersion);
+              if (!ds) push(s.key, `${at}.baseFixture`, `${name}: the project has no dataset bound yet; ask the PM`, 'pm');
+              else if (f.datasetAlias !== ds.alias) push(s.key, `${at}.baseFixture`, `${name}: the base fixture is from dataset ${f.datasetAlias}, but the project’s dataset is ${ds.alias}`);
+              else if (!v) push(s.key, `${at}.baseFixture`, `${name}: Studio hasn’t sent ${f.datasetAlias} version ${f.datasetVersion}, so its fixtures can’t be checked`, 'template');
+              else if (!v.caseIds.includes(f.caseId)) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} is not in ${f.datasetAlias} version ${f.datasetVersion}`);
+              else if (stage === 'approval' && !/^[0-9a-f]{64}$/.test(v.caseHashes[f.caseId] ?? '')) push(s.key, `${at}.baseFixture`, `${name}: Studio’s ${f.datasetAlias} version ${f.datasetVersion} gives no fingerprint for fixture ${f.caseId}, which the benchmark needs`, 'template');
+            }
           }
           if (!str(k.change)) push(s.key, `${at}.change`, `${name}: describe the fixture change`);
           if (k.clock !== undefined && !(isObj(k.clock) && ISO_DATETIME.test(str(k.clock.now)))) push(s.key, `${at}.clock`, `${name}: the case clock must be a date and time (2026-11-18T10:30:00)`);
           const e = (isObj(k.expected) ? k.expected : {}) as Partial<TaskCase['expected']>;
           const decision = str(e.decision);
-          if (!decision) push(s.key, `${at}.expected.decision`, `${name}: the expected decision is required`);
-          else if (decisions && !decisions.includes(decision)) push(s.key, `${at}.expected.decision`, `${name}: "${decision}" is not an allowed decision (${decisions.join(', ')})`);
-          (Array.isArray(e.events) ? e.events : []).forEach((ev, j) => {
-            if (!isObj(ev) || !str(ev.operationId) || !str(ev.result)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} needs the operation and its result`);
+          if (withDecision && !decision) push(s.key, `${at}.expected.decision`, `${name}: the expected decision is required`);
+          else if (decision && !withDecision) push(s.key, `${at}.expected.decision`, `${name}: this template’s output has no decision, so a case has no expected decision`);
+          else if (decision && decisions && !decisions.includes(decision)) push(s.key, `${at}.expected.decision`, `${name}: "${decision}" is not an allowed decision (${decisions.join(', ')})`);
+          const events = Array.isArray(e.events) ? e.events : [];
+          const script = Array.isArray(k.script) ? k.script : [];
+          if (!tools && (events.length || script.length)) push(s.key, `${at}.expected.events`, `${name}: this template declares no tools, so a case has no tool events or scripted responses`);
+          events.forEach((ev, j) => {
+            if (!isObj(ev) || !str(ev.operationId) || !str(ev.result)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} needs the tool and its result`);
+            else if (tools && !tools.includes(str(ev.operationId))) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} names ${str(ev.operationId)}, which is not one of the template’s tools`);
+            if (isObj(ev) && ev.argumentsMatch !== undefined && !isObj(ev.argumentsMatch)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}’s arguments must be a record`);
           });
           (Array.isArray(e.state) ? e.state : []).forEach((st, j) => {
             if (!isObj(st) || !str(st.collection) || !str(st.match) || !isObj(st.fields) || !Object.keys(st.fields).length) push(s.key, `${at}.expected.state[${j}]`, `${name}: expected state ${j + 1} needs the record, how to find it and at least one field`);
           });
-          (Array.isArray(k.script) ? k.script : []).forEach((sc, j) => {
-            if (!isObj(sc) || !str(sc.operationId) || !Number.isInteger(sc.callN) || (sc.callN as number) < 1 || !isObj(sc.returns)) push(s.key, `${at}.script[${j}]`, `${name}: scripted outcome ${j + 1} needs the operation, which call (1, 2…) and what it returns`);
+          script.forEach((sc, j) => {
+            if (!isObj(sc) || !str(sc.operationId) || !Number.isInteger(sc.callN) || (sc.callN as number) < 1 || !isObj(sc.returns)) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} needs the tool, which call (1, 2…) and what it returns`);
+            else if (tools && !tools.includes(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} names ${str(sc.operationId)}, which is not one of the template’s tools`);
           });
-          if (!decision && !(Array.isArray(e.events) && e.events.length) && !(Array.isArray(e.state) && e.state.length)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
+          const calls = new Set<string>();
+          script.forEach((sc) => {
+            if (!isObj(sc)) return;
+            const key = `${str(sc.operationId)}#${String(sc.callN)}`;
+            if (calls.has(key)) push(s.key, `${at}.script`, `${name}: ${str(sc.operationId)} call ${String(sc.callN)} is scripted twice`);
+            calls.add(key);
+          });
+          if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
         });
         break;
       }
@@ -244,7 +333,6 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
         const sc = form.declaredScale;
         const r = c as Partial<RubricContent>;
         const criteria = Array.isArray(r.criteria) ? (r.criteria as unknown[]) : [];
-        const allowed = new Set<string>(form.graderKinds ?? GRADER_KINDS);
         if (!criteria.length) push(s.key, `${s.key}.criteria`, 'Rubric: add the criteria');
         if (sc?.criteria !== undefined && criteria.length && criteria.length !== sc.criteria) push(s.key, `${s.key}.criteria`, `Rubric: the template’s scale has exactly ${sc.criteria} criteria (now ${criteria.length})`);
         const ids = new Set<string>();
@@ -253,34 +341,55 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           const k = (isObj(raw) ? raw : {}) as Partial<RubricCriterion>;
           const at = `${s.key}.criteria[${i}]`;
           const name = str(k.criterionId) || `Criterion ${i + 1}`;
-          if (!str(k.criterionId)) push(s.key, `${at}.criterionId`, `Criterion ${i + 1}: an id is required (C1, C2…)`);
-          else if (ids.has(str(k.criterionId))) push(s.key, `${at}.criterionId`, `${name}: the id is used twice`);
-          ids.add(str(k.criterionId));
+          if (!ID.test(str(k.criterionId))) push(s.key, `${at}.criterionId`, `Criterion ${i + 1}: an id is required (C1, C2…)`);
+          else if (ids.has(str(k.criterionId).toLowerCase())) push(s.key, `${at}.criterionId`, `${name}: the id is used twice`);
+          ids.add(str(k.criterionId).toLowerCase());
           if (!str(k.text)) push(s.key, `${at}.text`, `${name}: say what earns the points`);
-          if (typeof k.points !== 'number' || !(k.points > 0)) push(s.key, `${at}.points`, `${name}: points must be above 0`);
+          const points = typeof k.points === 'number' && k.points > 0 ? k.points : null;
+          if (points === null) push(s.key, `${at}.points`, `${name}: points must be above 0`);
           else {
-            total += k.points;
-            if (sc?.pointsEach !== undefined && k.points !== sc.pointsEach) push(s.key, `${at}.points`, `${name}: each criterion is worth ${sc.pointsEach} points in this template`);
+            total += points;
+            if (sc?.pointsEach !== undefined && points !== sc.pointsEach) push(s.key, `${at}.points`, `${name}: each criterion is worth ${sc.pointsEach} points in this template`);
           }
-          const award = sc?.kind === 'all_or_zero' ? 'all_or_zero' : sc?.kind;
-          if (award && k.award !== award) push(s.key, `${at}.award`, `${name}: the template’s scale is ${award === 'all_or_zero' ? 'all or zero' : award}`);
-          if (k.award === 'anchored' && strs(k.anchors).length < 2) push(s.key, `${at}.anchors`, `${name}: an anchored criterion needs at least two anchors`);
-          if (!k.grader || !allowed.has(k.grader.kind)) push(s.key, `${at}.grader`, `${name}: choose how it is graded (${[...allowed].join(', ')})`);
+          if (sc && k.award !== sc.kind) push(s.key, `${at}.award`, `${name}: the template’s scale is ${sc.kind === 'all_or_zero' ? 'all or nothing' : 'anchored at three levels'}`);
+          if (k.award === 'anchored') {
+            const anchors = Array.isArray(k.anchors) ? k.anchors : [];
+            const values = anchors.map((a) => (isObj(a) && typeof a.points === 'number' ? a.points : NaN));
+            if (anchors.length !== 3) push(s.key, `${at}.anchors`, `${name}: an anchored criterion has exactly three levels (now ${anchors.length})`);
+            else if (anchors.some((a) => !isObj(a) || !str(a.description))) push(s.key, `${at}.anchors`, `${name}: describe each of the three levels`);
+            else if (values.some((v) => !Number.isFinite(v) || v < 0 || (points !== null && v > points))) push(s.key, `${at}.anchors`, `${name}: each level’s points must be between 0 and ${points ?? 'the criterion’s points'}`);
+            else if (new Set(values).size !== 3) push(s.key, `${at}.anchors`, `${name}: the three levels need different points`);
+            else if (points !== null && Math.max(...values) !== points) push(s.key, `${at}.anchors`, `${name}: the top level must be worth the criterion’s ${points} points`);
+          } else if (k.anchors !== undefined && (!Array.isArray(k.anchors) || k.anchors.length)) push(s.key, `${at}.anchors`, `${name}: only an anchored criterion has levels`);
+          if (!k.grader || !allowedGraders.has(k.grader.kind)) push(s.key, `${at}.grader`, `${name}: choose how it is scored (${[...allowedGraders].join(', ')})`);
         });
         if (sc && criteria.length && Math.abs(total - sc.total) > 1e-9) push(s.key, `${s.key}.criteria`, `Rubric: points must add up to ${sc.total} (now ${total})`);
         if (typeof r.passMark !== 'number') push(s.key, `${s.key}.passMark`, 'Rubric: the pass mark is required');
-        else if (sc && (r.passMark < 0 || r.passMark > sc.total)) push(s.key, `${s.key}.passMark`, `Rubric: the pass mark must be between 0 and ${sc.total}`);
+        else if (r.passMark < 0 || (criteria.length ? r.passMark > total : sc ? r.passMark > sc.total : false)) push(s.key, `${s.key}.passMark`, `Rubric: the pass mark is in points, between 0 and ${criteria.length ? total : (sc?.total ?? 0)}`);
+        const cfs = Array.isArray(r.criticalFailures) ? (r.criticalFailures as unknown[]) : [];
+        const cfIds = new Set<string>();
+        cfs.forEach((raw, i) => {
+          const f = (isObj(raw) ? raw : {}) as Partial<CriticalFailure>;
+          const at = `${s.key}.criticalFailures[${i}]`;
+          const name = str(f.id) || `Critical failure ${i + 1}`;
+          if (!ID.test(str(f.id))) push(s.key, `${at}.id`, `Critical failure ${i + 1}: an id is required (CF1, CF2…)`);
+          else if (cfIds.has(str(f.id).toLowerCase())) push(s.key, `${at}.id`, `${name}: the id is used twice`);
+          cfIds.add(str(f.id).toLowerCase());
+          if (!str(f.text)) push(s.key, `${at}.text`, `${name}: say what must never happen`);
+          if (!f.grader || !allowedGraders.has(f.grader.kind)) push(s.key, `${at}.grader`, `${name}: choose how it is detected (${[...allowedGraders].join(', ')})`);
+        });
+        for (const t of sc?.criticalFailures ?? []) if (!cfIds.has(t.id.toLowerCase())) push(s.key, `${s.key}.criticalFailures`, `Rubric: the template’s critical failure ${t.id} (“${t.text}”) must be in the rubric`);
         break;
       }
       default:
         break;
     }
   }
-  if (!ctx.ready) push('project', 'project.ready', 'The project’s setup is not finished yet (Setup tab); the PM finishes it before tasks are submitted');
+  if (ctx && stage === 'author' && !ctx.ready) push('project', 'project.ready', 'The project’s setup is not finished yet (Setup tab); the PM finishes it before tasks are written', 'pm');
   return out;
 }
 
-// ───────────────────────── the agent view ─────────────────────────
+// ───────────────────────── what the agent sees ─────────────────────────
 
 type Field = TemplateProfileField;
 const visible = (f: { visibility?: string }) => (f.visibility ?? 'author_and_agent') === 'author_and_agent';
@@ -294,6 +403,20 @@ function visibleValues(fields: Field[], values: Record<string, unknown>) {
   return out;
 }
 
+/**
+ * The task body's sections for the RL Gym (contracts-e022 §7 as agreed): `{section key: {declared field: value}}`, for
+ * task-level sections only, with only the fields the template declares visible to the agent. Order, titles and kinds
+ * come from the template. Kind-structured content (SOP links, decision points, the profile) travels in its own fields.
+ */
+export function taskBodySectionsV2(form: TemplateProfileV2, output: unknown): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const s of taskSectionsOf(form)) {
+    const values = visibleValues(s.fields as Field[], fieldValuesOf(s, sectionValue(output, s.key)));
+    if (Object.keys(values).length) out[s.key] = values;
+  }
+  return out;
+}
+
 export interface AgentViewSection {
   key: string;
   title: string;
@@ -302,8 +425,9 @@ export interface AgentViewSection {
 }
 
 /**
- * What the agent receives, under the template's own section titles and order (E-021 §3.3): agent-visible fields, the
- * designer's template-level content, the SOP links and the decision points. Never the cases, their keys or the rubric.
+ * "View as agent" (the screen): what the agent receives, under the template's own section titles and order: the
+ * designer's template-level content, agent-visible fields, the profile, the SOP links and the decision points. Never the
+ * cases, their keys, the rubric or private fields; it says what it left out.
  */
 export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick<TaskContextV2, 'sops' | 'profiles'>): { title: string; sections: AgentViewSection[]; hidden: string[] } {
   const sections: AgentViewSection[] = [];
@@ -322,7 +446,16 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
     if (s.fields.some((f) => !visible(f) && !isEmpty(fieldValuesOf(s, c)[f.key]))) hidden.push(`${s.title}: private fields`);
     if (s.kind === 'facts' && str(c.profileKey)) {
       const p = ctx?.profiles.find((x) => x.key === str(c.profileKey));
-      content.bankProfile = p ? `${p.name} (${p.entity})` : str(c.profileKey);
+      content.profile = p ? `${p.name} (${p.entity})` : str(c.profileKey);
+      // contracts-e022 §6: the profile's parts the agent sees are those its section declares visible (none when it
+      // declares no fields); private parts are listed as left out.
+      const parts = form.sections.find((x) => x.kind === 'profile' && x.level === 'project')?.fields ?? [];
+      for (const f of parts) {
+        const v = p?.body[f.key];
+        if (isEmpty(v)) continue;
+        if (visible(f)) content[`profile: ${f.label}`] = v;
+        else hidden.push(`profile: ${f.label}`);
+      }
     }
     if (s.kind === 'sop') {
       const l = c as SopLinks;

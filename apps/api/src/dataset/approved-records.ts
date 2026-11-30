@@ -7,6 +7,10 @@ import { sha256, stableStringify } from '../lib/crypto';
 import { provenanceFor } from '../tasks/drafting/service';
 import type { StoredChecks } from '../tasks/submission';
 import { storeTaskPackageOnApproval } from '../anvil/task-package-store';
+import { appliesV2 } from '@praxis/shared';
+import { issueTaskEnvelopes } from '../content/envelopes';
+import { formV2Of } from '../projects/setup';
+import { pinsNow } from '../projects/task-context';
 
 export const APPROVED_RECORD_SCHEMA_VERSION = 1;
 /** One writer at a time extends the hash chain (transaction-scoped advisory lock). */
@@ -46,13 +50,18 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
   const nearest = [...(checks?.similar ?? [])].sort((a, b) => Math.max(b.embeddingScore, b.structuredScore) - Math.max(a.embeddingScore, a.structuredScore))[0];
   const authorIndex = t.taskType === 'AUTHORING' ? (await tx.approvedTaskRecord.count({ where: { projectId: t.projectId, candidateId: t.assignedTo.id, supersedesId: null } })) + 1 : null;
 
+  // E-021 (D11): a template-driven task is approved with the exact versions it was just checked against (the D18
+  // revalidation runs in this transaction before this point): its library revision, profile, environment and dataset.
+  const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
+  const approvedOutput = formV2 && appliesV2(formV2, t.output) ? { ...(t.output as Record<string, unknown>), pins: await pinsNow(tx, t.clientId, { id: t.projectId, templateId: t.project.templateId }, formV2, t.output, args.decidedAt) } : t.output;
+
   const base = {
     schemaVersion: APPROVED_RECORD_SCHEMA_VERSION,
     supersedesId: null,
     taskInstanceId: t.id,
     taskMode: t.taskType,
     input: t.input as Prisma.JsonValue,
-    output: t.output as Prisma.JsonValue,
+    output: approvedOutput as Prisma.JsonValue,
     activeSeconds: t.activeSeconds,
     submittedAt: t.submittedAt,
     slotId: t.slotId,
@@ -113,6 +122,13 @@ export async function appendRecord(tx: Tx, base: RecordBase) {
       contentHash,
     },
   });
+  // E-022: a template-driven record issues its task, task_cases and rubric envelopes now (served by version and by hash).
+  const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true } });
+  const formV2 = template ? await formV2Of(tx, template) : null;
+  if (formV2 && appliesV2(formV2, record.output)) {
+    await issueTaskEnvelopes(tx, record, formV2, { studioKey: formV2.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version });
+    return record;
+  }
   // New RL Gym part 1: keep this revision's authored task package so RL Gym can fetch it by hash. Never blocks approval.
   await storeTaskPackageOnApproval(tx, record);
   return record;

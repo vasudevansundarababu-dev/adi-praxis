@@ -1,4 +1,5 @@
 import { executableDemoSetup } from '../src/jobs/demo-setup';
+import { APPEND_ONLY_TABLES } from '../src/jobs/grant-app-role';
 import { writeFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -786,7 +787,9 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         await expect(db.taskReview.updateMany({ data: { notes: 'x' } })).rejects.toThrow(/append-only|permission denied/);
         expect((await db.approvedTaskRecord.findUniqueOrThrow({ where: { id } })).reviewNotes).toBeNull();
         // Every append-only table has the trigger and no UPDATE/DELETE privilege for the application role.
-        const tables = ['ApprovedTaskRecord', 'AuthoredTaskPackage', 'RLReviewRecord', 'AuditEvent', 'SelectionDecision', 'TaskReview', 'CandidateStateEvent', 'SmeStanding', 'EarningEntry', 'PartnerFeeEntry', 'PolicyDocumentVersion', 'ProjectRuleSet', 'TaskPolicySnapshot', 'ExtractionSpend', 'ProjectValidationRun', 'UploadedProfile', 'TemplateProposal', 'TemplateQualification', 'AnvilRevocationEvent', 'PolicyRuleAnnotationRevision', 'RubricRecommendationRun', 'RubricCriterionAnnotation', 'RubricTaskSources', 'TutorialSpend', 'RlGymProjectExport', 'RunReviewBatch', 'RunReviewDecision', 'RunReviewAssignment', 'ProjectFactCatalog', 'TaskHoldRelease', 'PolicyReferenceSet', 'PolicyQualityRun', 'PolicyRuleSuggestion', 'PolicyCoverageResult', 'PolicyLibraryExport', 'ProjectProfile', 'ProjectSectionContent', 'ProjectContentApproval', 'ProjectExportTarget', 'StudioDatasetVersion', 'EdgeCaseRequest', 'ContentEnvelope'];
+        // The list the application role's grants are revoked from (grant-app-role): it must be exactly the tables with the
+        // trigger, so a new append-only table can't be left with UPDATE/DELETE for the app role (PolicyQuestionAnswer was).
+        const tables: string[] = [...APPEND_ONLY_TABLES];
         const triggers = await db.$queryRaw<{ t: string }[]>`SELECT c.relname AS t FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE g.tgname LIKE '%_append_only'`;
         expect(triggers.map((x) => x.t).sort()).toEqual([...tables].sort());
         // Grants are revoked (the local superuser bypasses grants, so the triggers above are what stop it here).

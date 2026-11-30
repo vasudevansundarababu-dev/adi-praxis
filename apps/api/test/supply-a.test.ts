@@ -388,6 +388,12 @@ describe('M10a SME supply: partners, Partner API, requisitions and submissions (
       expect(res.statusCode, res.body).toBe(200);
       const s = await db.partnerSubmission.findFirstOrThrow({ where: { requisitionId: r } });
       expect(s).toMatchObject({ channel: 'DIRECT', state: 'INVITED', partnerId: null, enrollmentId: res.json().enrollmentId });
+      const beforeDuplicate = await db.partnerSubmission.count({ where: { requisitionId: r } });
+      const duplicate = await post(c.cookie, `/me/requisitions/${r}/apply`, { experienceSummary: 'Five years of retail KYC and periodic reviews.', experienceYears: 5, country: 'IN', languages: ['en'], consent: true });
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json().error).toBe('ALREADY_SUBMITTED');
+      expect(await db.partnerSubmission.count({ where: { requisitionId: r } })).toBe(beforeDuplicate);
+      expect((await db.partnerSubmission.findUniqueOrThrow({ where: { id: s.id } })).enrollmentId).toBe(res.json().enrollmentId);
       const confirmed = await post(validator, '/partner-submissions/screen-decisions', { submissionIds: [s.id], decision: 'CONFIRM_NOT_MET', note: 'Below minimum requirements' });
       expect(confirmed.statusCode, confirmed.body).toBe(200);
       const frozen = await db.partnerSubmission.findUniqueOrThrow({ where: { id: s.id } });

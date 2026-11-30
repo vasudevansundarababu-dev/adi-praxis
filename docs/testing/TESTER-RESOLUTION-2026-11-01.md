@@ -2,6 +2,25 @@
 
 ## Active request and checkpoint
 
+### Duplicate careers application — 30 November 2026, local checkpoint
+
+#165: candidate application form translates ALREADY_SUBMITTED into guidance
+addressed to the applicant and links to their Home page. Alert appears above
+the fields. Partner-facing API messages and duplicate/cooldown guards remain
+unchanged. Isolated supply-a suite passed (19 tests), including duplicate409,
+unchanged submission count and original enrollment binding. Workspace typecheck
+passed. Real local browser regression passed (1 test): sign in, apply, repeat
+through the form, read guidance and follow Home link. Initial browser assertion
+also matched Next's route announcer; scoped it to the form and reran successfully.
+Production build and diff check passed. Published with the existing tester PR;
+not deployed: GCP token refresh requires local reauthentication, requested by
+email on 29 November. No replacement credentials or cloud mutations attempted.
+
+Use the guarded e2e-payruns fixture command below to seed local staff, then run
+`pnpm exec playwright test -c e2e tester-duplicate-application.spec.ts` with the
+same isolated E2E_DATABASE_URL/E2E_REDIS_URL. The test creates synthetic project,
+requisition and applicant records through real local APIs; no paid calls.
+
 ### Pay-run pagination — 29 November 2026, local checkpoint
 
 #163: replaced the silent 60-row cap with bounded date-cursor pagination. The

@@ -41,7 +41,8 @@ export function RequisitionApply({ requisitionId }: { requisitionId: string }) {
     });
     setPending(false);
     if (r.ok) return router.push(`/enrollments/${r.data!.enrollmentId}`);
-    setError({ message: r.status === 400 ? 'Some answers need another look. Check each field and try again.' : (r.error ?? 'Something went wrong. Try again.'), home: r.code === 'ALREADY_REGISTERED' });
+    const duplicate = r.code === 'ALREADY_SUBMITTED';
+    setError({ message: duplicate ? 'You already have an application for this role. Go to your home page to view your applications and next steps.' : r.status === 400 ? 'Some answers need another look. Check each field and try again.' : (r.error ?? 'Something went wrong. Try again.'), home: duplicate || r.code === 'ALREADY_REGISTERED' });
   }
 
   return (
@@ -51,6 +52,12 @@ export function RequisitionApply({ requisitionId }: { requisitionId: string }) {
         <p className="mt-1 text-fg-muted">A few details to get started. Don’t include confidential employer or customer information.</p>
         <RequiredNote className="mt-1" />
       </div>
+      {error && (
+        <p role="alert" className="text-error">
+          {error.message}{' '}
+          {error.home && <Link href="/home" className="text-link underline">Go to your home page</Link>}
+        </p>
+      )}
       <label className="block">
         Your relevant experience, in a few sentences
         <Req />
@@ -114,16 +121,6 @@ export function RequisitionApply({ requisitionId }: { requisitionId: string }) {
       <button type="submit" disabled={pending || !valid} className="btn btn-primary">
         {pending ? 'Sending…' : 'Apply and continue →'}
       </button>
-      {error && (
-        <p role="alert" className="text-error">
-          {error.message}{' '}
-          {error.home && (
-            <Link href="/home" className="text-link underline">
-              Go to your home page
-            </Link>
-          )}
-        </p>
-      )}
     </form>
   );
 }

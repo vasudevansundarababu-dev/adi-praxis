@@ -59,6 +59,15 @@ const profileView = (p: { profileKey: string; version: number; body: unknown }) 
   return { key: p.profileKey, version: p.version, name: b.name ?? p.profileKey, entity: b.entity ?? '', body: p.body as Record<string, unknown> };
 };
 
+/**
+ * What "What the agent sees" needs on a reviewer's page (E-021): the newest library revision's SOPs and every confirmed
+ * profile version (each task names the version it was written against).
+ */
+export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string): Promise<Pick<TaskContextV2, 'sops' | 'profiles'>> {
+  const lib = await revisionParts(db, clientId, projectId, null);
+  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView) };
+}
+
 /** The newest confirmed content of a project-level section of a kind. */
 async function confirmedSection(db: Db | Tx, clientId: string, projectId: string, key: string | undefined, kind: string) {
   if (!key) return null;

@@ -16,7 +16,7 @@ export interface ProfileBody {
   jurisdiction: string;
   currency: string;
   time_zone: string;
-  calendar: { name: string; weekend_days: number[]; holidays: { date: string; name: string }[] };
+  calendar: { name: string; weekend_days: number[]; working_hours?: { start: string; end: string }; holidays: { date: string; name: string }[] };
   queues: { queue_id: string; purpose: string; backup_queue_id?: string; ack_target: Dur }[];
   internal_due_times: { item: string; due: Dur }[];
   delegated_authority: { role: string; may: string[]; may_not: string[] }[];
@@ -63,7 +63,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function ProfileForm({ projectId, profileKey, item, isNew, onDone }: { projectId: string; profileKey: string; item: ProfileItem | null; isNew: boolean; onDone: () => void }) {
+export function ProfileForm({ projectId, profileKey, item, isNew, onDone }: { projectId: string; profileKey: string; item: ProfileItem | null; isNew: boolean; onDone: () => void }) {
   const router = useRouter();
   const latest = item?.versions[0] ?? null;
   const [key, setKey] = useState(profileKey);
@@ -71,6 +71,11 @@ function ProfileForm({ projectId, profileKey, item, isNew, onDone }: { projectId
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ error?: string; problems?: string[]; ok?: string } | null>(null);
   const set = (patch: Partial<ProfileBody>) => setB((x) => ({ ...x, ...patch }));
+  // Both times or neither: an empty pair removes the working hours.
+  const setHours = (patch: Partial<{ start: string; end: string }>) => {
+    const wh = { start: b.calendar.working_hours?.start ?? '', end: b.calendar.working_hours?.end ?? '', ...patch };
+    set({ calendar: { ...b.calendar, working_hours: wh.start || wh.end ? wh : undefined } });
+  };
   const changed = !latest || JSON.stringify(clean(b)) !== JSON.stringify(clean(latest.body));
 
   const save = async () => {
@@ -128,6 +133,16 @@ function ProfileForm({ projectId, profileKey, item, isNew, onDone }: { projectId
               {d}
             </label>
           ))}
+        </span>
+      </fieldset>
+
+      <fieldset className="text-sm" data-working-hours>
+        <legend className="font-medium">Working hours</legend>
+        <span className="block text-xs text-fg-muted">Local time in the profile’s time zone. Needed when an acknowledgement target or due time counts business hours.</span>
+        <span className="mt-1 flex flex-wrap items-center gap-2">
+          <input className="input" type="time" aria-label="Working hours: from" value={b.calendar.working_hours?.start ?? ''} onChange={(e) => setHours({ start: e.target.value })} />
+          <span aria-hidden="true">to</span>
+          <input className="input" type="time" aria-label="Working hours: to" value={b.calendar.working_hours?.end ?? ''} onChange={(e) => setHours({ end: e.target.value })} />
         </span>
       </fieldset>
 

@@ -1,6 +1,7 @@
 'use client';
 
-import { getFieldValue, isArrayType, itemFieldsOf, type ForgeComment, type ItemField, type ReviewerTaskStatus, type RubricView, type SectionKey, type TemplateProfile, publicText } from '@praxis/shared';
+import { getFieldValue, isArrayType, itemFieldsOf, taskSectionsOf, type ForgeComment, type ItemField, type ReviewerTaskStatus, type RubricView, type SectionKey, type TemplateProfile, type TemplateProfileV2, publicText } from '@praxis/shared';
+import { SectionsReadView, type AgentViewContext } from '@praxis/shared/ui/sections-read-view';
 import { RubricReadOnly } from './rubric-readonly';
 import { ProvenanceCounts } from '@/components/work/field-suggestions';
 import type { ProvenanceSummary } from '@praxis/shared';
@@ -18,7 +19,8 @@ export interface ReviewView {
   author: string | null;
   status: ReviewerTaskStatus | null;
   taskStatus: string;
-  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null };
+  /** `sectionsForm`: a form with sections by kind (E-021), read by kind; `agentContext`: what the agent view needs. */
+  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null; sectionsForm?: TemplateProfileV2 | null; agentContext?: AgentViewContext | null };
   /** MVP1 step 7: the template's tutorial video, or null. */
   tutorial?: import('@praxis/shared').Tutorial | null;
   output: Record<string, unknown> | null;
@@ -74,7 +76,7 @@ function CommentBox({ group, value, onChange, disabled }: { group: ReviewGroup; 
   return (
     <div className="mt-3">
       <label htmlFor={id} className="block text-sm font-medium">
-        Comment on {group.key.replace('-', '–')} (optional)
+        Comment on {/^S\d/.test(group.key) ? group.key.replace('-', '–') : group.heading} (optional)
       </label>
       <textarea id={id} data-comment-section={group.key} rows={2} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm" placeholder="What should the author change here?" />
     </div>
@@ -92,7 +94,9 @@ export function ReviewPage({ initial, rubric = null }: { initial: ReviewView; ru
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const profile = view.template.profile;
-  const groups: ReviewGroup[] = profile ? reviewGroups(profile) : [{ key: 'General', heading: 'The authored task', sections: [] }];
+  const sectionsForm = view.template.sectionsForm ?? null;
+  // A form with sections by kind: one comment per task-level section, pinned to it for the author.
+  const groups: ReviewGroup[] = sectionsForm ? taskSectionsOf(sectionsForm).map((s) => ({ key: s.key, heading: s.title, sections: [s.key] })) : profile ? reviewGroups(profile) : [{ key: 'General', heading: 'The authored task', sections: [] }];
   const needsCoverage = view.confirmCoverage && !!view.coverageTags?.edgeCase;
   const disabled = !view.canDecide || pending;
 
@@ -154,6 +158,20 @@ export function ReviewPage({ initial, rubric = null }: { initial: ReviewView; ru
 
       {view.output === null ? (
         <p className="mt-6 text-sm text-fg-muted">Nothing has been submitted yet.</p>
+      ) : sectionsForm ? (
+        <div className="mt-6 space-y-4" data-review-sections>
+          <SectionsReadView form={sectionsForm} output={view.output} ctx={view.template.agentContext} FieldValue={Value} />
+          {view.canDecide && (
+            <section aria-labelledby="rc-h" className="card p-4" data-review-comments>
+              <h2 id="rc-h" className="text-lg font-semibold">
+                Comments for the author
+              </h2>
+              {groups.map((g) => (
+                <CommentBox key={g.key} group={g} value={boxes[g.key] ?? ''} onChange={(v) => setBoxes((b) => ({ ...b, [g.key]: v }))} disabled={disabled} />
+              ))}
+            </section>
+          )}
+        </div>
       ) : (
         <div className="mt-6 space-y-4">
           {groups.map((g) => (

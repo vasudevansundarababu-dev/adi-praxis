@@ -445,7 +445,7 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
     const content: Record<string, unknown> = visibleValues(s.fields as Field[], fieldValuesOf(s, c));
     if (s.fields.some((f) => !visible(f) && !isEmpty(fieldValuesOf(s, c)[f.key]))) hidden.push(`${s.title}: private fields`);
     if (s.kind === 'facts' && str(c.profileKey)) {
-      const p = ctx?.profiles.find((x) => x.key === str(c.profileKey));
+      const p = ctx?.profiles.find((x) => x.key === str(c.profileKey) && x.version === c.profileVersion) ?? ctx?.profiles.find((x) => x.key === str(c.profileKey));
       content.profile = p ? `${p.name} (${p.entity})` : str(c.profileKey);
       // contracts-e022 §6: the profile's parts the agent sees are those its section declares visible (none when it
       // declares no fields); private parts are listed as left out.

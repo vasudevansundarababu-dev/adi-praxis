@@ -6,18 +6,26 @@ import { mutate } from '@/lib/client-api';
 
 /**
  * E-021 §3.5 "Move to the newer version" (PM or Admin): content moves by section key and kind; a new section starts
- * empty, a removed one is kept read-only. Approved tasks and exports never change.
+ * empty, a removed one is kept read-only. An approved task goes back for approval on the new version, or back to its
+ * author when the new version needs more from it (D-149). Approved records and earlier exports never change.
  */
 export interface MoveState {
   current: { templateId: string; version: number; profileId: string; name: string };
   successor: { templateId: string; version: number; profileId: string; publishedAt: string | null } | null;
   changes: { key: string; title: string; kind: string; level: string; change: 'unchanged' | 'changed' | 'new' | 'removed'; effect: string }[];
   drafts: number;
-  approved: number;
+  /** What happens to each approved task, before the move (the PM sees it first). */
+  approved: { taskId: string; title: string; outcome: 'resubmitted' | 'sent_back' | 'kept'; problems: string[] }[];
   blocking: string[];
 }
 
 const TONE = { unchanged: 'pill-success', changed: 'pill-info', new: 'pill-warning', removed: 'pill-brand' } as const;
+const OUTCOME: Record<MoveState['approved'][number]['outcome'], (v: number) => string> = {
+  resubmitted: (v) => `back for approval on version ${v}`,
+  sent_back: (v) => `back to its author, because version ${v} needs more`,
+  kept: () => 'stays as it is (written in an earlier form)',
+};
+const tasks = (n: number, kind: 'draft' | 'approved') => `${n} ${kind} task${n === 1 ? '' : 's'}`;
 
 export function MovePanel({ projectId, state }: { projectId: string; state: MoveState }) {
   const router = useRouter();
@@ -26,10 +34,10 @@ export function MovePanel({ projectId, state }: { projectId: string; state: Move
   if (!state.successor) return null;
   const move = async () => {
     setBusy(true);
-    const r = await mutate<{ carried: number }>('POST', `/projects/${projectId}/setup/move`, { toTemplateId: state.successor!.templateId });
+    const r = await mutate<{ carried: number; resubmitted: number; sentBack: number }>('POST', `/projects/${projectId}/setup/move`, { toTemplateId: state.successor!.templateId });
     setBusy(false);
     if (!r.ok) return setMsg({ error: r.error ?? 'Not moved' });
-    setMsg({ ok: `Moved to version ${state.successor!.version}. ${r.data!.carried} draft task${r.data!.carried === 1 ? '' : 's'} carried over.` });
+    setMsg({ ok: `Moved to version ${state.successor!.version}. ${tasks(r.data!.carried, 'draft')} carried over; ${tasks(r.data!.resubmitted, 'approved')} back for approval; ${tasks(r.data!.sentBack, 'approved')} back to ${r.data!.sentBack === 1 ? 'its author' : 'their authors'}.` });
     router.refresh();
   };
   return (
@@ -38,7 +46,7 @@ export function MovePanel({ projectId, state }: { projectId: string; state: Move
         Version {state.successor.version} of this template is released
       </h2>
       <p className="text-sm text-fg-muted">
-        This project is on {state.current.name}, version {state.current.version}. Content moves by section; nothing is deleted. Approved tasks and earlier exports stay as they are.
+        This project is on {state.current.name}, version {state.current.version}. Content moves by section; nothing is deleted. Approved records and earlier exports stay as they are.
       </p>
       <div className="overflow-x-auto">
         <table className="mt-3 w-full text-left text-sm">
@@ -68,9 +76,21 @@ export function MovePanel({ projectId, state }: { projectId: string; state: Move
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-sm">
-        {state.drafts} draft task{state.drafts === 1 ? '' : 's'} will be carried over; {state.approved} approved task{state.approved === 1 ? '' : 's'} stay{state.approved === 1 ? 's' : ''} on version {state.current.version}.
-      </p>
+      <p className="mt-3 text-sm">{tasks(state.drafts, 'draft')} will be carried over.</p>
+      {state.approved.length > 0 && (
+        <div className="mt-2" data-move-approved>
+          <h3 className="text-sm font-semibold">Approved tasks ({state.approved.length})</h3>
+          <p className="text-xs text-fg-muted">The earlier approval doesn’t carry over: a person approves each task again on version {state.successor.version}, or its author adds what the new version needs first.</p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {state.approved.map((a) => (
+              <li key={a.taskId}>
+                <span className="font-medium">{a.title}</span>: {OUTCOME[a.outcome](state.successor!.version)}
+                {a.problems.length > 0 && a.outcome === 'sent_back' && <span className="text-fg-muted"> ({a.problems.join(' · ')})</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {state.blocking.length > 0 && (
         <p role="status" className="mt-2 text-sm text-warning">
           {state.blocking.join(' ')}

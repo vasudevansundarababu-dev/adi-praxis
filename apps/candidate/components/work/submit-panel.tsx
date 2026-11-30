@@ -6,12 +6,14 @@ import { Req, RequiredNote } from '@/components/required';
 import type { CheckResult } from '@/lib/work-types';
 
 const sectionTitle = (id: string) => KYC_SECTIONS.find((s) => s.id === id)?.title ?? id;
+/** How a failing check's section is named: the form's own title (sections by kind), else S1–S8 with its title. */
+export const checkSectionLabel = (section: string, titles?: Record<string, string>) => titles?.[section] ?? `${section} ${sectionTitle(section)}`;
 
 /**
  * W06 — runs every automated check, shows the closest existing tasks (briefs only) and any likely-real data, and
  * submits after the synthetic-data declaration. Submission is blocked by any failing check or unexplained flag.
  */
-export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolean>; revision: () => number; onSubmitted: () => void; onGoTo?: (section: string) => void; declaration?: string; submitLabel?: string; authorship?: string }) {
+export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolean>; revision: () => number; onSubmitted: () => void; onGoTo?: (section: string) => void; sectionTitles?: Record<string, string>; declaration?: string; submitLabel?: string; authorship?: string }) {
   const [humanOnly,setHumanOnly]=useState(false),[questions,setQuestions]=useState<string[]>([]),[resolutions,setResolutions]=useState<Record<string,string>>({});
   useEffect(()=>{void fetch(`/api/v1/me/tasks/${props.taskId}/conversation`).then(r=>r.ok?r.json():null).then(v=>{setHumanOnly(!!v?.state?.humanOnly);setQuestions(v?.state?.unresolved??[]);}).catch(()=>{});},[props.taskId]);
   const [result, setResult] = useState<CheckResult | null>(null);
@@ -79,10 +81,10 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
                 <div key={section} className="mt-2">
                   {props.onGoTo ? (
                     <button type="button" onClick={() => props.onGoTo!(section)} className="text-link underline">
-                      {section} {sectionTitle(section)}
+                      {checkSectionLabel(section, props.sectionTitles)}
                     </button>
                   ) : (
-                    <p className="font-medium">{section}</p>
+                    <p className="font-medium">{props.sectionTitles?.[section] ?? section}</p>
                   )}
                   <ul className="list-disc pl-5 text-sm">
                     {list.map((c) => (

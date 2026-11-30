@@ -152,6 +152,10 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const issued = await db.contentEnvelope.findMany({ where: { recordId: record.id }, orderBy: { contentType: 'asc' } });
     expect(issued.map((e) => [e.contentType, e.contentId, e.version])).toEqual([['rubric', `${taskId}.rubric`, 1], ['task', taskId, 1], ['task_cases', `${taskId}.cases`, 1]]);
 
+    // The PM's task page: the task read by kind, with what "What the agent sees" needs (every confirmed profile version).
+    const page = (await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json();
+    expect(page.template.sectionsForm.profileId).toBe(UC2_PROFILE_ID);
+    expect(page.template.agentContext).toMatchObject({ sops: [{ sopId: 'EDD-REQ' }, { sopId: 'INV-01' }], profiles: [{ key: 'next-bank-us', version: 1, body: NEXT_BANK_US }] });
     // The PM's export panel: the task, its title and the revision the RL Gym will receive.
     expect((await get(pm, `/projects/${pid}/rlgym-export`)).json()).toMatchObject({ canExport: true, tasks: [{ taskId, title: 'I01 Investigate an escalated funds-movement pattern (TEST)', revision: 1, inRlGym: false }] });
     const res = await post(pm, `/projects/${pid}/rlgym-exports`);

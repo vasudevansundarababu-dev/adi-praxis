@@ -42,7 +42,7 @@ export interface ForgeTaskView {
   project: { id: string; name: string };
   author: { name: string; email: string | null } | null;
   reviewer: { name: string; email: string | null } | null;
-  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null; sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null };
+  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null; sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null; agentContext?: import('@praxis/shared/ui/sections-read-view').AgentViewContext | null };
   output: Record<string, unknown> | null;
   outputVersion: number | null;
   versions: { version: number; submittedAt: string }[];
@@ -891,7 +891,7 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
 
       <ChangeAuthor projectId={projectId} view={view} people={people} />
 
-      {view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
+      {view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} ctx={view.template.agentContext} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
 
       {view.status === 'ACCEPTED' && recordId && <ValidateCard projectId={projectId} recordId={recordId} initial={exportState?.runs ?? []} />}
 

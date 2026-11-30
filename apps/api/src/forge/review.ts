@@ -1,6 +1,7 @@
 import { followUpsOf, provenanceSummary, stepToolWarnings, toolOptionLabel } from '@praxis/shared';
 import { jointTemplateSpec } from '../anvil/joint-template';
 import { formV2Of } from '../projects/setup';
+import { agentViewContextV2 } from '../projects/task-context';
 import { declaredToolIds } from '../anvil/tool-binding';
 import { sectionsProfile, suggestionStateOf } from '../tasks/suggestions/service';
 import { CoverageDimensions, forgeSlotSelector, normEmail, smeTaskStatus, type ForgeDecisionRequest, type ForgeSendBackRequest, type ForgeCorrectRequest, type ForgeTaskSelector, type SelectorSlot, type ForgePerson, type ForgeTaskRow, type ReviewerDecisionRequest, type ReviewerTaskStatus } from '@praxis/shared';
@@ -135,6 +136,8 @@ async function templateView(tx: Db | Tx, t: StageTask) {
     profileId: profile?.profileId ?? template.profileId ?? null,
     profile,
     sectionsForm,
+    // What "What the agent sees" needs from the project: its SOPs and its confirmed profiles (D-151).
+    agentContext: sectionsForm ? await agentViewContextV2(tx, t.clientId, t.projectId) : null,
     coverageDimensions: template.coverageDimensions,
   };
 }

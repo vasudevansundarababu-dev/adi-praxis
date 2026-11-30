@@ -19,7 +19,9 @@ export interface DeclaredField {
 }
 export interface SectionData {
   section: { key: string; title: string; kind: string; help: string | null; fields: DeclaredField[] };
-  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: string[] } | null;
+  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: { id: string; text: string }[] } | null;
+  /** The template's own environment (Studio key without version); the binding must use it. Null when it declares none. */
+  environmentFamily?: string | null;
   datasets: { alias: string; version: number; sha256: string; receivedAt: string }[];
   versions: { version: number; content: Record<string, unknown>; contentSha256: string; createdAt: string; confirmed: { role: string; at: string } | null; problems: string[] }[];
 }
@@ -30,7 +32,7 @@ type Defaults = { passMark: number; criticalFailures: string[] };
 function initial(d: SectionData): Record<string, unknown> {
   const latest = d.versions[0]?.content;
   if (latest) return structuredClone(latest);
-  if (d.section.kind === 'inputs') return { environment: { id: '', version: '' }, dataset: { alias: '', version: 1 } };
+  if (d.section.kind === 'inputs') return { environment: { id: d.environmentFamily ?? '', version: '' }, dataset: { alias: '', version: 1 } };
   if (d.section.kind === 'rubric') return { passMark: d.declaredScale?.passMark ?? 0, criticalFailures: [] };
   return { values: {} };
 }
@@ -155,8 +157,8 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block text-sm">
           <span className="font-medium">Environment *</span>
-          <span className="block text-xs text-fg-muted">The environment key in Studio, for example aml-uc2-env</span>
-          <input className="input mt-1 w-full font-mono" value={b.environment.id} onChange={(e) => setB({ environment: { ...b.environment, id: e.target.value } })} />
+          <span className="block text-xs text-fg-muted">{data.environmentFamily ? 'The template’s own environment in Studio' : 'The environment key in Studio, for example aml-uc2-env'}</span>
+          <input className="input mt-1 w-full font-mono" readOnly={!!data.environmentFamily} value={data.environmentFamily ?? b.environment.id} onChange={(e) => setB({ environment: { ...b.environment, id: e.target.value } })} />
         </label>
         <label className="block text-sm">
           <span className="font-medium">Environment version *</span>
@@ -195,7 +197,7 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
       <div className="space-y-3">
         {sc && (
           <p className="text-sm">
-            Scale from the template: <span className="font-medium">{sc.criteria && sc.pointsEach ? `${sc.criteria} criteria × ${sc.pointsEach} points` : `${sc.total} points`}</span>, {sc.kind === 'all_or_zero' ? 'all or zero' : sc.kind}. Template critical failures: {sc.criticalFailures.join('; ') || 'none'}.
+            Scale from the template: <span className="font-medium">{sc.criteria && sc.pointsEach ? `${sc.criteria} criteria × ${sc.pointsEach} points` : `${sc.total} points`}</span>, {sc.kind === 'all_or_zero' ? 'all or zero' : 'three levels per criterion'}. Template critical failures: {sc.criticalFailures.map((x) => `${x.id} ${x.text}`).join('; ') || 'none'}.
           </p>
         )}
         <label className="block text-sm">

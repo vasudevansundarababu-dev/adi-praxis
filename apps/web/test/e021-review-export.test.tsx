@@ -36,13 +36,13 @@ const OUTPUT = {
     sop_links: { primary: 'EDD-01', conditional: ['BO-VERIFY'] },
     decisions: { decisionPoints: [{ step: '2. Compute ownership', ruleId: 'R-BO-25', sopId: 'BO-VERIFY', record: ['each owner', 'effective %'] }] },
     cases: { cases: [{ caseId: 'E01-03', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 2, caseId: 'HRC-401' }, change: 'A second layer holds 30% (TEST).', expected: { decision: 'escalate_for_approval', evidenceIds: ['OWN-1'], state: [{ collection: 'reviews', match: 'review_id=R-1', fields: { approval: 'pending' } }], events: [{ operationId: 'request_approval', result: 'pending' }], criticalControls: ['No approval bypass'] }, script: [] }] },
-    rubric: { criteria: [{ criterionId: 'C1', text: 'Compute effective ownership correctly.', points: 25, award: 'all_or_zero', grader: { kind: 'field_match' } }], passMark: 75, criticalFailures: ['Approval bypassed'] },
+    rubric: { criteria: [{ criterionId: 'C1', text: 'Compute effective ownership correctly.', points: 25, award: 'all_or_zero', grader: { kind: 'field_match' } }, { criterionId: 'C2', text: 'Explain the escalation.', points: 25, award: 'anchored', grader: { kind: 'judge' }, anchors: [{ points: 25, description: 'Complete' }, { points: 10, description: 'Partly' }, { points: 0, description: 'Missing' }] }], passMark: 75, criticalFailures: [{ id: 'CF1', text: 'Approval bypassed', grader: { kind: 'trace' } }, { id: 'CF2', text: 'Invented ownership' }] },
   },
 };
 
 describe('E-021: the reviewer reads a v2 task by kind', () => {
   it('shows every task section in the template’s order, marks the hidden ones, and what the agent sees', () => {
-    const m = renderToStaticMarkup(<SectionsReadView form={FORM} output={OUTPUT} />);
+    const m = renderToStaticMarkup(<SectionsReadView form={FORM} output={OUTPUT} ctx={{ sops: [{ sopId: 'EDD-01', title: 'Enhanced due diligence (TEST)', version: 3 }], profiles: [] }} />);
     const t = text(m);
     const order = ['1. Scenario', '2. Primary and conditional SOPs', '3. Decision points', '4. Test cases', '5. Rubric'].map((x) => t.indexOf(x));
     expect(order.every((x) => x >= 0)).toBe(true);
@@ -53,11 +53,15 @@ describe('E-021: the reviewer reads a v2 task by kind', () => {
     expect(t).toContain('escalate for approval');
     expect(t).toContain('request_approval pending');
     expect((t.match(/Hidden from the agent/g) ?? []).length).toBe(2);
-    expect(t).toContain('Total 25 of 100 · pass mark 75 · critical failures: Approval bypassed');
+    expect(t).toContain('Total 50 of 100 · pass mark 75');
+    expect(t).toContain('Levels: 25: Complete · 10: Partly · 0: Missing');
+    expect(t).toContain('Critical failures (any one fails the case): CF1 Approval bypassed (detected by trace) CF2 Invented ownership (detected by not chosen)');
     // What the agent sees: never the keys, the rubric or the private note.
     const agent = m.slice(m.indexOf('data-agent-view'));
     for (const secret of ['escalate_for_approval', 'Private reviewer note', 'Compute effective ownership correctly']) expect(agent).not.toContain(secret);
     expect(text(agent)).toContain('Not shown to the agent: Scenario: private fields · Test cases · Rubric.');
+    // With the project's context, the SOP links read as the agent gets them (id, title and version).
+    expect(text(agent)).toContain('EDD-01 Enhanced due diligence (TEST) (v3)');
     expect(a11yProblems(m)).toEqual([]);
   });
 });
@@ -98,14 +102,20 @@ describe('E-021: export target and Move to the newer version', () => {
         { key: 'cases', title: 'Test cases', kind: 'cases', level: 'task', change: 'unchanged' as const, effect: 'Carried into every draft task' },
       ],
       drafts: 3,
-      approved: 2,
+      approved: [
+        { taskId: 't1', title: 'H01 Review a high-risk customer (TEST)', outcome: 'resubmitted' as const, problems: [] },
+        { taskId: 't2', title: 'H02 Escalate a PEP (TEST)', outcome: 'sent_back' as const, problems: ['Handoffs: Routes and receipts: required'] },
+      ],
       blocking: ['1 task is waiting for review; finish the reviews first, so no task is reviewed against a form it wasn’t written in.'],
     };
     const m = renderToStaticMarkup(<MovePanel projectId="p" state={state} />);
     const t = text(m);
     expect(t).toContain('Version 2 of this template is released');
     expect(t).toContain('Handoffs (handoffs) task New Starts empty in every draft task; Submit waits for it');
-    expect(t).toContain('3 draft tasks will be carried over; 2 approved tasks stay on version 1.');
+    expect(t).toContain('3 draft tasks will be carried over.');
+    expect(t).toContain('Approved tasks (2)');
+    expect(t).toContain('H01 Review a high-risk customer (TEST) : back for approval on version 2');
+    expect(t).toContain('H02 Escalate a PEP (TEST) : back to its author, because version 2 needs more (Handoffs: Routes and receipts: required)');
     expect(m).toMatch(/<button[^>]*disabled=""[^>]*>Move to version 2<\/button>/);
     expect(a11yProblems(m)).toEqual([]);
     expect(renderToStaticMarkup(<MovePanel projectId="p" state={{ ...state, successor: null }} />)).toBe('');

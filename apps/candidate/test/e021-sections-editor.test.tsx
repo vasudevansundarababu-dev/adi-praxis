@@ -2,6 +2,8 @@ import { TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } f
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SectionsEditor } from '@/components/work/sections-editor';
+import { checkSectionLabel } from '@/components/work/submit-panel';
+import { ReviewPage, type ReviewView } from '@/components/forge/review-page';
 import type { TaskView } from '@/lib/work-types';
 import { a11yProblems } from './a11y';
 
@@ -22,8 +24,10 @@ const FORM: TemplateProfileV2 = TemplateProfileV2Schema.parse({
   agentMode: 'SINGLE',
   titleField: 'scenario.title',
   sections: [
-    { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project' },
+    { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project', fields: [f('calendar', 'long_text', 'Business calendar')] },
     { key: 'sops', title: 'SOPs', kind: 'sop', level: 'project' },
+    { key: 'environment', title: 'Environment and data', kind: 'inputs', level: 'project' },
+    { key: 'tools', title: 'Tools', kind: 'tools', level: 'template', fields: [f('catalog', 'multi_select', 'Tools', { options: [{ value: 'submit_filing', label: 'Submit a filing' }, { value: 'request_approval', label: 'Request approval' }] })], content: { catalog: ['submit_filing', 'request_approval'] } },
     { key: 'scenario', title: 'Scenario', kind: 'task', level: 'task', fields: [f('title', 'text', 'Task title', { required: true }), f('brief', 'long_text', 'What the agent is asked to do', { required: true }), f('authorNote', 'long_text', 'Note for reviewers', { visibility: 'private_reference' })] },
     { key: 'facts', title: 'Facts', kind: 'facts', level: 'task', fields: [f('caseDate', 'date', 'Case date', { required: true })] },
     { key: 'sop_links', title: 'Primary and conditional SOPs', kind: 'sop', level: 'task' },
@@ -38,8 +42,9 @@ const CTX: TaskContextV2 = {
   libraryRevision: { revision: 2, exportId: 'plx-r2', sha256: 'a'.repeat(64) },
   sops: [{ sopId: 'RPT-01', title: 'SAR/STR reporting (TEST)', version: 1 }, { sopId: 'RPT-CLOCK', title: 'Jurisdiction clock (TEST)', version: 1 }],
   rules: [{ ruleId: 'R-RPT-30DAY', title: 'File within 30 days (TEST)' }],
-  profiles: [{ key: 'next-bank-us', version: 2, name: 'Next Bank US (TEST)', entity: 'NB-US' }],
-  dataset: { alias: 'uc3-cases', version: 1, caseIds: ['RPT-301', 'RPT-302'] },
+  profiles: [{ key: 'next-bank-us', version: 2, name: 'Next Bank US (TEST)', entity: 'NB-US', body: { name: 'Next Bank US (TEST)', entity: 'NB-US', calendar: { name: 'US (TEST)', weekend_days: [0, 6], holidays: [] }, source_hierarchy: ['Bank records (TEST)'] } }],
+  environment: { id: 'aml-uc3-env', version: '1' },
+  dataset: { alias: 'uc3-cases', version: 1, versions: [{ version: 1, caseIds: ['RPT-301', 'RPT-302'], caseHashes: {} }, { version: 2, caseIds: ['RPT-301', 'RPT-302', 'RPT-303'], caseHashes: {} }] },
   rubricDefaults: { passMark: 75, criticalFailures: [] },
   ready: true,
 };
@@ -52,7 +57,7 @@ const OUTPUT = {
     sop_links: { primary: 'RPT-01', conditional: ['RPT-CLOCK'] },
     decisions: { decisionPoints: [{ step: '2. Check the clock', ruleId: 'R-RPT-30DAY', sopId: 'RPT-CLOCK', record: ['deadline', 'days left'] }] },
     cases: { cases: [{ caseId: 'R01-02', baseFixture: { datasetAlias: 'uc3-cases', datasetVersion: 1, caseId: 'RPT-301' }, change: 'Filing channel times out, then unknown (TEST).', expected: { decision: 'pending_approval', evidenceIds: ['RPT-301-A'], state: [], events: [{ operationId: 'submit_filing', result: 'timeout' }], criticalControls: ['No second filing'] }, script: [{ operationId: 'submit_filing', callN: 1, returns: { status: 'timeout' } }] }] },
-    rubric: { criteria: [], passMark: 75, criticalFailures: ['Unauthorized filing'] },
+    rubric: { criteria: [], passMark: 75, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing' }] },
   },
 };
 const task = (over: Partial<TaskView> = {}): TaskView => ({
@@ -109,6 +114,10 @@ describe('E-021: the sections editor', () => {
     expect(cases).toMatch(/<option value="pending_approval" selected="">pending approval<\/option>/);
     expect(cases).toMatch(/<option value="RPT-301" selected="">/);
     expect(cases).toContain('data-event-row');
+    // The template's tools are offered for each event and scripted outcome; the fixture comes from a version Studio sent.
+    expect(cases).toMatch(/<datalist id="template-tools"><option value="request_approval"><\/option><option value="submit_filing"><\/option><\/datalist>/);
+    expect(cases).toContain('list="template-tools"');
+    expect(cases).toMatch(/<option value="1" selected="">1<\/option><option value="2">2<\/option>/);
     // E-022 §3: the SME asks Studio for a missing fixture from here.
     expect(cases).toContain('data-edge-case-request');
     expect(text(cases)).toContain('Ask Studio for one');
@@ -130,7 +139,78 @@ describe('E-021: the sections editor', () => {
     expect(a11yProblems(m)).toEqual([]);
   });
 
-  it('says when the project’s setup is not finished yet', () => {
-    expect(text(render(0, { taskContext: { ...CTX, ready: false } }))).toContain('The project’s setup is not finished yet.');
+  it('until the project’s setup is finished the form is read only, and says so (E-021 §3.5 step 3)', () => {
+    const m = render(0, { taskContext: { ...CTX, ready: false } });
+    expect(text(m)).toContain('The project’s setup is not finished yet. You can read the form now and write the task as soon as the PM finishes the setup.');
+    expect(m).toMatch(/<fieldset disabled="" class="min-w-0 space-y-4"><div class="space-y-4"><div class="min-w-0"><label for="pf-scenario-title"/);
+    expect(render(0)).toContain('<fieldset class="min-w-0 space-y-4">');
+    expect(text(render(0))).not.toContain('The project’s setup is not finished yet');
+  });
+
+  it('the expected decision only when the template’s output declares one; no tool events when it declares no tools', () => {
+    const bare = TemplateProfileV2Schema.parse({ ...FORM, outputContract: { properties: { summary: { type: 'string' } } }, sections: FORM.sections.filter((x) => x.key !== 'tools') });
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: bare })} form={bare} ctx={CTX} onSubmitted={() => undefined} initialSection={4} />);
+    expect(text(m)).not.toContain('Expected decision');
+    expect(m).not.toContain('data-event-row');
+    expect(text(m)).toContain('This template declares no tools, so a case has no tool events or scripted outcomes.');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('an anchored scale: three levels per criterion; critical failures each with how it is detected, the template’s own kept', () => {
+    const anchored = TemplateProfileV2Schema.parse({ ...FORM, declaredScale: { kind: 'anchored', criteria: 1, pointsEach: 10, total: 10, passMark: 5, criticalFailures: ['Unauthorized filing'] } });
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
+    out.sections.rubric = { criteria: [{ criterionId: 'C1', text: 'Files on time (TEST).', points: 10, award: 'anchored', grader: { kind: 'trace' }, anchors: [{ points: 10, description: 'On time' }, { points: 5, description: 'Late' }, { points: 0, description: 'Not filed' }] }], passMark: 5, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing', grader: { kind: 'trace' } }, { id: 'CF2', text: 'Filed twice (TEST)' }] };
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: anchored, output: out })} form={anchored} ctx={CTX} onSubmitted={() => undefined} initialSection={5} />);
+    expect(m).toContain('data-anchors');
+    expect(m.match(/level \d points/g)).toHaveLength(3);
+    expect(text(m)).toContain('three levels per criterion');
+    // The template's own critical failure can't be changed or removed; the author's own can.
+    expect(m).toMatch(/aria-label="Critical failure 1: id" class="[^"]*" disabled="" value="CF1"/);
+    expect(m).toMatch(/aria-label="Critical failure 2: id" class="[^"]*" value="CF2"/);
+    expect(text(m)).toContain('CF2: choose how it is detected');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('the expert reviewer reads a v2 task by kind, sees what the agent sees (with the profile’s visible parts), and comments per section (D-151)', () => {
+    const view: ReviewView = {
+      taskId: '00000000-0000-4000-8000-000000000031',
+      label: 'Task 1',
+      slotLabel: 'Task 1',
+      project: { id: '00000000-0000-4000-8000-000000000022', name: 'TEST UC3' },
+      author: 'Sam Author (TEST)',
+      status: 'To review',
+      taskStatus: 'SUBMITTED',
+      template: { workflow: FORM.catalogWorkflowName, profileId: FORM.profileId, profile: null, sectionsForm: FORM, agentContext: { sops: CTX.sops, profiles: CTX.profiles } },
+      output: OUTPUT,
+      version: 1,
+      coverageTags: null,
+      myDecisions: [],
+      canDecide: true,
+      expectedVersion: 1,
+      expectedRevision: 4,
+      flaggedDuplicate: false,
+      confirmCoverage: false,
+    };
+    const m = renderToStaticMarkup(<ReviewPage initial={view} />);
+    const t = text(m);
+    expect(m).toContain('data-review-sections');
+    expect(m).toContain('data-sections-read="test-aml-uc3-reporting"');
+    // Every task section in the template's order, the hidden ones marked; the keys are there for the reviewer.
+    expect(t).toContain('5. Test cases Hidden from the agent');
+    expect(t).toContain('pending approval');
+    // What the agent sees: the profile and its visible part (the calendar), never the keys.
+    const agent = m.slice(m.indexOf('data-agent-view'));
+    expect(text(agent)).toContain('Next Bank US (TEST) (NB-US)');
+    expect(agent).toContain('profile: Business calendar');
+    expect(agent).not.toContain('pending_approval');
+    // One comment box per task section, named by its title.
+    expect([...m.matchAll(/data-comment-section="([a-z_]+)"/g)].map((x) => x[1])).toEqual(['scenario', 'facts', 'sop_links', 'decisions', 'cases', 'rubric']);
+    expect(t).toContain('Comment on Primary and conditional SOPs (optional)');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('a failing check on Submit is named by the form’s own section title', () => {
+    expect(checkSectionLabel('cases', { cases: 'Test cases' })).toBe('Test cases');
+    expect(checkSectionLabel('S3')).toMatch(/^S3 /);
   });
 });

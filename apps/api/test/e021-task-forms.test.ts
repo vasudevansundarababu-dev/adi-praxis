@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { agentViewV2, profileV2ById, taskProblemsV2, type TaskContextV2 } from '@praxis/shared';
+import { agentViewV2, AUTHORSHIP_VERSION, profileV2ById, taskProblemsV2, type TaskContextV2 } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { MockGoogleVerifier } from '../src/candidate/google';
@@ -51,7 +51,6 @@ describe('E-021: task forms built from the template', () => {
     const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name: `TEST UC2 ${randomUUID().slice(0, 6)}`, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
-    await db.project.update({ where: { id: pid }, data: { authoringExperience: null } });
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
     if (ready) await makeReady(app, pm, pid);
     const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null } }))[0]!;
@@ -59,6 +58,8 @@ describe('E-021: task forms built from the template', () => {
     const s = await source(pid, 'SME', { email: mail });
     expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
     const me = await signIn(mail);
+    // The project asks for the human-authorship agreement (Classic experience), as the SME accepts it on screen.
+    expect((await post(me.cookie, `/me/tasks/${task.id}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
     return { pid, taskId: task.id, sme: me.cookie };
   }
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
@@ -115,14 +116,32 @@ describe('E-021: task forms built from the template', () => {
 
     expect((await save(sme, taskId, i01Output())).statusCode).toBe(200);
     const ok = (await post(sme, `/me/tasks/${taskId}/check`)).json().checks as { id: string; ok: boolean }[];
-    expect(ok.filter((c) => !c.ok)).toEqual([]);
+    // Only the human-authorship confirmations are left: Submit confirms them for this revision (the Submit panel does).
+    expect(ok.filter((c) => !c.ok).map((c) => c.id).every((id) => /^(conversation|authoring)\./.test(id))).toBe(true);
     expect(ok.some((c) => c.id === 'sections.complete' && c.ok)).toBe(true);
     const rev = (await get(sme, `/me/tasks/${taskId}`)).json().revision;
+    // Submit confirms human authorship for this revision first (the Submit panel does it).
+    expect((await post(sme, `/me/tasks/${taskId}/conversation/review`, { expectedRevision: rev, ownWork: true, noExternalLlm: true, authorisedSources: true, resolutions: [] })).statusCode).toBe(200);
     const sub = await post(sme, `/me/tasks/${taskId}/submit`, { expectedRevision: rev, flagExplanations: {}, syntheticDeclaration: true });
     expect(sub.statusCode, sub.body).toBe(200);
     const after = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
     expect(after.status).toBe('SUBMITTED');
     expect((after.output as { sections: { cases: { cases: unknown[] } } }).sections.cases.cases).toHaveLength(2);
+  });
+
+  it('D-156: the sections editor is the task’s only editor: a Chatbot-only project still saves it; the authorship agreement applies to all', async () => {
+    const { pid, taskId, sme } = await assignedTask();
+    await db.project.update({ where: { id: pid }, data: { authoringExperience: 'CHATBOT' } });
+    expect((await save(sme, taskId, i01Output())).statusCode).toBe(200);
+    // A second author who hasn't accepted the terms can't save.
+    const task2 = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null } }))[0]!;
+    const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const s2 = await source(pid, 'SME', { email: mail });
+    expect((await assign(pid, s2.id, task2.id)).statusCode).toBe(200);
+    const other = (await signIn(mail)).cookie;
+    const refused = await save(other, task2.id, i01Output());
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ error: 'AUTHORSHIP_CONSENT_REQUIRED' });
   });
 
   it('task authoring opens when the project’s setup is finished (E-021 §3.5 step 3): until then a save is refused, plainly', async () => {

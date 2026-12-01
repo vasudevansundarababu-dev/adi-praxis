@@ -266,15 +266,17 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
       if (t.taskType === 'AUTHORING') {
-        allowEditor(t.project,'CLASSIC');
+        // D-156: a task in the template's own sections has one editor (the sections editor), whatever the project's
+        // authoring experience; Classic or Chatbot applies to the S1–S8 form only. The authorship agreement applies to all.
+        if (!formV2) allowEditor(t.project,'CLASSIC');
         if (t.project.authoringExperience && chatOf(t).consent?.version !== AUTHORSHIP_VERSION) throw new AppError(409,'AUTHORSHIP_CONSENT_REQUIRED','Accept the human-authorship terms before editing.');
       }
       const ctx = await workContext(tx, selectionGate, actor.smeUserId, t.projectId);
       if (!ctx.ok) outstanding(ctx);
       if (!['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status)) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
       if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused. Your work is saved; you can continue when it resumes.');
-      const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
       // E-021 §3.5 step 3: task authoring opens when every project-level section of the setup passes.
       if (formV2) {
         const setup = await setupState(tx, t.clientId, t.project);

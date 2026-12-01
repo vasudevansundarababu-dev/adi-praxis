@@ -70,7 +70,6 @@ describe('E-022: edge-case requests to Studio and dataset versions from Studio',
     const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
     const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name: `TEST UC2 ${randomUUID().slice(0, 6)}`, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     const pid = created.json().id as string;
-    await db.project.update({ where: { id: pid }, data: { authoringExperience: null } });
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
     await makeReady(app, pm, pid);
     const task = (await db.taskInstance.findMany({ where: { projectId: pid } }))[0]!;

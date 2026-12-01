@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SectionsEditor } from '@/components/work/sections-editor';
 import { checkSectionLabel } from '@/components/work/submit-panel';
+import { TaskPage } from '@/components/work/task-page';
 import { ReviewPage, type ReviewView } from '@/components/forge/review-page';
 import type { TaskView } from '@/lib/work-types';
 import { a11yProblems } from './a11y';
@@ -213,6 +214,20 @@ describe('E-021: the sections editor', () => {
     expect([...m.matchAll(/data-comment-section="([a-z_]+)"/g)].map((x) => x[1])).toEqual(['scenario', 'facts', 'sop_links', 'decisions', 'cases', 'rubric']);
     expect(t).toContain('Comment on Primary and conditional SOPs (optional)');
     expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('D-156: the task page opens the sections editor, never the Classic or Chatbot view; the authorship agreement first when the project asks for it', () => {
+    const open = renderToStaticMarkup(<TaskPage task={task({ authoringExperience: null })} />);
+    expect(open).toContain('data-sections-task-page');
+    expect(open).toContain('data-sections-editor="test-aml-uc3-reporting"');
+    expect(open).not.toContain('aria-label="Authoring view"');
+    expect(text(open)).not.toContain('Build a case through conversation');
+    // A project with an authoring experience asks for the human-authorship agreement before the form opens.
+    const agreement = renderToStaticMarkup(<TaskPage task={task({ authoringExperience: 'BOTH' })} />);
+    expect(text(agreement)).toContain('Human-authorship agreement');
+    expect(agreement).not.toContain('data-sections-editor');
+    expect(agreement).not.toContain('aria-label="Authoring view"');
+    expect(a11yProblems(open)).toEqual([]);
   });
 
   it('a failing check on Submit is named by the form’s own section title', () => {

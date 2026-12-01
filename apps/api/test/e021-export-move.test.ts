@@ -15,6 +15,7 @@ import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { storePack } from '../src/templates/golden-pack-store';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
+import { AUTHORSHIP_VERSION } from '@praxis/shared';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Output, makeReady, publishV2Template, uc2Pack, uc2Profile, UC2_CASE_HASHES, UC2_PROFILE_ID, type TestBank } from './e021-fixtures';
 
@@ -87,7 +88,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
-    await db.project.update({ where: { id: pid }, data: { authoringExperience: null, testOnly: true } });
+    await db.project.update({ where: { id: pid }, data: { testOnly: true } });
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
     await makeReady(app, pm, pid, bank);
     return pid;
@@ -100,10 +101,12 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const s = await source(pid, 'SME', { email: mail });
     expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
     const sme = (await signIn(mail)).cookie;
+    expect((await post(sme, `/me/tasks/${task.id}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
     const rev0 = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
     const saved = await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output, expectedRevision: rev0, activeSecondsDelta: 5 });
     expect(saved.statusCode, saved.body).toBe(200);
     const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    expect((await post(sme, `/me/tasks/${task.id}/conversation/review`, { expectedRevision: rev, ownWork: true, noExternalLlm: true, authorisedSources: true, resolutions: [] })).statusCode).toBe(200);
     const sub = await post(sme, `/me/tasks/${task.id}/submit`, { expectedRevision: rev, flagExplanations: {}, syntheticDeclaration: true });
     expect(sub.statusCode, sub.body).toBe(200);
     await approve(pid, task.id);
@@ -330,6 +333,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const s = await source(pid, 'SME', { email: mail });
     expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
     const sme = (await signIn(mail)).cookie;
+    expect((await post(sme, `/me/tasks/${task.id}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
     const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
     expect((await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output, expectedRevision: rev, activeSecondsDelta: 5 })).statusCode).toBe(200);
     const checks = (await post(sme, `/me/tasks/${task.id}/check`)).json().checks as { section: string; ok: boolean; message: string }[];

@@ -248,13 +248,17 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
       // KYC Judgment v1 A1: the environment's own catalog (C2, owner environment_version) may be the project's, as it is.
       if (!(req.body.owner.kind === 'environment_version' || (req.body.owner.kind === 'project_scope' && req.body.owner.id === p.id))) throw new AppError(422, 'NOT_PROJECT_SCOPE', 'A project fact catalog has owner kind project_scope and this project’s ID, or is the environment’s catalog (owner kind environment_version).');
       const latest = await tx.projectFactCatalog.findFirst({ where: { projectId: p.id }, orderBy: { version: 'desc' } });
-      const { version: _v, ...content } = req.body;
-      if (latest && jcsSha256({ ...(latest.catalog as Record<string, unknown>), version: 0 }) === jcsSha256({ ...content, version: 0 })) {
+      const { version: given, ...content } = req.body;
+      // D-157: the environment's catalog keeps Studio's identity ("<id>@<version>"), which the library revision names and
+      // the environment checks (G5); the project's own saves are counted on the row. A project-scope catalog is the
+      // project's own, so its version is that count.
+      const own = req.body.owner.kind === 'project_scope';
+      if (latest && jcsSha256({ ...(latest.catalog as Record<string, unknown>), version: 0 }) === jcsSha256({ ...content, version: 0 }) && (own || (latest.catalog as { version?: number }).version === given)) {
         await audit({ entityType: 'ProjectFactCatalog', entityId: latest.id, action: 'policy.fact_catalog_unchanged', after: { version: latest.version } });
         return { status: 200, body: { version: latest.version, unchanged: true } };
       }
       const version = (latest?.version ?? 0) + 1;
-      const row = await tx.projectFactCatalog.create({ data: { clientId: actor.clientId, projectId: p.id, version, catalog: { ...content, version } as object, createdById: actor.userId } });
+      const row = await tx.projectFactCatalog.create({ data: { clientId: actor.clientId, projectId: p.id, version, catalog: { ...content, version: own ? version : given } as object, createdById: actor.userId } });
       await audit({ entityType: 'ProjectFactCatalog', entityId: row.id, action: 'policy.fact_catalog_saved', after: { version, facts: req.body.facts.map((f) => f.id) } });
       return { status: 201, body: { version } };
     });

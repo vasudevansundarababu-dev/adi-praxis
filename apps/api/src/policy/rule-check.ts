@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { conditionLabel, conditionProblems, FactCatalog, type ClauseCondition, type ConditionCompare, type ConditionPredicate, type FactDef, type PolicyRuleBody } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
@@ -42,10 +42,12 @@ export interface CheckPackage {
 }
 
 /**
- * The rule-check packages Authoring holds (checked-in copies of Studio's files until Studio's route is used), each for one
- * fact catalog. A project is checked with the package whose catalog is the project's own (`<catalog id>@<version>`).
+ * The rule-check packages Authoring holds (Studio's published files, kept in `check-package/`), each for one fact
+ * catalog. Every `.json` file there is a package, so adding Studio's next one (AML's) is a file, not code (D-157). Each
+ * is hash-checked when loaded; a project is checked with the package for its template's catalog (D-153).
  */
-export const PACKAGE_FILES = ['kyc-judgment-openenv.rule-check.v1.json'] as const;
+const PACKAGE_DIR = path.join(import.meta.dirname, 'check-package');
+export const PACKAGE_FILES: readonly string[] = readdirSync(PACKAGE_DIR).filter((f) => f.endsWith('.json')).sort();
 
 /** Reads a package and checks its hash (the SHA-256 of its canonical JSON without package_sha256). */
 export function parseCheckPackage(raw: unknown): CheckPackage {
@@ -61,7 +63,7 @@ let byCatalog: Map<string, CheckPackage> | null = null;
 const catalogKey = (c: { catalog_id: string; version: number }) => `${c.catalog_id}@${c.version}`;
 /** Every package Authoring holds, by the catalog it checks against. */
 export function checkPackages(): Map<string, CheckPackage> {
-  byCatalog ??= new Map(PACKAGE_FILES.map((f) => parseCheckPackage(JSON.parse(readFileSync(path.join(import.meta.dirname, 'check-package', f), 'utf8')))).map((p) => [catalogKey(p.fact_catalog), p]));
+  byCatalog ??= new Map(PACKAGE_FILES.map((f) => parseCheckPackage(JSON.parse(readFileSync(path.join(PACKAGE_DIR, f), 'utf8')))).map((p) => [catalogKey(p.fact_catalog), p]));
   return byCatalog;
 }
 

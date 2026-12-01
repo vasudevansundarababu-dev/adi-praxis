@@ -87,6 +87,12 @@ describe('E-012 §3.4 through the API', () => {
     const edited = { ...KYC().fact_catalog, facts: KYC().fact_catalog.facts.map((f, i) => (i === 0 ? { ...f, description: `${f.description ?? ''} (edited, TEST)` } : f)) };
     expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: edited })).json()).toMatchObject({ version: 2 });
     expect((await api.get(`/projects/${projectId}/policy/rule-check`)).json().package).toMatchObject({ publisher: 'studio', sha256: KYC().package_sha256 });
+    // D-157: the environment's catalog keeps Studio's identity after the edit (the library names it and the environment
+    // checks it); the project's save is counted on the row.
+    const stored = await db.projectFactCatalog.findFirstOrThrow({ where: { projectId }, orderBy: { version: 'desc' } });
+    expect([stored.version, (stored.catalog as { catalog_id: string; version: number }).catalog_id, (stored.catalog as { version: number }).version]).toEqual([2, 'kyc-judgment-openenv.facts', 1]);
+    // The same catalog again is no change.
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/fact-catalog`, headers: { cookie, ...idem() }, payload: edited })).json()).toMatchObject({ version: 2, unchanged: true });
     expect(await db.policyRuleVersion.findMany({ orderBy: { id: 'asc' }, select: { id: true, contentHash: true } })).toEqual(before);
   });
 

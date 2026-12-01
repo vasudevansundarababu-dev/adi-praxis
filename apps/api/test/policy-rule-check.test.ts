@@ -34,7 +34,7 @@ describe('the rule-check package', () => {
     expect(`${pkg.fact_catalog.catalog_id}@${pkg.fact_catalog.version}`).toBe('kyc-judgment-openenv.facts@1');
     expect(pkg.fact_catalog.facts).toHaveLength(24);
     expect([...checkPackages().keys()]).toEqual(['kyc-judgment-openenv.facts@1']);
-    const raw = JSON.parse(readFileSync(path.join(import.meta.dirname, '../src/policy/check-package', PACKAGE_FILES[0]), 'utf8'));
+    const raw = JSON.parse(readFileSync(path.join(import.meta.dirname, '../src/policy/check-package', PACKAGE_FILES[0]!), 'utf8'));
     expect(() => parseCheckPackage({ ...raw, package_version: 99 })).toThrow(/hash does not match/);
     expect(() => parseCheckPackage({ ...raw, schema_version: 'x' })).toThrow(/Not a rule-check package/);
   });

@@ -353,6 +353,45 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     return stored.createdTemplateId!;
   }
 
+  it('D-159: a v2 template proposed on the joint route (no evaluator mapping, no federal policies) keeps its own environment and goes the same way to export', async () => {
+    const profileId = `test-aml-uc2-joint-${randomUUID().slice(0, 8)}`;
+    const tool = (id: string) => ({ id, input_schema: { type: 'object' }, output_schema: { type: 'object' }, error_schema: { type: 'object' } });
+    const proposal = {
+      schemaVersion: 'praxis.anvil.template-spec.v1',
+      anvil_template_key: `aml-uc2-test-${profileId.slice(-8)}`,
+      requirement: { reference: 'TEST AML UC2 (synthetic)' },
+      authoring: { profile: uc2Profile({ profileId, catalogWorkflowName: `TEST Escalated AML Investigation ${profileId.slice(-8)}` }), template: uc2Pack().template },
+      execution: {
+        schema_version: 'anvil.template-execution.v2',
+        environments: [{ environment_key: 'aml-uc2-env@1' }],
+        tools: [tool('case_manager'), tool('route_handoff')],
+        evaluators: [],
+        output_schema: { type: 'object', properties: { decision: { enum: ['recommend_closure', 'route_filing_review', 'keep_open_for_evidence'] } } },
+        paid_calls: false,
+      },
+      skills: { schema_version: 'anvil.template-skills.v1', authoring: { mandatory: ['AML investigations'] }, reviewing: { mandatory: ['AML review'] } },
+    };
+    const proposed = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/proposals', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: proposal });
+    expect(proposed.statusCode, proposed.body).toBe(201);
+    const draftId = proposed.json().data.template_version_id as string;
+    expect((await post(admin, `/templates/${draftId}/publish`)).statusCode).toBe(200);
+    const template = await qualify(draftId, 1, 'tpl_aml_uc2_joint');
+    // The parts are stored exactly as received: nothing invented on Authoring's side either.
+    expect((template.anvilSpec as { execution: Record<string, unknown> }).execution).toEqual(proposal.execution);
+    const pid = await readyProject(template.id);
+    // The template's own environment (its execution part names aml-uc2-env@1): another one is refused.
+    const other = await post(pm, `/projects/${pid}/setup/sections/environment`, { content: { environment: { id: 'other-env', version: '1' }, dataset: { alias: 'uc2-cases', version: 1 } } });
+    expect(other.statusCode).toBe(422);
+    expect(other.json().message).toContain('The environment must be aml-uc2-env, the template’s own (not other-env)');
+    const { taskId } = await authorAndApprove(pid, { ...i01Output(), profile: { id: profileId, version: 1, model: 'v2' } });
+    const res = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(res.statusCode, res.body).toBe(201);
+    const sent = calls.at(-1)!.body;
+    expect(sent.template).toEqual({ id: 'tpl_aml_uc2_joint', version: 1, spec_sha256: 'c'.repeat(64), forge_template_id: template.lineageId, forge_version: template.version, profile_id: profileId });
+    expect(sent.tasks.map((t: { task: { id: string } }) => t.task.id)).toEqual([taskId]);
+    expect(sent.tasks[0].task.body.template).toMatchObject({ id: 'AML-UC2-TEST', profile_id: profileId });
+  });
+
   it('a second form shape (UC4-like) goes the same way: no profile, tools, decision points, handoffs or decision; anchored; multi-agent', async () => {
     // Studio's dataset version for the UC4 fixtures, pushed as Studio pushes it (the RL Gym's and Studio's key kind).
     const manifest = { case_ids: Object.keys(UC4_CASE_HASHES), cases: Object.entries(UC4_CASE_HASHES).map(([case_id, sha256]) => ({ case_id, sha256 })) };

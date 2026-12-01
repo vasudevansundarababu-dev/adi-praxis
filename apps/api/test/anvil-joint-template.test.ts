@@ -125,7 +125,9 @@ describe('joint template object and revocation events', () => {
     const { uc2Profile, i01Output } = await import('./e021-fixtures');
     const id = `anvil-joint-v2-${randomUUID().slice(0, 8)}`;
     // A plain copy: this proposal carries a v2 form, not the S1–S8 one the helper is typed with.
-    const p = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: { tools: Record<string, unknown>[] } };
+    const p = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: { tools: Record<string, unknown>[]; evaluators?: unknown[] } };
+    // D-159: a form with sections by kind carries no template-level evaluator mapping.
+    p.execution.evaluators = [];
     const example = { ...i01Output(), profile: { id, version: 1, model: 'v2' } };
     p.authoring = { ...p.authoring, profile: uc2Profile({ profileId: id, catalogWorkflowName: `Joint v2 ${id}` }), examples: [{ name: 'I01 (TEST)', output: example }] };
     const tool = p.execution.tools[0]!;
@@ -142,6 +144,30 @@ describe('joint template object and revocation events', () => {
     const bad = (await anvil('POST', '/validate', p)).json().data.errors as { code: string; message: string }[];
     expect(bad.map((e) => e.code)).toEqual(['TP_EXAMPLE_INVALID']);
     expect(bad[0]!.message).toContain('I01-01: the expected decision is required');
+  });
+
+  it('D-159: a form with sections by kind carries no evaluator mapping and no federal policies; S1–S8 forms keep theirs', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const id = `anvil-joint-v2-${randomUUID().slice(0, 8)}`;
+    const base = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: Record<string, unknown> & { tools: Record<string, unknown>[] } };
+    const tool = base.execution.tools[0]!;
+    const v2 = { ...base, authoring: { profile: uc2Profile({ profileId: id, catalogWorkflowName: `Joint v2 ${id}` }), template: base.authoring.template } };
+    const errors = async (body: object) => ((await anvil('POST', '/validate', body)).json().data.errors ?? []) as { code: string; pointer: string; message: string }[];
+    const exec = { ...base.execution, tools: [{ ...tool, id: 'case_manager' }, { ...tool, id: 'route_handoff' }], evaluators: [] as unknown[] };
+    // None is invented: an empty mapping, or none at all, under execution v1 or v2 (no federal policies, no library binding).
+    expect(await errors({ ...v2, execution: exec })).toEqual([]);
+    const { evaluators: _none, ...noMapping } = exec;
+    expect(await errors({ ...v2, execution: { ...noMapping, schema_version: 'anvil.template-execution.v2' } })).toEqual([]);
+    // Either one would never be used, so it is refused, not ignored.
+    const mapped = await errors({ ...v2, execution: { ...exec, evaluators: [{ criterion_id: 'C1', capability: { id: 'output-reference-v1', version: '1' }, evidence_source: 'output' }] } });
+    expect(mapped.map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/evaluators']]);
+    expect(mapped[0]!.message).toBe('A form with sections by kind grades each task’s own rubric criteria with the RL Gym’s evaluator versions, bound per criterion; a template-level evaluator mapping would never be used.');
+    const federal = await errors({ ...v2, execution: { ...exec, schema_version: 'anvil.template-execution.v2', federalPolicies: [{ id: 'FED-1', version: '1', content_sha256: 'a'.repeat(64), publication_ref: 'TEST' }] } });
+    expect(federal.map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/federalPolicies']]);
+    // S1–S8 forms (KYC) are unchanged: the mapping is required, and execution v2 needs federal policies or a library binding.
+    const kyc = proposal();
+    expect((await errors({ ...kyc, execution: { ...kyc.execution, evaluators: [] } })).map((e) => e.code)).toEqual(['TP_EVALUATOR_KIND_UNKNOWN']);
+    expect((await errors({ ...kyc, execution: { ...kyc.execution, schema_version: 'anvil.template-execution.v2' } })).map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/federalPolicies']]);
   });
 
   it('qualification by (template_id, version, whole hash); revocation envelope: applied once, acknowledged, per-receipt', async () => {

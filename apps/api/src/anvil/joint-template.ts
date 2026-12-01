@@ -1,4 +1,4 @@
-import { edgeCaseProblems, edgeCasesOf, GOLDEN_PACK_SCHEMA_VERSION, sliceLists, verifierProblems } from '@praxis/shared';
+import { edgeCaseProblems, edgeCasesOf, GOLDEN_PACK_SCHEMA_VERSION, isProfileV2, sliceLists, verifierProblems } from '@praxis/shared';
 import type { Template } from '@prisma/client';
 import { jcsSha256 } from './jcs';
 
@@ -109,12 +109,19 @@ export function checkJointProposal(body: Record<string, unknown>): { issues: Joi
     if (a.examples !== undefined && !Array.isArray(a.examples)) issues.push(issue('TP_SPEC_SHAPE', '/authoring/examples', 'authoring.examples must be an array.', 'Send the worked examples as an array or omit it.'));
   }
   const ex = body.execution;
+  // D-159: a form with sections by kind (praxis.template_profile.v2) grades each task's own rubric criteria with the RL
+  // Gym's evaluator versions, bound per criterion (contracts-e022 §9, §10), and takes its rules and SOPs from each
+  // project's own policy library. Its template carries no evaluator mapping and no federal policies; either would never
+  // be used, so a non-empty one is refused rather than silently ignored. S1–S8 forms keep their rules (K5, KYC Judgment).
+  const sectionsForm = isObj(a) && isProfileV2(a.profile);
+  const none = (v: unknown) => v === undefined || (Array.isArray(v) && v.length === 0);
   if (!isObj(ex) || !EXECUTION_SCHEMAS.includes(ex.schema_version as string)) issues.push(issue('TP_SPEC_SHAPE', '/execution/schema_version', `execution must be an ${EXECUTION_SCHEMAS.join(' or ')} object.`, 'Send the execution part in Anvil’s published schema.'));
   else {
     if (ex.schema_version === 'anvil.template-execution.v3')
       for (const m of rubricDescriptorProblems(ex.rubric)) issues.push(issue('TP_SPEC_SHAPE', '/execution/rubric', m, 'Send the agreed public rubric descriptor (Keystone decision 3); never 5/2/0 for a 0-4 template.'));
+    if (sectionsForm && !none(ex.federalPolicies)) issues.push(issue('TP_SPEC_SHAPE', '/execution/federalPolicies', 'A form with sections by kind takes its rules and SOPs from each project’s own policy library; template-level federal policies would never be used.', 'Leave federalPolicies out.'));
     // K5 (12 Nov 2026): v2 carries template-level federal policies as immutable references; bank rules stay in `rules`.
-    if (ex.schema_version === 'anvil.template-execution.v2') {
+    if (ex.schema_version === 'anvil.template-execution.v2' && !sectionsForm) {
       const fp = ex.federalPolicies;
       // KYC Judgment v1 (C1/C4): a template whose rules come from the project's policy library binds a fact catalog
       // (execution.policy_bindings) and needs no template-level federal policies; any it sends are still checked.
@@ -129,7 +136,9 @@ export function checkJointProposal(body: Record<string, unknown>): { issues: Joi
         });
     }
     if (ex.paid_calls !== false) issues.push(issue('TP_SPEC_SHAPE', '/execution/paid_calls', 'paid_calls must be false.', 'Paid calls are off for every Praxis template.'));
-    if (!Array.isArray(ex.evaluators) || !ex.evaluators.length) issues.push(issue('TP_EVALUATOR_KIND_UNKNOWN', '/execution/evaluators', 'No evaluator mapping: authored criteria could not be graded.', 'Map each criterion ID to a catalogue capability {id, version} and evidence_source.'));
+    if (sectionsForm) {
+      if (!none(ex.evaluators)) issues.push(issue('TP_SPEC_SHAPE', '/execution/evaluators', 'A form with sections by kind grades each task’s own rubric criteria with the RL Gym’s evaluator versions, bound per criterion; a template-level evaluator mapping would never be used.', 'Send evaluators: [] or leave it out.'));
+    } else if (!Array.isArray(ex.evaluators) || !ex.evaluators.length) issues.push(issue('TP_EVALUATOR_KIND_UNKNOWN', '/execution/evaluators', 'No evaluator mapping: authored criteria could not be graded.', 'Map each criterion ID to a catalogue capability {id, version} and evidence_source.'));
     if (!isObj(ex.output_schema) || ex.output_schema.type !== 'object') issues.push(issue('TP_OUTPUT_SCHEMA', '/execution/output_schema', 'The final-answer schema must be an object schema.', 'Provide the output schema of the final answer.'));
   }
   const sk = body.skills;

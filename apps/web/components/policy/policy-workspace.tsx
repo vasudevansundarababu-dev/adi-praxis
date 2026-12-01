@@ -8,6 +8,8 @@ import { elapsed, isActive, pollExtraction, stageLabel } from './extraction-prog
 import { ClientPager } from '@/components/pager';
 import { EmptyState, TableLoading } from '@/components/table/record-table';
 import { RulesTable } from './rules-table';
+import { AddRuleByHand } from './add-rule';
+import { latestVersions } from './add-rule-logic';
 import type { AnnotatedRow } from './annotation-logic';
 import { MARKING_LABEL, type AnnotationFlag, type MandatoryMarking } from '@praxis/shared';
 import { ShortHash } from '@/components/hash';
@@ -101,6 +103,7 @@ export function PolicyWorkspace(props: { projectId: string; isAdmin: boolean; do
     <div className="mt-6 space-y-6">
       <Documents projectId={props.projectId} data={props.documents} />
       <Extraction projectId={props.projectId} isAdmin={props.isAdmin} data={props.extraction} documents={props.documents} />
+      <AddRuleByHand projectId={props.projectId} documents={latestVersions(props.documents.items)} />
       <section aria-labelledby="rules-h" className="card p-4">
         <h2 id="rules-h" className="font-semibold">
           Rules
@@ -327,7 +330,7 @@ export function Extraction({ projectId, isAdmin, data: initial, documents }:{ pr
       </p>
       {!data.available && (
         <div role="status" className="mt-2 rounded border border-warning/40 bg-warning/10 p-2">
-          <strong>Not available.</strong> {data.problems.join(' ')} You can still add rules by hand from pasted text.
+          <strong>Not available.</strong> {data.problems.join(' ')} You can still add rules by hand (Add a rule by hand, below).
         </div>
       )}
       {/* D7 (owner, 15 Nov 2026): no cost or budget figures on project screens; spending moves to an Admin usage page. */}

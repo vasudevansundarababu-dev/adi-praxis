@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { canonicalJson } from '@praxis/shared';
 import { mutate } from '@/lib/client-api';
 
 /**
@@ -122,13 +123,26 @@ function FieldInput({ f, value, onChange }: { f: DeclaredField; value: unknown; 
   }
 }
 
+/**
+ * D-163 (R-8, the UC2–UC4 rehearsal): whether the form holds the saved version, whatever the key order. The database
+ * keeps JSON keys in its own order (dataset before environment), so comparing JSON text left Confirm disabled after
+ * every save until the page was reloaded. Pure.
+ */
+export function sameContent(a: unknown, b: unknown): boolean {
+  try {
+    return canonicalJson(a) === canonicalJson(b);
+  } catch {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+}
+
 export function SectionContentPanel({ projectId, data }: { projectId: string; data: SectionData }) {
   const router = useRouter();
   const [c, setC] = useState<Record<string, unknown>>(() => initial(data));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ error?: string; problems?: string[]; ok?: string } | null>(null);
   const latest = data.versions[0] ?? null;
-  const changed = !latest || JSON.stringify(c) !== JSON.stringify(latest.content);
+  const changed = !latest || !sameContent(c, latest.content);
   const kind = data.section.kind;
 
   const save = async () => {
@@ -242,6 +256,16 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
         <p role="status" className="text-sm text-success">
           {msg.ok}
         </p>
+      )}
+      {latest && !latest.confirmed && !changed && latest.problems.length > 0 && (
+        <div role="alert" className="text-sm text-error" data-confirm-blocked>
+          <p>Version {latest.version} can’t be confirmed yet:</p>
+          <ul className="list-disc pl-5">
+            {latest.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn btn-primary" disabled={busy || !changed} onClick={save}>

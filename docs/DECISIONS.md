@@ -3336,3 +3336,22 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Screen:** Library setup says "It has no facts, so the rules here have no conditions." for a loaded catalog with none.
 - **Unchanged:** facts with no name give a project-scope catalog; no bindings give nothing to start from; a project that already has a catalog is untouched (loading is refused once it has one), KYC project f66dbf90 among them. The approval route stays as in D-091: with no bound facts, rules are approved with the Apply tick. No migration.
 - **Also found:** Authoring’s rule ids carry an `R-` prefix, so a rule keyed `AML-TEST-ESC-01` is `R-AML-TEST-ESC-01` in the revision. The worked examples’ TEST rule ids need no change: a template’s own examples are checked without a project, so not against any library.
+
+## D-163: a rule can be added by hand on the Policy page; a saved setup section can be confirmed at once (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal, as the TEST PM, on screens:**
+  - **R-9:** no screen added a rule by hand. The API has had the route since 9 Nov (`POST /projects/{id}/policy/rules`, origin "manual"), but no screen called it. The extraction panel’s hint, "you can still add rules by hand from pasted text", promised a screen that never existed. So a PM’s only way to a rule was extraction: a paid service, which makes its own rule keys. The coordinator’s rule (25 Nov) is that a PM never needs API calls.
+  - **R-8:** after saving Environment and data, Confirm stayed disabled until the page was reloaded. The form compared its state with the saved version as JSON text, and the database keeps keys in its own order (`dataset` before `environment`). A saved version’s problems, which also disable Confirm, were never shown.
+- **Options (R-9):**
+  - (a) An "Add a rule by hand" form beside extraction: a document, an optional rule key, a title, the kind of rule and the words quoted from the document; "applies always" by default. The rule starts as a draft, exactly like an extracted candidate, and the rule’s page and the usual approval do the rest. Pros: no new route; no AI and no cost; keys as the PM chooses; one approval path. Cons: one more form on a long page.
+  - (b) Use extraction for every document. Pros: no code. Cons: a paid call for a four-line document; no say over keys; the rehearsal’s own rule ids (R-AML-TEST-…) could not be kept.
+  - (c) Rules from a pasted list, one per line. Pros: fast for many rules. Cons: no quote checked against a document; a second way of making rules.
+- **Picked (a).**
+- **Options (R-8):** (a) compare key-order-free (JCS); (b) rebuild the form from the saved version after each save; (c) keep it and say "reload". **Picked (a)**, plus the saved version’s problems shown above the buttons when they block Confirm.
+- **Now:**
+  - **Policy page, both layouts:** "Add a rule by hand", beside extraction.
+    - It sends the smallest request the route takes: title, the quoted words (also the source citation), the kind of rule, and, for "applies always", a universal scope with condition null.
+    - The quote is checked against the document; one the document lacks leaves the rule in Needs definition, as for any candidate.
+    - Unticking "applies always" leaves the scope and condition for the rule’s page.
+    - The hint now points to the form. Help 3.15 explains it.
+  - **Setup sections:** the form and the saved version are compared key-order-free, so Confirm is enabled right after Save. A saved version that can’t be confirmed lists why.
+- **Unchanged:** the route, approval (the Apply tick or the review queue, D-091), extraction, and every existing rule and project. No migration.

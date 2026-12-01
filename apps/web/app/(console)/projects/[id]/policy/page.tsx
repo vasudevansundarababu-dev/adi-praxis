@@ -3,6 +3,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Documents, Extraction, PolicyWorkspace, Publish, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
+import { AddRuleByHand } from '@/components/policy/add-rule';
+import { latestVersions } from '@/components/policy/add-rule-logic';
 import { DocumentDetailsList, ExportLibraryButton, ExportList, LibrarySetupPanel, LoadCatalogButton, type LibraryDocument, type LibraryExportRow } from '@/components/policy/library-setup';
 import { AiPreparation, ReviewQueuePanel, type QueueData } from '@/components/policy/review-queue';
 import { RuleCheckPanel } from '@/components/policy/rule-check-panel';
@@ -128,6 +130,7 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
           </h2>
           <p className="max-w-3xl text-sm text-fg-muted">The AI reads each document and drafts rule candidates. Every candidate keeps the exact words it came from. Nothing is approved here.</p>
           <Extraction projectId={id} isAdmin={isAdmin} data={extraction.data} documents={documents} />
+          <AddRuleByHand projectId={id} documents={latestVersions(documents.items)} />
           <div className="card p-4 text-sm">
             <h3 className="font-semibold">AI preparation</h3>
             <p className="text-fg-muted">Before you review, the AI fills in what it can for the drafts. You still decide every rule in Review rules.</p>

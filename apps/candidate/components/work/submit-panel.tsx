@@ -10,6 +10,24 @@ const sectionTitle = (id: string) => KYC_SECTIONS.find((s) => s.id === id)?.titl
 export const checkSectionLabel = (section: string, titles?: Record<string, string>) => titles?.[section] ?? `${section} ${sectionTitle(section)}`;
 
 /**
+ * D-164: why "Run checks" failed, in the service's own words when it gave a reason (a named error such as a rate
+ * limit); an unexpected failure (INTERNAL, whose message says nothing) keeps the plain retry. Pure.
+ */
+export const checkErrorMessage = (body: unknown) => {
+  const b = body && typeof body === 'object' ? (body as { error?: unknown; message?: unknown }) : {};
+  return b.error !== 'INTERNAL' && typeof b.message === 'string' && b.message.trim() ? b.message : 'Could not run the checks. Try again.';
+};
+
+/** D-164: the note shown when the duplicate check could not run (the other checks did; submitting waits for it). */
+export function SimilarityUnavailable({ message }: { message: string }) {
+  return (
+    <p role="status" className="rounded-md border border-warning p-3 text-sm" data-similarity-unavailable>
+      {message}
+    </p>
+  );
+}
+
+/**
  * W06 — runs every automated check, shows the closest existing tasks (briefs only) and any likely-real data, and
  * submits after the synthetic-data declaration. Submission is blocked by any failing check or unexplained flag.
  */
@@ -30,7 +48,7 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
     if (!await props.flush()) { setPending(false);setError('Save your changes before running checks.');return; }
     const res = await fetch(`/api/v1/me/tasks/${props.taskId}/check`, { method: 'POST' });
     setPending(false);
-    if (!res.ok) return setError('Could not run the checks. Try again.');
+    if (!res.ok) return setError(checkErrorMessage(await res.json().catch(() => null)));
     setResult(await res.json());
   }
   async function submit() {
@@ -120,6 +138,7 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
               </ul>
             </div>
           )}
+          {result.similarityUnavailable && <SimilarityUnavailable message={result.similarityUnavailable} />}
           {result.similar.length > 0 && (
             <div className="text-sm">
               <p className="font-medium">Closest existing tasks</p>

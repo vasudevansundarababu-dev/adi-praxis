@@ -94,6 +94,8 @@ export interface CheckResult {
   checks: TaskCheck[];
   flags: DataFlag[];
   similar: { brief: string | null; score: number; flagged: boolean }[];
+  /** D-164: present when the duplicate check could not run; the other checks still did. */
+  similarityUnavailable?: string;
 }
 
 export const TASK_STATUS: Record<TaskSummary['status'], string> = {

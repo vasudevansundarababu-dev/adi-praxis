@@ -34,6 +34,10 @@ import { orderedTools, toolOptionLabel } from '@praxis/shared';
 
 const IdParams = z.object({ id: z.string().uuid() });
 
+/** D-164: what "Run checks" says when the duplicate check's embedding call fails (Submit still waits for it). */
+export const SIMILARITY_UNAVAILABLE_ON_CHECK =
+  'The duplicate check is unavailable right now, so similar tasks are not shown. Your other checks ran. Your work is saved; submitting waits until the duplicate check is back.';
+
 /**
  * The template's declared tools as dropdown choices, in the tool guide's order and labelled "<purpose> — <tool>"
  * (D-016), or null when it declares none. A tool outside the guide keeps its ID (and effect when stated).
@@ -311,16 +315,27 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
   });
 
   // W06: run every automated check now (no state change) and show the closest existing tasks' briefs.
+  // D-164 (UC2–UC4 rehearsal): the duplicate check's embedding is a model call. When it fails, the task's own checks
+  // still come back, with a plain note that the duplicate check is unavailable. Submitting still waits for it.
   app.post('/me/tasks/:id/check', { config: { access: 'candidate', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const ev = await evaluateTask(db, t, { rubricChecks: rubricEnabled, suggestionChecks: suggestionsEnabled });
     let similar: { brief: string | null; score: number; flagged: boolean }[] = [];
+    let similarityUnavailable: string | undefined;
     if (t.taskType === 'AUTHORING' && t.output) {
-      const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding: await embeddings.embed(ev.text), coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
-      const others = await db.taskInstance.findMany({ where: { id: { in: matches.map((m) => m.taskId) } }, select: { id: true, input: true } });
-      similar = matches.map((m) => ({ brief: ((others.find((o) => o.id === m.taskId)?.input ?? {}) as { slot?: { brief?: string } }).slot?.brief ?? null, score: Math.round(Math.max(m.embeddingScore, m.structuredScore) * 100) / 100, flagged: m.flagged }));
+      const embedding = await embeddings.embed(ev.text).catch((err: unknown) => {
+        // The reason only (never the request): an expired sign-in or quota, for whoever runs the service.
+        req.log.warn({ taskId: t.id, reason: err instanceof Error ? err.message.slice(0, 300) : 'unknown' }, 'duplicate check unavailable: the embedding call failed');
+        similarityUnavailable = SIMILARITY_UNAVAILABLE_ON_CHECK;
+        return null;
+      });
+      if (embedding) {
+        const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
+        const others = await db.taskInstance.findMany({ where: { id: { in: matches.map((m) => m.taskId) } }, select: { id: true, input: true } });
+        similar = matches.map((m) => ({ brief: ((others.find((o) => o.id === m.taskId)?.input ?? {}) as { slot?: { brief?: string } }).slot?.brief ?? null, score: Math.round(Math.max(m.embeddingScore, m.structuredScore) * 100) / 100, flagged: m.flagged }));
+      }
     }
-    return { checks: ev.checks, flags: ev.flags, similar };
+    return { checks: ev.checks, flags: ev.flags, similar, ...(similarityUnavailable ? { similarityUnavailable } : {}) };
   });
 
   app.post('/me/tasks/:id/submit', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams, body: SubmitTaskRequest } }, async (req, reply) => {

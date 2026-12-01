@@ -3356,3 +3356,17 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Setup sections:** the form and the saved version are compared key-order-free, so Confirm is enabled right after Save. A saved version that can’t be confirmed lists why.
 - **Unchanged:** the route, approval (the Apply tick or the review queue, D-091), extraction, and every existing rule and project. No migration.
 - **Also fixed (R-12, found on the live form the same night):** the form read its document choice once, when first shown. A document pasted on the same visit then showed in the select, but the form sent none ("Choose the document the rule comes from."), and with one option it could not be re-chosen until a reload. Now the form sends the document the select shows: the chosen one while it is listed, otherwise the first.
+
+## D-164: "Run checks" still shows the task's own checks when the duplicate check is down; Submit still waits (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal, as the TEST SME, on screens (R-13):** on UC2 India's finished task, "Run checks" said only "Could not run the checks. Try again." The cause was in the service log: the duplicate check's embedding call (Vertex) failed to get a token, because the Google sign-in the local stack uses had expired (`invalid_grant`, re-authentication required). The task's own checks, which need no model, were lost with it, and nothing on screen said why.
+- **What already holds, and stays:** Submit waits for the duplicate check by design ("Every authored task is compared before review; if the embedding service is down, submission waits"), with a clear message (503 `SIMILARITY_UNAVAILABLE`).
+- **Options:**
+  - (a) "Run checks" returns the task's own checks and data flags as usual, no similar tasks, and a plain note that the duplicate check is unavailable and that submitting waits for it. The reason goes to the service log only. Pros: the author can still fix every other problem while the service is down; the note says why and what happens next; no rule changes. Cons: one more optional field in the check's response (`similarityUnavailable`), read by two screens.
+  - (b) "Run checks" answers 503 `SIMILARITY_UNAVAILABLE`, like Submit. Pros: the smallest change, consistent with Submit. Cons: the author still sees none of the task's own checks until the service is back.
+  - (c) Leave it. Cons: a generic failure that hides both the cause and the checks.
+- **Picked (a).**
+- **Now:**
+  - **API:** the check route catches a failed embedding call, logs its reason (the error's message only) with the task id, and returns `{checks, flags, similar: [], similarityUnavailable}`. A working call is unchanged and never carries the field.
+  - **SME app:** "Run checks" shows the note as a status message under the checks; the older conversation workbench's similarity review shows it instead of "0 nearby case(s)". A failed check now shows the service's reason when it names one (a rate limit, say); an unexpected failure keeps "Could not run the checks. Try again."
+- **Unchanged:** Submit, the duplicate check itself, what is recorded on submit, and every task. No migration.
+- **Not a code matter (for the owner):** the local stack's Vertex calls need the owner's Google sign-in renewed (`gcloud auth application-default login`). Until then, no task on the local stack can be submitted.

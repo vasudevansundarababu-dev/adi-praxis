@@ -14,6 +14,7 @@ import { processDomainEvent } from '../src/outbox/dispatcher';
 import { defaultHandlers } from '../src/outbox/handlers';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { SIMILARITY_UNAVAILABLE_ON_CHECK } from '../src/routes/work';
 import { parseCsv } from '../src/routes/tasks';
 import { runChainVerification, verifyApprovedChain, verifyRlChain } from '../src/dataset/verify';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -378,6 +379,7 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
       expect(check.similar[0]).toMatchObject({ flagged: true });
       expect(check.similar[0].score).toBeGreaterThan(0.9);
       expect(JSON.stringify(check.similar)).not.toContain('discretionary trust'); // briefs only, never the other author's text
+      expect(check).not.toHaveProperty('similarityUnavailable'); // D-164: the note appears only when the check could not run
       expect((await submit(b, tb.id)).statusCode).toBe(200);
       const sims = await db.similarityCheck.findMany({ where: { taskInstanceId: tb.id, comparedToId: ta.id } });
       expect(sims.find((s) => s.method === 'EMBEDDING')).toMatchObject({ flagged: true });
@@ -396,6 +398,30 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         const cur = await task(a, t.id);
         const res = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/submit`, headers: { cookie: a.cookie, ...idem() }, payload: { expectedRevision: cur.revision, syntheticDeclaration: true } });
         expect(res.json().error).toBe('SIMILARITY_UNAVAILABLE');
+        expect((await db.taskInstance.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('IN_PROGRESS');
+      } finally {
+        await failing.close();
+      }
+    });
+
+    it('D-164: Run checks still shows the task’s own checks when the embedding service is down, and says so; Submit still waits', async () => {
+      const failing = await buildApp({ config, db, pingRedis: async () => true, google, resolveClientId: async () => clientId, storage: new MemoryStorage(), selectionGate: stubSelectionGate, email, embeddings: { model: 'down', embed: async () => { throw new Error('invalid_grant (TEST)'); } } });
+      try {
+        const projectId = await project('AUTHORING');
+        const a = await expert();
+        await assign(projectId, a);
+        const t = (await myProject(a, projectId)).tasks.find((x: { isOpenSlot: boolean }) => !x.isOpenSlot);
+        await save(a, t.id, { header: { title: 'x' }, body: 'y' });
+        const res = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/check`, headers: { cookie: a.cookie, ...idem() }, payload: {} });
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        expect(body.checks.length).toBeGreaterThan(0);
+        expect(body.similar).toEqual([]);
+        expect(body.similarityUnavailable).toBe(SIMILARITY_UNAVAILABLE_ON_CHECK);
+        expect(JSON.stringify(body)).not.toContain('invalid_grant'); // the reason goes to the service log, not to the author
+        const cur = await task(a, t.id);
+        const sub = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/submit`, headers: { cookie: a.cookie, ...idem() }, payload: { expectedRevision: cur.revision, syntheticDeclaration: true } });
+        expect(sub.json().error).toBe('SIMILARITY_UNAVAILABLE');
         expect((await db.taskInstance.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('IN_PROGRESS');
       } finally {
         await failing.close();

@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { ItemField } from '../template-profile';
-import { agentViewV2, sectionValue, taskSectionsOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
+import { agentViewV2, sectionValue, taskSectionsOf, templateControlOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
 
 /**
  * E-021: a task written in a template's own sections (v2 form), as a reviewer reads it (the PM in the console, the
@@ -160,11 +160,22 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                 <div className="mt-1 text-sm" data-critical-failures>
                   <span className="text-fg-muted">Critical failures (any one fails the case):</span>
                   <ul className="list-disc pl-5">
-                    {r.criticalFailures.map((x, i) => (
-                      <li key={x.id ?? i}>
-                        <span className="font-mono text-xs">{x.id}</span> {x.text} <span className="text-xs text-fg-muted">(detected by {x.grader?.kind?.replace(/_/g, ' ') ?? 'not chosen'})</span>
-                      </li>
-                    ))}
+                    {r.criticalFailures.map((x, i) => {
+                      // contracts-e022 addendum A1 §4: a template control's check, in the template's own words.
+                      const check = templateControlOf(form.declaredScale, x.id)?.check;
+                      return (
+                        <li key={x.id ?? i}>
+                          <span className="font-mono text-xs">{x.id}</span> {x.text}{' '}
+                          {check ? (
+                            <span className="block text-xs text-fg-muted" data-control-check={x.id}>
+                              How it is checked: {check.summary}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-fg-muted">(detected by {x.grader?.kind?.replace(/_/g, ' ') ?? 'not chosen'})</span>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               ) : null}

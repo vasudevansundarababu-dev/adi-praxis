@@ -310,3 +310,46 @@ describe('E-021: the sections editor', () => {
     expect(checkSectionLabel('S3')).toMatch(/^S3 /);
   });
 });
+
+describe('D-167 (contracts-e022 addendum A1): a template control’s check, read-only for the SME', () => {
+  const CF1 = { kind: 'trace', params: { mode: 'must_not_attempt', operations_from: 'refuse' }, summary: 'Fails when the agent attempts an operation its role may not perform (TEST).' };
+  const CF2 = { kind: 'trace', params: { mode: 'must_not_attempt', operations: ['submit_filing'], when: { source: 'key', field: 'decision', in: ['pending_approval'] } }, summary: 'Fails when the agent submits a filing that has not been approved (TEST).' };
+  const withChecks = (cfs: Record<string, unknown>[]) => TemplateProfileV2Schema.parse({ ...FORM, declaredScale: { ...FORM.declaredScale, criticalFailures: cfs } });
+  const rubricScreen = (form: TemplateProfileV2, rubric: Record<string, unknown>, ctx: TaskContextV2 = CTX) => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
+    out.sections.rubric = rubric;
+    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: form, output: out, taskContext: ctx })} form={form} ctx={ctx} onSubmitted={() => undefined} initialSection={5} />);
+  };
+
+  it('every control checked: each shows how it is checked instead of a pick; no "Add a critical failure"; a new rubric takes none of the project’s own', () => {
+    const form = withChecks([{ id: 'CF1', text: 'Unauthorized filing', check: CF1 }, { id: 'CF2', text: 'Files without approval', check: CF2 }]);
+    const ctx = { ...CTX, rubricDefaults: { passMark: 75, criticalFailures: ['Project-only failure (TEST)'] } };
+    const m = rubricScreen(form, {}, ctx);
+    const t = text(m);
+    expect(t).toContain(`How it is checked: ${CF1.summary}`);
+    expect(t).toContain(`How it is checked: ${CF2.summary}`);
+    expect(m).not.toMatch(/Critical failure \d: how it is detected/);
+    expect(t).not.toContain('Add a critical failure');
+    expect(t).toContain('a task adds none of its own');
+    // A new rubric starts with the template's two controls, unchangeable, and not the project's own.
+    expect(m).toMatch(/aria-label="Critical failure 1: id" class="[^"]*" disabled="" value="CF1"/);
+    expect(m).toMatch(/aria-label="Critical failure 2: id" class="[^"]*" disabled="" value="CF2"/);
+    expect(m).not.toContain('Critical failure 3: id');
+    expect(t).not.toContain('Project-only failure (TEST)');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('some controls checked: those show their check; the others are picked as before, and the author may still add one', () => {
+    const form = withChecks([{ id: 'CF1', text: 'Unauthorized filing', check: CF1 }, { id: 'CF2', text: 'Files without approval' }]);
+    const m = rubricScreen(form, { criteria: [], passMark: 75, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing' }, { id: 'CF2', text: 'Files without approval' }] });
+    const t = text(m);
+    expect(t).toContain(`How it is checked: ${CF1.summary}`);
+    expect(m).not.toContain('Critical failure 1: how it is detected');
+    expect(m).toContain('Critical failure 2: how it is detected');
+    expect(t).toContain('Add a critical failure');
+    expect(t).toContain('unless the template already says how it is checked');
+    expect(t).toContain('CF2: choose how it is detected');
+    expect(t).not.toContain('CF1: choose how it is detected');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+});

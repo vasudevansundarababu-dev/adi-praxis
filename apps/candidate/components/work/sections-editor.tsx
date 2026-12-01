@@ -3,6 +3,7 @@
 import {
   agentViewV2,
   appliesV2,
+  controlsAllChecked,
   declaresDecision,
   decisionsOf,
   emptyTaskOutputV2,
@@ -11,6 +12,7 @@ import {
   taskProblemsV2,
   taskSectionsOf,
   taskTitleV2,
+  templateControlOf,
   templateToolIds,
   type CriticalFailure,
   type DecisionPoint,
@@ -392,7 +394,10 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
   const kinds = form.graderKinds ?? [...GRADER_KINDS];
   const criteria = r.criteria ?? [];
   const failures = r.criticalFailures ?? [];
-  const templateIds = new Set((sc?.criticalFailures ?? []).map((x) => x.id.toLowerCase()));
+  // contracts-e022 addendum A1 §4: a template control that carries its check shows it, read-only; when every one does,
+  // the task adds none of its own.
+  const allChecked = controlsAllChecked(sc);
+  const anyChecked = !!sc?.criticalFailures.some((x) => x.check);
   const at = (i: number, patch: Partial<RubricCriterion>) => set({ ...r, criteria: criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const anchor = (i: number, k: number, patch: Partial<RubricAnchor>) => at(i, { anchors: (criteria[i]!.anchors ?? []).map((a, j) => (j === k ? { ...a, ...patch } : a)) });
   const failure = (i: number, patch: Record<string, unknown>) => set({ ...r, criticalFailures: failures.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
@@ -461,25 +466,38 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
       </div>
       <fieldset data-critical-failures>
         <legend className="text-sm font-medium">Critical failures</legend>
-        <p className="text-xs text-fg-muted">Any one fails the case whatever the points. The template’s own are listed first and stay; say how each is detected.</p>
+        <p className="text-xs text-fg-muted">
+          {allChecked
+            ? 'Any one fails the case whatever the points. The template sets each one and how it is checked, so they stay as they are and a task adds none of its own.'
+            : `Any one fails the case whatever the points. The template’s own are listed first and stay; say how each is detected${anyChecked ? ', unless the template already says how it is checked' : ''}.`}
+        </p>
         {failures.map((x, i) => {
-          const own = templateIds.has(String(x.id ?? '').toLowerCase());
+          const t = templateControlOf(sc, x.id);
+          const own = !!t;
           return (
             <div key={i} className="mt-1 grid gap-2 sm:grid-cols-[6rem_1fr_10rem_auto]" data-critical-failure={x.id}>
               <input aria-label={`Critical failure ${i + 1}: id`} className={input} disabled={ro || own} value={x.id ?? ''} onChange={(e) => failure(i, { id: e.target.value })} />
               <input aria-label={`Critical failure ${i + 1}: what must never happen`} className={input} disabled={ro || own} value={x.text ?? ''} onChange={(e) => failure(i, { text: e.target.value })} />
-              {graderSelect(`cf-${i}-grader`, x.grader?.kind ?? '', (k) => failure(i, { grader: k ? { kind: k } : undefined }), `Critical failure ${i + 1}: how it is detected`)}
-              {!ro && !own ? (
-                <button type="button" className={small} onClick={() => set({ ...r, criticalFailures: failures.filter((_, j) => j !== i) })}>
-                  Remove
-                </button>
+              {t?.check ? (
+                <p className="text-xs text-fg-muted sm:col-span-3 sm:col-start-2" data-control-check={t.id}>
+                  <span className="font-medium text-fg">How it is checked:</span> {t.check.summary}
+                </p>
               ) : (
-                <span />
+                <>
+                  {graderSelect(`cf-${i}-grader`, x.grader?.kind ?? '', (k) => failure(i, { grader: k ? { kind: k } : undefined }), `Critical failure ${i + 1}: how it is detected`)}
+                  {!ro && !own ? (
+                    <button type="button" className={small} onClick={() => set({ ...r, criticalFailures: failures.filter((_, j) => j !== i) })}>
+                      Remove
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+                </>
               )}
             </div>
           );
         })}
-        {!ro && (
+        {!ro && !allChecked && (
           <button type="button" className={`${small} mt-1`} onClick={() => set({ ...r, criticalFailures: [...failures, { id: `CF${failures.length + 1}`, text: '' }] })}>
             Add a critical failure
           </button>
@@ -660,9 +678,11 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
     } else if (kind === 'rubric') {
       const r = c as RubricDraft;
       // A new rubric starts from the project's defaults: its pass mark, the template's critical failures (CF1…), then the
-      // project's own (numbered after them). The author says how each is detected.
+      // project's own (numbered after them). The author says how each is detected, unless the template's check says it
+      // (A1 §4); when the template sets every control and its check, the project's own are not added.
       const own = form.declaredScale?.criticalFailures ?? [];
-      const start: RubricDraft = r.passMark === undefined && !r.criteria?.length && !r.criticalFailures?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...(ctx.rubricDefaults?.criticalFailures ?? []).map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))] } : r;
+      const projectOwn = controlsAllChecked(form.declaredScale) ? [] : (ctx.rubricDefaults?.criticalFailures ?? []);
+      const start: RubricDraft = r.passMark === undefined && !r.criteria?.length && !r.criticalFailures?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...projectOwn.map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))] } : r;
       body = (
         <div className="space-y-4">
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...start, values: v }))}

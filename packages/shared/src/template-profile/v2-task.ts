@@ -1,6 +1,6 @@
 import { isEmpty, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
-import { declaresDecision, GRADER_KINDS, taskSectionsOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
+import { controlsAllChecked, declaresDecision, GRADER_KINDS, taskSectionsOf, templateControlOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
  * E-021 §3.5 step 4: a task (one scenario) authored in the template's task-level sections, in its order, with one screen
@@ -90,7 +90,10 @@ export interface RubricCriterion {
 export interface CriticalFailure {
   id: string;
   text: string;
-  /** How the failure is detected (the RL Gym binds an evaluator version to it). */
+  /**
+   * How the failure is detected (the RL Gym binds an evaluator version to it). A template control that carries its check
+   * (contracts-e022 addendum A1) is graded by that check: the author picks nothing, and the approved rubric takes the check's.
+   */
   grader: { kind: GraderKind };
 }
 export interface RubricContent {
@@ -469,15 +472,23 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
         else if (r.passMark < 0 || (criteria.length ? r.passMark > total : sc ? r.passMark > sc.total : false)) push(s.key, `${s.key}.passMark`, `Rubric: the pass mark is in points, between 0 and ${criteria.length ? total : (sc?.total ?? 0)}`);
         const cfs = Array.isArray(r.criticalFailures) ? (r.criticalFailures as unknown[]) : [];
         const cfIds = new Set<string>();
+        // contracts-e022 addendum A1 §4: a template control that carries its check is graded by it (the author picks
+        // nothing); when the template sets every control and its check, a task adds none of its own.
+        const allChecked = controlsAllChecked(sc);
         cfs.forEach((raw, i) => {
           const f = (isObj(raw) ? raw : {}) as Partial<CriticalFailure>;
           const at = `${s.key}.criticalFailures[${i}]`;
           const name = str(f.id) || `Critical failure ${i + 1}`;
+          const own = templateControlOf(sc, f.id);
+          if (allChecked && !own) {
+            push(s.key, `${at}.id`, `${name}: this template sets every critical failure and how each is checked, so a task cannot add its own. Remove it.`);
+            return;
+          }
           if (!ID.test(str(f.id))) push(s.key, `${at}.id`, `Critical failure ${i + 1}: an id is required (CF1, CF2…)`);
           else if (cfIds.has(str(f.id).toLowerCase())) push(s.key, `${at}.id`, `${name}: the id is used twice`);
           cfIds.add(str(f.id).toLowerCase());
           if (!str(f.text)) push(s.key, `${at}.text`, `${name}: say what must never happen`);
-          if (!f.grader || !allowedGraders.has(f.grader.kind)) push(s.key, `${at}.grader`, `${name}: choose how it is detected (${[...allowedGraders].join(', ')})`);
+          if (!own?.check && (!f.grader || !allowedGraders.has(f.grader.kind))) push(s.key, `${at}.grader`, `${name}: choose how it is detected (${[...allowedGraders].join(', ')})`);
         });
         for (const t of sc?.criticalFailures ?? []) if (!cfIds.has(t.id.toLowerCase())) push(s.key, `${s.key}.criticalFailures`, `Rubric: the template’s critical failure ${t.id} (“${t.text}”) must be in the rubric`);
         break;

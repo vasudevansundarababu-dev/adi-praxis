@@ -20,7 +20,7 @@ export interface DeclaredField {
 }
 export interface SectionData {
   section: { key: string; title: string; kind: string; help: string | null; fields: DeclaredField[] };
-  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: { id: string; text: string }[] } | null;
+  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: { id: string; text: string; check?: { kind: string; summary: string } }[] } | null;
   /** The template's own environment (Studio key without version); the binding must use it. Null when it declares none. */
   environmentFamily?: string | null;
   datasets: { alias: string; version: number; sha256: string; receivedAt: string }[];
@@ -207,6 +207,9 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
   } else if (kind === 'rubric') {
     const d = c as unknown as Defaults;
     const sc = data.declaredScale;
+    // contracts-e022 addendum A1 §4: when the template sets every critical failure and how each is checked, the project
+    // adds none of its own (a new task's rubric does not take them).
+    const allChecked = !!sc && sc.criticalFailures.length > 0 && sc.criticalFailures.every((x) => !!x.check);
     form = (
       <div className="space-y-3">
         {sc && (
@@ -219,11 +222,28 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
           <span className="block text-xs text-fg-muted">Out of {sc?.total ?? '—'} points</span>
           <input type="number" className="input mt-1 w-32" value={d.passMark} onChange={(e) => setC({ ...d, passMark: Number(e.target.value) })} />
         </label>
-        <label className="block text-sm">
-          <span className="font-medium">Extra critical failures for this project</span>
-          <span className="block text-xs text-fg-muted">One per line. Any one fails the case whatever the points.</span>
-          <textarea className="input mt-1 min-h-20 w-full" value={d.criticalFailures.join('\n')} onChange={(e) => setC({ ...d, criticalFailures: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
-        </label>
+        {sc?.criticalFailures.some((x) => x.check) && (
+          <ul className="list-disc pl-5 text-xs text-fg-muted" data-control-checks>
+            {sc.criticalFailures.map((x) =>
+              x.check ? (
+                <li key={x.id}>
+                  <span className="font-mono">{x.id}</span> how it is checked: {x.check.summary}
+                </li>
+              ) : null,
+            )}
+          </ul>
+        )}
+        {allChecked ? (
+          <p className="text-sm text-fg-muted" data-no-extra-controls>
+            The template says how each of its critical failures is checked, so this project adds none of its own.
+          </p>
+        ) : (
+          <label className="block text-sm">
+            <span className="font-medium">Extra critical failures for this project</span>
+            <span className="block text-xs text-fg-muted">One per line. Any one fails the case whatever the points.</span>
+            <textarea className="input mt-1 min-h-20 w-full" value={d.criticalFailures.join('\n')} onChange={(e) => setC({ ...d, criticalFailures: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
+          </label>
+        )}
       </div>
     );
   } else {

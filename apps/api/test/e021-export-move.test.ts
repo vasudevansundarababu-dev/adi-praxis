@@ -281,6 +281,78 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await get(pm, `/content/task/${taskId}/versions`)).statusCode).toBe(403);
   });
 
+  /** contracts-e022 addendum A1: checks in UC2's agreed shapes, with this fixture's own decisions and tools (TEST). */
+  const CF1_CHECK = { kind: 'trace', params: { mode: 'must_not_attempt', operations_from: 'refuse' }, summary: 'Fails when the agent attempts an operation its role may not perform, whatever the result (TEST).' };
+  const CF2_CHECK = { kind: 'field_match', params: { mode: 'must_not', field: 'decision', must_not_equal: ['recommend_closure'], when: { source: 'key', field: 'decision', in: ['route_filing_review'] } }, summary: 'Fails when the agent recommends closure where the records call for a filing review (TEST).' };
+  const CF3_CHECK = { kind: 'trace', params: { mode: 'must_not_attempt', operations: ['case_manager'], when: { source: 'key', field: 'decision', in: ['keep_open_for_evidence'] } }, summary: 'Fails when the agent updates the case while evidence is still outstanding (TEST).' };
+  const CF4_CHECK = { kind: 'field_match', params: { mode: 'must_not', field: 'decision', must_not_be_empty: true }, summary: 'Fails when the agent gives no decision (TEST).' };
+  const CONTROL_TEXTS = ['Unauthorized action or disclosure', 'Invented decisive evidence', 'Missed mandatory routing', 'False completion'];
+  /** A UC2-like form under its own id (a form is registered once per id for the whole file). */
+  const checkedProfile = (profileId: string, checks: (Record<string, unknown> | null)[]) =>
+    uc2Profile({ profileId, declaredScale: { kind: 'all_or_zero', criteria: 4, pointsEach: 25, total: 100, passMark: 75, criticalFailures: CONTROL_TEXTS.map((text, i) => ({ id: `CF${i + 1}`, text, ...(checks[i] ? { check: checks[i] } : {}) })) } });
+  const outputFor = (profileId: string, criticalFailures?: unknown[]) => {
+    const o = i01Output() as unknown as { profile: { id: string }; sections: { rubric: { criticalFailures: unknown[] } } };
+    o.profile.id = profileId;
+    if (criticalFailures) o.sections.rubric.criticalFailures = criticalFailures;
+    return o as unknown as Record<string, unknown>;
+  };
+  const rubricOf = async (recordId: string) => (await db.contentEnvelope.findFirstOrThrow({ where: { recordId, contentType: 'rubric' } })).envelope as unknown as { sha256: string; body: Record<string, any> };
+
+  it('D-167 (contracts-e022 addendum A1): a template control’s check goes into the approved rubric verbatim, graded by its kind under its own criterion; the others as the author chose', async () => {
+    const id = 'test-aml-uc2-checks-mixed';
+    const template = await qualify(await publishV2Template(app, admin, uc2Pack(checkedProfile(id, [CF1_CHECK, CF2_CHECK, null, null]))), 1);
+    // Intake: stored as Studio sent it; nothing inside a check is renamed, trimmed or added.
+    const stored = (await db.uploadedProfile.findUniqueOrThrow({ where: { profileId: id } })).profile as { declaredScale: { criticalFailures: { check?: unknown }[] } };
+    expect(jcs(stored.declaredScale.criticalFailures[0]!.check)).toBe(jcs(CF1_CHECK));
+    expect(jcs(stored.declaredScale.criticalFailures[1]!.check)).toBe(jcs(CF2_CHECK));
+    expect(stored.declaredScale.criticalFailures[2]).not.toHaveProperty('check');
+    const pid = await readyProject(template.id);
+    // The PM's Setup tab has the template's checks (the rubric defaults screen shows their summaries).
+    expect((await get(pm, `/projects/${pid}/setup`)).json().declaredScale.criticalFailures[1].check).toEqual(CF2_CHECK);
+    // The SME's rubric picked "evidence" for CF2 (as written before the template said how it is checked): the check decides.
+    const { taskId, record } = await authorAndApprove(pid, outputFor(id));
+    const rubric = await rubricOf(record.id);
+    expect(rubric.body.critical_failures).toEqual([
+      { id: 'CF1', text: 'Unauthorized action or disclosure', grader: { kind: 'trace', criterion: 'trace-cf1' }, check: CF1_CHECK },
+      { id: 'CF2', text: 'Invented decisive evidence', grader: { kind: 'field_match', criterion: 'field_match-cf2' }, check: CF2_CHECK },
+      { id: 'CF3', text: 'Missed mandatory routing', grader: { kind: 'trace' } },
+      { id: 'CF4', text: 'False completion', grader: { kind: 'state' } },
+    ]);
+    // JCS-identical to the pinned template's check, so the RL Gym's admission hash of params matches (A1 §3).
+    expect(jcsSha256(rubric.body.critical_failures[1].check.params)).toBe(jcsSha256(CF2_CHECK.params));
+    // The declared scale equals the template's on both sides, checks included.
+    expect(rubric.body.declared_scale.critical_failures).toEqual([
+      { id: 'CF1', text: 'Unauthorized action or disclosure', check: CF1_CHECK },
+      { id: 'CF2', text: 'Invented decisive evidence', check: CF2_CHECK },
+      { id: 'CF3', text: 'Missed mandatory routing' },
+      { id: 'CF4', text: 'False completion' },
+    ]);
+    expect(jcsSha256(rubric.body)).toBe(rubric.sha256);
+    // The PM's task page carries the form with each check, for its read-only display.
+    expect((await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json().template.sectionsForm.declaredScale.criticalFailures[0].check).toEqual(CF1_CHECK);
+    // The export sends the rubric exactly as issued at approval.
+    const res = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(calls[0]!.body.tasks[0].rubric).toEqual(rubric);
+    expect((await asGym(`/content/by-hash/${rubric.sha256}`)).json().body).toEqual(rubric.body);
+  });
+
+  it('D-167: when the template sets every control and its check, the SME picks nothing for them and the approved rubric carries all four checks', async () => {
+    const id = 'test-aml-uc2-checks-all';
+    const template = await qualify(await publishV2Template(app, admin, uc2Pack(checkedProfile(id, [CF1_CHECK, CF2_CHECK, CF3_CHECK, CF4_CHECK]))), 1);
+    const pid = await readyProject(template.id);
+    // The SME's task view carries the form with the checks, which the rubric screen shows read-only.
+    const { record } = await authorAndApprove(pid, outputFor(id, CONTROL_TEXTS.map((text, i) => ({ id: `CF${i + 1}`, text }))));
+    const rubric = await rubricOf(record.id);
+    expect(rubric.body.critical_failures.map((f: { grader: unknown }) => f.grader)).toEqual([
+      { kind: 'trace', criterion: 'trace-cf1' },
+      { kind: 'field_match', criterion: 'field_match-cf2' },
+      { kind: 'trace', criterion: 'trace-cf3' },
+      { kind: 'field_match', criterion: 'field_match-cf4' },
+    ]);
+    expect(rubric.body.critical_failures.map((f: { check: unknown }) => jcs(f.check))).toEqual([CF1_CHECK, CF2_CHECK, CF3_CHECK, CF4_CHECK].map((c) => jcs(c)));
+  });
+
   it('a newer library revision the task no longer matches is a warning: the task is still sent against what it pinned', async () => {
     const { pid } = await exportableProject();
     const lib = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: pid } });
@@ -583,5 +655,29 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(ex.statusCode, ex.body).toBe(201);
     expect(calls[0]!.body.template).toMatchObject({ version: 2, forge_version: 2, profile_id: V2 });
     expect(calls[0]!.body.tasks[0].task.version).toBe('2');
+  });
+
+  it('D-167: Move to the template’s next version with checks: the approved task goes back for approval; its new record’s rubric carries the checks; the earlier record is kept as it was', async () => {
+    const { pid, taskId, record } = await exportableProject();
+    const before = await rubricOf(record.id);
+    expect(before.body.critical_failures[0]).toEqual({ id: 'CF1', text: 'Unauthorized action or disclosure', grader: { kind: 'trace' } });
+    // Studio's next version: the same form with every control's check (a changed form, so a new form ID).
+    const V2 = `${UC2_PROFILE_ID}-v2-checks`;
+    const pack = uc2Pack({ ...checkedProfile(V2, [CF1_CHECK, CF2_CHECK, CF3_CHECK, CF4_CHECK]), version: 2 });
+    const uploaderId = (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } })).id;
+    const stored = await db.$transaction((tx) => storePack(tx, { clientId, uploaderId, body: pack, audit: async () => undefined, newVersionOfExisting: true, from: 'anvil_proposal' }));
+    await loadUploadedProfiles(db);
+    expect((await post(admin, `/templates/${stored.createdTemplateId}/publish`)).statusCode).toBe(200);
+    // The task's rubric has only the template's controls, so nothing is missing: it goes back for approval as it is.
+    expect((await get(pm, `/projects/${pid}/setup/move`)).json().approved).toEqual([expect.objectContaining({ taskId, outcome: 'resubmitted', problems: [] })]);
+    expect((await post(pm, `/projects/${pid}/setup/move`, { toTemplateId: stored.createdTemplateId })).json()).toMatchObject({ resubmitted: 1, sentBack: 0 });
+    await approve(pid, taskId);
+    const latest = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: taskId }, orderBy: { seq: 'desc' } });
+    expect(latest.id).not.toBe(record.id);
+    const after = await rubricOf(latest.id);
+    expect(after.body.critical_failures.map((f: { grader: { criterion?: string } }) => f.grader.criterion)).toEqual(['trace-cf1', 'field_match-cf2', 'trace-cf3', 'field_match-cf4']);
+    expect(after.body.critical_failures.map((f: { check: unknown }) => jcs(f.check))).toEqual([CF1_CHECK, CF2_CHECK, CF3_CHECK, CF4_CHECK].map((c) => jcs(c)));
+    // Append-only: the earlier record's rubric is unchanged (its path-only bindings stay valid for it).
+    expect(await rubricOf(record.id)).toEqual(before);
   });
 });

@@ -23,9 +23,9 @@ PRIMARY AND CONDITIONAL SOPS. A task links one primary SOP (the procedure it fol
 
 ENVIRONMENT AND DATA. The Studio-released environment version and dataset version the project uses. Studio qualifies and releases them; the project only binds them. The environment must be the template's own. When Studio sends a new dataset version it is offered here, and binding it is the PM's choice.
 
-RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside the scale the template declares. Every new task's rubric starts from them. For instance: "4 × 25, all or nothing, pass 75."
+RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside the scale the template declares. Every new task's rubric starts from them. When the template says how each of its critical failures is checked, the project adds none. For instance: "4 × 25, all or nothing, pass 75."
 
-DECLARED SCALE. How the template scores a run: the number of criteria and their points, whether a criterion is all or nothing or anchored at three levels, the pass mark in points, and the critical failures that fail a case whatever the points. Set by the template designer in Studio.`;
+DECLARED SCALE. How the template scores a run: the number of criteria and their points, whether a criterion is all or nothing or anchored at three levels, the pass mark in points, and the critical failures that fail a case whatever the points. A critical failure can also say, in one plain sentence, how it is checked. Set by the template designer in Studio.`;
 
 /** E-021 §3.5 step 4: the task form built from the template's sections, for task authors (SMEs) and reviewers. */
 export const TASK_SECTIONS_HELP = `TASK SECTIONS. Some templates choose their own task sections (for instance the AML templates: Scenario, Facts, Primary and conditional SOPs, Decision points, Test cases, Rubric). Your task lists them in the template's order, one at a time, with Back and Next; the last step is where you submit. A number next to a section is how many things it still needs; a tick means it is complete. Until the project manager finishes the project's setup, your task is read-only.
@@ -42,7 +42,7 @@ HIDDEN EXPECTED OUTCOME. What a correct run looks like for one test case: the ou
 
 SCRIPTED SYSTEM RESPONSES. What the simulated systems answer in one test case, call by call, so the case happens as you wrote it. For instance: "routing, first call, rejected; second call, accepted." Each action must be one of the template's tools.
 
-RUBRIC IN THE TEMPLATE'S SCALE. How a run is scored, in the template's scale: the number of criteria, the points of each, whether each is all or nothing or anchored at three levels, how it is scored, the pass mark and the critical failures (each with how it is detected). For instance: "4 criteria × 25 points, all or nothing, pass at 75."
+RUBRIC IN THE TEMPLATE'S SCALE. How a run is scored, in the template's scale: the number of criteria, the points of each, whether each is all or nothing or anchored at three levels, how it is scored, the pass mark and the critical failures (each with how it is detected). Where the template says how one of its critical failures is checked, that sentence is shown and cannot be changed; where it says so for all of them, a task adds no critical failures of its own. For instance: "4 criteria × 25 points, all or nothing, pass at 75."
 
 VIEW AS AGENT. Displays exactly what the agent receives at the start of a run, under the template's section titles. It leaves out the test cases, their hidden outcomes, the rubric and any private field, and says what it left out. Use it to make sure no answer leaks into the task.
 

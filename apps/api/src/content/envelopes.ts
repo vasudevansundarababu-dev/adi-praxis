@@ -1,4 +1,4 @@
-import { sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { controlCriterion, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
@@ -47,11 +47,14 @@ export function envelope(content_type: ContentType, id: string, version: number 
   return { schema_version: CONTENT_ENVELOPE, content_type, body_schema: bodySchemaOf(content_type), id, version: String(version), sha256: jcsSha256(body), owner_app: 'authoring', created_at: created.toISOString(), approval, pins, body };
 }
 
-/** The declared scale as the RL Gym compares it with the pinned template's (snake case; equal on both sides). */
+/**
+ * The declared scale as the RL Gym compares it with the pinned template's (snake case; equal on both sides). A control's
+ * check (contracts-e022 addendum A1) goes as the template gives it: nothing inside it is renamed.
+ */
 export function declaredScaleBody(form: TemplateProfileV2) {
   const d = form.declaredScale;
   if (!d) return null;
-  return { kind: d.kind, ...(d.criteria !== undefined ? { criteria: d.criteria } : {}), ...(d.pointsEach !== undefined ? { points_each: d.pointsEach } : {}), total: d.total, pass_mark: d.passMark, critical_failures: d.criticalFailures.map((c) => ({ id: c.id, text: c.text })) };
+  return { kind: d.kind, ...(d.criteria !== undefined ? { criteria: d.criteria } : {}), ...(d.pointsEach !== undefined ? { points_each: d.pointsEach } : {}), total: d.total, pass_mark: d.passMark, critical_failures: d.criticalFailures.map((c) => ({ id: c.id, text: c.text, ...(c.check ? { check: c.check } : {}) })) };
 }
 
 /** The task's pins as envelope pins (contracts-e022 §0.1). */
@@ -71,7 +74,8 @@ export function pinList(projectId: string, pins: TaskPinsV2): ContentPin[] {
  *   approval; absent when there are none). No case, key or rubric.
  * - task_cases: per case the base fixture with its envelope's SHA-256, the change, the clock, the hidden expected
  *   outcome and the scripted responses. The engine gets the script and clock; the grader gets `expected`.
- * - rubric: criteria in the declared scale, the pass mark in points, the critical failures with their detectors.
+ * - rubric: criteria in the declared scale, the pass mark in points, the critical failures with their detectors (a
+ *   template control's check as the template gives it, A1).
  */
 export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null, projectSections: readonly ProjectSectionView[] = []) {
   const of = (kind: string) => taskSectionsOf(form).find((s) => s.kind === kind) ?? null;
@@ -119,7 +123,13 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
   const rubric = {
     criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: { kind: c.grader.kind } })),
     pass_mark: rubricSec.passMark ?? null,
-    critical_failures: ((rubricSec.criticalFailures ?? []) as CriticalFailure[]).map((f) => ({ id: f.id, text: f.text, grader: { kind: f.grader.kind } })),
+    // contracts-e022 addendum A1 §4: a template control that carries its check goes with that check verbatim (JCS-identical
+    // to the pinned template's), graded by its kind under the criterion `<kind>-<id in lower case>`; the RL Gym admits the
+    // binding only when they match. Any other control is graded as the author chose.
+    critical_failures: ((rubricSec.criticalFailures ?? []) as CriticalFailure[]).map((f) => {
+      const check = templateControlOf(form.declaredScale, f.id)?.check;
+      return check ? { id: f.id, text: f.text, grader: { kind: check.kind, criterion: controlCriterion(check.kind, f.id) }, check } : { id: f.id, text: f.text, grader: { kind: f.grader.kind } };
+    }),
     declared_scale: declaredScaleBody(form),
   };
   return { task, task_cases, rubric };

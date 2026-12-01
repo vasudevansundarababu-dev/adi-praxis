@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canonicalJson } from '../workflow-graph/projection';
 import { FIELD_TYPES, TemplateProfileFieldSchema, type TemplateProfileField } from './schema';
 import { PROFILE_PARTS } from './v2-content';
 
@@ -58,9 +59,47 @@ export const SECTION_KIND_HELP: Record<SectionKind, string> = {
 export const GRADER_KINDS = ['field_match', 'rule_engine', 'trace', 'state', 'evidence', 'rules_cited', 'judge', 'code_verifier'] as const;
 export type GraderKind = (typeof GRADER_KINDS)[number];
 
+/**
+ * contracts-e022 addendum A1 (agreed 1 Dec 2026 by Studio, the RL Gym and Authoring, on the owner's R-19 decision "Both:
+ * (b) now, build (a)"): a template's critical failure may carry the check that grades it. Studio writes it at release,
+ * summary included; the RL Gym's grader-kinds framework owns the params vocabulary. Authoring stores it as given, carries
+ * it into every approved rubric untouched and shows its summary verbatim. It never reads params. Its kind is any RL Gym
+ * grader kind the template grades with (A1 §4): UC2–UC4 use trace and field_match, and a mode in another kind (the RL
+ * Gym's UC1 proposal: evidence, state) needs no change here.
+ */
+/** A1 §1: a check's params are at most 8 KB as canonical JSON (RFC 8785, UTF-8 bytes). */
+export const CONTROL_CHECK_PARAMS_MAX_BYTES = 8192;
+const jcsBytes = (v: unknown) => {
+  try {
+    return new TextEncoder().encode(canonicalJson(v)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+};
+export const ControlCheck = z
+  .object({
+    kind: z.enum(GRADER_KINDS),
+    params: z
+      .record(z.string(), z.unknown())
+      .refine((p) => Object.keys(p).length > 0, 'params must not be empty')
+      .refine((p) => jcsBytes(p) <= CONTROL_CHECK_PARAMS_MAX_BYTES, `params must be at most ${CONTROL_CHECK_PARAMS_MAX_BYTES} bytes as canonical JSON`),
+    // Shown verbatim, so never trimmed or rewritten.
+    summary: z.string().min(1).max(300).refine((s) => s.trim().length > 0, 'summary must not be blank'),
+  })
+  .strict();
+export type ControlCheck = z.infer<typeof ControlCheck>;
+
 /** A critical failure the template always applies: any one fails the case whatever the points. */
-export const CriticalFailureDef = z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), text: z.string().trim().min(1).max(300) }).strict();
+export const CriticalFailureDef = z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), text: z.string().trim().min(1).max(300), check: ControlCheck.optional() }).strict();
 export type CriticalFailureDef = z.infer<typeof CriticalFailureDef>;
+
+/** A1 §3: the criterion a checked control is bound under: `<kind>-<control id in lower case>` (e.g. trace-cf1). */
+export const controlCriterion = (kind: string, id: string) => `${kind}-${id.toLowerCase()}`;
+/** The template's own critical failure with this id (ids compare case-insensitively), or null. */
+export const templateControlOf = (scale: { criticalFailures: CriticalFailureDef[] } | null | undefined, id: unknown): CriticalFailureDef | null =>
+  typeof id === 'string' && id ? (scale?.criticalFailures.find((c) => c.id.toLowerCase() === id.toLowerCase()) ?? null) : null;
+/** A1 §4: the template sets every critical failure and how each is checked, so a task adds none of its own. */
+export const controlsAllChecked = (scale: { criticalFailures: { check?: unknown }[] } | null | undefined) => !!scale && scale.criticalFailures.length > 0 && scale.criticalFailures.every((c) => !!c.check);
 
 /**
  * The template's declared scale (E-009 §3.3; contracts-e022 §1, agreed with the RL Gym and Studio on 30 Nov 2026).
@@ -77,12 +116,12 @@ export const DeclaredScale = z
     pointsEach: z.number().positive().max(1000).optional(),
     total: z.number().positive().max(1000),
     passMark: z.number().min(0).max(1000),
-    /** Critical failures the template always applies. A plain text is numbered CF1, CF2… in order. */
+    /** Critical failures the template always applies. A plain text is numbered CF1, CF2… in order. Each may carry its check (A1). */
     criticalFailures: z
       .array(z.union([z.string().trim().min(1).max(300), CriticalFailureDef]))
       .max(50)
       .default([])
-      .transform((list) => list.map((c, i) => (typeof c === 'string' ? { id: `CF${i + 1}`, text: c } : c))),
+      .transform((list): CriticalFailureDef[] => list.map((c, i) => (typeof c === 'string' ? { id: `CF${i + 1}`, text: c } : c))),
   })
   .strict();
 export type DeclaredScale = z.infer<typeof DeclaredScale>;
@@ -188,13 +227,27 @@ const SINGLETONS: [SectionKind, SectionLevel][] = [
   ['rubric', 'task'],
 ];
 
+/**
+ * Problem lines for schema issues. A value that may be given two ways (a critical failure as plain text or as an object)
+ * is reported as the way it was given: D-167, so a wrong check names its field instead of "Invalid input".
+ */
+function issueLines(issues: readonly z.ZodIssue[]): string[] {
+  return issues.flatMap((i) => {
+    if (i.code === 'invalid_union') {
+      const fitting = i.unionErrors.filter((e) => !e.issues.every((x) => x.code === 'invalid_type' && x.path.length === i.path.length));
+      if (fitting.length === 1) return issueLines(fitting[0]!.issues);
+    }
+    return [`${i.path.join('.') || 'profile'}: ${i.message}`];
+  });
+}
+
 /** Every reason a v2 form cannot be registered (empty = registrable). Pure. */
 export function checkProfileV2(given: unknown): string[] {
   const raw = normaliseProfileV2(given);
   const types = unknownFieldTypes(raw);
   if (types.length) return types;
   const parsed = TemplateProfileV2Schema.safeParse(raw);
-  if (!parsed.success) return parsed.error.issues.map((i) => `${i.path.join('.') || 'profile'}: ${i.message}`);
+  if (!parsed.success) return issueLines(parsed.error.issues);
   const p = parsed.data;
   const out: string[] = [];
   const keys = new Set<string>();
@@ -234,6 +287,8 @@ export function checkProfileV2(given: unknown): string[] {
     for (const c of d.criticalFailures) {
       if (cf.has(c.id.toLowerCase())) out.push(`declaredScale.criticalFailures: ${c.id} is used twice`);
       cf.add(c.id.toLowerCase());
+      // contracts-e022 addendum A1 §1: a control's check is graded by one of the template's grader kinds.
+      if (c.check && p.graderKinds && !p.graderKinds.includes(c.check.kind)) out.push(`declaredScale.criticalFailures: ${c.id} is checked by "${c.check.kind}", which is not one of the template’s grader kinds (${p.graderKinds.join(', ')})`);
     }
   }
   if (p.authority?.length) {

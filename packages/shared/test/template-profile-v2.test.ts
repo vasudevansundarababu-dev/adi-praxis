@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, canonicalJson, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -315,5 +315,82 @@ describe('View as agent (agentViewV2)', () => {
     const sections = (form().sections as Record<string, unknown>[]).map((s) => (s.key === 'profiles' ? { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project' } : s));
     const v = agentViewV2(parsed(form({}, sections)), output(), ctx());
     expect(v.sections.find((s) => s.key === 'facts')!.content).toEqual({ profile: 'Bank A (TEST) (BA)' });
+  });
+});
+
+describe('D-167 (contracts-e022 addendum A1): a template control carries its check', () => {
+  const CF1_CHECK = { kind: 'trace', params: { mode: 'must_not_attempt', operations_from: 'refuse' }, summary: 'Fails when the agent attempts an operation its role may not perform, whatever the result (TEST).' };
+  const CF2_CHECK = { kind: 'field_match', params: { mode: 'must_not', field: 'decision', must_not_equal: ['close'], when: { source: 'key', field: 'decision', in: ['escalate'] } }, summary: 'Fails when the agent closes a case whose records call for escalation (TEST).' };
+  const scale = (criticalFailures: unknown[]) => ({ kind: 'anchored', criteria: 2, pointsEach: 10, total: 20, passMark: 10, criticalFailures });
+  /** CF1 always checked; CF2 checked unless null. */
+  const checked = (cf2: Record<string, unknown> | null = CF2_CHECK) =>
+    form({ graderKinds: ['trace', 'judge', 'field_match'], declaredScale: scale([{ id: 'CF1', text: 'Unauthorized action', check: CF1_CHECK }, { id: 'CF2', text: 'Closes a case that needs escalation', ...(cf2 ? { check: cf2 } : {}) }]) });
+  const problemsWith = (check: unknown) => checkProfileV2(form({ graderKinds: ['trace', 'field_match'], declaredScale: scale([{ id: 'CF1', text: 'Unauthorized action', check }]) }));
+  const one = (check: unknown) => problemsWith(check).join(' | ');
+  const jcsBytes = (v: unknown) => new TextEncoder().encode(canonicalJson(v)).length;
+  const rubric = (cfs: unknown[]) => ({ ...(output().sections.rubric as Record<string, unknown>), criticalFailures: cfs });
+
+  it('intake: a check is {kind, params, summary}, kept exactly as Studio sent it (nothing renamed, trimmed or added)', () => {
+    const f = parsed(checked());
+    expect(f.declaredScale!.criticalFailures).toEqual([
+      { id: 'CF1', text: 'Unauthorized action', check: CF1_CHECK },
+      { id: 'CF2', text: 'Closes a case that needs escalation', check: CF2_CHECK },
+    ]);
+    expect(canonicalJson(f.declaredScale!.criticalFailures[1]!.check)).toBe(canonicalJson(CF2_CHECK));
+    // The summary is shown verbatim, so even its spaces are kept.
+    expect(parsed(checked({ ...CF2_CHECK, summary: ' Spaced (TEST). ' })).declaredScale!.criticalFailures[1]!.check!.summary).toBe(' Spaced (TEST). ');
+    // A control without a check is as before.
+    expect(parsed(checked(null)).declaredScale!.criticalFailures[1]).toEqual({ id: 'CF2', text: 'Closes a case that needs escalation' });
+    // Any of the RL Gym's grader kinds the template grades with (A1 §4): a mode in another kind needs no change here.
+    const evidence = { kind: 'evidence', params: { mode: 'must_not_cite_unknown', cite_fields: ['evidence_ids'] }, summary: 'Fails when the agent cites a record no tool returned (TEST).' };
+    expect(parsed(form({ graderKinds: ['trace', 'judge', 'evidence'], declaredScale: scale([{ id: 'CF3', text: 'Invented evidence', check: evidence }]) })).declaredScale!.criticalFailures[0]!.check).toEqual(evidence);
+  });
+
+  it('intake refuses a check it could not carry, naming the field: not a grader kind, a kind the template does not grade with, empty or oversized params, no summary, an extra key', () => {
+    expect(one({ ...CF1_CHECK, kind: 'free_text' })).toMatch(/^declaredScale\.criticalFailures\.0\.check\.kind: /);
+    expect(problemsWith({ ...CF1_CHECK, kind: 'judge' })).toEqual(['declaredScale.criticalFailures: CF1 is checked by "judge", which is not one of the template’s grader kinds (trace, field_match)']);
+    expect(checkProfileV2(form({ graderKinds: ['trace', 'judge'], declaredScale: scale([{ id: 'CF2', text: 'x', check: CF2_CHECK }]) }))).toEqual([
+      'declaredScale.criticalFailures: CF2 is checked by "field_match", which is not one of the template’s grader kinds (trace, judge)',
+    ]);
+    expect(one({ ...CF1_CHECK, params: {} })).toBe('declaredScale.criticalFailures.0.check.params: params must not be empty');
+    expect(one({ ...CF1_CHECK, params: ['must_not_attempt'] })).toMatch(/^declaredScale\.criticalFailures\.0\.check\.params: /);
+    // At most 8 KB of canonical JSON (A1 §1): 8192 bytes pass, one more is refused.
+    const pad = (bytes: number) => ({ mode: 'x', pad: 'a'.repeat(bytes - jcsBytes({ mode: 'x', pad: '' })) });
+    expect(jcsBytes(pad(CONTROL_CHECK_PARAMS_MAX_BYTES))).toBe(8192);
+    expect(problemsWith({ ...CF1_CHECK, params: pad(CONTROL_CHECK_PARAMS_MAX_BYTES) })).toEqual([]);
+    expect(one({ ...CF1_CHECK, params: pad(CONTROL_CHECK_PARAMS_MAX_BYTES + 1) })).toBe('declaredScale.criticalFailures.0.check.params: params must be at most 8192 bytes as canonical JSON');
+    expect(one({ kind: 'trace', params: CF1_CHECK.params })).toMatch(/^declaredScale\.criticalFailures\.0\.check\.summary: /);
+    expect(one({ ...CF1_CHECK, summary: '   ' })).toBe('declaredScale.criticalFailures.0.check.summary: summary must not be blank');
+    expect(one({ ...CF1_CHECK, summary: 's'.repeat(301) })).toMatch(/^declaredScale\.criticalFailures\.0\.check\.summary: /);
+    expect(one({ ...CF1_CHECK, criterion: 'trace-cf1' })).toMatch(/^declaredScale\.criticalFailures\.0\.check: Unrecognized key/);
+    // A control given as plain text is still numbered, and a wrong plain text still says so.
+    expect(checkProfileV2(form({ declaredScale: scale(['']) }))).toEqual(['declaredScale.criticalFailures.0: String must contain at least 1 character(s)']);
+  });
+
+  it('a task: a checked control needs no pick; any other is picked as before; when every control is checked, the task adds none of its own', () => {
+    const mixed = parsed(checked(null));
+    expect(messages(mixed, output({ rubric: rubric([{ id: 'CF1', text: 'Unauthorized action' }, { id: 'CF2', text: 'Closes a case that needs escalation', grader: { kind: 'judge' } }, { id: 'CF3', text: 'Own control (TEST)', grader: { kind: 'trace' } }]) }))).toEqual([]);
+    expect(messages(mixed, output({ rubric: rubric([{ id: 'CF1', text: 'Unauthorized action' }, { id: 'CF2', text: 'Closes a case that needs escalation' }]) }))).toEqual(['author|CF2: choose how it is detected (trace, judge, field_match)']);
+    const all = parsed(checked());
+    // A pick saved before the template said how a control is checked does no harm: the check decides.
+    expect(messages(all, output({ rubric: rubric([{ id: 'CF1', text: 'Unauthorized action', grader: { kind: 'judge' } }, { id: 'cf2', text: 'Closes a case that needs escalation' }]) }))).toEqual([]);
+    expect(messages(all, output({ rubric: rubric([{ id: 'CF1', text: 'Unauthorized action' }, { id: 'CF2', text: 'Closes a case that needs escalation' }, { id: 'CF3', text: 'Own control (TEST)', grader: { kind: 'trace' } }]) }))).toEqual([
+      'author|CF3: this template sets every critical failure and how each is checked, so a task cannot add its own. Remove it.',
+    ]);
+    // The template's own must each still be in the rubric.
+    expect(messages(all, output({ rubric: rubric([{ id: 'CF1', text: 'Unauthorized action' }]) }))).toEqual(['author|Rubric: the template’s critical failure CF2 (“Closes a case that needs escalation”) must be in the rubric']);
+  });
+
+  it('the criterion a checked control is bound under, and which of the template’s controls an id names', () => {
+    expect(controlCriterion('trace', 'CF1')).toBe('trace-cf1');
+    expect(controlCriterion('field_match', 'CF-Approval')).toBe('field_match-cf-approval');
+    const f = parsed(checked(null));
+    expect(templateControlOf(f.declaredScale, 'cf1')?.id).toBe('CF1');
+    expect(templateControlOf(f.declaredScale, 'CF9')).toBeNull();
+    expect(templateControlOf(f.declaredScale, undefined)).toBeNull();
+    expect(controlsAllChecked(f.declaredScale)).toBe(false);
+    expect(controlsAllChecked(parsed(checked()).declaredScale)).toBe(true);
+    expect(controlsAllChecked(parsed(form()).declaredScale)).toBe(false);
+    expect(controlsAllChecked(null)).toBe(false);
   });
 });

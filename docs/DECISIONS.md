@@ -3396,3 +3396,51 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Picked (a).**
 - **Now:** `taskLabel` prefers a v2 task's `header.title`; `ensureSlots` gives a v2 form's open slots the brief "New task: write it in the template's sections."; `checklistFor` gives a v2 task `CHECKLIST_V2`, in the review view and at Approve.
 - **Unchanged:** KYC tasks (their brief, label and checklist), every stored task and review, and the staged review route (no checklist there). No migration.
+
+## D-167: a template's critical failure carries its check; the approved rubric carries it verbatim; the SME and PM read it (R-19 (a), contracts-e022 addendum A1; 1 Dec 2026)
+- **Why (R-19):** after the UC2–UC4 TEST import, the RL Gym could bind the four criteria but not the 12 critical controls (CF1 and CF2 of each project). A control was named only by its grader kind, so a bound control graded as a copy of a criterion.
+- **The owner's decision:** "Both: (b) now, build (a)".
+  - (b): the RL Gym binds the controls path-only for the $0 suites now.
+  - (a): the template defines each control's check, and the SME and PM only read it.
+- **The contract:** Studio, the RL Gym and Authoring agreed addendum A1 on 1 Dec. A1 gives the check's shape, the params vocabulary (the RL Gym's), the criterion name and the admission rule.
+- **Options (where the check lives):**
+  - (a) **In the template.** Studio writes it at release; Authoring carries it into each approved rubric untouched.
+    - Pros: one definition per control for every task. The RL Gym admits a binding by comparing hashes. No expert writes grading rules.
+    - Cons: a fixed check reaches a project only through the template's next version.
+  - (b) **In each task's rubric, written by the SME.**
+    - Pros: flexible per task.
+    - Cons: asks the expert a technical question, and every task's checks need their own qualification.
+  - (c) **In the RL Gym only, bound by control id.**
+    - Pros: no Authoring change.
+    - Cons: the PM approves without seeing what a control checks, and no record ties a task to the check it was approved under.
+- **Picked (a),** as A1 agreed.
+- **Options (controls a task adds):**
+  - (a) **None when every template control has a check.** The editor offers none, the task's checks refuse one, and a new rubric doesn't take the project's extra critical failures.
+    - Pros: every control of such a task can be qualified and bound.
+    - Cons: an author can't add a task-specific control; it goes to Studio as a template change.
+  - (b) **Allow them, graded path-only.**
+    - Pros: flexible.
+    - Cons: unbindable controls again, which is R-19 itself.
+- **Picked (a),** as A1 §4. A template with only some controls checked keeps today's behaviour for the others.
+- **Now:**
+  - **Intake.** A template critical failure accepts `check {kind, params, summary}`, strict:
+    - `kind` is one of the RL Gym's grader kinds that the template grades with (A1 §4). UC2–UC4 use `trace` and `field_match`; a mode in another kind, such as the RL Gym's UC1 proposal for `evidence` and `state`, needs no Authoring change;
+    - `params` is a non-empty object of at most 8192 bytes of canonical JSON;
+    - `summary` is 1–300 characters, kept verbatim (never trimmed).
+
+    Authoring never reads `params`. An intake problem names the wrong field: a control given as an object no longer reports "Invalid input".
+  - **At approval.** A template control with a check goes into the rubric with its check, JCS-identical to the pinned template's, and `grader {kind: check.kind, criterion: <kind>-<id in lower case>}`. The rubric's declared scale carries the checks too. Every other control goes as before.
+  - **The task's checks.** A checked control needs no pick; a pick saved earlier is ignored, because the check decides. With every control checked, a control the task adds is a problem: "…cannot add its own. Remove it."
+  - **Screens:**
+    - The SME's rubric shows "How it is checked: …" in place of the pick.
+    - With every control checked, it offers no "Add a critical failure".
+    - The PM's review page and the expert reviewer's view show the same sentence.
+    - The project's rubric defaults list the checks. With every control checked, they offer no extra critical failures.
+  - **Help 3.17.**
+- **Unchanged:**
+  - every stored record and envelope (append-only). The six TEST tasks keep their path-only bindings from (b);
+  - templates without checks;
+  - KYC.
+
+  No migration.
+- **How the TEST projects get the checks:** only after Studio releases the next versions. Each project then uses "Move to the newer version", and its tasks go back for approval; a person approves each. Then the project exports again. Each step needs the owner's go. The six TEST tasks have only the template's CF1 and CF2, so each goes back for approval with nothing to fix (checked read-only on 1 Dec).

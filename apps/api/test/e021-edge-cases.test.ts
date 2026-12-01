@@ -81,19 +81,36 @@ describe('E-022: edge-case requests to Studio and dataset versions from Studio',
   }
 
   it('receives Studio’s dataset versions: re-hashed, append-only, offered on Environment and data', async () => {
-    const body = { case_ids: ['INV-101', 'INV-201', 'INV-301'], recipe: { id: 'uc2-recipe', version: 2 } };
-    const envelope = { schema_version: 'adi.content.v1', content_type: 'dataset_version', id: 'uc2-cases', version: '2', sha256: jcsSha256(body), owner_app: 'studio', created_at: '2026-11-30T18:00:00Z', pins: [], body };
+    // The envelope as Studio sends it (contracts-e022 §0, §4): per case, its dataset_case hash, bank entity and variant.
+    const body = { case_ids: ['INV-101', 'INV-201', 'INV-301'], cases: [{ case_id: 'INV-101', sha256: '1'.repeat(64), entity: 'NB-US' }, { case_id: 'INV-201', sha256: '2'.repeat(64), entity: 'NB-IN', variant: 'h02_rejected' }], recipe: { id: 'uc2-recipe', version: 2 } };
+    const envelope = { schema_version: 'adi.content.v1', content_type: 'dataset_version', body_schema: 'urn:adi-labs:content:dataset_version:v1', id: 'uc2-cases', version: '2', sha256: jcsSha256(body), owner_app: 'studio', created_at: '2026-11-30T18:00:00Z', approval: { state: 'approved', by_role: 'environment_author', at: '2026-11-30T18:00:00Z' }, pins: [], body };
     expect((await asStudio({ ...envelope, content_type: 'dataset_case' })).statusCode).toBe(422);
+    // Only approved content; a case listed in cases must be in case_ids.
+    expect((await asStudio({ ...envelope, approval: { state: 'draft' } })).statusCode).toBe(422);
+    const stray = { ...body, cases: [...body.cases, { case_id: 'INV-999', sha256: '9'.repeat(64) }] };
+    const strayRes = await asStudio({ ...envelope, body: stray, sha256: jcsSha256(stray) });
+    expect(strayRes.statusCode).toBe(422);
+    expect(strayRes.json().message).toContain('INV-999 is not in case_ids');
+    // Studio's dataset names may carry capitals (the shared content id rule).
+    const named = { case_ids: ['C-1'] };
+    expect((await asStudio({ ...envelope, id: 'AML_UC2_Test', version: '1', body: named, sha256: jcsSha256(named) })).json()).toMatchObject({ alias: 'AML_UC2_Test', version: 1, received: 'new' });
     expect((await asStudio({ ...envelope, sha256: 'f'.repeat(64) })).json()).toMatchObject({ error: 'HASH_MISMATCH' });
-    expect((await asStudio(envelope)).statusCode).toBe(201);
-    expect((await asStudio(envelope)).json()).toMatchObject({ received: 'already' });
-    const changed = { ...body, case_ids: ['INV-999'] };
+    const first = await asStudio(envelope);
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual({ alias: 'uc2-cases', version: 2, sha256: envelope.sha256, received: 'new' });
+    // The same push again is a no-op.
+    const repeat = await asStudio(envelope);
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.json()).toEqual({ alias: 'uc2-cases', version: 2, sha256: envelope.sha256, received: 'already' });
+    // Version 2 again with different content: a change is a new version.
+    const changed = { ...body, case_ids: [...body.case_ids, 'INV-999'] };
     expect((await asStudio({ ...envelope, body: changed, sha256: jcsSha256(changed) })).statusCode).toBe(409);
     expect((await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions', headers: { cookie: pm, ...idem() }, payload: envelope })).statusCode).toBe(403);
 
     const { pid } = await smeOnV2Task();
     const env = (await get(pm, `/projects/${pid}/setup/sections/environment`)).json();
-    expect(env.datasets.map((d: { alias: string; version: number }) => `${d.alias} ${d.version}`)).toEqual(['uc2-cases 2', 'uc2-cases 1']);
+    // Every dataset version Studio sent is offered for binding (the capitalised name too).
+    expect(env.datasets.map((d: { alias: string; version: number }) => `${d.alias} ${d.version}`)).toEqual(['AML_UC2_Test 1', 'uc2-cases 2', 'uc2-cases 1']);
   });
 
   it('an SME’s edge-case request goes straight to Studio’s inbox, once; the PM sees it and can send a failed one again', async () => {

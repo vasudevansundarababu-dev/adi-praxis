@@ -90,7 +90,8 @@ export const PROFILE_PARTS: readonly string[] = Object.keys(BankProfileBody.shap
 export const InputsBinding = z
   .object({
     environment: z.object({ id: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,99}$/), version: z.string().regex(/^[0-9]{1,6}$/) }).strict(),
-    dataset: z.object({ alias: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,99}$/), version: z.number().int().positive() }).strict(),
+    /** The alias is Studio's dataset name (contracts-e022 §4: the shared content id rule). */
+    dataset: z.object({ alias: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, 'the dataset’s name in Studio (letters, numbers, - _ .)'), version: z.number().int().positive() }).strict(),
   })
   .strict();
 export type InputsBinding = z.infer<typeof InputsBinding>;

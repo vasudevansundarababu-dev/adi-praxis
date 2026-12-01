@@ -138,15 +138,36 @@ export const edgeCaseRequestRoutes: FastifyPluginAsyncZod<{ db: Db; studio: Stud
   });
 
   // ───────── Studio posts a new dataset version back (contracts-e022 §4 manifest; R3) ─────────
+  // contracts-e022 §0 and §4 (draft 3, agreed with Studio 30 Nov): the envelope itself is the request body. Its id is the
+  // dataset's name (the alias projects bind); the manifest lists every case id and, per case, its dataset_case envelope's
+  // hash, bank entity and variant. Only approved content is received.
+  const ContentId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
   const Envelope = z
     .object({
       schema_version: z.literal('adi.content.v1'),
       content_type: z.literal('dataset_version'),
-      id: z.string().regex(/^[a-z0-9][a-z0-9_.-]{0,99}$/),
+      body_schema: z.literal('urn:adi-labs:content:dataset_version:v1').optional(),
+      id: ContentId,
       version: z.string().regex(/^[0-9]{1,6}$/),
       sha256: z.string().regex(/^[0-9a-f]{64}$/),
       owner_app: z.literal('studio'),
-      body: z.object({ case_ids: z.array(z.string().min(1).max(100)).max(100_000) }).passthrough(),
+      approval: z.object({ state: z.literal('approved') }).passthrough(),
+      body: z
+        .object({
+          case_ids: z.array(ContentId).max(100_000),
+          cases: z.array(z.object({ case_id: ContentId, sha256: z.string().regex(/^[0-9a-f]{64}$/), entity: z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/).optional(), variant: z.string().min(1).max(200).optional() }).passthrough()).max(100_000).optional(),
+        })
+        .passthrough()
+        .superRefine((b, ctx) => {
+          const ids = new Set(b.case_ids);
+          if (ids.size !== b.case_ids.length) ctx.addIssue({ code: 'custom', path: ['case_ids'], message: 'a case id is listed twice' });
+          const seen = new Set<string>();
+          (b.cases ?? []).forEach((c, i) => {
+            if (!ids.has(c.case_id)) ctx.addIssue({ code: 'custom', path: ['cases', i, 'case_id'], message: `${c.case_id} is not in case_ids` });
+            if (seen.has(c.case_id)) ctx.addIssue({ code: 'custom', path: ['cases', i, 'case_id'], message: `${c.case_id} is listed twice` });
+            seen.add(c.case_id);
+          });
+        }),
     })
     .passthrough();
   app.post('/integrations/studio/dataset-versions', { config: { access: SERVICE }, bodyLimit: 10_000_000, schema: { tags: ['anvil'], body: z.record(z.string(), z.unknown()) } }, async (req, reply) => {

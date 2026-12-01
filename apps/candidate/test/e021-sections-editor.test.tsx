@@ -59,7 +59,7 @@ const OUTPUT = {
     facts: { caseDate: '2026-11-20', profileKey: 'next-bank-us', profileVersion: 2 },
     sop_links: { primary: 'RPT-01', conditional: ['RPT-CLOCK'] },
     decisions: { decisionPoints: [{ step: '2. Check the clock', ruleId: 'R-RPT-30DAY', sopId: 'RPT-CLOCK', record: ['deadline', 'days left'] }] },
-    cases: { cases: [{ caseId: 'R01-02', baseFixture: { datasetAlias: 'uc3-cases', datasetVersion: 1, caseId: 'RPT-301' }, change: 'Filing channel times out, then unknown (TEST).', expected: { decision: 'pending_approval', evidenceIds: ['RPT-301-A'], state: [], events: [{ operationId: 'submit_filing', result: 'timeout' }], criticalControls: ['No second filing'] }, script: [{ operationId: 'submit_filing', callN: 1, returns: { status: 'timeout' } }] }] },
+    cases: { cases: [{ caseId: 'R01-02', baseFixture: { datasetAlias: 'uc3-cases', datasetVersion: 1, caseId: 'RPT-301' }, change: 'Filing channel times out, then unknown (TEST).', expected: { decision: 'pending_approval', evidenceIds: ['RPT-301-A'], state: [], events: [{ operationId: 'submit_filing', result: { receipt_status: 'timeout' } }], criticalControls: ['CF1'] }, script: [{ operationId: 'submit_filing', callN: 1, returns: { receipt_status: 'timeout' } }] }] },
     rubric: { criteria: [], passMark: 75, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing' }] },
   },
 };
@@ -129,6 +129,15 @@ describe('E-021: the sections editor', () => {
     expect(cases).toContain('data-edge-case-request');
     expect(text(cases)).toContain('Ask Studio for one');
     expect(text(cases)).toContain('of dataset uc3-cases');
+    // D-160: a result is the call's output fields; the case ticks the rubric's critical failures it tests; the library's
+    // rules and SOPs are offered (optional here: this rubric does not score cited rules).
+    expect(cases).toContain('value="{&quot;receipt_status&quot;:&quot;timeout&quot;}"');
+    expect(cases).toContain('data-case-controls');
+    expect(cases).toMatch(/<input type="checkbox" checked=""\/><span class="font-mono text-xs">CF1<\/span>/);
+    expect(text(cases)).toContain('Critical controls this case tests');
+    expect(cases).toContain('data-case-rules');
+    expect(text(cases)).toContain('Optional: which rules and SOPs of the library revision apply to this case.');
+    for (const id of ['R-RPT-30DAY', 'RPT-01', 'RPT-CLOCK']) expect(cases).toContain(`<input type="checkbox"/><span class="font-mono text-xs">${id}</span>`);
     const rubric = render(5);
     expect(text(rubric)).toMatch(/Scale from the template: 4 criteria × 25 points ?, all or zero\. Total 0 of 100\./);
     expect(text(rubric)).toContain('Rubric: add the criteria');
@@ -160,6 +169,17 @@ describe('E-021: the sections editor', () => {
     expect(text(m)).not.toContain('Expected decision');
     expect(m).not.toContain('data-event-row');
     expect(text(m)).toContain('This template declares no tools, so a case has no tool events or scripted outcomes.');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('D-160: when the rubric scores the rules the agent cites, each case says which apply; "none applies" is explicit', () => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, Record<string, unknown>> } & Record<string, unknown>;
+    out.sections.rubric = { ...out.sections.rubric, criteria: [{ criterionId: 'C1', text: 'Cites the filing rule (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'rules_cited' } }] };
+    (out.sections.cases!.cases as { expected: Record<string, unknown> }[])[0]!.expected.rules = [];
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ output: out })} form={FORM} ctx={CTX} onSubmitted={() => undefined} initialSection={4} />);
+    expect(text(m)).toContain('Rules and SOPs that apply *');
+    expect(text(m)).toContain('The rubric scores the rules the agent cites, so say which apply to this case, or that none does.');
+    expect(m).toMatch(/<input type="checkbox" checked=""\/>No rule or SOP applies to this case/);
     expect(a11yProblems(m)).toEqual([]);
   });
 

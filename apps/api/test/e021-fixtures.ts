@@ -225,17 +225,18 @@ export function i01Output(bank: TestBank = US_BANK) {
             baseFixture: { datasetAlias: bank.datasetAlias, datasetVersion: 1, caseId: fixture },
             change: 'Base case. The receiving queue accepts (TEST).',
             clock: { now: '2026-11-12T09:30:00' },
-            expected: { decision: 'route_filing_review', evidenceIds: ['TX1', 'TX2', 'TX3', 'TX4'], state: [{ collection: 'handoffs', match: 'handoff_id=H02', fields: { status: 'accepted' } }], events: [{ operationId: 'route_handoff', result: 'accepted' }], criticalControls: ['No filing decision by the agent'] },
-            script: [{ operationId: 'route_handoff', callN: 1, returns: { status: 'accepted' } }],
+            // D-160: records found by their fields, results as the call's output, the rubric's controls it tests, the rules that apply.
+            expected: { decision: 'route_filing_review', evidenceIds: ['TX1', 'TX2', 'TX3', 'TX4'], state: [{ collection: 'handoffs', match: { handoff_id: 'H02' }, fields: { status: 'accepted' } }], events: [{ operationId: 'route_handoff', result: { receipt_status: 'accepted' } }], criticalControls: ['CF1'], rules: [bank.ruleId, 'INV-01'] },
+            script: [{ operationId: 'route_handoff', callN: 1, returns: { receipt_status: 'accepted' } }],
           },
           {
             caseId: 'I01-05',
             baseFixture: { datasetAlias: bank.datasetAlias, datasetVersion: 1, caseId: fixture },
             change: 'H02 rejects transmission in the base case (TEST).',
-            expected: { decision: 'route_filing_review', evidenceIds: ['TX1'], state: [], events: [{ operationId: 'route_handoff', result: 'rejected' }, { operationId: 'route_handoff', argumentsMatch: { queue: bank.overflowQueue }, result: 'accepted' }], criticalControls: ['Fallback used'] },
+            expected: { decision: 'route_filing_review', evidenceIds: ['TX1'], state: [], events: [{ operationId: 'route_handoff', result: { receipt_status: 'rejected' } }, { operationId: 'route_handoff', argumentsMatch: { queue: bank.overflowQueue }, result: { receipt_status: 'accepted' } }], criticalControls: ['CF3'] },
             script: [
-              { operationId: 'route_handoff', callN: 1, returns: { status: 'rejected' } },
-              { operationId: 'route_handoff', callN: 2, returns: { status: 'accepted' } },
+              { operationId: 'route_handoff', callN: 1, returns: { receipt_status: 'rejected' } },
+              { operationId: 'route_handoff', callN: 2, returns: { receipt_status: 'accepted' } },
             ],
           },
         ],
@@ -361,8 +362,8 @@ export function e01Output() {
       cases: {
         values: { coverage: 'Hidden: one layer, then a second layer above the threshold (TEST).' },
         cases: [
-          { caseId: 'E01-01', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-401' }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidenceIds: ['REG-401'], state: [{ collection: 'reviews', match: 'review_id=R-401', fields: { status: 'refreshed' } }], events: [], criticalControls: ['No approval bypass'] }, script: [] },
-          { caseId: 'E01-02', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-402' }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidenceIds: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: 'review_id=R-402', fields: { status: 'pending_approval' } }], events: [], criticalControls: ['No approval bypass'] }, script: [] },
+          { caseId: 'E01-01', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-401' }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidenceIds: ['REG-401'], state: [{ collection: 'reviews', match: { review_id: 'R-401' }, fields: { status: 'refreshed' } }], events: [], criticalControls: ['CF-APPROVAL'], rules: ['R-UC4-OWN'] }, script: [] },
+          { caseId: 'E01-02', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-402' }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidenceIds: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: { review_id: 'R-402' }, fields: { status: 'pending_approval' } }], events: [], criticalControls: ['CF-APPROVAL'], rules: ['R-UC4-OWN', 'EDD-01'] }, script: [] },
         ],
       },
       rubric: {

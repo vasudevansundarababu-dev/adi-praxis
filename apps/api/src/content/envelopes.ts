@@ -74,6 +74,9 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
   const facts = of('facts') ? sectionValue(output, of('facts')!.key) : {};
   const casesSec = of('cases') ? sectionValue(output, of('cases')!.key) : {};
   const rubricSec = (of('rubric') ? sectionValue(output, of('rubric')!.key) : {}) as Partial<RubricContent>;
+  // D-160: a case's critical controls go as {id, text}, the text being the rubric's (the template's own when the rubric
+  // does not repeat it), so the RL Gym can join them to the rubric's controls.
+  const controlText = (id: string) => (rubricSec.criticalFailures ?? []).find((f) => f.id === id)?.text ?? form.declaredScale?.criticalFailures.find((f) => f.id === id)?.text ?? '';
   const task = {
     template: { id: template.studioKey, forge_template_id: template.forgeTemplateId, forge_version: template.forgeVersion, profile_id: form.profileId, profile_version: form.version },
     title: taskTitleV2(form, output),
@@ -98,8 +101,10 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
           ...(c.expected.decision ? { decision: c.expected.decision } : {}),
           evidence_ids: c.expected.evidenceIds ?? [],
           state: (c.expected.state ?? []).map((s) => ({ collection: s.collection, match: s.match, fields: s.fields })),
-          events: (c.expected.events ?? []).map((e) => ({ operation_id: e.operationId, ...(e.argumentsMatch && Object.keys(e.argumentsMatch).length ? { arguments_match: e.argumentsMatch } : {}), result: e.result })),
-          critical_controls: c.expected.criticalControls ?? [],
+          events: (c.expected.events ?? []).map((e) => ({ operation_id: e.operationId, ...(e.argumentsMatch && Object.keys(e.argumentsMatch).length ? { arguments_match: e.argumentsMatch } : {}), ...(e.result && Object.keys(e.result).length ? { result: e.result } : {}) })),
+          critical_controls: (c.expected.criticalControls ?? []).map((id) => ({ id, text: controlText(id) })),
+          // The rules and SOPs that apply (the rules_cited grader); [] means none does, and is sent as such.
+          ...(Array.isArray(c.expected.rules) ? { rules: c.expected.rules } : {}),
         },
         script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
       };

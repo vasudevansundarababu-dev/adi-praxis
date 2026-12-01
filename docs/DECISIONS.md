@@ -3283,3 +3283,23 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - `output_schema` (an object schema);
   - an entry with schemas for each tool its tools section offers (`TP_TOOL_SCHEMA_MISSING`).
   `policy_bindings` stays optional for the check, but an AML template names its fact catalog there (D-157): each project's catalog and its rule-check package come from it.
+
+## D-160: test cases in the shapes the RL Gym's graders read (found by Studio; contracts-e022 §8; 30 Nov 2026)
+- **Found by Studio:** three parts of a task's test cases did not match contracts-e022 §8, which the RL Gym's import and graders follow. As built, every AML case that expected a tool event or a record state would have been refused at import.
+  - `expected.events[].result` was a word ("accepted"); §8 makes it a subset of the call's output, an object.
+  - `expected.state[].match` was text ("case_id=INV-101"); the state grader matches it as a subset of exactly one record, an object.
+  - `expected.critical_controls` were free text; §8 has `{id, text}`, joined to the rubric's critical failures. The RL Gym imported strings, but nothing read them.
+- **Added at the RL Gym's request:** `expected.rules[]`, the ids of the rules and SOPs that apply to the case, for its `rules_cited` grader. Studio adds it to §8. Without it, a rules_cited criterion is blocked on every case.
+- **Options for the result:**
+  - (a) an object, a subset of the call's output. Picked.
+  - (b) keep a word and map it to `{status: word}` at export. Rejected: a call's output fields differ by tool (a handoff channel answers `receipt_status`), so a word can't say which field it is.
+- **Now:**
+  - **Result:** optional; without it only the call is checked. A refused operation's result is `{status: "denied"}`, a subset of the refusal `{status, reason, recorded}`.
+  - **Record:** found by an object of its fields.
+  - **Critical controls:** a case ticks the rubric's critical failures it tests, and they go as `{id, text}`, the text from the rubric. Every rubric control is still graded on every case (agreed with the RL Gym). The RL Gym shows a control a case doesn't list, and whose key part the case lacks, as "not exercised by this case".
+  - **`rules`:** rule or SOP ids of the task's library revision, each listed once. It is required on every case when the rubric grades a criterion or a critical failure with rules_cited, and optional otherwise. An empty list means "none applies"; the RL Gym's grader reads it as "expects no citations".
+- **Screens:**
+  - **The case card:** the result and the record's match are entered as fields (JSON, like the arguments and record fields), the controls as ticks of the rubric's critical failures, and the rules as ticks of the library's rules and SOPs with an explicit "none applies".
+  - **The JSON boxes** are now keyed by content. Before, after a row was removed, a box could show a removed row's value and, on leaving it, save that value into the wrong row.
+  - **The read views and help** (help/3.13) show and explain the new shapes.
+- **Unchanged:** the decision, evidence ids, arguments and scripts. KYC (S1–S8 forms) is untouched.

@@ -31,15 +31,19 @@ export interface DecisionPoint {
 export interface ExpectedEvent {
   /** The environment operation (a tool the template declares), for example route_handoff. */
   operationId: string;
-  /** Optional argument values the call must carry (for example {"queue": "US-L2-OVERFLOW"}). */
+  /** Optional argument values the call must carry, a subset of its arguments (for example {"queue": "US-L2-OVERFLOW"}). */
   argumentsMatch?: Record<string, unknown>;
-  /** What the call returned: accepted, rejected, unconfirmed… */
-  result: string;
+  /**
+   * D-160 (contracts-e022 §8): optional, what the call must have returned, as a subset of its output (for example
+   * {"receipt_status": "rejected"}). Without it only the call itself is checked. A refused operation's is
+   * {"status": "denied"} (the environment's refusal answers {status: "denied", reason, recorded: true}).
+   */
+  result?: Record<string, unknown>;
 }
 export interface StateExpectation {
   collection: string;
-  /** Which record, for example "case_id=INV-101". */
-  match: string;
+  /** D-160: which record, as a subset of exactly one record's fields, for example {"case_id": "INV-101"}. */
+  match: Record<string, unknown>;
   fields: Record<string, unknown>;
 }
 export interface ScriptStep {
@@ -54,7 +58,19 @@ export interface TaskCase {
   change: string;
   variant?: string;
   clock?: { now: string };
-  expected: { decision?: string; evidenceIds: string[]; state: StateExpectation[]; events: ExpectedEvent[]; criticalControls: string[] };
+  expected: {
+    decision?: string;
+    evidenceIds: string[];
+    state: StateExpectation[];
+    events: ExpectedEvent[];
+    /** D-160: the ids of the task's rubric critical failures this case exercises (exported as {id, text}). */
+    criticalControls: string[];
+    /**
+     * D-160: the ids of the rules and SOPs (in the task's library revision) that apply to this case, for the rules_cited
+     * grader; [] when none applies. Required on every case when the rubric grades with rules_cited.
+     */
+    rules?: string[];
+  };
   script: ScriptStep[];
 }
 export interface RubricAnchor {
@@ -265,6 +281,16 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
   const factsSec = taskSectionsOf(form).find((s) => s.kind === 'facts');
   const profileKey = factsSec ? str(sectionValue(output, factsSec.key).profileKey) : '';
   const profileEntity = profileKey ? (ctx?.profiles.find((x) => x.key === profileKey)?.entity ?? null) : null;
+  // D-160 (contracts-e022 §8, agreed with Studio and the RL Gym): a case's critical controls name the task's rubric
+  // critical failures (the template's own and the author's); the rules that apply to a case are rule or SOP ids of the
+  // library revision. When the rubric scores the rules the agent cites (rules_cited), every case says which apply ([] for
+  // none): a case without the list could never be scored on it.
+  const rubricSec = taskSectionsOf(form).find((s) => s.kind === 'rubric');
+  const rubricValue = rubricSec ? sectionValue(output, rubricSec.key) : {};
+  const rubricFailures = Array.isArray(rubricValue.criticalFailures) ? (rubricValue.criticalFailures as unknown[]) : [];
+  const controlIds = [...new Set([...(form.declaredScale?.criticalFailures ?? []).map((x) => x.id), ...rubricFailures.flatMap((x) => (isObj(x) && str(x.id) ? [str(x.id)] : []))])];
+  const citesRules = [...(Array.isArray(rubricValue.criteria) ? (rubricValue.criteria as unknown[]) : []), ...rubricFailures].some((x) => isObj(x) && isObj(x.grader) && x.grader.kind === 'rules_cited');
+  const libraryIds = ctx ? new Set([...ctx.rules.map((r) => r.ruleId), ...ctx.sops.map((x) => x.sopId)]) : null;
 
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
@@ -355,14 +381,38 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           const script = Array.isArray(k.script) ? k.script : [];
           if (!tools && (events.length || script.length)) push(s.key, `${at}.expected.events`, `${name}: this template declares no tools, so a case has no tool events or scripted responses`);
           events.forEach((ev, j) => {
-            if (!isObj(ev) || !str(ev.operationId) || !str(ev.result)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} needs the tool and its result`);
+            const result = isObj(ev) ? ev.result : undefined;
+            if (!isObj(ev) || !str(ev.operationId)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} needs its tool`);
             else if (tools && !tools.includes(str(ev.operationId))) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1} names ${str(ev.operationId)}, which is not one of the template’s tools`);
-            else if (refused.has(str(ev.operationId)) && str(ev.result) !== 'denied') push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}: the agent may not perform ${str(ev.operationId)}, so the environment answers "denied", never "${str(ev.result)}"`);
+            // D-160: what the call returned is a subset of its output (an object), or left out to check only the call.
+            else if (result !== undefined && (!isObj(result) || !Object.keys(result).length)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}’s result is what the call returned, as fields and values (for example {"receipt_status": "accepted"}); leave it out to check only that the call was made`);
+            // The environment refuses an operation the role may not perform: it answers {status: "denied", reason, recorded: true}.
+            else if (refused.has(str(ev.operationId)) && isObj(result) && (result.status !== 'denied' || Object.keys(result).some((x) => !['status', 'reason', 'recorded'].includes(x)))) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}: the agent may not perform ${str(ev.operationId)}, so the environment answers {"status": "denied"}; expect that, or leave the result out`);
             if (isObj(ev) && ev.argumentsMatch !== undefined && !isObj(ev.argumentsMatch)) push(s.key, `${at}.expected.events[${j}]`, `${name}: event ${j + 1}’s arguments must be a record`);
           });
           (Array.isArray(e.state) ? e.state : []).forEach((st, j) => {
-            if (!isObj(st) || !str(st.collection) || !str(st.match) || !isObj(st.fields) || !Object.keys(st.fields).length) push(s.key, `${at}.expected.state[${j}]`, `${name}: expected state ${j + 1} needs the record, how to find it and at least one field`);
+            if (!isObj(st) || !str(st.collection) || !isObj(st.match) || !Object.keys(st.match).length || !isObj(st.fields) || !Object.keys(st.fields).length) push(s.key, `${at}.expected.state[${j}]`, `${name}: expected state ${j + 1} needs the record, which one (its fields, for example {"case_id": "INV-101"}) and at least one field to check`);
           });
+          // D-160: the controls this case exercises are the rubric's own critical failures, each once.
+          const listed = new Set<string>();
+          (Array.isArray(e.criticalControls) ? (e.criticalControls as unknown[]) : []).forEach((x, j) => {
+            const v = typeof x === 'string' ? x : '';
+            if (!controlIds.includes(v)) push(s.key, `${at}.expected.criticalControls[${j}]`, `${name}: critical control ${j + 1} must be one of the rubric’s critical failures (${controlIds.join(', ') || 'none yet'})`);
+            else if (listed.has(v)) push(s.key, `${at}.expected.criticalControls[${j}]`, `${name}: critical control ${v} is listed twice`);
+            listed.add(v);
+          });
+          // D-160: the rules and SOPs that apply, from the library revision; [] means none does.
+          if (e.rules !== undefined) {
+            if (!Array.isArray(e.rules) || (e.rules as unknown[]).some((r) => !str(r))) push(s.key, `${at}.expected.rules`, `${name}: the rules that apply are rule or SOP ids`);
+            else {
+              const cited = new Set<string>();
+              for (const r of e.rules as string[]) {
+                if (cited.has(r)) push(s.key, `${at}.expected.rules`, `${name}: ${r} is listed twice in the rules that apply`);
+                else if (libraryIds?.size && !libraryIds.has(r)) push(s.key, `${at}.expected.rules`, `${name}: ${r} is not a rule or SOP of the library revision`);
+                cited.add(r);
+              }
+            }
+          } else if (citesRules) push(s.key, `${at}.expected.rules`, `${name}: the rubric scores the rules the agent cites, so say which rules and SOPs apply to this case (or that none does)`);
           script.forEach((sc, j) => {
             if (!isObj(sc) || !str(sc.operationId) || !Number.isInteger(sc.callN) || (sc.callN as number) < 1 || !isObj(sc.returns)) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} needs the tool, which call (1, 2…) and what it returns`);
             else if (tools && !tools.includes(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} names ${str(sc.operationId)}, which is not one of the template’s tools`);
@@ -375,7 +425,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
             if (calls.has(key)) push(s.key, `${at}.script`, `${name}: ${str(sc.operationId)} call ${String(sc.callN)} is scripted twice`);
             calls.add(key);
           });
-          if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
+          // A rules list (even [], "no rule applies") is an expectation the rules_cited grader scores.
+          if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length && !Array.isArray(e.rules)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
         });
         break;
       }

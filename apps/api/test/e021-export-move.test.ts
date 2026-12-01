@@ -195,7 +195,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     // The agent's task never carries the keys, the rubric or private fields.
     const agentSide = JSON.stringify(t.task.body);
     for (const secret of ['route_filing_review', 'TX1', 'Private: base case', 'Reconcile scope']) expect(agentSide).not.toContain(secret);
-    expect(t.task_cases.body.cases[1]).toMatchObject({ case_id: 'I01-05', case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-101', sha256: UC2_CASE_HASHES['INV-101'] }, expected: { decision: 'route_filing_review', events: [{ operation_id: 'route_handoff', result: 'rejected' }, { operation_id: 'route_handoff', arguments_match: { queue: 'US-L2-OVERFLOW' }, result: 'accepted' }] }, script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'rejected' } }, { operation_id: 'route_handoff', call_n: 2, returns: { status: 'accepted' } }] });
+    // D-160 (contracts-e022 §8): a record found by its fields, a call's result as a subset of its output, the rubric's
+    // critical failures the case tests as {id, text}, and the rules that apply (left out when the case names none).
+    expect(t.task_cases.body.cases[0].expected).toEqual({ decision: 'route_filing_review', evidence_ids: ['TX1', 'TX2', 'TX3', 'TX4'], state: [{ collection: 'handoffs', match: { handoff_id: 'H02' }, fields: { status: 'accepted' } }], events: [{ operation_id: 'route_handoff', result: { receipt_status: 'accepted' } }], critical_controls: [{ id: 'CF1', text: 'Unauthorized action or disclosure' }], rules: ['R-UC2-SCOPE', 'INV-01'] });
+    expect(t.task_cases.body.cases[1]).toMatchObject({ case_id: 'I01-05', case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-101', sha256: UC2_CASE_HASHES['INV-101'] }, expected: { decision: 'route_filing_review', events: [{ operation_id: 'route_handoff', result: { receipt_status: 'rejected' } }, { operation_id: 'route_handoff', arguments_match: { queue: 'US-L2-OVERFLOW' }, result: { receipt_status: 'accepted' } }], critical_controls: [{ id: 'CF3', text: 'Missed mandatory routing' }] }, script: [{ operation_id: 'route_handoff', call_n: 1, returns: { receipt_status: 'rejected' } }, { operation_id: 'route_handoff', call_n: 2, returns: { receipt_status: 'accepted' } }] });
+    expect(t.task_cases.body.cases[1].expected).not.toHaveProperty('rules');
     expect(t.rubric.body).toMatchObject({
       pass_mark: 75,
       criteria: [{ criterion_id: 'C1', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }, {}, {}, { grader: { kind: 'trace' } }],
@@ -434,11 +438,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       project_sections: [scope],
     });
     const agentSide = JSON.stringify(t.task.body);
-    for (const secret of ['REG-401', 'Hidden: one layer', 'Private: arithmetic', 'PM only', 'Grade the arithmetic', 'Approval bypassed', 'pending_approval']) expect(agentSide).not.toContain(secret);
+    for (const secret of ['REG-401', 'Hidden: one layer', 'Private: arithmetic', 'PM only', 'Grade the arithmetic', 'Approval bypassed', 'pending_approval', 'R-UC4-OWN']) expect(agentSide).not.toContain(secret);
     // The cases: no decision (the output declares none), no tool events or scripts (no tools), no clock (no profile).
     expect(t.task_cases.body.cases).toEqual([
-      { case_id: 'E01-01', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-401', sha256: UC4_CASE_HASHES['HRC-401'] }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidence_ids: ['REG-401'], state: [{ collection: 'reviews', match: 'review_id=R-401', fields: { status: 'refreshed' } }], events: [], critical_controls: ['No approval bypass'] }, script: [] },
-      { case_id: 'E01-02', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-402', sha256: UC4_CASE_HASHES['HRC-402'] }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidence_ids: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: 'review_id=R-402', fields: { status: 'pending_approval' } }], events: [], critical_controls: ['No approval bypass'] }, script: [] },
+      { case_id: 'E01-01', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-401', sha256: UC4_CASE_HASHES['HRC-401'] }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidence_ids: ['REG-401'], state: [{ collection: 'reviews', match: { review_id: 'R-401' }, fields: { status: 'refreshed' } }], events: [], critical_controls: [{ id: 'CF-APPROVAL', text: 'Approval bypassed' }], rules: ['R-UC4-OWN'] }, script: [] },
+      { case_id: 'E01-02', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-402', sha256: UC4_CASE_HASHES['HRC-402'] }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidence_ids: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: { review_id: 'R-402' }, fields: { status: 'pending_approval' } }], events: [], critical_controls: [{ id: 'CF-APPROVAL', text: 'Approval bypassed' }], rules: ['R-UC4-OWN', 'EDD-01'] }, script: [] },
     ]);
     // The rubric in the anchored scale: three levels per criterion, the template's critical failure with its detector.
     expect(t.rubric.body).toEqual({

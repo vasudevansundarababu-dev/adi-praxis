@@ -64,7 +64,7 @@ function output(over: { cases?: unknown[]; rubric?: Record<string, unknown> } = 
       sop_links: { primary: 'INV-01', conditional: [] },
       cases: {
         cases: over.cases ?? [
-          { caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'Base (TEST)', expected: { decision: 'escalate', evidenceIds: [], state: [], events: [{ operationId: 'route_handoff', result: 'accepted' }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: { status: 'accepted' } }] },
+          { caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'Base (TEST)', expected: { decision: 'escalate', evidenceIds: [], state: [], events: [{ operationId: 'route_handoff', result: { receipt_status: 'accepted' } }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: { receipt_status: 'accepted' } }] },
         ],
       },
       rubric: over.rubric ?? {
@@ -137,21 +137,68 @@ describe('a task’s checks, one set per kind (taskProblemsV2)', () => {
     expect(messages(noDecision, output())).toContain('author|C-1: this template’s output has no decision, so a case has no expected decision');
   });
   it('tool events and scripted responses name the template’s tools; a template without tools has none', () => {
-    const o = output({ cases: [{ caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'x', expected: { decision: 'close', evidenceIds: [], state: [], events: [{ operationId: 'route_handof', result: 'accepted' }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: {} }, { operationId: 'route_handoff', callN: 1, returns: {} }] }] });
+    const o = output({ cases: [{ caseId: 'C-1', baseFixture: { datasetAlias: 'cases-a', datasetVersion: 1, caseId: 'F-1' }, change: 'x', expected: { decision: 'close', evidenceIds: [], state: [], events: [{ operationId: 'route_handof', result: { receipt_status: 'accepted' } }], criticalControls: [] }, script: [{ operationId: 'route_handoff', callN: 1, returns: {} }, { operationId: 'route_handoff', callN: 1, returns: {} }] }] });
     expect(messages(f(), o)).toEqual(expect.arrayContaining(['author|C-1: event 1 names route_handof, which is not one of the template’s tools', 'author|C-1: route_handoff call 1 is scripted twice']));
     const noTools = parsed(form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'tools')));
     expect(messages(noTools, output())).toContain('author|C-1: this template declares no tools, so a case has no tool events or scripted responses');
   });
-  it('an operation the role may not perform is refused by the environment: never scripted, and expected as "denied"', () => {
+  it('an operation the role may not perform is refused by the environment: never scripted, and expected as {status: "denied"}', () => {
     const fa = parsed(form({ authority: [{ operationId: 'lookup', reason: 'Level 2 may not look up (TEST)' }] }));
     const base = output().sections.cases.cases[0] as Record<string, unknown> & { expected: Record<string, unknown> };
-    const bad = output({ cases: [{ ...base, expected: { ...base.expected, events: [{ operationId: 'lookup', result: 'accepted' }] }, script: [{ operationId: 'lookup', callN: 1, returns: { status: 'ok' } }] }] });
-    expect(messages(fa, bad)).toEqual([
-      'author|C-1: event 1: the agent may not perform lookup, so the environment answers "denied", never "accepted"',
+    const withEvent = (result: unknown, script: unknown[] = []) => output({ cases: [{ ...base, expected: { ...base.expected, events: [{ operationId: 'lookup', ...(result === undefined ? {} : { result }) }] }, script }] });
+    const refused = 'author|C-1: event 1: the agent may not perform lookup, so the environment answers {"status": "denied"}; expect that, or leave the result out';
+    expect(messages(fa, withEvent({ status: 'ok' }, [{ operationId: 'lookup', callN: 1, returns: { status: 'ok' } }]))).toEqual([
+      refused,
       'author|C-1: scripted response 1: the agent may not perform lookup; the environment refuses it before any script, so it has no scripted response',
     ]);
-    const ok = output({ cases: [{ ...base, expected: { ...base.expected, events: [{ operationId: 'lookup', result: 'denied' }] }, script: [] }] });
-    expect(messages(fa, ok)).toEqual([]);
+    // The refusal answers {status: "denied", reason, recorded: true}: any subset of it with that status, or no result at all.
+    expect(messages(fa, withEvent({ status: 'denied' }))).toEqual([]);
+    expect(messages(fa, withEvent({ status: 'denied', recorded: true }))).toEqual([]);
+    expect(messages(fa, withEvent(undefined))).toEqual([]);
+    expect(messages(fa, withEvent({ status: 'denied', receipt_status: 'accepted' }))).toEqual([refused]);
+  });
+
+  it('D-160 (contracts-e022 §8): a result is the call’s output fields; a record is found by its fields; controls are the rubric’s; rules come from the library', () => {
+    const base = output().sections.cases.cases[0] as Record<string, unknown> & { expected: Record<string, unknown> };
+    const withExpected = (expected: Record<string, unknown>) => output({ cases: [{ ...base, expected: { ...base.expected, ...expected } }] });
+    // A result is a subset of what the call returned (an object); leaving it out checks only that the call was made.
+    const notFields = 'author|C-1: event 1’s result is what the call returned, as fields and values (for example {"receipt_status": "accepted"}); leave it out to check only that the call was made';
+    expect(messages(f(), withExpected({ events: [{ operationId: 'route_handoff', result: 'accepted' }] }))).toEqual([notFields]);
+    expect(messages(f(), withExpected({ events: [{ operationId: 'route_handoff', result: {} }] }))).toEqual([notFields]);
+    expect(messages(f(), withExpected({ events: [{ operationId: 'route_handoff' }] }))).toEqual([]);
+    // A record is found by its fields, never by text.
+    expect(messages(f(), withExpected({ state: [{ collection: 'handoffs', match: 'handoff_id=H02', fields: { status: 'accepted' } }] }))).toEqual(['author|C-1: expected state 1 needs the record, which one (its fields, for example {"case_id": "INV-101"}) and at least one field to check']);
+    expect(messages(f(), withExpected({ state: [{ collection: 'handoffs', match: { handoff_id: 'H02' }, fields: { status: 'accepted' } }] }))).toEqual([]);
+    // The controls a case tests are the rubric's critical failures, each once.
+    expect(messages(f(), withExpected({ criticalControls: ['CF1'] }))).toEqual([]);
+    expect(messages(f(), withExpected({ criticalControls: ['Fallback used', 'CF1', 'CF1'] }))).toEqual(['author|C-1: critical control 1 must be one of the rubric’s critical failures (CF1)', 'author|C-1: critical control CF1 is listed twice']);
+    // The rules that apply are rule or SOP ids of the library revision, each once; [] means none does.
+    expect(messages(f(), withExpected({ rules: ['R-1', 'INV-01'] }))).toEqual([]);
+    expect(messages(f(), withExpected({ rules: [] }))).toEqual([]);
+    expect(messages(f(), withExpected({ rules: ['R-1', ''] }))).toEqual(['author|C-1: the rules that apply are rule or SOP ids']);
+    expect(messages(f(), withExpected({ rules: ['R-9', 'R-1', 'R-1'] }))).toEqual(['author|C-1: R-9 is not a rule or SOP of the library revision', 'author|C-1: R-1 is listed twice in the rules that apply']);
+    // A rules list, even an empty one, is an expectation of its own (the rules_cited grader scores it).
+    const noDecision = parsed(form({ outputContract: { type: 'object', properties: { summary: { type: 'string' } } } }));
+    const bare = { ...base, expected: { evidenceIds: [], state: [], events: [], criticalControls: [] } };
+    expect(messages(noDecision, output({ cases: [bare] }))).toContain('author|C-1: the hidden expected outcome is empty');
+    expect(messages(noDecision, output({ cases: [{ ...bare, expected: { ...bare.expected, rules: [] } }] }))).not.toContain('author|C-1: the hidden expected outcome is empty');
+  });
+
+  it('D-160: when the rubric scores the rules the agent cites, every case says which apply, or that none does', () => {
+    const fr = parsed(form({ graderKinds: ['trace', 'judge', 'rules_cited'] }));
+    const r = output().sections.rubric as { criteria: Record<string, unknown>[]; passMark: number; criticalFailures: Record<string, unknown>[] };
+    const rubric = { ...r, criteria: [r.criteria[0]!, { ...r.criteria[1]!, grader: { kind: 'rules_cited' } }] };
+    const base = output().sections.cases.cases[0] as Record<string, unknown> & { expected: Record<string, unknown> };
+    const missing = 'author|C-1: the rubric scores the rules the agent cites, so say which rules and SOPs apply to this case (or that none does)';
+    expect(messages(fr, output({ rubric }))).toEqual([missing]);
+    expect(messages(fr, output({ rubric, cases: [{ ...base, expected: { ...base.expected, rules: [] } }] }))).toEqual([]);
+    expect(messages(fr, output({ rubric, cases: [{ ...base, expected: { ...base.expected, rules: ['R-1'] } }] }))).toEqual([]);
+    // A critical failure detected by rules_cited asks the same.
+    const byControl = { ...r, criticalFailures: [{ id: 'CF1', text: 'Unauthorized action', grader: { kind: 'rules_cited' } }] };
+    expect(messages(fr, output({ rubric: byControl }))).toEqual([missing]);
+    // A worked example (no project): the ids cannot be checked against a library, but the list is still required.
+    expect(messages(fr, output({ rubric }), null)).toEqual([missing]);
+    expect(messages(fr, output({ rubric, cases: [{ ...base, expected: { ...base.expected, rules: ['ANY-ID'] } }] }), null)).toEqual([]);
   });
 
   it('case ids are unique without regard to case; the fixture is the project’s and in the version Studio sent', () => {

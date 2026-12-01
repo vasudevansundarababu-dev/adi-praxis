@@ -35,7 +35,7 @@ const OUTPUT = {
     scenario: { title: 'E01 Ownership arithmetic (TEST)', brief: 'Compute effective ownership through two layers (TEST).', note: 'Private reviewer note (TEST)' },
     sop_links: { primary: 'EDD-01', conditional: ['BO-VERIFY'] },
     decisions: { decisionPoints: [{ step: '2. Compute ownership', ruleId: 'R-BO-25', sopId: 'BO-VERIFY', record: ['each owner', 'effective %'] }] },
-    cases: { cases: [{ caseId: 'E01-03', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 2, caseId: 'HRC-401' }, change: 'A second layer holds 30% (TEST).', expected: { decision: 'escalate_for_approval', evidenceIds: ['OWN-1'], state: [{ collection: 'reviews', match: 'review_id=R-1', fields: { approval: 'pending' } }], events: [{ operationId: 'request_approval', result: 'pending' }], criticalControls: ['No approval bypass'] }, script: [] }] },
+    cases: { cases: [{ caseId: 'E01-03', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 2, caseId: 'HRC-401' }, change: 'A second layer holds 30% (TEST).', expected: { decision: 'escalate_for_approval', evidenceIds: ['OWN-1'], state: [{ collection: 'reviews', match: { review_id: 'R-1' }, fields: { approval: 'pending' } }], events: [{ operationId: 'request_approval', result: { status: 'pending' } }], criticalControls: ['CF1'], rules: ['R-BO-25'] }, script: [] }] },
     rubric: { criteria: [{ criterionId: 'C1', text: 'Compute effective ownership correctly.', points: 25, award: 'all_or_zero', grader: { kind: 'field_match' } }, { criterionId: 'C2', text: 'Explain the escalation.', points: 25, award: 'anchored', grader: { kind: 'judge' }, anchors: [{ points: 25, description: 'Complete' }, { points: 10, description: 'Partly' }, { points: 0, description: 'Missing' }] }], passMark: 75, criticalFailures: [{ id: 'CF1', text: 'Approval bypassed', grader: { kind: 'trace' } }, { id: 'CF2', text: 'Invented ownership' }] },
   },
 };
@@ -51,7 +51,11 @@ describe('E-021: the reviewer reads a v2 task by kind', () => {
     expect(t).toContain('Primary: EDD-01 · Conditional: BO-VERIFY');
     expect(t).toContain('uc4-cases 2 · HRC-401');
     expect(t).toContain('escalate for approval');
-    expect(t).toContain('request_approval pending');
+    // D-160: the call's result and the record's match as fields; the rubric's controls the case tests; the rules that apply.
+    expect(t).toContain('request_approval {"status":"pending"}');
+    expect(t).toContain('reviews {"review_id":"R-1"}: {"approval":"pending"}');
+    expect(t).toContain('Critical controls tested: CF1 Approval bypassed');
+    expect(t).toContain('Rules that apply: R-BO-25');
     expect((t.match(/Hidden from the agent/g) ?? []).length).toBe(2);
     expect(t).toContain('Total 50 of 100 · pass mark 75');
     expect(t).toContain('Levels: 25: Complete · 10: Partly · 0: Missing');

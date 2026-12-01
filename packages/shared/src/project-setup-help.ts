@@ -38,7 +38,7 @@ DECISION POINT. One step of the primary SOP where the agent has a choice to make
 
 TEST CASE. One variant of the scenario the agent is run on: a starting case from the project's data with one change, and its hidden expected outcome. For instance: "I01-05: the receiving team rejects the handoff."
 
-HIDDEN EXPECTED OUTCOME. What a correct run looks like for one test case: the outcome, the evidence references, the final state of the records, the system actions in order, and the controls that must hold. It is used only to score the run; the agent never sees it. For instance: "routing rejected, then routing to the backup accepted."
+HIDDEN EXPECTED OUTCOME. What a correct run looks like for one test case: the outcome, the evidence references, the final state of the records (each record found by its fields), the system actions in order (with what each must return, when that matters), the rules and SOPs that apply, and which of the rubric's critical failures the case is built to test. It is used only to score the run; the agent never sees it. For instance: "routing returns rejected, then routing to the backup returns accepted."
 
 SCRIPTED SYSTEM RESPONSES. What the simulated systems answer in one test case, call by call, so the case happens as you wrote it. For instance: "routing, first call, rejected; second call, accepted." Each action must be one of the template's tools.
 

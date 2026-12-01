@@ -13,6 +13,8 @@ export type FieldValueRenderer = ComponentType<{ field: ItemField; value: unknow
 export type AgentViewContext = Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections'>>;
 const TH = 'py-1 pr-3 text-left text-xs font-semibold text-fg-muted';
 const TD = 'py-2 pr-3 align-top';
+/** A subset of a record or of a call's output (D-160), as one line; a non-empty object only. */
+const fieldsText = (v: unknown) => (v && typeof v === 'object' && Object.keys(v).length ? JSON.stringify(v) : typeof v === 'string' ? v : '');
 
 function Fields({ fields, values, FieldValue }: { fields: ItemField[]; values: Record<string, unknown>; FieldValue: FieldValueRenderer }) {
   const shown = fields.filter((f) => values[f.key] !== undefined && values[f.key] !== '');
@@ -78,6 +80,10 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
           );
         } else if (s.kind === 'cases') {
           const cases = (c.cases as TaskCase[] | undefined) ?? [];
+          // D-160: a case names the rubric's critical failures it tests; they read with the rubric's own words.
+          const rubricKey = taskSectionsOf(form).find((x) => x.kind === 'rubric')?.key;
+          const failures = [...(((rubricKey ? sectionValue(output, rubricKey).criticalFailures : undefined) as { id?: string; text?: string }[] | undefined) ?? []), ...(form.declaredScale?.criticalFailures ?? [])];
+          const control = (id: string) => `${id} ${failures.find((f) => f.id === id)?.text ?? ''}`.trim();
           body = (
             <div className="overflow-x-auto">
               <Fields fields={s.fields as ItemField[]} values={(c.values as Record<string, unknown>) ?? {}} FieldValue={FieldValue} />
@@ -105,11 +111,12 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                         {k.expected?.decision?.replace(/_/g, ' ')}
                         {k.expected?.evidenceIds?.length ? <span className="block text-xs">Evidence: {k.expected.evidenceIds.join(', ')}</span> : null}
                         {(k.expected?.state ?? []).map((st, j) => (
-                          <span key={j} className="block font-mono text-xs">{`${st.collection} ${st.match}: ${JSON.stringify(st.fields)}`}</span>
+                          <span key={j} className="block font-mono text-xs">{`${st.collection} ${fieldsText(st.match)}: ${JSON.stringify(st.fields)}`}</span>
                         ))}
-                        {k.expected?.criticalControls?.length ? <span className="block text-xs text-fg-muted">Critical: {k.expected.criticalControls.join('; ')}</span> : null}
+                        {Array.isArray(k.expected?.rules) ? <span className="block text-xs">Rules that apply: {k.expected.rules.length ? k.expected.rules.join(', ') : 'none'}</span> : null}
+                        {k.expected?.criticalControls?.length ? <span className="block text-xs text-fg-muted">Critical controls tested: {k.expected.criticalControls.map(control).join('; ')}</span> : null}
                       </td>
-                      <td className={TD}>{(k.expected?.events ?? []).map((e) => `${e.operationId} ${e.result}`).join(' → ') || '—'}</td>
+                      <td className={TD}>{(k.expected?.events ?? []).map((e) => `${e.operationId}${fieldsText(e.result) ? ` ${fieldsText(e.result)}` : ''}`).join(' → ') || '—'}</td>
                       <td className={`${TD} text-xs`}>{(k.script ?? []).map((x) => `${x.operationId} #${x.callN}: ${JSON.stringify(x.returns)}`).join('; ') || '—'}</td>
                     </tr>
                   ))}

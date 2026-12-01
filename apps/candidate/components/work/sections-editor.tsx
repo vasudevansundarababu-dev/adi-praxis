@@ -42,8 +42,7 @@ const input = 'mt-1 w-full min-w-0 rounded-md border border-line bg-surface px-2
 const button = 'rounded-md border border-line px-3 py-1.5 text-sm';
 const small = 'rounded-md border border-line px-2 py-1 text-xs';
 const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
-const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const json = (v: unknown) => (v === undefined || (typeof v === 'object' && v !== null && !Object.keys(v).length) ? '' : JSON.stringify(v));
+const json =(v: unknown) => (v === undefined || (typeof v === 'object' && v !== null && !Object.keys(v).length) ? '' : JSON.stringify(v));
 const parseJson = (s: string): Record<string, unknown> | undefined => {
   if (!s.trim()) return undefined;
   try {
@@ -165,7 +164,7 @@ const NEW_CASE: TaskCase = { caseId: '', baseFixture: null, change: '', expected
 /** The id of the list of the template's tools, offered on every case's tool events and scripted outcomes. */
 const TOOLS_LIST = 'template-tools';
 
-function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
+function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
   const e = c.expected ?? NEW_CASE.expected;
   const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
   const id = `case-${i}`;
@@ -252,21 +251,34 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
             <Label text="Evidence ids" hint="Separated by commas" htmlFor={`${id}-evidence`} />
             <input id={`${id}-evidence`} className={input} disabled={ro} value={(e.evidenceIds ?? []).join(', ')} onChange={(ev) => setE({ evidenceIds: list(ev.target.value) })} />
           </div>
-          <div className="md:col-span-2">
-            <Label text="Critical controls" hint="One per line: what must or must not happen" htmlFor={`${id}-controls`} />
-            <textarea id={`${id}-controls`} className={`${input} min-h-12`} disabled={ro} value={(e.criticalControls ?? []).join('\n')} onChange={(ev) => setE({ criticalControls: lines(ev.target.value) })} />
-          </div>
+          <fieldset className="min-w-0 md:col-span-2" data-case-controls>
+            <legend className="text-sm font-medium">Critical controls this case tests</legend>
+            <p className="text-xs text-fg-muted">The rubric’s critical failures. Every one is checked on every run; tick the ones this case is built to test.</p>
+            {controls.length ? (
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                {controls.map((ctl) => (
+                  <label key={ctl.id} className="flex items-center gap-1.5 text-sm">
+                    <input type="checkbox" disabled={ro} checked={(e.criticalControls ?? []).includes(ctl.id)} onChange={(ev) => setE({ criticalControls: ev.target.checked ? [...(e.criticalControls ?? []), ctl.id] : (e.criticalControls ?? []).filter((x) => x !== ctl.id) })} />
+                    <span className="font-mono text-xs">{ctl.id}</span> {ctl.text}
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-fg-muted">The rubric has no critical failures yet.</p>
+            )}
+          </fieldset>
         </div>
         {tools ? (
           <div className="mt-3">
             <p className="text-sm font-medium">Expected tool events, in order</p>
-            <p className="text-xs text-fg-muted">Each names one of the template’s tools ({tools.join(', ')}). For example: route_handoff rejected, then route_handoff accepted. The grader checks the order.</p>
+            <p className="text-xs text-fg-muted">Each names one of the template’s tools ({tools.join(', ')}). For example: route_handoff returning {'{"receipt_status":"rejected"}'}, then route_handoff returning {'{"receipt_status":"accepted"}'}. The result is what the call returned (any of its fields); without it, only the call is checked. The grader checks the order.</p>
             {(e.events ?? []).map((x, j) => (
               <div key={j} className="mt-1 flex flex-wrap items-center gap-2" data-event-row>
                 <span className="text-xs text-fg-muted">{j + 1}.</span>
                 <input aria-label={`${name}: event ${j + 1} tool`} list={TOOLS_LIST} className={`${input} w-48`} disabled={ro} value={x.operationId} placeholder="tool" onChange={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, operationId: ev.target.value } : y)) })} />
-                <input aria-label={`${name}: event ${j + 1} arguments (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.argumentsMatch)} placeholder='arguments, e.g. {"queue":"US-L2-OVERFLOW"}' onBlur={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, argumentsMatch: parseJson(ev.target.value) } : y)) })} />
-                <input aria-label={`${name}: event ${j + 1} result`} className={`${input} w-36`} disabled={ro} value={x.result} placeholder="result" onChange={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, result: ev.target.value } : y)) })} />
+                {/* Keyed by content: after a row is removed, each box shows its own row's value (never a removed row's). */}
+                <input key={`a${j}:${json(x.argumentsMatch)}`} aria-label={`${name}: event ${j + 1} arguments (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.argumentsMatch)} placeholder='arguments, e.g. {"queue":"US-L2-OVERFLOW"}' onBlur={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, argumentsMatch: parseJson(ev.target.value) } : y)) })} />
+                <input key={`r${j}:${json(x.result)}`} aria-label={`${name}: event ${j + 1} result (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.result)} placeholder='result, e.g. {"receipt_status":"accepted"}' onBlur={(ev) => setE({ events: e.events.map((y, k) => (k === j ? { ...y, result: parseJson(ev.target.value) } : y)) })} />
                 {!ro && (
                   <button type="button" className={small} onClick={() => setE({ events: e.events.filter((_, k) => k !== j) })}>
                     Remove
@@ -275,7 +287,7 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
               </div>
             ))}
             {!ro && (
-              <button type="button" className={`${small} mt-1`} onClick={() => setE({ events: [...(e.events ?? []), { operationId: '', result: '' }] })}>
+              <button type="button" className={`${small} mt-1`} onClick={() => setE({ events: [...(e.events ?? []), { operationId: '' }] })}>
                 Add an event
               </button>
             )}
@@ -290,8 +302,8 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
           {(e.state ?? []).map((x, j) => (
             <div key={j} className="mt-1 flex flex-wrap items-center gap-2">
               <input aria-label={`${name}: state ${j + 1} record`} className={`${input} w-36`} disabled={ro} value={x.collection} placeholder="record, e.g. handoffs" onChange={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, collection: ev.target.value } : y)) })} />
-              <input aria-label={`${name}: state ${j + 1} which`} className={`${input} w-44`} disabled={ro} value={x.match} placeholder="which, e.g. handoff_id=H02" onChange={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, match: ev.target.value } : y)) })} />
-              <input aria-label={`${name}: state ${j + 1} fields (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.fields)} placeholder='{"status":"accepted"}' onBlur={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, fields: parseJson(ev.target.value) ?? {} } : y)) })} />
+              <input key={`m${j}:${json(x.match)}`} aria-label={`${name}: state ${j + 1} which (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.match)} placeholder='which, e.g. {"handoff_id":"H02"}' onBlur={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, match: parseJson(ev.target.value) ?? {} } : y)) })} />
+              <input key={`f${j}:${json(x.fields)}`} aria-label={`${name}: state ${j + 1} fields (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.fields)} placeholder='{"status":"accepted"}' onBlur={(ev) => setE({ state: e.state.map((y, k) => (k === j ? { ...y, fields: parseJson(ev.target.value) ?? {} } : y)) })} />
               {!ro && (
                 <button type="button" className={small} onClick={() => setE({ state: e.state.filter((_, k) => k !== j) })}>
                   Remove
@@ -300,11 +312,37 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
             </div>
           ))}
           {!ro && (
-            <button type="button" className={`${small} mt-1`} onClick={() => setE({ state: [...(e.state ?? []), { collection: '', match: '', fields: {} }] })}>
+            <button type="button" className={`${small} mt-1`} onClick={() => setE({ state: [...(e.state ?? []), { collection: '', match: {}, fields: {} }] })}>
               Add an expected record
             </button>
           )}
         </div>
+        {(rulesCited || ctx.rules.length > 0 || ctx.sops.length > 0) && (
+          <fieldset className="mt-3 min-w-0" data-case-rules>
+            <legend className="text-sm font-medium">Rules and SOPs that apply{rulesCited ? ' *' : ''}</legend>
+            <p className="text-xs text-fg-muted">{rulesCited ? 'The rubric scores the rules the agent cites, so say which apply to this case, or that none does.' : 'Optional: which rules and SOPs of the library revision apply to this case.'}</p>
+            <label className="mt-1 flex items-center gap-1.5 text-sm">
+              <input type="checkbox" disabled={ro} checked={Array.isArray(e.rules) && e.rules.length === 0} onChange={(ev) => setE({ rules: ev.target.checked ? [] : undefined })} />
+              No rule or SOP applies to this case
+            </label>
+            <div className="mt-1 flex max-h-48 flex-wrap gap-x-4 gap-y-1 overflow-y-auto">
+              {[...ctx.rules.map((r) => ({ key: `rule:${r.ruleId}`, id: r.ruleId, title: r.title })), ...ctx.sops.map((x) => ({ key: `sop:${x.sopId}`, id: x.sopId, title: x.title }))].map((r) => (
+                <label key={r.key} className="flex items-center gap-1.5 text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={ro}
+                    checked={(e.rules ?? []).includes(r.id)}
+                    onChange={(ev) => {
+                      const next = ev.target.checked ? [...(e.rules ?? []), r.id] : (e.rules ?? []).filter((x) => x !== r.id);
+                      setE({ rules: next.length ? next : undefined });
+                    }}
+                  />
+                  <span className="font-mono text-xs">{r.id}</span> {r.title}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
       </fieldset>
       {tools && (
         <div className="mt-3">
@@ -314,7 +352,7 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
             <div key={j} className="mt-1 flex flex-wrap items-center gap-2">
               <input aria-label={`${name}: script ${j + 1} tool`} list={TOOLS_LIST} className={`${input} w-48`} disabled={ro} value={x.operationId} placeholder="tool" onChange={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, operationId: ev.target.value } : y)) })} />
               <input aria-label={`${name}: script ${j + 1} call number`} type="number" min={1} className={`${input} w-20`} disabled={ro} value={x.callN} onChange={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, callN: Number(ev.target.value) } : y)) })} />
-              <input aria-label={`${name}: script ${j + 1} returns (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.returns)} placeholder='{"status":"rejected"}' onBlur={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, returns: parseJson(ev.target.value) ?? {} } : y)) })} />
+              <input key={`s${j}:${json(x.returns)}`} aria-label={`${name}: script ${j + 1} returns (JSON)`} className={`${input} w-56 font-mono text-xs`} disabled={ro} defaultValue={json(x.returns)} placeholder='{"receipt_status":"rejected"}' onBlur={(ev) => set({ ...c, script: c.script.map((y, k) => (k === j ? { ...y, returns: parseJson(ev.target.value) ?? {} } : y)) })} />
               {!ro && (
                 <button type="button" className={small} onClick={() => set({ ...c, script: c.script.filter((_, k) => k !== j) })}>
                   Remove
@@ -550,6 +588,13 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const factsKey = sections.find((x) => x.kind === 'facts')?.key;
   const chosen = factsKey ? (value.sections?.[factsKey]?.profileKey as string | undefined) : undefined;
   const entity = (chosen && ctx.profiles.find((p) => p.key === chosen)?.entity) || null;
+  // D-160: a case's critical controls are the rubric's own (the template's, then the author's); when the rubric scores the
+  // rules the agent cites, every case says which rules and SOPs apply.
+  const rubricKey = sections.find((x) => x.kind === 'rubric')?.key;
+  const rubricNow = ((rubricKey ? value.sections?.[rubricKey] : undefined) ?? {}) as RubricDraft;
+  const templateControls = form.declaredScale?.criticalFailures ?? [];
+  const caseControls = [...templateControls.map((x) => ({ id: x.id, text: x.text })), ...(rubricNow.criticalFailures ?? []).flatMap((x) => (x.id && !templateControls.some((t) => t.id === x.id) ? [{ id: x.id, text: x.text ?? '' }] : []))];
+  const rulesCited = [...(rubricNow.criteria ?? []), ...(rubricNow.criticalFailures ?? [])].some((x) => x?.grader?.kind === 'rules_cited');
   const steps = [...sections.map((s) => ({ key: s.key, title: s.title })), { key: 'submit', title: 'Check and submit' }];
   const s = sections[active];
   const c = s ? (value.sections?.[s.key] ?? {}) : {};
@@ -602,7 +647,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           )}
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
           {cases.map((k, i) => (
-            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
+            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} controls={caseControls} rulesCited={rulesCited} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
           ))}
           {!ro && (
             <button type="button" className={button} onClick={() => setSection(s.key, { ...c, cases: [...cases, structuredClone(NEW_CASE)] })}>

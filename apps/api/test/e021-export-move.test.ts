@@ -226,6 +226,9 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(lib.sha256).toBe(t.pins.library_revision.sha256);
     // D-165: each type at its agreed body major (contracts-e022 §5–9); the RL Gym reads library_revision v2 only.
     expect(lib.body_schema).toBe('urn:adi-labs:content:library_revision:v2');
+    // The RL Gym's intake reads each pin by hash: that read carries the same label and body.
+    const libByHash = (await asGym(`/content/by-hash/${t.pins.library_revision.sha256}`)).json();
+    expect(libByHash).toMatchObject({ content_type: 'library_revision', body_schema: 'urn:adi-labs:content:library_revision:v2', sha256: t.pins.library_revision.sha256 });
     expect(profile.body_schema).toBe('urn:adi-labs:content:profile:v1');
     expect((await asGym(`/content/task/${taskId}/versions/1`)).json().body_schema).toBe('urn:adi-labs:content:task:v1');
     expect((await asGym(`/content/task_cases/${taskId}.cases/versions/1`)).json().body_schema).toBe('urn:adi-labs:content:task_cases:v1');

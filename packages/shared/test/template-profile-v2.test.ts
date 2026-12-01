@@ -92,6 +92,13 @@ describe('the template form (checkProfileV2)', () => {
     (bad.sections as Record<string, unknown>[])[0] = { key: 'profiles', title: 'Profiles', kind: 'profile', level: 'project', fields: [field('market_segment', 'text', 'Market segment')] };
     expect(checkProfileV2(bad)).toEqual([expect.stringMatching(/^profiles\.market_segment: not a part of the operating profile/)]);
   });
+  it('D-158: SOPs need a rules section (they are published in the library revision with the approved rules)', () => {
+    const noRules = form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'library'));
+    expect(checkProfileV2(noRules)).toEqual(['sections: SOPs are published in the project’s library revision together with its approved rules, so a project-level "sop" section needs a project-level "rules" section']);
+    // Rules without SOPs are fine: the revision carries the rules alone (format v1.1).
+    const noSops = form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'sops' && s.key !== 'sop_links'));
+    expect(checkProfileV2(noSops)).toEqual([]);
+  });
   it('cases need the project’s dataset; a task rubric needs the declared scale; critical failure ids are unique', () => {
     const noInputs = form({}, (form().sections as Record<string, unknown>[]).filter((s) => s.key !== 'environment'));
     expect(checkProfileV2(noInputs)).toContain('sections: a task-level "cases" section starts each case from the project’s dataset, so the template needs a project-level "inputs" section (Environment and data)');

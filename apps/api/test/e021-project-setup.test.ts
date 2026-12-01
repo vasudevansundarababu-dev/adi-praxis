@@ -22,6 +22,8 @@ describe('E-021: the v2 form (sections by kind)', () => {
     const without = (key: string) => sections.filter((s) => s.key !== key);
     expect(checkProfileV2(uc2Profile({ sections: [...sections, { key: 'sops', title: 'Again', kind: 'sop', level: 'project' }] }))).toEqual(expect.arrayContaining(['sections.sops: duplicate section key', 'sections: at most one project-level "sop" section (found 2)']));
     expect(checkProfileV2(uc2Profile({ sections: without('sops') })).join(' ')).toContain('needs a project-level "sop" section');
+    // D-158: the SOPs are published with the approved rules, so a template with SOPs and no rules section is refused.
+    expect(checkProfileV2(uc2Profile({ sections: without('rules') }))).toEqual(['sections: SOPs are published in the project’s library revision together with its approved rules, so a project-level "sop" section needs a project-level "rules" section']);
     expect(checkProfileV2(uc2Profile({ declaredScale: undefined })).join(' ')).toContain('a task-level rubric needs the template’s declared scale');
     expect(checkProfileV2(uc2Profile({ titleField: 'facts.caseDate' })).join(' ')).toContain('must be a text field');
     expect(checkProfileV2(uc2Profile({ sections: [...sections, { key: 'extra', title: 'Extra', kind: 'safety', level: 'task' }] })).join(' ')).toContain('needs fields');

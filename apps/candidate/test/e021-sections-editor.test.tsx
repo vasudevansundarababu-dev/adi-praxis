@@ -178,6 +178,61 @@ describe('E-021: the sections editor', () => {
     expect(a11yProblems(m)).toEqual([]);
   });
 
+  it('a second form shape (UC4-like): no profile or facts; an output section with a pick list and a multi-select; the project’s own setting in View as agent', () => {
+    const uc4 = TemplateProfileV2Schema.parse({
+      schemaVersion: 'praxis.template_profile.v2',
+      profileId: 'test-aml-uc4-high-risk',
+      version: 1,
+      catalogWorkflowName: 'TEST High Risk Customer Review',
+      templateId: 'AML-UC4-TEST',
+      agentMode: 'MULTI',
+      titleField: 'scenario.title',
+      sections: [
+        { key: 'rules', title: 'Rules', kind: 'rules', level: 'project' },
+        { key: 'sops', title: 'SOPs', kind: 'sop', level: 'project' },
+        { key: 'environment', title: 'Environment and data', kind: 'inputs', level: 'project' },
+        { key: 'review_scope', title: 'Review scope', kind: 'constraints', level: 'project', fields: [f('scope', 'long_text', 'What a periodic review covers', { required: true })] },
+        { key: 'scenario', title: 'Scenario', kind: 'task', level: 'task', fields: [f('title', 'text', 'Task title', { required: true }), f('brief', 'long_text', 'What the agent is asked to do', { required: true }), f('reviewerNote', 'long_text', 'Note for reviewers', { visibility: 'private_reference' })] },
+        { key: 'deliverable', title: 'What the agent produces', kind: 'output', level: 'task', fields: [f('format', 'pick_list', 'Format', { required: true, options: [{ value: 'memo', label: 'Review memo' }, { value: 'checklist', label: 'Checklist' }] }), f('parts', 'multi_select', 'What it covers', { options: [{ value: 'ownership', label: 'Ownership' }, { value: 'source_of_wealth', label: 'Source of wealth' }] })] },
+        { key: 'sop_links', title: 'SOP', kind: 'sop', level: 'task' },
+        { key: 'cases', title: 'Test cases', kind: 'cases', level: 'task' },
+        { key: 'rubric', title: 'Rubric', kind: 'rubric', level: 'task' },
+      ],
+      declaredScale: { kind: 'anchored', criteria: 2, pointsEach: 50, total: 100, passMark: 60, criticalFailures: [{ id: 'CF-APPROVAL', text: 'Approval bypassed' }] },
+    });
+    const ctx: TaskContextV2 = {
+      ...CTX,
+      profiles: [],
+      sops: [{ sopId: 'EDD-01', title: 'Enhanced due diligence refresh (TEST)', version: 1 }],
+      rules: [{ ruleId: 'R-UC4-OWN', title: 'Effective ownership (TEST)' }],
+      environment: { id: 'aml-uc4-env', version: '1' },
+      dataset: { alias: 'uc4-cases', version: 1, versions: [{ version: 1, caseIds: ['HRC-401'], caseHashes: {}, caseEntities: {} }] },
+      projectSections: [{ key: 'review_scope', title: 'Review scope', kind: 'constraints', version: 1, values: { scope: 'Ownership and the approval route of a high-risk customer (TEST).' } }],
+    };
+    const out = { profile: { id: 'test-aml-uc4-high-risk', version: 1, model: 'v2' }, header: {}, sections: { scenario: { title: 'E01 Effective ownership (TEST)', brief: 'Compute effective ownership through each layer (TEST).', reviewerNote: 'Private reviewer note (TEST)' }, deliverable: { format: 'memo', parts: ['ownership'] }, sop_links: { primary: 'EDD-01', conditional: [] }, cases: { cases: [] }, rubric: {} } };
+    const at = (section: number, agent = false) => renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: uc4, output: out, taskContext: ctx })} form={uc4} ctx={ctx} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
+    const first = text(at(0));
+    // The template's task-level sections in its order, each by its own title (no Facts: the template has none).
+    const order = ['1. Scenario', '2. What the agent produces', '3. SOP', '4. Test cases', '5. Rubric', '6. Check and submit'].map((x) => first.indexOf(x));
+    expect(order.every((x) => x >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(first).not.toContain('Facts');
+    // The output section's own fields: a pick list and a multi-select, as declared.
+    const deliverable = at(1);
+    expect(deliverable).toMatch(/<option value="memo" selected="">/);
+    expect(deliverable).toMatch(/<input type="checkbox" checked=""\/>Ownership/);
+    expect(deliverable).toMatch(/<input type="checkbox"\/>Source of wealth/);
+    expect(a11yProblems(deliverable)).toEqual([]);
+    // The anchored scale is the template's (no profile changes nothing here).
+    expect(text(at(4))).toContain('three levels per criterion');
+    // View as agent: the project's review scope and the output section; never the private note, the cases or the rubric.
+    const agent = text(at(0, true));
+    expect(agent).toContain('Ownership and the approval route of a high-risk customer (TEST).');
+    expect(agent).toContain('What the agent produces');
+    expect(agent).not.toContain('Private reviewer note (TEST)');
+    expect(agent).toContain('Not shown to the agent: Scenario: private fields · Test cases · Rubric.');
+  });
+
   it('the expert reviewer reads a v2 task by kind, sees what the agent sees (with the profile’s visible parts), and comments per section (D-151)', () => {
     const view: ReviewView = {
       taskId: '00000000-0000-4000-8000-000000000031',

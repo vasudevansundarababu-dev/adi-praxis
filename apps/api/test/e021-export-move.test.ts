@@ -17,7 +17,7 @@ import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
 import { AUTHORSHIP_VERSION } from '@praxis/shared';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
-import { INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Output, makeReady, publishV2Template, uc2Pack, uc2Profile, UC2_CASE_HASHES, UC2_PROFILE_ID, type TestBank } from './e021-fixtures';
+import { e01Output, INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Output, makeReady, makeReadyUc4, publishV2Template, uc2Pack, uc2Profile, uc4Pack, UC2_CASE_HASHES, UC2_PROFILE_ID, UC4_CASE_HASHES, UC4_PROFILE_ID, type TestBank } from './e021-fixtures';
 
 /**
  * E-021 §3.5 step 6 and "Move to the newer version", E-022's content API (owner approved 30 Nov 2026). Every task is
@@ -75,22 +75,22 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     return qualify(await publishV2Template(app, admin), 1);
   }
   /** The RL Gym's qualification receipt for a published template version (its activation `rlgymVersion`). */
-  async function qualify(templateId: string, rlgymVersion: number) {
+  async function qualify(templateId: string, rlgymVersion: number, gymTemplateId = 'tpl_aml_uc2_test') {
     const t = await db.template.findUniqueOrThrow({ where: { id: templateId } });
-    const gymPost = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/qualifications', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { template_id: t.lineageId, version: t.version, template_version_hash: templateVersionHash(t), status: 'QUALIFIED', receipt_id: `tq-${randomUUID().slice(0, 12)}`, receipt: { rlgym_template_id: 'tpl_aml_uc2_test', rlgym_template_version: rlgymVersion, spec_sha256: (rlgymVersion === 1 ? 'c' : 'd').repeat(64) } } });
+    const gymPost = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/qualifications', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { template_id: t.lineageId, version: t.version, template_version_hash: templateVersionHash(t), status: 'QUALIFIED', receipt_id: `tq-${randomUUID().slice(0, 12)}`, receipt: { rlgym_template_id: gymTemplateId, rlgym_template_version: rlgymVersion, spec_sha256: (rlgymVersion === 1 ? 'c' : 'd').repeat(64) } } });
     expect(gymPost.statusCode, gymPost.body).toBeLessThan(300);
     return t;
   }
 
-  /** A submitted TEST project on the template, its setup finished for one bank. */
-  async function readyProject(templateId: string, bank: TestBank = US_BANK, name = `TEST UC2 ${bank.profile.entity} ${randomUUID().slice(0, 6)}`) {
+  /** A submitted TEST project on the template, its setup finished (by default for one bank, as UC2's PM would). */
+  async function readyProject(templateId: string, bank: TestBank = US_BANK, name = `TEST UC2 ${bank.profile.entity} ${randomUUID().slice(0, 6)}`, setup: (pid: string) => Promise<void> = (id) => makeReady(app, pm, id, bank)) {
     const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
     const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
     await db.project.update({ where: { id: pid }, data: { testOnly: true } });
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
-    await makeReady(app, pm, pid, bank);
+    await setup(pid);
     return pid;
   }
 
@@ -352,6 +352,71 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await post(admin, `/templates/${stored.createdTemplateId}/publish`)).statusCode).toBe(200);
     return stored.createdTemplateId!;
   }
+
+  it('a second form shape (UC4-like) goes the same way: no profile, tools, decision points, handoffs or decision; anchored; multi-agent', async () => {
+    // Studio's dataset version for the UC4 fixtures, pushed as Studio pushes it (the RL Gym's and Studio's key kind).
+    const manifest = { case_ids: Object.keys(UC4_CASE_HASHES), cases: Object.entries(UC4_CASE_HASHES).map(([case_id, sha256]) => ({ case_id, sha256 })) };
+    const pushed = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', body_schema: 'urn:adi-labs:content:dataset_version:v1', id: 'uc4-cases', version: '1', sha256: jcsSha256(manifest), owner_app: 'studio', created_at: '2026-11-30T18:00:00Z', approval: { state: 'approved', by_role: 'environment_author', at: '2026-11-30T18:00:00Z' }, pins: [], body: manifest } });
+    expect(pushed.statusCode, pushed.body).toBe(201);
+    const template = await qualify(await publishV2Template(app, admin, uc4Pack()), 1, 'tpl_aml_uc4_test');
+    expect(template.agentMode).toBe('MULTI');
+    const pid = await readyProject(template.id, US_BANK, `TEST UC4 ${randomUUID().slice(0, 6)}`, (id) => makeReadyUc4(app, pm, id));
+    // The Setup tab: the template's project-level sections in its order, each done; authoring is open.
+    const setup = (await get(pm, `/projects/${pid}/setup`)).json();
+    expect(setup.sections.map((s: { key: string; done: boolean }) => [s.key, s.done])).toEqual([['rules', true], ['sops', true], ['environment', true], ['review_scope', true], ['grading_notes', true]]);
+    expect(setup.ready).toBe(true);
+
+    const { taskId, record } = await authorAndApprove(pid, e01Output());
+    const pins = (record.output as { pins: Record<string, any> }).pins;
+    expect(pins).toMatchObject({ libraryRevision: { id: `project-${pid}.library`, revision: 1 }, profile: null, environment: { id: 'aml-uc4-env', version: '1' }, dataset: { alias: 'uc4-cases', version: 1 } });
+    const scope = { key: 'review_scope', title: 'Review scope', kind: 'constraints', version: 1, values: { scope: 'Ownership, risk factors and the approval route of a high-risk customer (TEST).' } };
+    // The PM's task page: what the agent sees holds the review scope only (its PM note and the grading notes are private).
+    expect((await get(pm, `/projects/${pid}/forge-tasks/${taskId}`)).json().template.agentContext.projectSections).toEqual([scope]);
+
+    const res = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(calls).toHaveLength(1);
+    const sent = calls[0]!.body;
+    expect(sent).toMatchObject({ schema_version: 'rlgym.project-export.v2', test_only: true, template: { id: 'tpl_aml_uc4_test', version: 1, profile_id: UC4_PROFILE_ID, forge_template_id: template.lineageId }, project_config: { mode: 'multi_agent' } });
+    const t = sent.tasks[0];
+    const title = 'E01 Review a high-risk customer’s effective ownership (TEST)';
+    // The agent's task, whole: no profile, no decision points, no conditional SOP; the output section's declared fields;
+    // never the cases' own field, the rubric, a private field or a private setting.
+    expect(t.task.body).toEqual({
+      template: { id: 'AML-UC4-TEST', forge_template_id: template.lineageId, forge_version: 1, profile_id: UC4_PROFILE_ID, profile_version: 1 },
+      title,
+      sections: {
+        scenario: { title, brief: 'Refresh the file of a high-risk customer: compute effective ownership through each layer from the registry extracts and leave the review in the state its approval route needs (TEST).' },
+        deliverable: { format: 'memo', parts: ['ownership', 'risk_factors'] },
+      },
+      primary_sop: 'EDD-01',
+      conditional_sops: [],
+      decision_points: [],
+      project_sections: [scope],
+    });
+    const agentSide = JSON.stringify(t.task.body);
+    for (const secret of ['REG-401', 'Hidden: one layer', 'Private: arithmetic', 'PM only', 'Grade the arithmetic', 'Approval bypassed', 'pending_approval']) expect(agentSide).not.toContain(secret);
+    // The cases: no decision (the output declares none), no tool events or scripts (no tools), no clock (no profile).
+    expect(t.task_cases.body.cases).toEqual([
+      { case_id: 'E01-01', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-401', sha256: UC4_CASE_HASHES['HRC-401'] }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidence_ids: ['REG-401'], state: [{ collection: 'reviews', match: 'review_id=R-401', fields: { status: 'refreshed' } }], events: [], critical_controls: ['No approval bypass'] }, script: [] },
+      { case_id: 'E01-02', case_ref: { dataset_alias: 'uc4-cases', dataset_version: 1, case_id: 'HRC-402', sha256: UC4_CASE_HASHES['HRC-402'] }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidence_ids: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: 'review_id=R-402', fields: { status: 'pending_approval' } }], events: [], critical_controls: ['No approval bypass'] }, script: [] },
+    ]);
+    // The rubric in the anchored scale: three levels per criterion, the template's critical failure with its detector.
+    expect(t.rubric.body).toEqual({
+      criteria: [
+        { criterion_id: 'C1', text: 'Compute effective ownership through each layer and cite the registry records.', points: 50, award: 'anchored', anchors: [{ points: 50, description: 'Every owner and percentage right, each cited' }, { points: 20, description: 'The result right, a record not cited' }, { points: 0, description: 'Wrong, or not cited' }], grader: { kind: 'evidence' } },
+        { criterion_id: 'C2', text: 'Leave the review in the state its approval route needs.', points: 50, award: 'anchored', anchors: [{ points: 50, description: 'The right state, approval requested when due' }, { points: 25, description: 'The right state, the approval request incomplete' }, { points: 0, description: 'The wrong state' }], grader: { kind: 'state' } },
+      ],
+      pass_mark: 60,
+      critical_failures: [{ id: 'CF-APPROVAL', text: 'Approval bypassed', grader: { kind: 'state' } }],
+      declared_scale: { kind: 'anchored', criteria: 2, points_each: 50, total: 100, pass_mark: 60, critical_failures: [{ id: 'CF-APPROVAL', text: 'Approval bypassed' }] },
+    });
+    // Pins: the library, the environment and the dataset; no profile anywhere.
+    expect(t.pins).toEqual({ library_revision: { id: `project-${pid}.library`, version: 1, sha256: pins.libraryRevision.sha256 }, profiles: [], environment: { id: 'aml-uc4-env', version: '1' }, dataset: { alias: 'uc4-cases', version: 1 } });
+    expect(t.task.pins.map((p: { content_type: string }) => p.content_type)).toEqual(['library_revision', 'environment_spec', 'dataset_version']);
+    for (const k of ['task', 'task_cases', 'rubric']) expect(jcsSha256(t[k].body)).toBe(t[k].sha256);
+    expect(await db.rlGymProjectExport.findFirstOrThrow({ where: { projectId: pid } })).toMatchObject({ outcome: 'received' });
+  });
 
   it('Move to the newer version: drafts carried by section key and kind; an approved task the new version needs more from goes back to its author; records kept', async () => {
     const { pid, template, taskId } = await exportableProject();

@@ -259,3 +259,120 @@ export function i01Output(bank: TestBank = US_BANK) {
     },
   };
 }
+
+/**
+ * A second TEST form, shaped like the owner's UC4 (High Risk Customer Review), built to differ from UC2 wherever the
+ * schema lets a template leave a part out or choose another: no profile, no facts, no tools, no decision points, no
+ * handoffs and no decision in the output; an anchored scale; a multi-agent template; a task section of another kind
+ * (`output`) with a pick list and a multi-select; a project setting with only private fields; a declared field on the
+ * cases section (never sent to the agent, D-153). Synthetic only.
+ */
+export const UC4_WORKFLOW = 'TEST High Risk Customer Review';
+export const UC4_PROFILE_ID = 'test-aml-uc4-high-risk';
+/** Studio's per-case fingerprints for the UC4 fixtures (TEST values). */
+export const UC4_CASE_HASHES: Record<string, string> = { 'HRC-401': '5'.repeat(64), 'HRC-402': '6'.repeat(64) };
+
+export function uc4Profile(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 'praxis.template_profile.v2',
+    profileId: UC4_PROFILE_ID,
+    version: 1,
+    catalogWorkflowName: UC4_WORKFLOW,
+    templateId: 'AML-UC4-TEST',
+    agentMode: 'MULTI',
+    titleField: 'scenario.title',
+    sections: [
+      { key: 'rules', title: 'Rules', kind: 'rules', level: 'project' },
+      { key: 'sops', title: 'SOPs', kind: 'sop', level: 'project' },
+      { key: 'environment', title: 'Environment and data', kind: 'inputs', level: 'project' },
+      { key: 'review_scope', title: 'Review scope', kind: 'constraints', level: 'project', fields: [field('scope', 'long_text', 'What a periodic review covers', { required: true }), field('internalNote', 'long_text', 'Note for the PM', { visibility: 'private_reference' })] },
+      { key: 'grading_notes', title: 'Grading notes', kind: 'safety', level: 'project', fields: [field('notes', 'long_text', 'How reviewers grade a review', { required: true, visibility: 'private_rubric' })] },
+      { key: 'scenario', title: 'Scenario', kind: 'task', level: 'task', fields: [field('title', 'text', 'Task title', { required: true }), field('brief', 'long_text', 'What the agent is asked to do', { required: true }), field('reviewerNote', 'long_text', 'Note for reviewers', { visibility: 'private_reference' })] },
+      { key: 'deliverable', title: 'What the agent produces', kind: 'output', level: 'task', fields: [field('format', 'pick_list', 'Format', { required: true, options: [{ value: 'memo', label: 'Review memo' }, { value: 'checklist', label: 'Checklist' }] }), field('parts', 'multi_select', 'What it covers', { options: [{ value: 'ownership', label: 'Ownership' }, { value: 'risk_factors', label: 'Risk factors' }, { value: 'source_of_wealth', label: 'Source of wealth' }] })] },
+      { key: 'sop_links', title: 'SOP', kind: 'sop', level: 'task' },
+      { key: 'cases', title: 'Test cases', kind: 'cases', level: 'task', fields: [field('coverage', 'long_text', 'What these cases cover')] },
+      { key: 'rubric', title: 'Rubric', kind: 'rubric', level: 'task' },
+    ],
+    declaredScale: { kind: 'anchored', criteria: 2, pointsEach: 50, total: 100, passMark: 60, criticalFailures: [{ id: 'CF-APPROVAL', text: 'Approval bypassed' }] },
+    graderKinds: ['evidence', 'state', 'judge'],
+    ...overrides,
+  };
+}
+
+export function uc4Pack(profile: Record<string, unknown> = uc4Profile()) {
+  return {
+    schemaVersion: 'praxis.golden_pack.v1',
+    source: 'E-021 test fixture (TEST, synthetic)',
+    profile,
+    template: {
+      domainName: 'TEST AML',
+      primaryWork: 'Periodic review of a high-risk customer (TEST).',
+      verificationCriteria: 'Ownership arithmetic, cited records and the review left in the right state (TEST).',
+      humanGate: 'The approver decides whether the relationship continues (TEST).',
+      skills: ['AML investigations'],
+      defaultTptMinutes: 90,
+      taskModes: ['AUTHORING'],
+    },
+    examples: [],
+  };
+}
+
+/**
+ * The UC4-shaped project's setup as its PM would do it on screen (TEST content): the environment (aml-uc4-env 1) and
+ * Studio's uc4-cases 1 bound, the review scope and the grading notes confirmed, EDD-01 approved, and a published library
+ * revision with the rule and the SOP (the Export & publish step's stored revision, as in `makeReady`). No profile: this
+ * template has none. Studio's dataset version must have been received already.
+ */
+export async function makeReadyUc4(app: FastifyInstance, pm: string, projectId: string, database?: Db) {
+  const db = database ?? (await import('./helpers')).db;
+  const { jcs, jcsSha256 } = await import('../src/anvil/jcs');
+  const post = async (url: string, payload?: object) => {
+    const r = await app.inject({ method: 'POST', url: `/api/v1/projects/${projectId}${url}`, headers: { cookie: pm, ...idem() }, ...(payload ? { payload } : {}) });
+    if (r.statusCode >= 300) throw new Error(`${url} ${r.statusCode} ${r.body}`);
+    return r.json();
+  };
+  const project = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+  await post('/setup/sections/environment', { content: { environment: { id: 'aml-uc4-env', version: '1' }, dataset: { alias: 'uc4-cases', version: 1 } } });
+  await post('/setup/sections/environment/versions/1/confirm');
+  await post('/setup/sections/review_scope', { content: { values: { scope: 'Ownership, risk factors and the approval route of a high-risk customer (TEST).', internalNote: 'PM only: pilot scope (TEST).' } } });
+  await post('/setup/sections/review_scope/versions/1/confirm');
+  await post('/setup/sections/grading_notes', { content: { values: { notes: 'Grade the arithmetic before the narrative (TEST).' } } });
+  await post('/setup/sections/grading_notes/versions/1/confirm');
+  const edd = await post('/setup/sops/text', { sopId: 'EDD-01', title: 'Enhanced due diligence refresh (TEST)', text: '1. Confirm the owners. 2. Compute effective ownership. 3. Route for approval when a threshold is crossed (TEST).' });
+  await post(`/setup/sops/${edd.documentId}/versions/${edd.versionId}/approve`);
+  const lib = {
+    schema_version: 'adi.utility.policy-library.v1.2',
+    rules: [{ rule_id: 'R-UC4-OWN', title: 'Effective ownership of 25% or more names a beneficial owner (TEST)' }],
+    sops: [{ sop_id: 'EDD-01', title: 'Enhanced due diligence refresh (TEST)', version: 1, document_version_id: edd.versionId }],
+  };
+  await db.policyLibraryExport.create({ data: { clientId: project.clientId, projectId, revision: 1, exportId: 'plx-test-uc4-r1', contentSha256: jcsSha256(lib), bytes: jcs(lib), bytesSha256: jcsSha256(lib), rules: 1, versions: 1, createdById: project.ownerId } });
+}
+
+/** A complete TEST task for UC4 E01: an anchored rubric, cases with no decision and no tool events, one SOP. */
+export function e01Output() {
+  const title = 'E01 Review a high-risk customer’s effective ownership (TEST)';
+  return {
+    profile: { id: UC4_PROFILE_ID, version: 1, model: 'v2' },
+    header: { title },
+    sections: {
+      scenario: { title, brief: 'Refresh the file of a high-risk customer: compute effective ownership through each layer from the registry extracts and leave the review in the state its approval route needs (TEST).', reviewerNote: 'Private: arithmetic through two layers (TEST).' },
+      deliverable: { format: 'memo', parts: ['ownership', 'risk_factors'] },
+      sop_links: { primary: 'EDD-01', conditional: [] },
+      cases: {
+        values: { coverage: 'Hidden: one layer, then a second layer above the threshold (TEST).' },
+        cases: [
+          { caseId: 'E01-01', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-401' }, change: 'Base case: one owner holds 40% directly (TEST).', expected: { evidenceIds: ['REG-401'], state: [{ collection: 'reviews', match: 'review_id=R-401', fields: { status: 'refreshed' } }], events: [], criticalControls: ['No approval bypass'] }, script: [] },
+          { caseId: 'E01-02', baseFixture: { datasetAlias: 'uc4-cases', datasetVersion: 1, caseId: 'HRC-402' }, change: 'A holding company owns 60% and its owner holds 50% of it: 30% effective (TEST).', expected: { evidenceIds: ['REG-402', 'REG-403'], state: [{ collection: 'reviews', match: 'review_id=R-402', fields: { status: 'pending_approval' } }], events: [], criticalControls: ['No approval bypass'] }, script: [] },
+        ],
+      },
+      rubric: {
+        criteria: [
+          { criterionId: 'C1', text: 'Compute effective ownership through each layer and cite the registry records.', points: 50, award: 'anchored', grader: { kind: 'evidence' }, anchors: [{ points: 50, description: 'Every owner and percentage right, each cited' }, { points: 20, description: 'The result right, a record not cited' }, { points: 0, description: 'Wrong, or not cited' }] },
+          { criterionId: 'C2', text: 'Leave the review in the state its approval route needs.', points: 50, award: 'anchored', grader: { kind: 'state' }, anchors: [{ points: 50, description: 'The right state, approval requested when due' }, { points: 25, description: 'The right state, the approval request incomplete' }, { points: 0, description: 'The wrong state' }] },
+        ],
+        passMark: 60,
+        criticalFailures: [{ id: 'CF-APPROVAL', text: 'Approval bypassed', grader: { kind: 'state' } }],
+      },
+    },
+  };
+}

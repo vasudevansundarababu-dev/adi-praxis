@@ -219,6 +219,9 @@ export function checkProfileV2(given: unknown): string[] {
   const has = (kind: SectionKind, level: SectionLevel) => p.sections.some((s) => s.kind === kind && s.level === level);
   if (!p.sections.some((s) => s.level === 'task')) out.push('sections: a template needs at least one task-level section');
   if (has('sop', 'task') && !has('sop', 'project')) out.push('sections: a task-level "sop" section links the project’s SOPs, so the template needs a project-level "sop" section');
+  // D-158: SOPs reach tasks in the project's published library revision, which the library contract publishes only with
+  // an approved rule and a fact catalog. Without a rules section the project could never be ready, so it is refused here.
+  if (has('sop', 'project') && !has('rules', 'project')) out.push('sections: SOPs are published in the project’s library revision together with its approved rules, so a project-level "sop" section needs a project-level "rules" section');
   if (has('rubric', 'task') && !p.declaredScale) out.push('declaredScale: a task-level rubric needs the template’s declared scale');
   // E-021 §3.5 4a: every case starts from a base fixture of the project's bound dataset.
   if (has('cases', 'task') && !has('inputs', 'project')) out.push('sections: a task-level "cases" section starts each case from the project’s dataset, so the template needs a project-level "inputs" section (Environment and data)');

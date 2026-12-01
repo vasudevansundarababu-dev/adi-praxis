@@ -110,16 +110,38 @@ export async function approvedClauses(tx: Db | Tx, clientId: string, projectId: 
   });
 }
 
+/** What starting a project's catalog from its template gives: the catalog, or why there is none (D-162). */
+export type TemplateCatalog = { ok: true; catalog: FactCatalog } | { ok: false; code: 'NO_TEMPLATE_FACTS' | 'TEMPLATE_CATALOG_UNREADABLE'; message: string };
+
+/** An environment catalog's name in policy bindings, "<id>@<version>" (Studio's; the library revision names it exactly). */
+const CATALOG_NAME = /^([a-z][a-z0-9_.:-]{1,199})@([1-9][0-9]*)$/;
+
+/** Why a catalog name can't be read. A full-width ＠ looks like @ on screen, so the first character that isn't plain ASCII is named. */
+function unreadableName(name: string): string {
+  const chars = [...name];
+  const i = chars.findIndex((ch) => ch.codePointAt(0)! > 0x7e || ch.codePointAt(0)! < 0x20);
+  const shown = chars.length > 120 ? `${chars.slice(0, 120).join('')}…` : name;
+  const why = i >= 0 ? ` Character ${i + 1} is U+${chars[i]!.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}, not plain ASCII.` : '';
+  return `The template names its fact catalog "${shown}", which isn’t a name of the form <id>@<version> (for example aml-test.facts@1).${why} It can’t be loaded under that name, and the environment refuses a catalog under any other name. Studio corrects the template’s policy bindings.`;
+}
+
 /**
- * A first project fact catalog from the facts the template binds (policy_bindings.facts), so the PM does not have to
- * type JSON. A binding entry may carry type, label and allowed_values (fact-catalog.v1 fields); otherwise the fact is
- * text, available from case data. The PM can edit it afterwards; saving makes a new version.
+ * A first project fact catalog from the template's policy bindings, so the PM does not have to type JSON. A binding
+ * entry may carry type, label and allowed_values (fact-catalog.v1 fields); otherwise the fact is text, available from
+ * case data. The PM can edit it afterwards; saving makes a new version.
+ * - Bindings that name the environment's catalog ("<id>@<version>", KYC Judgment v1 C1/C2) give it that identity, so the
+ *   policy library names the catalog the environment resolves conditions with (G5). D-162: also with no facts
+ *   (`facts: []`, Studio's AML TEST templates, whose rules have no conditions).
+ * - D-162: a name that can't be read is refused with the reason. It is never replaced by a project-scope catalog,
+ *   whose library the environment would refuse at every reset.
+ * - Bindings with facts and no name give a project-scope catalog, as before.
  */
-export function catalogFromTemplate(anvilSpec: unknown, projectId: string): FactCatalog | null {
-  if (!isObj(anvilSpec)) return null;
+export function templateCatalog(anvilSpec: unknown, projectId: string): TemplateCatalog {
+  const none = { ok: false, code: 'NO_TEMPLATE_FACTS', message: 'This project’s template does not bind any policy facts yet, so there is nothing to start from. Studio adds them to the template (policy bindings).' } as const;
+  if (!isObj(anvilSpec)) return none;
   const exec = isObj(anvilSpec.execution) ? anvilSpec.execution : {};
   const b = [isObj(anvilSpec.policies) ? anvilSpec.policies.policy_bindings : undefined, isObj(exec.policies) ? exec.policies.policy_bindings : undefined, exec.policy_bindings].find(isObj);
-  if (!b || !Array.isArray(b.facts)) return null;
+  if (!b || !Array.isArray(b.facts)) return none;
   const facts = b.facts.filter(isObj).flatMap((f) => {
     const id = typeof f.fact === 'string' ? f.fact : '';
     if (!/^[a-z][a-z0-9_]{0,63}$/.test(id)) return [];
@@ -128,11 +150,15 @@ export function catalogFromTemplate(anvilSpec: unknown, projectId: string): Fact
     const label = typeof f.label === 'string' && f.label ? f.label : id.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
     return [{ id, label, type: allowed?.length && type === 'string' ? ('enum' as const) : type, ...(allowed?.length ? { allowed_values: allowed } : {}), availability: 'case_data' }];
   });
-  if (!facts.length) return null;
+  // An empty catalog only when the template binds an empty list: entries that were all unreadable are not "no facts".
+  if (!facts.length && b.facts.length) return none;
   const unique = facts.filter((f, i) => facts.findIndex((x) => x.id === f.id) === i);
-  // KYC Judgment v1 (C1/C2): bindings that name the environment's catalog ("<id>@<version>") give it that identity, so the
-  // policy library names the catalog the environment resolves conditions with.
-  const env = typeof b.fact_catalog === 'string' ? /^([a-z][a-z0-9_.:-]{1,199})@([1-9][0-9]*)$/.exec(b.fact_catalog) : null;
-  if (env) return FactCatalog.parse({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: env[1], version: Number(env[2]), owner: { kind: 'environment_version', id: b.fact_catalog }, facts: unique });
-  return FactCatalog.parse({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'project.facts', version: 1, owner: { kind: 'project_scope', id: projectId }, facts: unique });
+  const name = typeof b.fact_catalog === 'string' ? b.fact_catalog : '';
+  if (name) {
+    const env = CATALOG_NAME.exec(name);
+    if (!env) return { ok: false, code: 'TEMPLATE_CATALOG_UNREADABLE', message: unreadableName(name) };
+    return { ok: true, catalog: FactCatalog.parse({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: env[1], version: Number(env[2]), owner: { kind: 'environment_version', id: name }, facts: unique }) };
+  }
+  if (!unique.length) return none;
+  return { ok: true, catalog: FactCatalog.parse({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'project.facts', version: 1, owner: { kind: 'project_scope', id: projectId }, facts: unique }) };
 }

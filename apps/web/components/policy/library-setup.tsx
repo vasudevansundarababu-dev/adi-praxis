@@ -244,7 +244,8 @@ export function ExportList({ projectId, exports }: { projectId: string; exports:
   );
 }
 
-export function LibrarySetupPanel({ projectId, documents, catalog, exports }: { projectId: string; documents: LibraryDocument[]; catalog: { version: number | null; catalogId: string | null }; exports: LibraryExportRow[] }) {
+/** D-162: `catalog.facts` is the number of facts in the loaded catalog; an environment's catalog may have none (AML TEST). */
+export function LibrarySetupPanel({ projectId, documents, catalog, exports }: { projectId: string; documents: LibraryDocument[]; catalog: { version: number | null; catalogId: string | null; facts?: number }; exports: LibraryExportRow[] }) {
   return (
     <section aria-labelledby="libsetup-h" className="mt-8 rounded-md border border-line p-4" data-library-setup>
       <h2 id="libsetup-h" className="text-lg font-semibold">
@@ -254,7 +255,9 @@ export function LibrarySetupPanel({ projectId, documents, catalog, exports }: { 
       <h3 className="mt-3 font-medium">Documents</h3>
       <DocumentDetailsList projectId={projectId} documents={documents} />
       <h3 className="mt-4 font-medium">Facts</h3>
-      <p className="text-sm">{catalog.version ? `Fact catalog: ${catalog.catalogId ?? 'project'} (version ${catalog.version}).` : 'No fact catalog yet: conditions can’t be checked.'}</p>
+      <p className="text-sm" data-catalog-summary>
+        {catalog.version ? `Fact catalog: ${catalog.catalogId ?? 'project'} (version ${catalog.version}).${catalog.facts === 0 ? ' It has no facts, so the rules here have no conditions.' : ''}` : 'No fact catalog yet: conditions can’t be checked.'}
+      </p>
       {!catalog.version && (
         <div className="mt-2">
           <LoadCatalogButton projectId={projectId} />

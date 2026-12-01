@@ -3318,3 +3318,21 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Help:** help/3.14 explains the choice.
 - **What it changes:** only the export. A test project's exports carry `test_only: true` (as since 25 Nov), so the RL Gym labels them TEST and never puts them on a leaderboard. Staffing, tasks, reviews and approvals work as in any project.
 - **Unchanged:** every existing project, KYC project f66dbf90 among them, and the job that makes the KYC Judgment test project. No migration: the column exists since 25 Nov.
+
+## D-162: the environment’s fact catalog loads with no facts; a catalog name that can’t be read is refused (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found while preparing the rehearsal:** Studio’s AML TEST templates (UC2–UC4) bind `policy_bindings = {fact_catalog: "aml-test.facts@1", facts: []}`: their rules have no conditions, so they bind no facts. Every TEST environment spec names the same catalog (`input.library.fact_catalog_version`), and the RL Gym’s admission and Studio’s engine check that each library revision names it exactly (G5).
+  - "Load the environment’s fact catalog" refused such a template ("does not bind any policy facts yet"). A project can’t publish a library revision without a catalog (D-158), so none of the six rehearsal projects could have published one.
+  - Separately, a catalog name Authoring couldn’t read (anything but `<id>@<version>`, a full-width ＠ included) was replaced, without a word, by a project-scope catalog `project.facts@1`, whose library the environment refuses at every reset.
+- **Options:**
+  - (a) Load the environment’s catalog under its name even with no facts; refuse a name that can’t be read, saying why. Pros: Studio’s TEST templates work as designed, with no Studio change; the name the environment checks is kept; one function and one route; a wrong name shows on the Policies screen, before any rule work. Cons: a catalog with no facts allows only rules without conditions (a condition naming a fact fails the checks, as before); a template that forgot its facts now loads an empty catalog instead of being refused, which the screen says ("It has no facts…").
+  - (b) Studio adds a fact list on its Tools tab, so the TEST templates bind facts no rule uses. Pros: no Authoring change. Cons: Studio builds a screen for unused facts; bound facts move the projects to the review-queue approval route (D-091); the release waits for it.
+  - (c) The PM types the catalog as JSON in the clause panel (owner `environment_version`). Pros: no code. Cons: a technical step the rehearsal must report as a gap; one wrong character fails G5.
+  - (d) A project-scope catalog. Refused at every reset (G5), so not an option.
+- **Picked (a).**
+- **Now:**
+  - **Load:** a binding that names the environment’s catalog loads it under that exact name (owner `environment_version`), also with `facts: []`. The catalog is empty only when the template binds an empty list; a list whose entries were all unreadable gives nothing to start from, as before.
+  - **Refused:** a name that isn’t `<id>@<version>` gets 422 `TEMPLATE_CATALOG_UNREADABLE`, with the name and, when there is one, the first character that isn’t plain ASCII (a full-width ＠ looks like @ on screen). Nothing is saved, and no project-scope catalog takes its place.
+  - **Audit and answer:** the `policy.fact_catalog_saved` audit and the answer name the catalog (`aml-test.facts@1`).
+  - **Screen:** Library setup says "It has no facts, so the rules here have no conditions." for a loaded catalog with none.
+- **Unchanged:** facts with no name give a project-scope catalog; no bindings give nothing to start from; a project that already has a catalog is untouched (loading is refused once it has one), KYC project f66dbf90 among them. The approval route stays as in D-091: with no bound facts, rules are approved with the Apply tick. No migration.
+- **Also found:** Authoring’s rule ids carry an `R-` prefix, so a rule keyed `AML-TEST-ESC-01` is `R-AML-TEST-ESC-01` in the revision. The worked examples’ TEST rule ids need no change: a template’s own examples are checked without a project, so not against any library.

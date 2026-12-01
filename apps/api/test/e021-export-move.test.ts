@@ -224,6 +224,12 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(jcsSha256(profile.body)).toBe(profile.sha256);
     const lib = (await asGym(`/content/library_revision/project-${pid}.library/versions/1`)).json();
     expect(lib.sha256).toBe(t.pins.library_revision.sha256);
+    // D-165: each type at its agreed body major (contracts-e022 §5–9); the RL Gym reads library_revision v2 only.
+    expect(lib.body_schema).toBe('urn:adi-labs:content:library_revision:v2');
+    expect(profile.body_schema).toBe('urn:adi-labs:content:profile:v1');
+    expect((await asGym(`/content/task/${taskId}/versions/1`)).json().body_schema).toBe('urn:adi-labs:content:task:v1');
+    expect((await asGym(`/content/task_cases/${taskId}.cases/versions/1`)).json().body_schema).toBe('urn:adi-labs:content:task_cases:v1');
+    expect(byHash.json().body_schema).toBe('urn:adi-labs:content:rubric:v1');
     expect((await asGym(`/content/task/${randomUUID()}/versions`)).statusCode).toBe(404);
     // Staff sessions can't read the service content API.
     expect((await get(pm, `/content/task/${taskId}/versions`)).statusCode).toBe(403);

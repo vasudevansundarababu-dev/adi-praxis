@@ -3370,3 +3370,14 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **SME app:** "Run checks" shows the note as a status message under the checks; the older conversation workbench's similarity review shows it instead of "0 nearby case(s)". A failed check now shows the service's reason when it names one (a rate limit, say); an unexpected failure keeps "Could not run the checks. Try again."
 - **Unchanged:** Submit, the duplicate check itself, what is recorded on submit, and every task. No migration.
 - **Not a code matter (for the owner):** the local stack's Vertex calls need the owner's Google sign-in renewed (`gcloud auth application-default login`). Until then, no task on the local stack can be submitted.
+\n
+## D-165: each content type is labelled with its agreed body major; library_revision is v2 (the UC2–UC4 rehearsal's first export; 1 Dec 2026)
+- **Found by the rehearsal (R-17):** the first TEST export (UC2 India, `exp-6da6afd385b3e90f`) was refused by the RL Gym: "library_revision body schema 'urn:adi-labs:content:library_revision:v1' is not one the RL Gym reads (urn:adi-labs:content:library_revision:v2)". Nothing was imported.
+- **Cause:** Authoring labelled every content type `:v1` (`bodySchemaOf`). contracts-e022 agrees each type's major: `library_revision` v2 (§5, E-012, adds SOPs); `profile`, `task`, `task_cases` and `rubric` v1 (§6–9). Studio had the same class of slip with `environment_spec` (fixed on its side the same night).
+- **Options:**
+  - (a) Label each type with its agreed major: `library_revision` v2, the others v1. Pros: what the contract says; the label isn't part of the body, so no hash, pin or stored envelope changes; the library revision's envelope is built when served, so every revision (the six TEST ones too) is served right at once. Cons: none found.
+  - (b) Ask the RL Gym to accept v1 as well. Pros: no Authoring change. Cons: against the agreed contract; the label would mean nothing.
+  - (c) Re-issue the revisions. Pros: none; the bodies are right. Cons: new revisions and pins for a label.
+- **Picked (a).**
+- **Now:** `BODY_MAJOR` names each type's major and `bodySchemaOf` reads it. The content API test checks all five labels.
+- **Unchanged:** every body, hash and pin; the stored task, task_cases and rubric envelopes (v1, as agreed); KYC's export (v1 path). No migration.

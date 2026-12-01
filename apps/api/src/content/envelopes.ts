@@ -16,7 +16,13 @@ import { datasetVersions, projectSectionsNow } from '../projects/task-context';
  */
 export const CONTENT_ENVELOPE = 'adi.content.v1' as const;
 export type ContentType = 'library_revision' | 'profile' | 'task' | 'task_cases' | 'rubric';
-export const bodySchemaOf = (type: ContentType) => `urn:adi-labs:content:${type}:v1`;
+/**
+ * Each content type's agreed body major (contracts-e022 §5–9): `library_revision` v2 (E-012, adds SOPs); `profile`, `task`,
+ * `task_cases` and `rubric` v1. D-165 (the UC2–UC4 rehearsal): every type was labelled v1, so the RL Gym, which reads
+ * library_revision v2 only, refused the first TEST export. The label isn't part of the body, so no hash changes.
+ */
+export const BODY_MAJOR: Readonly<Record<ContentType, number>> = { library_revision: 2, profile: 1, task: 1, task_cases: 1, rubric: 1 };
+export const bodySchemaOf = (type: ContentType) => `urn:adi-labs:content:${type}:v${BODY_MAJOR[type]}`;
 export interface ContentPin {
   content_type: string;
   id: string;

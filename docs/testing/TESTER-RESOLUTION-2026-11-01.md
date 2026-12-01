@@ -2,6 +2,28 @@
 
 ## Active request and checkpoint
 
+### Staffing decline history — 30 November 2026, local checkpoint
+
+#166: match responses include latest decline metadata scoped to the authorized
+project/client and matched SME users. Board displays the prior reason separately
+from current availability. Counts and assignment eligibility remain unchanged.
+Regression declines a proposal, reruns matching, checks reason/available status,
+zero proposed and unchanged shortfall; a newer decline in another project must
+not leak, and an unrelated PM receives404 without the reason.
+
+Passed selection35, full isolated API480/29, workspace typecheck, production
+build and diff check. Focused real-page browser regression passed (1 test):
+the declined expert shows the prior reason and current Available status; a
+no-history expert shows Available without a decline message. Synthetic fixture
+records are prepared only on a guarded isolated local database; they do not
+establish candidate eligibility or human approval. Publication and deployment
+remain pending. GCP reauthentication is still required for cloud access.
+
+Reproduce after the guarded e2e-payruns staff seed with the same isolated database
+and Redis overrides: `pnpm exec playwright test -c e2e tester-decline-history.spec.ts`.
+The test creates a project via real APIs and calls `scripts/e2e-decline.ts` for
+synthetic match/history rows; production auth and staffing gates remain unchanged.
+
 ### Duplicate careers application — 30 November 2026, local checkpoint
 
 #165: candidate application form translates ALREADY_SUBMITTED into guidance

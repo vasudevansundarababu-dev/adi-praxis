@@ -284,6 +284,7 @@ function Row(props: {
         <td className="px-3 py-2">{i.lastValidatedAt ? new Date(i.lastValidatedAt).toLocaleDateString() : '—'}</td>
         <td className="px-3 py-2">
           {i.status === 'ASSIGNED' ? <span className="font-medium text-success">Accepted</span> : i.status === 'PROPOSED' ? <span className="font-medium text-warning">Proposed · awaiting reply</span> : 'Available'}
+          {i.lastDecline && <p className="mt-1 max-w-xs whitespace-pre-wrap text-fg-muted">Previously declined: {i.lastDecline.reason || 'No reason provided'}</p>}
         </td>
         {staffing && (
           <td className="whitespace-nowrap px-3 py-2">

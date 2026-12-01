@@ -3381,3 +3381,18 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Picked (a).**
 - **Now:** `BODY_MAJOR` names each type's major and `bodySchemaOf` reads it. The content API test checks all five labels.
 - **Unchanged:** every body, hash and pin; the stored task, task_cases and rubric envelopes (v1, as agreed); KYC's export (v1 path). No migration.
+\n
+## D-166: a v2 task goes by its own title, its open slot says what to do, and its approval checklist fits its form (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal (R-14), on screens:** a task in a v2 form (sections by kind) was shown everywhere as "Open slot: bring a realistic case from your own experience. Choose its coverage tags and name the edge case it tests." That is the KYC open-slot wording, on the SME's Home, Resource assignments, the Tasks list and the review page. The PM's approval checklist also required "Covers the slot's edge case, and coverage tags are accurate" and "Difficulty rating is fair". A v2 task has no coverage tags, edge case or difficulty rating, so the PM ticked them vacuously. The owner would meet this authoring UC1, and asked for it fixed (1 Dec).
+- **Options (the name):**
+  - (a) A written v2 task goes by its own title (`header.title`, set on save) wherever it is listed, through the one label function every list uses; before that, by its slot's brief. A v2 open slot's brief says what to do. Pros: one function, no data change; titles mean something in a list of many tasks. Cons: tasks created before it keep the old brief until written.
+  - (b) Rewrite the stored briefs of existing v2 tasks. Pros: old unwritten tasks read right at once. Cons: a data change for wording, on rows that may be in use.
+  - (c) Only change the brief for new projects. Pros: smallest. Cons: written tasks still go by a generic brief.
+- **Picked (a).** No stored row is rewritten; the rehearsal's tasks are all written, so they show their titles.
+- **Options (the checklist):**
+  - (a) A v2 checklist with its own keys: realistic, correct (each case's expected outcome under the project's rules and SOPs), followsLibrary (steps and decision points follow the SOPs and name the right rules), casesSound (each case describes its fixture change and lists the controls it tests), distinct, rubricCatches. The review view sends the task's form's list and Approve checks it. Pros: every item applies to the task in front of the PM; the stored checklist's keys say what was attested. Cons: two lists to keep.
+  - (b) Keep the KYC keys and relabel two items for v2. Pros: one key set. Cons: stored keys would not match what the PM attested.
+  - (c) Drop the two items for v2. Pros: simplest. Cons: loses the cases and library checks a v2 task needs.
+- **Picked (a).**
+- **Now:** `taskLabel` prefers a v2 task's `header.title`; `ensureSlots` gives a v2 form's open slots the brief "New task: write it in the template's sections."; `checklistFor` gives a v2 task `CHECKLIST_V2`, in the review view and at Approve.
+- **Unchanged:** KYC tasks (their brief, label and checklist), every stored task and review, and the staged review route (no checklist there). No migration.

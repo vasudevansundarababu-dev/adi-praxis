@@ -24,6 +24,21 @@ export const CHECKLIST = [
   { key: 'rubricCatches', label: 'Rubric would catch the listed failure modes' },
 ] as const;
 
+/**
+ * D-166 (R-14, the UC2–UC4 rehearsal): a task in a v2 form (sections by kind) has no coverage slot, tags or difficulty
+ * rating, so its approval checklist names what that form does have. KYC keeps CHECKLIST, unchanged.
+ */
+export const CHECKLIST_V2 = [
+  { key: 'realistic', label: 'Realistic: a practitioner would recognise this case' },
+  { key: 'correct', label: 'Correct: each case’s expected outcome is right under the project’s rules and SOPs' },
+  { key: 'followsLibrary', label: 'The steps and decision points follow the project’s SOPs and name the right rules' },
+  { key: 'casesSound', label: 'Each test case describes its fixture change and lists the critical controls it tests' },
+  { key: 'distinct', label: 'Distinct from the closest existing tasks' },
+  { key: 'rubricCatches', label: 'Rubric would catch the listed failure modes' },
+] as const;
+/** The approval checklist for a task: its form's (D-166). */
+export const checklistFor = (v2Form: boolean) => (v2Form ? CHECKLIST_V2 : CHECKLIST);
+
 export const TaskDecisionRequest = z
   .object({
     decision: z.enum(['ACCEPT', 'REWORK', 'REJECT']),

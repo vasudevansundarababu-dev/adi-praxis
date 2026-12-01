@@ -14,7 +14,7 @@ import { hasQuotas } from '../tasks/definitions';
 import { sendBackApproved } from '../tasks/send-back';
 import { correctApproved } from '../tasks/admin-correction';
 import { profileFor } from '../tasks/profile-output';
-import { CHECKLIST, decideOneStep } from '../tasks/review-service';
+import { checklistFor, decideOneStep } from '../tasks/review-service';
 import { assertCurrent, contentHash, decideStageFor, lock, passInForce, reviewerNames, TASK_INCLUDE, type StageTask } from '../tasks/stage-review';
 import type { StoredChecks } from '../tasks/submission';
 import { caseSelectorOf, EXPERT_TASK_TYPES, templateRef } from '../tasks/task-service';
@@ -218,8 +218,9 @@ export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string
     expertPass: inForce ? { version: inForce.submissionVersion, at: inForce.createdAt.toISOString() } : null,
     expectedVersion: latest?.version ?? null,
     expectedRevision: t.revision,
-    // The decision box's extra inputs: the checklist on the Author -> PM/Admin route, duplicate and open-slot confirmations.
-    checklist: CHECKLIST,
+    // The decision box's extra inputs: the checklist on the Author -> PM/Admin route (the task's form's, D-166), duplicate
+    // and open-slot confirmations.
+    checklist: checklistFor(!!(await formV2Of(tx, t.project.template))),
     checklistRequired: t.project.reviewRoute !== 'SME_EXPERT_PM',
     flaggedDuplicate: flaggedDuplicate(t),
     confirmCoverage: (t.slot?.isOpen ?? false) && hasQuotas(t.project.template) && t.project.reviewRoute !== 'SME_EXPERT_PM',
@@ -243,7 +244,8 @@ export async function forgeDecide(tx: Tx, actor: Actor, projectId: string, taskI
 
   const v = assertCurrent(t, body, { staged: false });
   if (body.decision === 'APPROVE') {
-    const missing = CHECKLIST.filter((c) => body.checklist?.[c.key] !== true).map((c) => c.key);
+    const list = checklistFor(!!(await formV2Of(tx, t.project.template)));
+    const missing = list.filter((c) => body.checklist?.[c.key] !== true).map((c) => c.key);
     if (missing.length) throw new AppError(400, 'CHECKLIST_INCOMPLETE', 'Every checklist item must hold to approve.', { missing });
   }
   return decideOneStep(

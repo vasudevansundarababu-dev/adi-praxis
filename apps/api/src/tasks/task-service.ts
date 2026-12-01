@@ -5,8 +5,11 @@ import { AppError, notFound } from '../lib/errors';
 import type { writeAudit } from '../platform/audit';
 import type { TemplateRef } from './definitions';
 import { profileFor } from './profile-output';
+import { formV2Of } from '../projects/setup';
 
 type Audit = (i: Parameters<typeof writeAudit>[2]) => Promise<void>;
+/** D-166 (R-14): an open slot's brief in a v2 form (no coverage tags or edge case to choose there). */
+export const V2_SLOT_BRIEF = 'New task: write it in the template’s sections.';
 export const WORKABLE_PROJECT = ['STAFFING', 'STAFFED', 'IN_PROGRESS'] as const;
 /** Expert work; RL_REVIEW tasks (FLOW 4) belong to internal Reviewers and never mix with project work. */
 export const EXPERT_TASK_TYPES = { in: ['AUTHORING', 'ANNOTATION'] as ('AUTHORING' | 'ANNOTATION')[] };
@@ -67,6 +70,8 @@ export async function ensureSlots(tx: Tx, projectId: string) {
     distinctTarget: p.distinctTarget,
     openSlotShare: Number(p.openSlotShare ?? p.template.openSlotShare),
   });
+  // D-166 (R-14): an open slot in a v2 form has no coverage tags or edge case to choose, so its brief says what to do.
+  const v2Form = !!(await formV2Of(tx, p.template));
   await tx.coverageSlot.createMany({
     data: slots.map((s, position) => ({
       clientId: p.clientId,
@@ -75,7 +80,7 @@ export async function ensureSlots(tx: Tx, projectId: string) {
       isOpen: s.isOpen,
       required: s.required,
       position,
-      brief: s.brief,
+      brief: v2Form && s.isOpen ? V2_SLOT_BRIEF : s.brief,
     })),
   });
   return slots.length;

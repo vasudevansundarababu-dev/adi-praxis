@@ -12,6 +12,9 @@ import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { templateVersionHash } from '../src/routes/anvil-templates';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { CHECKLIST, CHECKLIST_V2 } from '../src/tasks/review-service';
+import { V2_SLOT_BRIEF } from '../src/tasks/task-service';
+import { taskLabel, v2TaskTitle } from '../src/forge/sourcing';
 import { storePack } from '../src/templates/golden-pack-store';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
@@ -158,6 +161,46 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(refused.statusCode).toBe(409);
     expect(refused.json()).toMatchObject({ error: 'WORKSPACE_NOT_ALLOWED' });
     expect(calls).toHaveLength(2);
+  });
+
+  it('D-166: a v2 task goes by its own title, its open slot says what to do, and its approval checklist fits its form', async () => {
+    const template = await qualifiedTemplate();
+    const pid = await readyProject(template.id);
+    const slots = await db.coverageSlot.findMany({ where: { projectId: pid }, orderBy: { position: 'asc' } });
+    const openSlots = slots.filter((s) => s.isOpen);
+    expect(openSlots.length).toBeGreaterThan(0);
+    for (const s of openSlots) expect(s.brief).toBe(V2_SLOT_BRIEF);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId: pid, slotId: openSlots[0]!.id } });
+    // Before it is written, the task goes by its slot's brief; never the KYC open-slot wording.
+    expect((await get(pm, `/projects/${pid}/forge-tasks/${task.id}`)).json().label).toBe(V2_SLOT_BRIEF);
+    const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const s = await source(pid, 'SME', { email: mail });
+    expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
+    const sme = (await signIn(mail)).cookie;
+    expect((await post(sme, `/me/tasks/${task.id}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
+    const rev0 = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    expect((await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output: i01Output(), expectedRevision: rev0, activeSecondsDelta: 5 })).statusCode).toBe(200);
+    const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
+    expect((await post(sme, `/me/tasks/${task.id}/conversation/review`, { expectedRevision: rev, ownWork: true, noExternalLlm: true, authorisedSources: true, resolutions: [] })).statusCode).toBe(200);
+    expect((await post(sme, `/me/tasks/${task.id}/submit`, { expectedRevision: rev, flagExplanations: {}, syntheticDeclaration: true })).statusCode).toBe(200);
+    const title = 'I01 Investigate an escalated funds-movement pattern (TEST)';
+    const view = (await get(pm, `/projects/${pid}/forge-tasks/${task.id}`)).json();
+    expect(view.label).toBe(title);
+    expect(view.checklist.map((c: { key: string }) => c.key)).toEqual(CHECKLIST_V2.map((c) => c.key));
+    expect(JSON.stringify(view.checklist)).not.toMatch(/coverage tags|Difficulty rating/);
+    // The KYC checklist's keys don't approve a v2 task: its own items must hold.
+    const kyc = await post(pm, `/projects/${pid}/tasks/${task.id}/decision`, { decision: 'APPROVE', expectedVersion: view.expectedVersion, expectedRevision: view.expectedRevision, checklist: Object.fromEntries(CHECKLIST.map((c) => [c.key, true])) });
+    expect(kyc.statusCode).toBe(400);
+    expect(kyc.json()).toMatchObject({ error: 'CHECKLIST_INCOMPLETE', details: { missing: ['followsLibrary', 'casesSound'] } });
+    await approve(pid, task.id);
+    // The SME's Home lists it by its title too.
+    const home = JSON.stringify((await get(sme, '/me/forge/home')).json());
+    expect(home).toContain(title);
+    expect(home).not.toContain('coverage tags');
+    // Pure: a KYC output keeps its slot's brief; a v2 one without a title too.
+    expect(v2TaskTitle({ profile: { model: 'v2' }, header: { title: ' T ' } })).toBe('T');
+    expect(taskLabel({ input: { slot: { brief: 'Cell brief' } }, output: { header: { title: 'KYC title' } } } as never)).toBe('Cell brief');
+    expect(taskLabel({ input: { slot: { brief: V2_SLOT_BRIEF } }, output: { profile: { model: 'v2' }, header: {} } } as never)).toBe(V2_SLOT_BRIEF);
   });
 
   it('approval pins every version and issues the three envelopes; the v2 export sends them unchanged, keys only in task_cases', async () => {

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { REQUIREMENT_TYPES } from '@praxis/shared';
 import { mutate } from '@/lib/client-api';
-import { manualRuleProblems, manualRuleRequest, REQUIREMENT_TYPE_LABEL, type ManualRuleInput } from './add-rule-logic';
+import { chosenDocument, manualRuleProblems, manualRuleRequest, REQUIREMENT_TYPE_LABEL, type ManualRuleInput } from './add-rule-logic';
 
 /**
  * D-163 (the UC2–UC4 rehearsal, 1 Dec 2026): a rule added by hand. The API always had the route (`POST …/policy/rules`,
@@ -20,13 +20,15 @@ export function AddRuleByHand({ projectId, documents }: { projectId: string; doc
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string; ruleId?: string } | null>(null);
   const set = (patch: Partial<ManualRuleInput>) => setForm({ ...form, ...patch });
-  const problems = manualRuleProblems(form);
+  // R-12: what the select shows is what is sent, even when the first document arrived after this form was first shown.
+  const current: ManualRuleInput = { ...form, documentVersionId: chosenDocument(form.documentVersionId, documents) };
+  const problems = manualRuleProblems(current);
 
   async function add() {
     if (problems.length) return setMsg({ kind: 'error', text: problems.join(' ') });
     setBusy(true);
     setMsg(null);
-    const r = await mutate<{ ruleId: string; ruleKey: string; state: string }>('POST', `/projects/${projectId}/policy/rules`, manualRuleRequest(form));
+    const r = await mutate<{ ruleId: string; ruleKey: string; state: string }>('POST', `/projects/${projectId}/policy/rules`, manualRuleRequest(current));
     setBusy(false);
     if (!r.ok || !r.data) return setMsg({ kind: 'error', text: r.error ?? 'The rule could not be added.' });
     const unresolved = r.data.state === 'NEEDS_DEFINITION';
@@ -55,7 +57,7 @@ export function AddRuleByHand({ projectId, documents }: { projectId: string; doc
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           <label className="block">
             <span className="font-medium">Document *</span>
-            <select className="input mt-1 w-full" value={form.documentVersionId} onChange={(e) => set({ documentVersionId: e.target.value })}>
+            <select className="input mt-1 w-full" value={current.documentVersionId} onChange={(e) => set({ documentVersionId: e.target.value })}>
               {documents.map((d) => (
                 <option key={d.versionId} value={d.versionId}>
                   {d.title} v{d.version}

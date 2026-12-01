@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AddRuleByHand } from '@/components/policy/add-rule';
-import { latestVersions, manualRuleProblems, manualRuleRequest, type ManualRuleInput } from '@/components/policy/add-rule-logic';
+import { chosenDocument, latestVersions, manualRuleProblems, manualRuleRequest, type ManualRuleInput } from '@/components/policy/add-rule-logic';
 import { Extraction, PolicyWorkspace } from '@/components/policy/policy-workspace';
 import { sameContent, SectionContentPanel, type SectionData } from '@/components/projects/setup/section-content';
 import { a11yProblems } from './a11y';
@@ -41,6 +41,14 @@ describe('R-9: Add a rule by hand', () => {
       'Give the rule a title.',
       'Paste the rule’s words from the document.',
     ]);
+  });
+
+  it('R-12: the document sent is the one the select shows, also when the first document arrived after the form was shown', () => {
+    const two = [{ versionId: 'v1' }, { versionId: 'v2' }];
+    expect(chosenDocument('', two)).toBe('v1');
+    expect(chosenDocument('v2', two)).toBe('v2');
+    expect(chosenDocument('gone', two)).toBe('v1');
+    expect(chosenDocument('', [])).toBe('');
   });
 
   it('lists each document’s latest version; a document without versions is left out', () => {

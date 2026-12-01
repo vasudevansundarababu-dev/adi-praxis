@@ -17,6 +17,14 @@ export const REQUIREMENT_TYPE_LABEL: Record<(typeof REQUIREMENT_TYPES)[number], 
 export const latestVersions = (items: { id: string; title: string; versions: { id: string; version: number }[] }[]) =>
   items.flatMap((d) => (d.versions[0] ? [{ id: d.id, title: d.title, versionId: d.versions[0].id, version: d.versions[0].version }] : []));
 
+/**
+ * R-12 (rehearsal, after D-163): the document the form uses. The first document can arrive after the form was first
+ * shown (pasted on the same visit), and a chosen one can disappear; then the first listed document is used, as the
+ * select shows. Pure.
+ */
+export const chosenDocument = (chosen: string, documents: { versionId: string }[]) =>
+  documents.some((d) => d.versionId === chosen) ? chosen : (documents[0]?.versionId ?? '');
+
 export interface ManualRuleInput {
   documentVersionId: string;
   ruleKey: string;

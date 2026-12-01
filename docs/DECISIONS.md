@@ -3355,3 +3355,4 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - The hint now points to the form. Help 3.15 explains it.
   - **Setup sections:** the form and the saved version are compared key-order-free, so Confirm is enabled right after Save. A saved version that can’t be confirmed lists why.
 - **Unchanged:** the route, approval (the Apply tick or the review queue, D-091), extraction, and every existing rule and project. No migration.
+- **Also fixed (R-12, found on the live form the same night):** the form read its document choice once, when first shown. A document pasted on the same visit then showed in the select, but the form sent none ("Choose the document the rule comes from."), and with one option it could not be re-chosen until a reload. Now the form sends the document the select shows: the chosen one while it is listed, otherwise the first.

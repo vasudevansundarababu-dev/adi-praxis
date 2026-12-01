@@ -1,7 +1,7 @@
 import type { ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ProjectStatusBadge } from '@/components/projects/project-status';
+import { ProjectStatusBadge, TestProjectBadge } from '@/components/projects/project-status';
 import { UrlPager } from '@/components/pager';
 import { TableSearch } from '@/components/search/table-search';
 import { apiGet, getCurrentUser } from '@/lib/api';
@@ -59,6 +59,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                   </td>
                   <td className="px-4 py-2">
                     <ProjectStatusBadge status={p.status} />
+                    {p.testOnly && <span className="ml-1.5"><TestProjectBadge /></span>}
                   </td>
                   <td className="px-4 py-2">{p.requiredWorkers ?? '—'}</td>
                   {isAdmin && <td className="px-4 py-2">{p.ownerName}</td>}

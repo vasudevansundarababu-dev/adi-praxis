@@ -74,6 +74,7 @@ export function project(over: Partial<ProjectDto> = {}): ProjectDto {
     jobDescriptionId: null,
     reviewerJobDescriptionId: null,
     jdGenerated: false,
+    testOnly: false,
     jdSnapshotId: null,
     jdSnapshot: null,
     demographicsSnapshot: null,

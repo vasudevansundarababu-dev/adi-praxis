@@ -3303,3 +3303,18 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **The JSON boxes** are now keyed by content. Before, after a row was removed, a box could show a removed row's value and, on leaving it, save that value into the wrong row.
   - **The read views and help** (help/3.13) show and explain the new shapes.
 - **Unchanged:** the decision, evidence ids, arguments and scripts. KYC (S1–S8 forms) is untouched.
+
+## D-161: a test project is chosen on the New project screen, once, at creation (the UC2–UC4 rehearsal; 30 Nov 2026)
+- **Found by the rehearsal, before its first step:** the RL Gym asked for the rehearsal's exports as `test_only: true`, one test project per use case. Only a script job could mark a project test-only. No screen could, and setting it in the database would skip the audit.
+- **Options:**
+  - (a) a "Test project" choice on the New project screen, set when the project is created and never changed after. Picked. It is the PM's decision at the moment it matters, it is audited with the creation, and it matches the RL Gym, which keeps a project's test label once it has seen it.
+  - (b) a choice that can still be changed while the project is a draft. Rejected: nothing is exported from a draft, so it would be safe, but it adds a second moment and a rule for when it stops. A PM who chose wrong makes a new draft.
+  - (c) an Admin-only action or job. Rejected: the rehearsal must run from the screens, and a PM runs these projects.
+  - (d) every project on a TEST template becomes a test project. Rejected for now: Studio's releases carry no test marker Forge can read, and a real template can need a test project too (the KYC Judgment test project did). It can be added later as a default on top of (a).
+- **Now:**
+  - **New project, Basics:** a tick box, "This is a test project, for rehearsals and checks only", unticked by default. It says what it does and that it can't be changed after the first save, which creates the project. After that, Basics shows the choice read-only. The review step lists it.
+  - **API:** `POST /projects` takes `testOnly` (default false), and the `project.created` audit records it. `PATCH /projects/{id}` may resend the same value (the whole form), but a different value is refused with 409 `TEST_PROJECT_FIXED`. Every project read shows `testOnly`.
+  - **Badge:** a Test badge in the project header and the projects list.
+  - **Help:** help/3.14 explains the choice.
+- **What it changes:** only the export. A test project's exports carry `test_only: true` (as since 25 Nov), so the RL Gym labels them TEST and never puts them on a leaderboard. Staffing, tasks, reviews and approvals work as in any project.
+- **Unchanged:** every existing project, KYC project f66dbf90 among them, and the job that makes the KYC Judgment test project. No migration: the column exists since 25 Nov.

@@ -85,10 +85,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   /** A submitted TEST project on the template, its setup finished (by default for one bank, as UC2's PM would). */
   async function readyProject(templateId: string, bank: TestBank = US_BANK, name = `TEST UC2 ${bank.profile.entity} ${randomUUID().slice(0, 6)}`, setup: (pid: string) => Promise<void> = (id) => makeReady(app, pm, id, bank)) {
     const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
-    const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
+    const created = await post(pm, '/projects', { testOnly: true, authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
-    await db.project.update({ where: { id: pid }, data: { testOnly: true } });
+    // D-161: made a test project on the New project screen's route, not by a script.
+    expect(created.json().testOnly).toBe(true);
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
     await setup(pid);
     return pid;

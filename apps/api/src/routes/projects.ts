@@ -82,6 +82,7 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     jdSnapshot: p.jdSnapshot?.data ?? null,
     demographicsSnapshot: p.demographicsSnapshot,
     autoLaunchCampaign: p.autoLaunchCampaign,
+    testOnly: p.testOnly,
     submittedAt: p.submittedAt?.toISOString() ?? null,
     createdAt: p.createdAt.toISOString(),
     updatedAt: p.updatedAt.toISOString(),
@@ -240,13 +241,15 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
             templateId: t.id,
             templateVersion: t.version,
             name: req.body.name,
+            // D-161: chosen once, here. An edit may resend it but never change it.
+            testOnly: req.body.testOnly ?? false,
           },
         });
         if (req.body.demographicFilters) await replaceFilters(tx, created, req.body.demographicFilters);
         await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);
-        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute } });
+        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly } });
         return { status: 201, body };
       });
       return reply;
@@ -261,6 +264,12 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
         const before = await loadProject(tx, req.params.id, actor);
         if (before.status !== 'DRAFT') {
           throw new AppError(409, 'PROJECT_NOT_EDITABLE', 'Only draft projects can be edited; submitted projects keep their snapshot.');
+        }
+        // D-161: a test project is chosen once, at creation; an edit may resend the same value but never change it.
+        if (req.body.testOnly !== undefined && req.body.testOnly !== before.testOnly) {
+          throw new AppError(409, 'TEST_PROJECT_FIXED', before.testOnly
+            ? 'This is a test project, and that can’t be changed after the project is created. Create a new project for real work.'
+            : 'This project isn’t a test project, and that can’t be changed after it is created. Create a new test project instead.');
         }
         assertReviewRouteEnabled(req.body.reviewRoute);
         if (req.body.reviewRoute && req.body.reviewRoute !== before.reviewRoute && await tx.taskInstance.count({ where: { projectId: before.id } })) throw new AppError(409, 'REVIEW_ROUTE_FROZEN', 'The review route cannot change after tasks are assigned.');

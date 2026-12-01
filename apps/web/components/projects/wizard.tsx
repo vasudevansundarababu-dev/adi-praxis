@@ -48,6 +48,8 @@ export interface WizardState {
   jobDescriptionId: string | null;
   /** Generated from the template (default for new projects) or picked by hand. */
   jdGenerated: boolean;
+  /** D-161: a test project. Chosen before the first save, which creates the project; shown read-only after. */
+  testOnly: boolean;
 }
 
 const num = (s: string) => (s.trim() === '' ? null : Number(s));
@@ -72,6 +74,7 @@ function initialState(project: ProjectDto | null, templates: TemplateDto[]): Wiz
       demographicFilters: project.demographicFilters,
       jobDescriptionId: project.jobDescriptionId,
       jdGenerated: project.jdGenerated,
+      testOnly: project.testOnly,
     };
   }
   const t = templates[0];
@@ -94,6 +97,7 @@ function initialState(project: ProjectDto | null, templates: TemplateDto[]): Wiz
     // The API applies the template's default JD (if any) when the draft is created.
     jobDescriptionId: null,
     jdGenerated: true,
+    testOnly: false,
   };
 }
 
@@ -205,9 +209,10 @@ export function ProjectWizard(props: {
     }
     if (state.taskMode === 'AUTHORING' && !state.authoringExperience && (!projectId || !!project?.authoringExperience)) { setMessage({kind:'error',text:'Choose Classic, Chatbot or Both before saving.'}); setStep(1); return null; }
     setPending(true);
+    // D-161: whether it is a test project goes only with the create; an edit can't change it.
     const res = projectId
       ? await mutate<ProjectDto>('PATCH', `/projects/${projectId}`, payload())
-      : await mutate<ProjectDto>('POST', '/projects', payload());
+      : await mutate<ProjectDto>('POST', '/projects', { ...payload(), testOnly: state.testOnly });
     setPending(false);
     if (!res.ok) {
       setMessage({ kind: 'error', text: res.error! });
@@ -339,6 +344,7 @@ export function ProjectWizard(props: {
                 </label>
                 <textarea id="description" rows={3} value={state.description} onChange={(e) => set({ description: e.target.value })} className={input} />
               </div>
+              <TestProjectChoice testOnly={state.testOnly} locked={projectId !== null} onChange={(testOnly) => set({ testOnly })} />
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="startDate" className="block text-sm font-medium">
@@ -589,11 +595,12 @@ function jdSummary(jd: JobDescriptionDto): string {
   return `${jd.title}: ${jd.wagePerTask ? `${jd.wagePerTask} ${jd.wageCurrency} per task` : 'pay not set'}, ${jd.locationType.toLowerCase()}${jd.location ? `, ${jd.location}` : ''}${req ? ` (${req})` : ''}`;
 }
 
-function ReviewStep({ state, template, jd, reviewerJd, attributes }: { state: WizardState; template?: TemplateDto; jd: JobDescriptionDto | null; reviewerJd: JobDescriptionDto | null; attributes: DemographicAttributeDto[] }) {
+export function ReviewStep({ state, template, jd, reviewerJd, attributes }: { state: WizardState; template?: TemplateDto; jd: JobDescriptionDto | null; reviewerJd: JobDescriptionDto | null; attributes: DemographicAttributeDto[] }) {
   const label = (key: string) => attributes.find((a) => a.key === key)?.label ?? key;
   const rows: [string, React.ReactNode][] = [
     ['Template', template ? `${template.domainName} — ${template.workflowName} (v${template.version})` : '—'],
     ['Name', state.name || '—'],
+    ['Test project', state.testOnly ? 'Yes: its exports are marked as test' : 'No'],
     ['Authoring experience', state.taskMode === 'AUTHORING' ? state.authoringExperience || 'Choose before saving' : 'Not applicable'],
     ['Review route', state.taskMode === 'AUTHORING' ? REVIEW_ROUTE_LABELS[state.reviewRoute] : 'Not applicable'],
     ['Dates', state.startDate && state.endDate ? `${state.startDate} to ${state.endDate}` : '—'],
@@ -612,5 +619,31 @@ function ReviewStep({ state, template, jd, reviewerJd, attributes }: { state: Wi
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * D-161: whether a project is a test project (rehearsals and checks) is chosen before the first save, which creates the
+ * project; after that it is shown and never changed. A test project's exports carry test_only: true.
+ */
+export function TestProjectChoice({ testOnly, locked, onChange }: { testOnly: boolean; locked: boolean; onChange: (testOnly: boolean) => void }) {
+  const effect = 'Its exports are marked as test: the RL Gym labels them TEST and never puts them on a leaderboard.';
+  return (
+    <fieldset className="space-y-2 rounded-md border border-line p-4 text-sm" data-test-project-choice>
+      <legend className="px-1 font-medium">Test project</legend>
+      {locked ? (
+        <p>
+          {testOnly ? `This is a test project, for rehearsals and checks only. ${effect}` : 'This is not a test project: its exports count as real results.'} This was set
+          when the project was created and can’t be changed.
+        </p>
+      ) : (
+        <label className="flex items-start gap-2">
+          <input type="checkbox" name="testOnly" checked={testOnly} onChange={(e) => onChange(e.target.checked)} className="mt-1" />
+          <span>
+            This is a test project, for rehearsals and checks only. {effect} You can’t change this after you save the project.
+          </span>
+        </label>
+      )}
+    </fieldset>
   );
 }

@@ -90,6 +90,7 @@ export const CANDIDATE_API_ROUTES: readonly (readonly [string, string])[] = [
   ['POST', '/me/tasks/:id/conversation/review'],
   ['POST', '/me/tasks/:id/document-drafts'],
   ['GET', '/me/tasks/:id/document-drafts/:runId'],
+  ['POST', '/me/tasks/:id/document-drafts/:runId/applied'],
   ['POST', '/me/tasks/:id/document-drafts/:runId/judgements'],
   ['POST', '/me/tasks/:id/document-drafts/:runId/shown'],
   ['GET', '/me/tasks/:id/document-drafts/latest'],

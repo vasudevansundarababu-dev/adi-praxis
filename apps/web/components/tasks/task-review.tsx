@@ -61,6 +61,12 @@ export interface DocumentDraftRunView {
   proposedAt: string | null;
   shownAt: string | null;
   judgedAt: string | null;
+  /** D-192: when the kept items went into the author's saved draft (Apply). */
+  appliedAt?: string | null;
+  /** D-192: where the case came from: the author's pick, or found in the document by the fit check. */
+  caseFrom?: 'picked' | 'document' | null;
+  /** D-192: the fit check's result: whether the document fitted and why, and the part used. */
+  fit?: { fits: boolean; summary: string; reasons: string[]; part: { label: string; caseId: string | null; where: string } | null } | null;
   items: number;
   perTab: Record<string, { correct: number; change: number; exclude: number }>;
   keyDisagreements: { itemId: string; reason: string }[];
@@ -75,6 +81,7 @@ const DOC_RUN_STATUS: Record<DocumentDraftRunView['status'], string> = {
   FAILED: 'Failed',
   JUDGED: 'Judged and applied',
 };
+const CASE_FROM: Record<'picked' | 'document', string> = { picked: 'picked by the author', document: 'found in the document' };
 
 /** E-027 §7.1: the times the owner compares (upload, proposal, first shown, judging finished) and the marks per tab. */
 export function DocumentDraftRuns({ runs }: { runs: DocumentDraftRunView[] }) {
@@ -85,13 +92,20 @@ export function DocumentDraftRuns({ runs }: { runs: DocumentDraftRunView[] }) {
       <ul className="mt-2 space-y-2" aria-label="Author with AI from my document">
         {runs.map((r) => (
           <li key={r.id} data-doc-draft-run={r.status}>
-            <span className="font-medium">{DOC_RUN_STATUS[r.status] ?? r.status}</span>
+            <span className="font-medium">{r.status === 'JUDGED' && r.appliedAt === null ? 'Judged; Apply not recorded' : (DOC_RUN_STATUS[r.status] ?? r.status)}</span>
             {r.files.length > 0 && ` · ${r.files.join(', ')}`}
-            {r.caseId && ` · case ${r.caseId}`}
+            {r.caseId && ` · case ${r.caseId}${r.caseFrom ? ` (${CASE_FROM[r.caseFrom]})` : ''}`}
             {r.model && ` · ${r.model}`}
             <span className="block text-xs text-fg-muted">
-              {[r.uploadedAt && `Uploaded ${at(r.uploadedAt)}`, `asked ${at(r.requestedAt)}`, r.proposedAt && `proposal ready ${at(r.proposedAt)}`, r.shownAt && `first shown ${at(r.shownAt)}`, r.judgedAt && `judging finished ${at(r.judgedAt)}`].filter(Boolean).join(' · ')}
+              {[r.uploadedAt && `Uploaded ${at(r.uploadedAt)}`, `asked ${at(r.requestedAt)}`, r.proposedAt && `proposal ready ${at(r.proposedAt)}`, r.shownAt && `first shown ${at(r.shownAt)}`, r.judgedAt && `judging finished ${at(r.judgedAt)}`, r.appliedAt && `applied ${at(r.appliedAt)}`].filter(Boolean).join(' · ')}
             </span>
+            {r.fit && (
+              <span className="block" data-doc-fit={r.fit.fits ? 'fits' : 'not-a-fit'}>
+                Fit check: {r.fit.fits ? 'fits' : 'doesn’t fit'}. {r.fit.summary}
+                {r.fit.part && ` Used: ${r.fit.part.label}${r.fit.part.where ? ` (${r.fit.part.where})` : ''}.`}
+                {r.fit.reasons.length > 0 && ` ${r.fit.reasons.join(' ')}`}
+              </span>
+            )}
             {Object.keys(r.perTab).length > 0 && (
               <span className="block">
                 {Object.entries(r.perTab)

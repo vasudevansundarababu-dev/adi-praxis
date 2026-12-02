@@ -1,7 +1,7 @@
 import { TemplateProfileV2Schema, type DocItem, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { changeControlOf, changedValueOf, disagreesWithKey, DocumentDraftCard, itemsLeft, previewOf, sourceChip, type DocDraftLatest, type DocDraftRun } from '@/components/work/document-draft';
+import { applyAndRecord, changeControlOf, changedValueOf, disagreesWithKey, DocumentDraftCard, itemsLeft, previewOf, sourceChip, type DocDraftLatest, type DocDraftRun } from '@/components/work/document-draft';
 import { SectionsEditor } from '@/components/work/sections-editor';
 import type { TaskView } from '@/lib/work-types';
 import { a11yProblems } from './a11y';
@@ -290,5 +290,19 @@ describe('D-191: a proposed case shows its trigger values when the template chec
     const criterion: DocItem = { id: 'rubric.criterion.0', section: 'rubric', target: { kind: 'criterion' }, label: 'Criterion C1', value: { criterionId: 'C1', text: 'Verifies the trigger (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }, sources: [] };
     expect(previewOf(criterion, C1_FORM)).toBe('C1 (25 points, checked by the template): Verifies the trigger (TEST).');
     expect(previewOf(criterion, FORM)).toBe('C1 (25 points, evidence): Verifies the trigger (TEST).');
+  });
+
+  it('D-192: once the kept items are saved into the draft, Apply is recorded; a failed save records nothing, and a failed record never blocks the SME', async () => {
+    const kept: DocItem[] = [];
+    const posted: string[] = [];
+    const post = async (path: string) => {
+      posted.push(path);
+      return { ok: true };
+    };
+    expect(await applyAndRecord('t-1', 'r-1', kept, async () => true, post)).toBe(true);
+    expect(posted).toEqual(['/me/tasks/t-1/document-drafts/r-1/applied']);
+    expect(await applyAndRecord('t-1', 'r-2', kept, async () => false, post)).toBe(false);
+    expect(posted).toHaveLength(1);
+    expect(await applyAndRecord('t-1', 'r-3', kept, async () => true, async () => Promise.reject(new Error('offline')))).toBe(true);
   });
 });

@@ -101,6 +101,32 @@ export function bankCaseIds(ctx: TaskContextV2): string[] {
   return docCaseChoices(ctx).map((c) => c.caseId);
 }
 
+/** The task's bank, as the SME reads it in a reason. */
+function bankLabel(ctx: TaskContextV2): string {
+  const p = ctx.profiles.length === 1 ? ctx.profiles[0]! : null;
+  if (!p) return 'the task’s bank';
+  return p.entity && !p.name.includes(p.entity) ? `${p.name} (${p.entity})` : p.name;
+}
+
+/**
+ * D-192 (owner, 2 Dec 2026): with no case picked, the task's case is the one the document names, found by the fit
+ * check. It must be one of the project's dataset cases for the task's bank (any letter case; kept as the dataset writes
+ * it). When the document names none, or names one the dataset lacks, it is not a fit, the reason says so, and nothing
+ * is filled.
+ */
+export function caseFromDocument(fit: DocFit, ctx: TaskContextV2): DocFit {
+  const named = typeof fit.part?.caseId === 'string' ? fit.part.caseId.trim() : '';
+  const known = named ? bankCaseIds(ctx).find((id) => id.toLowerCase() === named.toLowerCase()) : undefined;
+  if (known && fit.part) return { ...fit, part: { ...fit.part, caseId: known } };
+  // Already not a fit, with no case named: the fit check's own reasons say why (several parts, another bank, …).
+  if (!fit.fits && !named) return fit;
+  const bank = bankLabel(ctx);
+  const reason = named
+    ? `The document names case ${named}, which isn’t in the project’s dataset for ${bank}. Nothing was filled. Check the case id in the document, or pick the case from the list, and try again.`
+    : `The document doesn’t name a case from the project’s dataset for ${bank}, and no case was picked. Nothing was filled. Name the case in the document, or pick it from the list of cases, and try again.`;
+  return { ...fit, fits: false, reasons: [reason, ...fit.reasons] };
+}
+
 export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: AuthorBrief['slot'] = { caseId: null, title: null }): AuthorBrief {
   const tabs = taskSectionsOf(form).filter((s) => s.kind !== 'output');
   const bank = ctx.profiles.length === 1 ? { key: ctx.profiles[0]!.key, name: ctx.profiles[0]!.name, entity: ctx.profiles[0]!.entity } : null;
@@ -314,14 +340,18 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
       };
       const key = cleanKeyOutputs(keyFields, x.outputs, `Case ${caseId}`);
       dropped.push(...key.dropped);
-      if (key.outputs) expected.outputs = key.outputs;
+      // D-192 (coordinator, 2 Dec): the key's values come only from the SME's document, with its own words as the
+      // source; otherwise the SME picks them on the tab, unproposed.
+      const keySources = key.outputs ? sourcesOf(x.outputsSource).filter((s) => s.kind === 'document' && !!s.quote) : [];
+      if (key.outputs && keySources.length) expected.outputs = key.outputs;
+      else if (key.outputs) dropped.push(`Case ${caseId}: ${keyFields.map((f) => f.label).join(' and ')} came without the document’s own words, so the SME picks them.`);
       items.push({
         id: `${casesTab.key}.case.${i}`,
         section: casesTab.key,
         target: { kind: 'case' },
         label: `Case ${caseId}`,
         value: { caseId, ...(ds.alias && ds.version ? { baseFixture: { datasetAlias: ds.alias, datasetVersion: ds.version, caseId } } : {}), change: str(x.change, 2000) || 'None. The fixture as generated.', expected, script: [] },
-        sources: sourcesOf(x.source),
+        sources: [...sourcesOf(x.source), ...keySources],
       });
       i++;
     }
@@ -418,6 +448,7 @@ export const documentDraftView = (r: TaskDocumentDraft) => {
     finishedAt: r.finishedAt?.toISOString() ?? null,
     shownAt: r.shownAt?.toISOString() ?? null,
     judgedAt: r.judgedAt?.toISOString() ?? null,
+    appliedAt: r.appliedAt?.toISOString() ?? null,
   };
 };
 
@@ -510,8 +541,11 @@ export async function executeDocumentDraft(db: Db, deps: { author: DocumentAutho
     output += f.use.outputTokens;
     let fit = f.fit;
     // E-027 §7.1 step 2: the part read must be about the task's case, and any gap means nothing is filled.
-    if (fit.fits && run.caseId && fit.part?.caseId && fit.part.caseId !== run.caseId) fit = { ...fit, fits: false, reasons: [`No part of the document matches this task’s case (${run.caseId}): the part read is about ${fit.part.caseId}.`, ...fit.reasons] };
+    if (fit.fits && run.caseId && fit.part?.caseId && fit.part.caseId.trim().toLowerCase() !== run.caseId.toLowerCase()) fit = { ...fit, fits: false, reasons: [`No part of the document matches this task’s case (${run.caseId}): the part read is about ${fit.part.caseId}.`, ...fit.reasons] };
+    else if (fit.fits && run.caseId && fit.part?.caseId) fit = { ...fit, part: { ...fit.part, caseId: run.caseId } };
     if (fit.fits && fit.gaps?.length) fit = { ...fit, fits: false };
+    // D-192: with no case picked, the document must name a case of the project's dataset for the task's bank.
+    if (!run.caseId) fit = caseFromDocument(fit, ctx);
     await db.taskDocumentDraft.update({ where: { id: run.id }, data: { fit: json(fit), stage: 'proposal', model: f.use.model, inputTokens: input, outputTokens: output } });
     if (!fit.fits)
       return finish(db, run, { status: 'NOT_A_FIT' }, 'task.document_draft.not_a_fit', { model: f.use.model, reasons: fit.reasons, gaps: (fit.gaps ?? []).map((g) => ({ need: g.need, change: g.change, detail: g.detail })), part: fit.part ?? null, caseId: run.caseId });
@@ -550,6 +584,21 @@ export async function markDocumentDraftShown(tx: Tx, args: { task: TaskWithProje
   if (first) await tx.taskDocumentDraft.update({ where: { id: run.id }, data: { shownAt } });
   await audit({ entityType: 'TaskInstance', entityId: args.task.id, action: 'task.document_draft.shown', after: { runId: run.id, first, items: (run.items as unknown[]).length, ...(run.finishedAt ? { secondsAfterProposal: Math.round((shownAt.getTime() - run.finishedAt.getTime()) / 1000) } : {}) } });
   return { shownAt: shownAt.toISOString(), first };
+}
+
+/**
+ * D-192: the kept items are in the SME's saved draft ("Apply", for the owner's timing comparison). Recorded once, after
+ * judging; each later call is audited too and returns the first time.
+ */
+export async function markDocumentDraftApplied(tx: Tx, args: { task: TaskWithProject; runId: string }, audit: Audit) {
+  const run = await tx.taskDocumentDraft.findFirst({ where: { id: args.runId, taskInstanceId: args.task.id } });
+  if (!run) throw new AppError(404, 'NOT_FOUND', 'Proposal not found');
+  if (run.status !== 'JUDGED') throw new AppError(409, 'NOT_JUDGED', 'Mark every item Correct, Change or Exclude first, then apply them.');
+  const first = !run.appliedAt;
+  const appliedAt = run.appliedAt ?? new Date();
+  if (first) await tx.taskDocumentDraft.update({ where: { id: run.id }, data: { appliedAt } });
+  await audit({ entityType: 'TaskInstance', entityId: args.task.id, action: 'task.document_draft.applied', after: { runId: run.id, first, ...(run.judgedAt ? { secondsAfterJudged: Math.round((appliedAt.getTime() - run.judgedAt.getTime()) / 1000) } : {}) } });
+  return { appliedAt: appliedAt.toISOString(), first };
 }
 
 /** A changed value, kept to the item's own shape (the same rules as the proposal). */
@@ -644,7 +693,9 @@ export async function judgeDocumentDraft(tx: Tx, args: { task: TaskWithProject; 
 /**
  * E-027 §7.1: each "Author with AI from my document" run on a task, as the Admin's "How this task was made" shows it: the
  * files and when they were uploaded, when the proposal was asked for, ready and first shown, when the SME finished
- * judging, and Correct / Change / Exclude per tab. Never the documents' text.
+ * judging and when the kept items went into the saved draft (D-192), Correct / Change / Exclude per tab, and the fit
+ * check's result: whether it fitted and why, the part used, and the case, picked by the SME or found in the document
+ * (D-192). Never the documents' text.
  */
 export async function documentDraftHistory(db: Db | Tx, taskId: string) {
   const runs = await db.taskDocumentDraft.findMany({ where: { taskInstanceId: taskId }, orderBy: { createdAt: 'asc' }, take: 20 });
@@ -657,17 +708,21 @@ export async function documentDraftHistory(db: Db | Tx, taskId: string) {
     for (const j of judged) (perTab[j.section ?? 'other'] ??= { correct: 0, change: 0, exclude: 0 })[j.decision] += 1;
     const fit = r.fit as DocFit | null;
     const proposed = r.status === 'READY' || r.status === 'JUDGED';
+    const found = !r.caseId && fit?.fits ? (fit.part?.caseId ?? null) : null;
     return {
       id: r.id,
       status: r.status,
       model: r.model,
-      caseId: r.caseId,
+      caseId: r.caseId ?? found,
+      caseFrom: r.caseId ? ('picked' as const) : found ? ('document' as const) : null,
+      fit: fit ? { fits: fit.fits, summary: fit.summary, reasons: fit.reasons, part: fit.part ?? null } : null,
       files: own.map((s) => s.fileName),
       uploadedAt: own.length ? new Date(Math.min(...own.map((s) => s.createdAt.getTime()))).toISOString() : null,
       requestedAt: r.startedAt.toISOString(),
       proposedAt: proposed ? (r.finishedAt?.toISOString() ?? null) : null,
       shownAt: r.shownAt?.toISOString() ?? null,
       judgedAt: r.judgedAt?.toISOString() ?? null,
+      appliedAt: r.appliedAt?.toISOString() ?? null,
       items: Array.isArray(r.items) ? r.items.length : 0,
       perTab,
       // The SME's value wins; each difference from the computed key goes to the Admin with the SME's one line.

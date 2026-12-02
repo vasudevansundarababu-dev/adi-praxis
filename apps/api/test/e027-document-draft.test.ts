@@ -10,7 +10,7 @@ import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { MockSupportAssistant } from '../src/support/assistant';
 import { MockDocumentAuthor, DocumentAuthorUnavailableError, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
-import { briefFor, itemsFromProposal } from '../src/tasks/document-draft/service';
+import { briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { docxWithText } from './documents';
 import { call, forgeKit } from './forge-helpers';
@@ -30,21 +30,26 @@ const DOC = [
   'Decision points: scope the case, test explanations against evidence, then decide and route.',
   'Rubric: the decision matches the key; the evidence cited is decisive.',
 ].join('\n');
+/** D-192: with no case picked, the document must name the task's case (one of the dataset's for the task's bank). */
+const DOC1 = `${DOC}\nThis task is about case INV-101 (TEST).`;
 
 /** The mock model, with a switch to fail like a busy provider and a count of calls. */
 class TestAuthor implements DocumentAuthor {
   readonly model = 'mock-document-author-1';
   calls = 0;
   busy = false;
+  /** D-192: the case id the fit check says the document names, as a model may write it. */
+  partCase: string | null = null;
   private readonly inner = new MockDocumentAuthor();
   async fit(brief: AuthorBrief, doc: DocumentInput) {
     this.calls++;
     if (this.busy) throw new DocumentAuthorUnavailableError('Gemini call failed (429) RESOURCE_EXHAUSTED');
-    return this.inner.fit(brief, doc);
+    const r = await this.inner.fit(brief, doc);
+    return this.partCase ? { ...r, fit: { ...r.fit, part: { label: `The part about ${this.partCase}`, caseId: this.partCase, where: 'line 1' } } } : r;
   }
   async propose(brief: AuthorBrief, doc: DocumentInput, fit: DocFit) {
     this.calls++;
-    return this.inner.propose(brief, doc);
+    return this.inner.propose(brief, doc, fit);
   }
 }
 
@@ -83,6 +88,7 @@ describe('E-027 §7: Author with AI from my document', () => {
     await resetDb();
     author.calls = 0;
     author.busy = false;
+    author.partCase = null;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -122,7 +128,7 @@ describe('E-027 §7: Author with AI from my document', () => {
     return app.inject({ method: 'POST', url: `/api/v1/me/tasks/${taskId}/document-drafts/sources`, headers: { cookie, ...idem(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: body });
   }
 
-  async function proposal(text = DOC, caseId?: string) {
+  async function proposal(text = DOC1, caseId?: string) {
     const t = await assignedTask();
     const up = await upload(t.sme, t.taskId, await docxWithText(text));
     expect(up.statusCode, up.body).toBe(201);
@@ -287,7 +293,7 @@ describe('E-027 §7: Author with AI from my document', () => {
 
   it('E-027 §7.1: several files are read together; a file over 20 MB is refused with what to do', async () => {
     const t = await assignedTask();
-    const a = await upload(t.sme, t.taskId, await docxWithText(DOC), 'procedure.docx');
+    const a = await upload(t.sme, t.taskId, await docxWithText(DOC1), 'procedure.docx');
     const b = await upload(t.sme, t.taskId, await docxWithText('Notes on the escalated investigation (TEST): scope the case first.'), 'notes.docx');
     const start = await post(t.sme, `/me/tasks/${t.taskId}/document-drafts`, { sourceIds: [a.json().id, b.json().id] });
     expect(start.statusCode, start.body).toBe(202);
@@ -328,6 +334,85 @@ describe('E-027 §7: Author with AI from my document', () => {
     for (const k of ['uploadedAt', 'requestedAt', 'proposedAt', 'judgedAt']) expect(h[0]![k], k).toEqual(expect.any(String));
     expect(h[0]!.shownAt).toBeNull();
     expect(JSON.stringify(h)).not.toContain('Escalated');
+  });
+
+  it('D-192: with no case picked, the case the document names is the task’s case; the history says so, with when the items were applied', async () => {
+    const { taskId, sme, run } = await proposal();
+    expect(run.status, JSON.stringify(run.fit)).toBe('READY');
+    expect(run.caseId).toBeNull();
+    expect(run.fit.part).toMatchObject({ caseId: 'INV-101' });
+    expect((run.items as DocItem[]).find((i) => i.target.kind === 'case')!.value).toMatchObject({ caseId: 'INV-101' });
+    // Apply is recorded only after judging.
+    const early = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/applied`);
+    expect(early.statusCode).toBe(409);
+    expect(early.json().error).toBe('NOT_JUDGED');
+    const judged = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements: (run.items as DocItem[]).map((i) => ({ itemId: i.id, decision: 'correct' })) });
+    expect(judged.statusCode, judged.body).toBe(200);
+    const applied = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/applied`);
+    expect(applied.statusCode, applied.body).toBe(200);
+    expect(applied.json()).toMatchObject({ first: true, appliedAt: expect.any(String) });
+    // Recorded once: a repeat returns the first time.
+    expect((await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/applied`)).json()).toEqual({ first: false, appliedAt: applied.json().appliedAt });
+    expect(await db.auditEvent.count({ where: { entityId: taskId, action: 'task.document_draft.applied' } })).toBe(2);
+    const a = await db.auditEvent.findFirstOrThrow({ where: { entityId: taskId, action: 'task.document_draft.applied' }, orderBy: { createdAt: 'asc' } });
+    expect(a.after).toMatchObject({ runId: run.id, first: true, secondsAfterJudged: expect.any(Number) });
+    // The owner's record of the run: the case and where it came from, the fit check's result, and every time.
+    const h = (await get(admin, `/review/tasks/${taskId}`)).json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h[0]).toMatchObject({ status: 'JUDGED', caseId: 'INV-101', caseFrom: 'document', fit: { fits: true, part: { caseId: 'INV-101' } }, appliedAt: applied.json().appliedAt });
+    for (const k of ['uploadedAt', 'requestedAt', 'proposedAt', 'judgedAt', 'appliedAt']) expect(h[0]![k], k).toEqual(expect.any(String));
+    expect((h[0]!.fit as { summary: string }).summary).toEqual(expect.any(String));
+    // The screen's view of the run carries it too.
+    expect((await get(sme, `/me/tasks/${taskId}/document-drafts/${run.id}`)).json()).toMatchObject({ appliedAt: applied.json().appliedAt });
+  });
+
+  it('D-192: with no case picked and none named in the document, nothing is filled and the card says why', async () => {
+    const { taskId, run, rev0 } = await proposal(DOC);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.items).toEqual([]);
+    expect(run.fit.fits).toBe(false);
+    expect(run.fit.reasons[0]).toBe('The document doesn’t name a case from the project’s dataset for Next Bank US (TEST) (NB-US), and no case was picked. Nothing was filled. Name the case in the document, or pick it from the list of cases, and try again.');
+    expect(author.calls).toBe(1);
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).revision).toBe(rev0);
+    const h = (await get(admin, `/review/tasks/${taskId}`)).json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h[0]).toMatchObject({ status: 'NOT_A_FIT', caseId: null, caseFrom: null, fit: { fits: false, part: null }, proposedAt: null, appliedAt: null });
+  });
+
+  it('D-192: a case the document names that the bank’s dataset lacks fills nothing, nor does another bank’s case', async () => {
+    author.partCase = 'INV-999';
+    const unknown = await proposal(DOC);
+    expect(unknown.run.status).toBe('NOT_A_FIT');
+    expect(unknown.run.items).toEqual([]);
+    expect(unknown.run.fit.reasons[0]).toBe('The document names case INV-999, which isn’t in the project’s dataset for Next Bank US (TEST) (NB-US). Nothing was filled. Check the case id in the document, or pick the case from the list, and try again.');
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: unknown.taskId } })).revision).toBe(unknown.rev0);
+    // Another bank's case is not in this project's dataset either (a second run on the same task).
+    author.partCase = 'INV-IN-101';
+    const up = await upload(unknown.sme, unknown.taskId, await docxWithText(DOC));
+    const start = await post(unknown.sme, `/me/tasks/${unknown.taskId}/document-drafts`, { sourceIds: [up.json().id] });
+    expect(start.statusCode, start.body).toBe(202);
+    await settle();
+    const other = (await get(unknown.sme, `/me/tasks/${unknown.taskId}/document-drafts/${start.json().id}`)).json();
+    expect(other.status).toBe('NOT_A_FIT');
+    expect(other.fit.reasons[0]).toContain('names case INV-IN-101, which isn’t in the project’s dataset');
+  });
+
+  it('D-192: the dataset’s own case id is used when the document writes it in another letter case', async () => {
+    author.partCase = 'inv-201';
+    const lower = await proposal(DOC);
+    expect(lower.run.status, JSON.stringify(lower.run.fit)).toBe('READY');
+    expect(lower.run.fit.part).toMatchObject({ caseId: 'INV-201' });
+    expect((lower.run.items as DocItem[]).find((i) => i.target.kind === 'case')!.value).toMatchObject({ caseId: 'INV-201' });
+    const h = (await get(admin, `/review/tasks/${lower.taskId}`)).json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h[0]).toMatchObject({ caseId: 'INV-201', caseFrom: 'document' });
+    // With the case picked, the model's id in another letter case is the picked case too.
+    const up = await upload(lower.sme, lower.taskId, await docxWithText(DOC));
+    const start = await post(lower.sme, `/me/tasks/${lower.taskId}/document-drafts`, { sourceIds: [up.json().id], caseId: 'INV-201' });
+    expect(start.statusCode, start.body).toBe(202);
+    await settle();
+    const picked = (await get(lower.sme, `/me/tasks/${lower.taskId}/document-drafts/${start.json().id}`)).json();
+    expect(picked.status, JSON.stringify(picked.fit)).toBe('READY');
+    expect(picked.fit.part).toMatchObject({ caseId: 'INV-201' });
+    const h2 = (await get(admin, `/review/tasks/${lower.taskId}`)).json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h2[1]).toMatchObject({ caseId: 'INV-201', caseFrom: 'picked' });
   });
 
   it('the latest run and the task’s documents are listed for the screen', async () => {
@@ -420,6 +505,22 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     expect(r.items.find((i) => i.id === 'scenario.brief')!.sources).toEqual([{ kind: 'document', ref: 'the document', quote: 'Review the alert' }]);
   });
 
+  it('D-192: the case found in the document: the dataset’s own id, a case the bank’s dataset lacks named, and a not-a-fit without a case left to the fit check', () => {
+    const base: DocFit = { fits: true, summary: 'TEST', reasons: ['Its own reason (TEST).'], covers: [], part: { label: 'TD-02', caseId: 'inv-201', where: 'page 1' } };
+    expect(caseFromDocument(base, ctx)).toEqual({ ...base, part: { ...base.part!, caseId: 'INV-201' } });
+    expect(caseFromDocument({ ...base, fits: false }, ctx)).toEqual({ ...base, fits: false, part: { ...base.part!, caseId: 'INV-201' } });
+    // A case the dataset lacks, or another bank's (IN-301 is NB-IN's), is named, whatever the model said.
+    for (const id of ['INV-999', 'IN-301'])
+      for (const fits of [true, false]) {
+        const r = caseFromDocument({ ...base, fits, part: { ...base.part!, caseId: id } }, ctx);
+        expect(r.fits).toBe(false);
+        expect(r.reasons).toEqual([`The document names case ${id}, which isn’t in the project’s dataset for Next Bank US (TEST) (NB-US). Nothing was filled. Check the case id in the document, or pick the case from the list, and try again.`, 'Its own reason (TEST).']);
+      }
+    // None named: said so when the model thought it fitted; left to its own reasons when it did not.
+    expect(caseFromDocument({ ...base, part: null }, ctx).reasons[0]).toBe('The document doesn’t name a case from the project’s dataset for Next Bank US (TEST) (NB-US), and no case was picked. Nothing was filled. Name the case in the document, or pick it from the list of cases, and try again.');
+    expect(caseFromDocument({ ...base, fits: false, part: null }, ctx)).toEqual({ ...base, fits: false, part: null });
+  });
+
   it('D-191: when the template checks C1, the model is told which trigger values each case gives, and only the contract’s survive', async () => {
     const { uc2Profile } = await import('./e021-fixtures');
     const { registerProfileV2 } = await import('@praxis/shared');
@@ -431,19 +532,25 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     const f = profileV2ById('test-aml-uc2-doc-c1')!;
     const r = itemsFromProposal(f, ctx, {
       cases: [
-        { tab: 'cases', caseId: 'INV-101', decision: 'route_filing_review', outputs: { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'ratio_to_average', met: null, observed: 2.2 }, { id: 'credit_count', met: true }, { id: 'distinct_senders', met: 'mostly' }] } },
-        { tab: 'cases', caseId: 'INV-201', decision: 'route_filing_review' },
+        { tab: 'cases', caseId: 'INV-101', decision: 'route_filing_review', outputs: { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'ratio_to_average', met: null, observed: 2.2 }, { id: 'credit_count', met: true }, { id: 'distinct_senders', met: 'mostly' }] }, outputsSource: { kind: 'document', ref: 'write-up, page 2', quote: 'The 90-day average can’t be computed: the history has a gap (TEST).' } },
+        // D-192: values without the document's own words are not proposed; the SME picks them.
+        { tab: 'cases', caseId: 'INV-201', decision: 'route_filing_review', outputs: { trigger_verification: 'met' }, outputsSource: { kind: 'case', ref: 'INV-201' } },
       ],
     });
-    const cases = r.items.filter((i) => i.target.kind === 'case').map((i) => (i.value as { expected: { outputs?: unknown } }).expected.outputs);
+    const caseItems = r.items.filter((i) => i.target.kind === 'case');
+    const cases = caseItems.map((i) => (i.value as { expected: { outputs?: unknown } }).expected.outputs);
     expect(cases).toEqual([{ trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'ratio_to_average', met: null }] }, undefined]);
     expect(r.dropped).toContain('Case INV-101: Trigger checks: distinct_senders met “mostly” isn’t yes, no or can’t tell; the SME picks it.');
+    expect(caseItems[0]!.sources).toContainEqual({ kind: 'document', ref: 'write-up, page 2', quote: 'The 90-day average can’t be computed: the history has a gap (TEST).' });
+    expect(r.dropped).toContain('Case INV-201: Trigger verification and Trigger checks came without the document’s own words, so the SME picks them.');
+    expect(caseItems[1]!.sources.some((s) => s.kind === 'document' && s.quote)).toBe(false);
     // The model's request names the fields, their values and ids; the instructions say how to give them.
     const fit: DocFit = { fits: true, summary: 'TEST', reasons: [], covers: [] };
     const brief = briefFor(f, ctx);
     expect(brief.keyOutputs.map((k) => [k.field, k.compare])).toEqual([['trigger_verification', 'exact'], ['trigger_checks', 'by_id']]);
     expect(JSON.parse(proposeUser(brief, { name: 'write-up.docx', text: 'TEST' }, fit)).template.keyOutputs).toEqual(brief.keyOutputs);
     expect(PROPOSE_SYSTEM).toContain('When template.keyOutputs lists fields, each case gives them in "outputs"');
+    expect(PROPOSE_SYSTEM).toContain('Give "outputs" only with "outputsSource": the document\'s own words');
     // A template without checks: the request is as before.
     const plain = briefFor(profileV2ById(UC2_PROFILE_ID)!, ctx);
     expect(plain.keyOutputs).toEqual([]);

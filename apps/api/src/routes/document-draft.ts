@@ -9,7 +9,7 @@ import { runCandidateCommand } from '../platform/command';
 import type { SelectionGate } from '../staffing/selection-gate';
 import { chatOf } from '../tasks/conversation/service';
 import { DOC_DRAFT_MAX_BYTES, type DocumentAuthor } from '../tasks/document-draft/author';
-import { assertDocDraftable, docDraftForm, documentDraftView, executeDocumentDraft, judgeDocumentDraft, markDocumentDraftShown, startDocumentDraft } from '../tasks/document-draft/service';
+import { assertDocDraftable, docDraftForm, documentDraftView, executeDocumentDraft, judgeDocumentDraft, markDocumentDraftApplied, markDocumentDraftShown, startDocumentDraft } from '../tasks/document-draft/service';
 import { storeSource } from '../tasks/drafting/service';
 import { outstanding, ownTask, workContext } from './work';
 
@@ -101,6 +101,15 @@ export const documentDraftRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
       return { status: 200, body: await markDocumentDraftShown(tx, { task: t, runId: req.params.runId }, audit) };
+    });
+    return reply;
+  });
+
+  // D-192, for the owner's timing comparison: when the kept items went into the SME's saved draft (Apply).
+  app.post('/me/tasks/:id/document-drafts/:runId/applied', { config: { access: 'candidate' }, schema: { tags: ['work'], params: RunParams } }, async (req, reply) => {
+    await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      return { status: 200, body: await markDocumentDraftApplied(tx, { task: t, runId: req.params.runId }, audit) };
     });
     return reply;
   });

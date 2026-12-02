@@ -4168,6 +4168,8 @@ model TaskDocumentDraft {
   /// When the SME first saw the proposal (for the owner's timing comparison).
   shownAt        DateTime? @map("shown_at")
   judgedAt       DateTime? @map("judged_at")
+  /// D-192: when the kept items went into the SME's saved draft (Apply), for the owner's timing comparison.
+  appliedAt      DateTime? @map("applied_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   task TaskInstance @relation(fields: [taskInstanceId], references: [id])

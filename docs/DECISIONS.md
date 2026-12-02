@@ -4015,3 +4015,30 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **"Proposed from the computed key" is not built.** Authoring holds no keys: `fixtures/keys.json` is Authoring-only and hasn't been handed over. Until it is, the SME picks the values, or the AI proposes them from the SME's document.
   - **After the move, TD-01 goes back to its SME,** because its approved version has no trigger values. The SME gives them and submits, and a PM approves again before the re-export. The earlier approval is never extended to a new form.
   - **Wording:** the field reads "Trigger verification" because the contract gives no title. Studio can set `title: "Trigger result"` to match the owner's wording.
+
+## D-192: With no case picked, the card takes the case from the SME's document; each run's record gains Apply and the fit check (owner, 2 Dec 2026)
+- **Why:** the owner tests "Author with AI from my document" on an unstarted task with a generic slot (no case), and wants to measure how well authoring from a document works. Relayed by the coordinator on 2 Dec: "/author-task should be integrated with Authoring. SME will author the task only through document." The card must find the case id the document names, confirm it is in the project's dataset for the task's bank, and otherwise say so and fill nothing.
+- **The case, with no case picked** (the picker's "Let the AI find it in my document"):
+  - The fit check gives the case the document names: its case id, or a record of it that a case's summary shows (an alert id, for example).
+  - Authoring then checks it against the newest dataset version's cases for the task's bank. Letter case doesn't matter; the id is kept as the dataset writes it.
+  - When the document names no case, or a case that dataset lacks (another bank's included), the run is not a fit. The reason names the case and the bank, and nothing is filled.
+    - A case that dataset lacks is named even when the fit check itself found no fit.
+    - When the fit check found no fit and names no case, its own reasons stand (several parts, another bank, a document about something else).
+  - Before this, a one-part document with no case was used whole and the first dataset case was proposed. That guess is gone.
+  - With a case picked, nothing changes: the part used must be about the picked case (D-190).
+  - The fit prompt is now `v2-document-draft/3`.
+- **The record of each run** (the Admin's "How this task was made"; never the document's text):
+  - **Times:** upload, asked, proposal ready, first shown, judging finished, and now **applied**: when the kept items are in the SME's saved draft.
+    - Apply is recorded once, after judging, and audited (`task.document_draft.applied`).
+    - "Judging finished" is when the SME's marks reach the server, on pressing Apply.
+    - When the save fails, Apply isn't recorded, and the Admin reads "Judged; Apply not recorded".
+  - **Marks:** Correct / Change / Exclude per tab (D-190).
+  - **The fit check's result:** whether the document fitted, its summary and reasons, and the part used.
+  - **The case,** and where it came from: picked by the author, or found in the document.
+- **Migration:** one additive column, `TaskDocumentDraft.applied_at` (`20261215000100_task_document_draft_applied_at`).
+- **Relayed by the coordinator on 2 Dec, recorded here:**
+  - **Keys stay out of Authoring today.** The AI proposes a case's trigger values only from the SME's document, with a quote, when the document states them; otherwise the SME picks them, unproposed. The owner decides on the key file at 16:00 CST.
+    - This is now enforced. Values that come without the document's own words are left out, and the run's notes say so.
+    - The quote becomes one of the case's sources on the judging list.
+  - **TD-01's send-back on the move (D-191) is acceptable for today, for TD-01 only.** The owner redoes its four trigger values.
+  - **Follow-up, needed before real SME tasks are accepted: "Admin completes new fields without re-review".** The owner's rule is that a new version of the same use case keeps the SME's approval. An accepted task would stay accepted, and an Admin would fill the fields the new version adds in one audited step. Not built.

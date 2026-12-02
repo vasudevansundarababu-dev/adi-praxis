@@ -56,4 +56,34 @@ describe('E-027 §7.1: the Admin sees each AI-from-document run on the task', ()
     expect(m).not.toMatch(/skill/i);
     expect(a11yProblems(m)).toEqual([]);
   });
+
+  it('D-192: where the case came from, the fit check’s result, and when the kept items were applied', () => {
+    const found: DocumentDraftRunView = {
+      ...JUDGED,
+      caseFrom: 'document',
+      appliedAt: '2026-12-02T21:09:01.000Z',
+      fit: { fits: true, summary: 'A write-up of one alert (TEST).', reasons: ['It covers the trigger and the decision.'], part: { label: 'TD-07', caseId: 'TRG-US-1022', where: 'pages 1-2' } },
+    };
+    const notApplied: DocumentDraftRunView = { ...found, id: '00000000-0000-4000-8000-0000000000e3', appliedAt: null };
+    const noCase: DocumentDraftRunView = {
+      ...NOT_A_FIT,
+      id: '00000000-0000-4000-8000-0000000000e4',
+      caseId: null,
+      caseFrom: null,
+      appliedAt: null,
+      gaps: [],
+      fit: { fits: false, summary: 'A write-up (TEST).', reasons: ['The document doesn’t name a case from the project’s dataset for Next Bank US (TEST) (NB-US), and no case was picked. Nothing was filled. Name the case in the document, or pick it from the list of cases, and try again.'], part: null },
+    };
+    const m = renderToStaticMarkup(<DocumentDraftRuns runs={[found, notApplied, noCase]} />);
+    const t = text(m);
+    expect(t).toContain('Judged and applied · uc1-write-up (TEST).docx, uc1-notes (TEST).pdf · case TRG-US-1022 (found in the document) · gemini-test');
+    expect(t).toContain('applied ');
+    expect(t).toContain('Fit check: fits. A write-up of one alert (TEST). Used: TD-07 (pages 1-2). It covers the trigger and the decision.');
+    expect(t).toContain('Judged; Apply not recorded');
+    expect(t).toContain('Fit check: doesn’t fit. A write-up (TEST). The document doesn’t name a case from the project’s dataset for Next Bank US (TEST) (NB-US)');
+    expect([...m.matchAll(/data-doc-fit="([a-z-]+)"/g)].map((x) => x[1])).toEqual(['fits', 'fits', 'not-a-fit']);
+    const picked = text(renderToStaticMarkup(<DocumentDraftRuns runs={[{ ...found, caseFrom: 'picked' }]} />));
+    expect(picked).toContain('case TRG-US-1022 (picked by the author)');
+    expect(a11yProblems(m)).toEqual([]);
+  });
 });

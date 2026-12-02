@@ -56,6 +56,8 @@ export interface DocDraftRun {
   finishedAt: string | null;
   shownAt?: string | null;
   judgedAt: string | null;
+  /** D-192: when the kept items went into the saved draft (Apply). */
+  appliedAt?: string | null;
 }
 export interface DocDraftSource {
   id: string;
@@ -280,6 +282,16 @@ function ItemRow({ form, runId, it, choice, edit, reason, choose, setEdit, setRe
   );
 }
 
+/**
+ * D-192: puts the kept items into the SME's draft (the screen saves it) and, once it is saved, records when, for the
+ * owner's timing comparison. A failed record never blocks the SME.
+ */
+export async function applyAndRecord(taskId: string, runId: string, kept: DocItem[], apply: (kept: DocItem[]) => Promise<boolean>, post: (path: string) => Promise<unknown> = (path) => call('POST', path, {})): Promise<boolean> {
+  const saved = await apply(kept);
+  if (saved) await post(`/me/tasks/${taskId}/document-drafts/${runId}/applied`).catch(() => undefined);
+  return saved;
+}
+
 /** `initial` and `initialOpen` are for a screen that already holds the latest run (and for tests); otherwise it loads. */
 export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = null, initial, initialOpen }: { taskId: string; form: TemplateProfileV2; ctx: TaskContextV2; apply: (kept: DocItem[]) => Promise<boolean>; defaultCaseId?: string | null; initial?: DocDraftLatest; initialOpen?: boolean }) {
   const [latest, setLatest] = useState<DocDraftLatest | null>(initial ?? null);
@@ -374,7 +386,7 @@ export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = nu
       setBusy(null);
       return setError(r.error);
     }
-    const saved = await apply(r.data.kept);
+    const saved = await applyAndRecord(taskId, run.id, r.data.kept, apply);
     setBusy(null);
     setLatest((l) => (l?.run ? { ...l, run: { ...l.run, status: 'JUDGED', judgedAt: l.run.judgedAt ?? new Date().toISOString(), judgements: l.run.judgements ?? judgements } } : l));
     setDone(`${r.data.kept.length} of ${run.items.length} items are in your draft${saved ? ' and saved' : ''}. Check each tab and change anything you need, then run the checks and submit as usual.`);

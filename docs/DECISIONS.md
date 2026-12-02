@@ -3984,3 +3984,34 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Whether decisive evidence ids exist can't be checked: Authoring holds no records. A case without any gets a warning.
   - `check_task.py`'s "route and status agree" check is UC2-specific and isn't run.
   - No computed keys exist in Authoring yet. The disagreement rule is built and tested and works as soon as a case carries a key (D-191).
+
+## D-191: The template checks C1 itself: the trigger result and the three trigger checks (C1 trigger checks contract, D-220; owner, 2 Dec 2026)
+- **Why:** the owner's ask of 2 Dec, 13:30 CST, for the bank SME's run on 3 Dec. C1 ("Scenario verification") is graded by comparing the agent's trigger result and each trigger check's met value with the case's key. The contract is the coordinator's `c1-trigger-checks-contract.md` §1–3, §6 and §8 (design repo D-220). KYC is unaffected: v1 forms have no declared scale, and a v2 form without criterion checks behaves as before.
+- **Intake** (Studio's proposal, or an Admin's upload): `declaredScale.criterionChecks`, a list of `{id, check {kind, params, summary}}`. It is stored exactly as sent and stays strict: a misspelt or snake_case key is refused. A template is refused when a check:
+  - names the same criterion twice;
+  - names a critical failure (a criterion check names a rubric criterion);
+  - uses a grader kind the template doesn't list;
+  - reads `outputs.<field>` that the output contract lacks.
+- **The key:** a `field_match` check's `fields[].from_key` of the form `outputs.<field>` names the output values each case's key gives, as `expected.outputs`:
+  - `compare: "exact"`: one of the contract's values (C1: `trigger_verification` = met, not met or unable to verify);
+  - `compare: "by_id"`: one item per id the contract lists, each with its `match` fields (C1: `trigger_checks`, `met` per credit_count, distinct_senders and ratio_to_average);
+  - `null` ("can't tell") only where the contract's type allows it, and it is never `false` (strict null).
+  - Every case needs them, so the Cases tab isn't complete, and the task can't be submitted, without them.
+- **The SME's screen:**
+  - **Cases tab:** "What the agent must report, as C1 checks it", with the check's own summary. The trigger result is a pick list; each trigger check is Yes / No / Can't tell. Nothing is pre-filled, and none of it reaches "View as agent". Labels are the contract's `title`, else the field name in words.
+  - **Rubric tab:** C1 says "How it is checked: …" instead of a grader to pick. A rubric without a C1 is refused ("the template checks C1 itself…").
+- **The PM's screens:** the review page shows each case's trigger values in words, and shows that C1 is graded by the template's check, whatever the author picked before. The rubric defaults list "C1 is checked by the template: …".
+- **The export** (contracts-e022 §8 addition):
+  - **task_cases:** `expected.outputs` holds only the compared fields, by output-contract name. A by_id item is reduced to its id and compared fields, in the contract's order of ids; `observed` is not graded and not sent.
+  - **The rubric:** C1 is `grader {kind: "field_match", criterion: "field_match-c1"}` (`<kind>-<id in lower case>`, as A1). The check is never copied onto the rubric; `declared_scale` carries no `criterion_checks`.
+  - **The agent's task** never holds the key.
+- **AI from my document (D-190):**
+  - The proposal may give a case's trigger values. They are kept to the contract's values and ids, and each value left out is named.
+  - The judging list shows them in words, or says that the SME picks them on the tab.
+  - Apply keeps the values the SME already chose for a case when the kept proposal gives none for it.
+- **Move to the new version:** an approved task without the values goes back to its author, with one reason per missing value. Its draft is carried as it was; no value is filled in for the SME. The earlier approved record and its envelopes are unchanged.
+- **No migration.**
+- **Open, for the owner:**
+  - **"Proposed from the computed key" is not built.** Authoring holds no keys: `fixtures/keys.json` is Authoring-only and hasn't been handed over. Until it is, the SME picks the values, or the AI proposes them from the SME's document.
+  - **After the move, TD-01 goes back to its SME,** because its approved version has no trigger values. The SME gives them and submits, and a PM approves again before the re-export. The earlier approval is never extended to a new form.
+  - **Wording:** the field reads "Trigger verification" because the contract gives no title. Studio can set `title: "Trigger result"` to match the owner's wording.

@@ -2,6 +2,20 @@
 
 ## Active request and checkpoint
 
+### JD document import feedback (#148) — 2 December 2026
+
+Import now displays truthful indeterminate uploading/processing text beside the
+file control, followed by its success/error message in the same section. Network
+failures clear pending state so the user can retry. Extracted text still requires
+explicit confirmation before use; no simulated percentage or automatic approval.
+
+Passed workspace typecheck, production build and diff check. Focused browser1
+passed with delayed upload, disabled control while pending, HTTP failure, network
+failure/retry and real synthetic DOCX import; Confirm text remains required.
+Failure responses were intercepted for this UI check; successful import uses
+the real local API. Backend unchanged; full API not repeated for this UI-only
+batch (previous481/29 passed). Not deployed; GCP reauthentication remains pending.
+
 ### Withdrawal cool-off wording (#154) — 2 December 2026
 
 Not reproduced on current local API: after withdrawal, the same partner and a

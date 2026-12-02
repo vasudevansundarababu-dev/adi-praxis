@@ -43,6 +43,7 @@ export function OpportunityEditor({ initial, candidateAppUrl }: { initial: Owner
   const [policyEdit, setPolicyEdit] = useState<QuestionPolicy | null | undefined>(undefined);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; problems?: string[] } | null>(null);
   const [pending, setPending] = useState(false);
+  const [importStatus, setImportStatus] = useState<{ kind: 'busy' | 'ok' | 'error'; text: string } | null>(null);
   const pendingDoc = view.documents.find((d) => d.status === 'PENDING_REVIEW');
   const [docText, setDocText] = useState(pendingDoc?.extractedText ?? '');
 
@@ -79,11 +80,21 @@ export function OpportunityEditor({ initial, candidateAppUrl }: { initial: Owner
     const form = new FormData();
     form.append('file', file);
     setPending(true);
-    const res = await fetch(`/api/v1/projects/${view.projectId}/opportunity/documents`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: form });
-    setPending(false);
-    const body = await res.json().catch(() => null);
-    if (!res.ok) return setMessage({ kind: 'error', text: body?.message ?? 'Upload failed' });
-    apply(body as OwnerView, 'Document imported. Review the extracted text below before using it.');
+    setMessage(null);
+    setImportStatus({ kind: 'busy', text: 'Uploading and processing your document…' });
+    try {
+      const res = await fetch(`/api/v1/projects/${view.projectId}/opportunity/documents`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: form });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) return setImportStatus({ kind: 'error', text: body?.message ?? 'Upload failed. Try again.' });
+      const text = 'Document imported. Review the extracted text below before using it.';
+      apply(body as OwnerView, text);
+      setMessage(null);
+      setImportStatus({ kind: 'ok', text });
+    } catch {
+      setImportStatus({ kind: 'error', text: 'Upload failed. Check your connection and try again.' });
+    } finally {
+      setPending(false);
+    }
   }
 
   const set = <K extends keyof OpportunityBrief>(k: K, v: OpportunityBrief[K]) => setBrief({ ...brief, [k]: v });
@@ -112,6 +123,7 @@ export function OpportunityEditor({ initial, candidateAppUrl }: { initial: Owner
         <h2 className="font-semibold">Import a JD document (optional)</h2>
         <p className="text-sm text-fg-muted">PDF or Word (.docx), up to 10 MB. The extracted text is shown for your review and is only used once you confirm it.</p>
         <input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={pending || !!pendingDoc} onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} className="mt-2 text-sm" aria-label="JD document" />
+        {importStatus && <p role={importStatus.kind === 'error' ? 'alert' : 'status'} className={`mt-2 text-sm ${importStatus.kind === 'error' ? 'text-error' : 'text-fg-muted'}`}>{importStatus.text}</p>}
         {pendingDoc && (
           <div className="mt-4">
             <RequiredNote className="mb-2" />

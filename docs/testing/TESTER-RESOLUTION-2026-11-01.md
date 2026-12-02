@@ -2,6 +2,14 @@
 
 ## Active request and checkpoint
 
+### Withdrawal cool-off wording (#154) — 2 December 2026
+
+Not reproduced on current local API: after withdrawal, the same partner and a
+different partner receive the date from which resubmission is allowed, rather
+than the reported already-submitted wording. Extended the existing guard test
+for the exact same-partner path; supply-a19 passed. No product code changed,
+no password-change bypass, no live portal retest or fixed/deployed claim.
+
 ### Cancelled pay-run rebuilds — 2 December 2026, local checkpoint
 
 #147 reproduced: the third build after two cancellations returned conflict. #99

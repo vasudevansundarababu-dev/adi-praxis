@@ -249,6 +249,9 @@ describe('M10a SME supply: partners, Partner API, requisitions and submissions (
       const who = person();
       const id = (await api(la.token, 'POST', `/requisitions/${r1}/candidates`, who)).json().candidateId;
       expect((await api(la.token, 'POST', `/candidates/${id}/withdraw`)).json().states.submission).toBe('WITHDRAWN');
+      const samePartner = await api(la.token, 'POST', `/requisitions/${r1}/candidates`, person({ email: who.email }));
+      expect(samePartner.json().message).toMatch(/can be submitted again from \d{4}-\d{2}-\d{2}/);
+      expect(samePartner.json().message).not.toContain('already submitted for this requisition');
       const cool = await api(lb.token, 'POST', `/requisitions/${r1}/candidates`, person({ email: who.email }));
       expect(cool.json().message).toMatch(/can be submitted again from \d{4}-\d{2}-\d{2}/);
       await db.$executeRaw`UPDATE "PartnerSubmission" SET ended_at = now() - interval '91 days' WHERE id = ${id}::uuid`;

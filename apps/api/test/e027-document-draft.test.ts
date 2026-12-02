@@ -1,0 +1,422 @@
+import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { applyDocItems, AUTHORSHIP_VERSION, profileV2ById, type DocFit, type DocItem, type TaskContextV2 } from '@praxis/shared';
+import { seed } from '../prisma/seed';
+import { buildApp } from '../src/app';
+import { MockGoogleVerifier } from '../src/candidate/google';
+import { MockIdentityProvider } from '../src/candidate/identity-provider';
+import { MemoryStorage } from '../src/candidate/storage';
+import { MemoryEmailSender } from '../src/lib/email';
+import { MockSupportAssistant } from '../src/support/assistant';
+import { MockDocumentAuthor, DocumentAuthorUnavailableError, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
+import { itemsFromProposal } from '../src/tasks/document-draft/service';
+import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { docxWithText } from './documents';
+import { call, forgeKit } from './forge-helpers';
+import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
+import { makeReady, publishV2Template, UC2_PROFILE_ID } from './e021-fixtures';
+
+/**
+ * E-027 §7 (owner, 2 Dec 2026): "Author with AI from my document" on a v2 task. Upload (Word or PDF), a fit check
+ * before any fill, a proposal for every tab with each value's source, the SME's Correct / Change / Exclude, and the kept
+ * items applied into the SME's own draft, which they save. The AI never saves or submits. Mock model only. TEST data.
+ */
+const SECRET = 'test-identity-secret-32-bytes-long!!';
+const DOC = [
+  'Escalated investigation procedure (TEST, synthetic). Next Bank US.',
+  'Task title: Escalated alert on a personal account with incoming transfers.',
+  'What the agent is asked to do: investigate the escalated alert, reconstruct the activity and decide the next action.',
+  'Decision points: scope the case, test explanations against evidence, then decide and route.',
+  'Rubric: the decision matches the key; the evidence cited is decisive.',
+].join('\n');
+
+/** The mock model, with a switch to fail like a busy provider and a count of calls. */
+class TestAuthor implements DocumentAuthor {
+  readonly model = 'mock-document-author-1';
+  calls = 0;
+  busy = false;
+  private readonly inner = new MockDocumentAuthor();
+  async fit(brief: AuthorBrief, doc: DocumentInput) {
+    this.calls++;
+    if (this.busy) throw new DocumentAuthorUnavailableError('Gemini call failed (429) RESOURCE_EXHAUSTED');
+    return this.inner.fit(brief, doc);
+  }
+  async propose(brief: AuthorBrief, doc: DocumentInput, fit: DocFit) {
+    this.calls++;
+    return this.inner.propose(brief, doc);
+  }
+}
+
+describe('E-027 §7: Author with AI from my document', () => {
+  let app: FastifyInstance;
+  const google = new MockGoogleVerifier(SECRET);
+  const author = new TestAuthor();
+  const jobs: Promise<void>[] = [];
+  let clientId: string;
+  let admin: string;
+  let pm: string;
+  const { source, signIn, assign, setFlow } = forgeKit(() => ({ app, pm, admin }), google);
+  const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
+  const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
+  const settle = async () => {
+    while (jobs.length) await jobs.shift();
+  };
+
+  beforeAll(async () => {
+    app = await buildApp({
+      config: testConfig(),
+      db,
+      pingRedis: async () => true,
+      google,
+      identity: new MockIdentityProvider(SECRET, 'http://candidate.test'),
+      resolveClientId: async () => clientId,
+      storage: new MemoryStorage(),
+      email: new MemoryEmailSender(),
+      embeddings: new HashingEmbeddingProvider(),
+      support: new MockSupportAssistant(),
+      documentAuthor: author,
+      documentDraftBackground: (job) => void jobs.push(job()),
+    });
+  });
+  beforeEach(async () => {
+    await resetDb();
+    author.calls = 0;
+    author.busy = false;
+    const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
+    clientId = client.id;
+    admin = await login(app, 'admin@test.local', 'admin-password-123');
+    pm = await login(app, (await createUser(clientId, ['PM'])).email);
+    await setFlow(true);
+  });
+  afterAll(async () => {
+    await settle();
+    await app.close();
+  });
+
+  async function assignedTask() {
+    const templateId = await publishV2Template(app, admin);
+    const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST investigation tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
+    const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name: `TEST UC2 ${randomUUID().slice(0, 6)}`, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
+    expect(created.statusCode, created.body).toBe(201);
+    const pid = created.json().id as string;
+    expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
+    await makeReady(app, pm, pid);
+    const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null } }))[0]!;
+    const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const s = await source(pid, 'SME', { email: mail });
+    expect((await assign(pid, s.id, task.id)).statusCode).toBe(200);
+    const me = await signIn(mail);
+    expect((await post(me.cookie, `/me/tasks/${task.id}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
+    return { pid, taskId: task.id, sme: me.cookie };
+  }
+
+  async function upload(cookie: string, taskId: string, buf: Buffer, filename = 'procedure.docx', declaration = true) {
+    const boundary = `----praxis${randomUUID()}`;
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="declaration"\r\n\r\n${declaration}\r\n`),
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      buf,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    return app.inject({ method: 'POST', url: `/api/v1/me/tasks/${taskId}/document-drafts/sources`, headers: { cookie, ...idem(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: body });
+  }
+
+  async function proposal(text = DOC, caseId?: string) {
+    const t = await assignedTask();
+    const up = await upload(t.sme, t.taskId, await docxWithText(text));
+    expect(up.statusCode, up.body).toBe(201);
+    const rev0 = (await db.taskInstance.findUniqueOrThrow({ where: { id: t.taskId } })).revision;
+    const start = await post(t.sme, `/me/tasks/${t.taskId}/document-drafts`, { sourceIds: [up.json().id], ...(caseId ? { caseId } : {}) });
+    expect(start.statusCode, start.body).toBe(202);
+    expect(start.json()).toMatchObject({ status: 'RUNNING', stage: 'fit' });
+    await settle();
+    const run = (await get(t.sme, `/me/tasks/${t.taskId}/document-drafts/${start.json().id}`)).json();
+    return { ...t, run, rev0, sourceId: up.json().id as string };
+  }
+
+  it('checks the fit first, then proposes every tab with sources; the SME judges, and the kept items go into their draft', async () => {
+    const { taskId, sme, run, rev0 } = await proposal();
+    expect(run.status, JSON.stringify(run.error)).toBe('READY');
+    expect(run.fit).toMatchObject({ fits: true });
+    expect(author.calls).toBe(2);
+    const items = run.items as DocItem[];
+    const sections = new Set(items.map((i) => i.section));
+    for (const s of ['scenario', 'sop_links', 'decisions', 'cases', 'rubric']) expect(sections, s).toContain(s);
+    expect(items.every((i) => i.sources.length > 0)).toBe(true);
+    expect(items.find((i) => i.id === 'scenario.title')!.sources[0]).toMatchObject({ kind: 'document' });
+    expect(items.find((i) => i.target.kind === 'sop')!.value).toMatchObject({ primary: 'EDD-REQ' });
+    expect(items.find((i) => i.target.kind === 'case')!.value).toMatchObject({ caseId: 'INV-101', baseFixture: { datasetAlias: 'uc2-cases', datasetVersion: 1, caseId: 'INV-101' }, expected: { decision: 'recommend_closure' } });
+    expect(items.filter((i) => i.target.kind === 'criterion')).toHaveLength(4);
+    // The task's own checks ran on the proposal: what is still missing is listed with its tab.
+    expect(Array.isArray(run.problems)).toBe(true);
+    // Nothing was written to the task by the AI.
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).revision).toBe(rev0);
+    // The screen marks when the SME first saw it (for the owner's timing comparison).
+    const shown = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/shown`);
+    expect(shown.json()).toMatchObject({ first: true });
+    expect((await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/shown`)).json()).toMatchObject({ first: false, shownAt: shown.json().shownAt });
+
+    const judgements = items.map((i) => (i.id === 'scenario.title' ? { itemId: i.id, decision: 'change', value: 'Escalated alert on a personal account (TEST)' } : i.id === 'scenario.brief' ? { itemId: i.id, decision: 'exclude' } : { itemId: i.id, decision: 'correct' }));
+    const missing = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements: judgements.slice(1) });
+    expect(missing.statusCode).toBe(422);
+    expect(missing.json().error).toBe('JUDGEMENT_MISSING');
+    const judged = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements });
+    expect(judged.statusCode, judged.body).toBe(200);
+    const kept = judged.json().kept as DocItem[];
+    expect(kept.find((i) => i.id === 'scenario.title')!.value).toBe('Escalated alert on a personal account (TEST)');
+    expect(kept.some((i) => i.id === 'scenario.brief')).toBe(false);
+    // Repeating it returns the same kept items.
+    const again = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements });
+    expect(again.json()).toMatchObject({ repeated: true });
+    expect((again.json().kept as DocItem[]).map((i) => i.id)).toEqual(kept.map((i) => i.id));
+
+    // The screen applies the kept items into the SME's draft; the SME saves it as usual.
+    const t = (await get(sme, `/me/tasks/${taskId}`)).json();
+    const form = t.sectionsForm;
+    const output = applyDocItems(form, t.output, kept, t.taskContext.rubricDefaults);
+    expect(output.header.title).toBe('Escalated alert on a personal account (TEST)');
+    expect((output.sections.rubric as { passMark?: number }).passMark).toBe(75);
+    expect((output.sections.rubric as { criticalFailures?: unknown[] }).criticalFailures).toHaveLength(4);
+    const saved = await call(app, 'PUT', sme, `/me/tasks/${taskId}`, { output, expectedRevision: t.revision, activeSecondsDelta: 5 });
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    const actions = (await db.auditEvent.findMany({ where: { entityId: taskId, action: { startsWith: 'task.document_draft' } }, orderBy: { createdAt: 'asc' } })).map((a) => a.action);
+    expect(actions).toEqual(['task.document_draft.requested', 'task.document_draft.proposed', 'task.document_draft.shown', 'task.document_draft.shown', 'task.document_draft.judged', 'task.document_draft.reapplied']);
+    // On the task's history, for the owner's comparison: the counts per tab and the times.
+    const judgedAudit = await db.auditEvent.findFirstOrThrow({ where: { entityId: taskId, action: 'task.document_draft.judged' } });
+    expect(judgedAudit.after).toMatchObject({ change: 1, exclude: 1, perTab: { scenario: { change: 1, exclude: 1 } }, keyDisagreements: 0 });
+    for (const k of ['uploadedAt', 'proposedAt', 'shownAt', 'judgedAt']) expect((judgedAudit.after as Record<string, unknown>)[k], k).toEqual(expect.any(String));
+    const row = await db.taskDocumentDraft.findUniqueOrThrow({ where: { id: run.id } });
+    expect(row.status).toBe('JUDGED');
+    expect(row.judgements).toEqual(expect.arrayContaining([expect.objectContaining({ itemId: 'scenario.title', decision: 'change', changed: true }), expect.objectContaining({ itemId: 'scenario.brief', decision: 'exclude' })]));
+  });
+
+  it('a document that does not fit gets the reasons and no proposal', async () => {
+    const { run } = await proposal('Holiday rota for the canteen. Lunch is served from noon until two.');
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.fit.fits).toBe(false);
+    expect(run.fit.reasons.join(' ')).toMatch(/shares nothing/);
+    expect(run.items).toEqual([]);
+    expect(author.calls).toBe(1);
+  });
+
+  it('a document for another bank does not fit', async () => {
+    const { run } = await proposal(`BANK: NB-IN\n${DOC}`);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.fit.reasons.join(' ')).toContain('NB-IN');
+  });
+
+  it('a document that looks like it holds real identifiers is refused before any model call', async () => {
+    const { run } = await proposal(`${DOC}\nCustomer IBAN GB82WEST12345698765432 on file.`);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.fit.reasons.join(' ')).toMatch(/synthetic/);
+    expect(author.calls).toBe(0);
+  });
+
+  it('a busy model is shown as busy, with nothing changed', async () => {
+    author.busy = true;
+    const { taskId, run, rev0 } = await proposal();
+    expect(run.status).toBe('FAILED');
+    expect(run.error).toMatchObject({ kind: 'quota' });
+    expect(run.error.message).toContain('Try again in about a minute');
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).revision).toBe(rev0);
+    expect(await db.auditEvent.count({ where: { entityId: taskId, action: 'task.document_draft.failed' } })).toBe(1);
+  });
+
+  it('refuses a file that is not Word or PDF, a missing declaration, a second run while one runs, and a read-only task', async () => {
+    const { pid, taskId, sme } = await assignedTask();
+    const txt = await upload(sme, taskId, Buffer.from(DOC, 'utf8'), 'procedure.txt');
+    expect(txt.statusCode).toBe(415);
+    expect(txt.json().message).toBe('Upload a Word (.docx) or PDF file.');
+    const undeclared = await upload(sme, taskId, await docxWithText(DOC), 'procedure.docx', false);
+    expect(undeclared.statusCode).toBe(400);
+    const up = await upload(sme, taskId, await docxWithText(DOC));
+    expect(up.statusCode).toBe(201);
+    const first = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });
+    expect(first.statusCode).toBe(202);
+    const second = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });
+    expect(second.statusCode).toBe(409);
+    expect(second.json().error).toBe('DRAFT_IN_PROGRESS');
+    await settle();
+    await db.taskInstance.update({ where: { id: taskId }, data: { status: 'SUBMITTED' } });
+    const ro = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });
+    expect(ro.statusCode).toBe(409);
+    expect(ro.json().error).toBe('READ_ONLY');
+    expect(pid).toBeTruthy();
+  });
+
+  const MULTI = `${DOC}\nTD-01 is about case INV-101: the customer explains the transfers.\nTD-02 is about case INV-201: the evidence is missing.`;
+  it('E-027 §7.1: one document for several tasks: the AI uses the part about the task’s case and says which', async () => {
+    const { run } = await proposal(MULTI, 'INV-201');
+    expect(run.status, JSON.stringify(run.fit)).toBe('READY');
+    expect(run.caseId).toBe('INV-201');
+    expect(run.fit.part).toMatchObject({ caseId: 'INV-201' });
+    expect((run.items as DocItem[]).find((i) => i.target.kind === 'case')!.value).toMatchObject({ caseId: 'INV-201' });
+  });
+
+  it('E-027 §7.1: with several parts and no case picked, nothing is guessed', async () => {
+    const { run } = await proposal(MULTI);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.fit.reasons.join(' ')).toContain('No part of the document matches this task’s case');
+    expect(run.fit.reasons.join(' ')).toContain('INV-101, INV-201');
+  });
+
+  it('E-027 §7.1: a case outside the bank’s dataset can’t be picked', async () => {
+    const t = await assignedTask();
+    const up = await upload(t.sme, t.taskId, await docxWithText(MULTI));
+    const bad = await post(t.sme, `/me/tasks/${t.taskId}/document-drafts`, { sourceIds: [up.json().id], caseId: 'INV-999' });
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json().error).toBe('UNKNOWN_CASE');
+  });
+
+  it('E-027 §7.1: a document the project can’t support yet fills nothing; each gap and the change it needs goes on the task’s history', async () => {
+    const { taskId, run } = await proposal(`${DOC}\nNEEDS record_kind_or_tool: screening records\nNEEDS sop_queue_decision: a Sanctions Review queue`);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(run.items).toEqual([]);
+    expect(run.fit.gaps).toEqual([
+      { need: 'screening records', change: 'record_kind_or_tool', detail: '' },
+      { need: 'a Sanctions Review queue', change: 'sop_queue_decision', detail: '' },
+    ]);
+    const a = await db.auditEvent.findFirstOrThrow({ where: { entityId: taskId, action: 'task.document_draft.not_a_fit' } });
+    expect(a.after).toMatchObject({ gaps: [{ need: 'screening records', change: 'record_kind_or_tool' }, { need: 'a Sanctions Review queue', change: 'sop_queue_decision' }] });
+    expect(author.calls).toBe(1);
+    const h = (await get(admin, `/review/tasks/${taskId}`)).json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h[0]).toMatchObject({ status: 'NOT_A_FIT', proposedAt: null, judgedAt: null, perTab: {}, gaps: [{ need: 'screening records', change: 'record_kind_or_tool' }, { need: 'a Sanctions Review queue', change: 'sop_queue_decision' }] });
+  });
+
+  it('E-027 §7.1: several files are read together; a file over 20 MB is refused with what to do', async () => {
+    const t = await assignedTask();
+    const a = await upload(t.sme, t.taskId, await docxWithText(DOC), 'procedure.docx');
+    const b = await upload(t.sme, t.taskId, await docxWithText('Notes on the escalated investigation (TEST): scope the case first.'), 'notes.docx');
+    const start = await post(t.sme, `/me/tasks/${t.taskId}/document-drafts`, { sourceIds: [a.json().id, b.json().id] });
+    expect(start.statusCode, start.body).toBe(202);
+    await settle();
+    const run = (await get(t.sme, `/me/tasks/${t.taskId}/document-drafts/${start.json().id}`)).json();
+    expect(run.status).toBe('READY');
+    expect(run.sourceIds).toEqual([a.json().id, b.json().id]);
+    expect(run.fit.summary).toContain('procedure.docx + notes.docx');
+    // Up to 20 MB passes the size check (this one then fails as not a real PDF); more is refused with what to do.
+    const mid = await upload(t.sme, t.taskId, Buffer.alloc(15 * 1024 * 1024, 1), 'mid.pdf');
+    expect(mid.statusCode, mid.body).not.toBe(413);
+    const big = await upload(t.sme, t.taskId, Buffer.alloc(20 * 1024 * 1024 + 10, 1), 'big.pdf');
+    expect(big.statusCode).toBe(413);
+    expect(big.json().message).toBe('big.pdf: the file is larger than 20 MB. Split it, or upload the part about this task.');
+  });
+
+  it('E-027 §7.1: a change that disagrees with the computed key needs one line of reason, and goes to the Admin', async () => {
+    const { taskId, sme, run } = await proposal();
+    const items = (run.items as DocItem[]).map((i) => (i.target.kind === 'case' ? { ...i, key: { path: 'expected.decision', value: 'recommend_closure' } } : i));
+    await db.taskDocumentDraft.update({ where: { id: run.id }, data: { items: items as never } });
+    const c = items.find((i) => i.target.kind === 'case')!;
+    const changed = { ...(c.value as Record<string, unknown>), expected: { ...((c.value as { expected: Record<string, unknown> }).expected), decision: 'route_filing_review' } };
+    const judgements = (reason?: string) => items.map((i) => (i.id === c.id ? { itemId: i.id, decision: 'change', value: changed, ...(reason ? { reason } : {}) } : { itemId: i.id, decision: 'correct' }));
+    const noReason = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements: judgements() });
+    expect(noReason.statusCode).toBe(422);
+    expect(noReason.json().error).toBe('REASON_REQUIRED');
+    const ok = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements: judgements('The customer evidence contradicts the explanation (TEST).') });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect((ok.json().kept as DocItem[]).find((i) => i.id === c.id)!.value).toMatchObject({ expected: { decision: 'route_filing_review' } });
+    const d = await db.auditEvent.findFirstOrThrow({ where: { entityId: taskId, action: 'task.document_draft.key_disagreement' } });
+    expect(d.after).toMatchObject({ itemId: c.id, key: 'recommend_closure', value: 'route_filing_review', reason: 'The customer evidence contradicts the explanation (TEST).' });
+    // The Admin sees the run under "How this task was made": the files, the times, the marks per tab and the SME's reason.
+    const review = await get(admin, `/review/tasks/${taskId}`);
+    expect(review.statusCode, review.body).toBe(200);
+    const h = review.json().drafting.documentDrafts as Record<string, unknown>[];
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ id: run.id, status: 'JUDGED', files: ['procedure.docx'], items: items.length, perTab: { cases: { correct: 0, change: 1, exclude: 0 } }, keyDisagreements: [{ itemId: c.id, reason: 'The customer evidence contradicts the explanation (TEST).' }], gaps: [], error: null });
+    for (const k of ['uploadedAt', 'requestedAt', 'proposedAt', 'judgedAt']) expect(h[0]![k], k).toEqual(expect.any(String));
+    expect(h[0]!.shownAt).toBeNull();
+    expect(JSON.stringify(h)).not.toContain('Escalated');
+  });
+
+  it('the latest run and the task’s documents are listed for the screen', async () => {
+    const { taskId, sme, run, sourceId } = await proposal();
+    const latest = (await get(sme, `/me/tasks/${taskId}/document-drafts/latest`)).json();
+    expect(latest.run).toMatchObject({ id: run.id, status: 'READY' });
+    expect(latest.sources).toEqual([expect.objectContaining({ id: sourceId, fileName: 'procedure.docx' })]);
+  });
+});
+
+describe('itemsFromProposal (pure): only what the template declares and the project holds survives', () => {
+  const ctx: TaskContextV2 = {
+    libraryRevision: { revision: 1, exportId: 'plx-test-r1', sha256: 'a'.repeat(64) },
+    sops: [
+      { sopId: 'EDD-REQ', title: 'EDD', version: 1 },
+      { sopId: 'INV-01', title: 'Investigation', version: 1 },
+    ],
+    rules: [{ ruleId: 'R-UC2-SCOPE', title: 'Scope' }],
+    profiles: [{ key: 'next-bank-us', version: 1, name: 'Next Bank US (TEST)', entity: 'NB-US', body: {} }],
+    environment: { id: 'aml-uc2-env', version: '1' },
+    dataset: { alias: 'uc2-cases', version: 1, versions: [{ version: 1, caseIds: ['INV-101', 'INV-201', 'IN-301'], caseHashes: {}, caseEntities: { 'IN-301': 'NB-IN' }, workItems: { 'INV-201': [{ label: 'Alert', value: 'ALT-201' }] } }] },
+    rubricDefaults: { passMark: 75, criticalFailures: [] },
+    projectSections: [],
+    ready: true,
+  };
+  it('drops unknown ids, wrong-shaped values and other banks’ cases, scrubs real values, and keeps each source', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const { registerProfileV2 } = await import('@praxis/shared');
+    registerProfileV2(uc2Profile());
+    const f = profileV2ById(UC2_PROFILE_ID)!;
+    const r = itemsFromProposal(
+      f,
+      ctx,
+      {
+        fields: [
+          { tab: 'scenario', field: 'title', value: 'Alert on account GB82WEST12345698765432', source: { kind: 'document', ref: 'p. 1', quote: 'Alert on account' } },
+          { tab: 'scenario', field: 'nope', value: 'x' },
+          { tab: 'facts', field: 'caseDate', value: 'yesterday' },
+          { tab: 'facts', field: 'caseDate', value: '2026-11-18', source: { kind: 'case', ref: 'INV-101' } },
+        ],
+        sop: { tab: 'sop_links', primary: 'INV-01', conditional: ['EDD-REQ', 'MADE-UP'], source: { kind: 'sop', ref: 'INV-01' } },
+        decisionPoints: [{ tab: 'decisions', step: 'Decide the next action', ruleId: 'R-NOPE', sopId: 'EDD-REQ', record: ['the decision'], source: { kind: 'rule', ref: 'R-NOPE' } }],
+        cases: [
+          { tab: 'cases', caseId: 'INV-101', change: 'None.', decision: 'route_filing_review', criticalControls: ['CF1', 'CF99'], evidenceIds: ['TXN-1'] },
+          { tab: 'cases', caseId: 'IN-301', decision: 'recommend_closure' },
+          { tab: 'cases', caseId: 'INV-201', decision: 'approve_everything' },
+        ],
+        criteria: [{ tab: 'rubric', criterionId: 'C1', text: 'What is assessed: the decision.', grader: 'field_match' }],
+      },
+      ['GB82WEST12345698765432'],
+    );
+    expect(r.items.find((i) => i.id === 'scenario.title')!.value).toBe('Alert on account [removed]');
+    expect(r.items.some((i) => i.id === 'scenario.nope')).toBe(false);
+    expect(r.items.find((i) => i.id === 'facts.caseDate')).toMatchObject({ value: '2026-11-18', sources: [{ kind: 'case', ref: 'INV-101' }] });
+    expect(r.items.find((i) => i.target.kind === 'sop')!.value).toEqual({ primary: 'INV-01', conditional: ['EDD-REQ'] });
+    const dp = r.items.find((i) => i.target.kind === 'decision_point')!;
+    expect(dp.value).toEqual({ step: 'Decide the next action', sopId: 'EDD-REQ', record: ['the decision'] });
+    expect(dp.sources).toEqual([{ kind: 'document', ref: 'the document' }]);
+    const cases = r.items.filter((i) => i.target.kind === 'case').map((i) => i.value as { caseId: string; expected: { decision?: string; criticalControls: string[] } });
+    expect(cases.map((c) => c.caseId)).toEqual(['INV-101', 'INV-201']);
+    expect(cases[0]!.expected).toMatchObject({ decision: 'route_filing_review', criticalControls: ['CF1'] });
+    expect(cases[1]!.expected.decision).toBeUndefined();
+    expect(r.items.find((i) => i.target.kind === 'criterion')!.value).toMatchObject({ criterionId: 'C1', points: 25, award: 'all_or_zero', grader: { kind: 'field_match' } });
+    expect(r.dropped.join(' ')).toMatch(/MADE-UP/);
+    expect(r.dropped.join(' ')).toMatch(/IN-301/);
+    expect(r.dropped.join(' ')).toMatch(/approve_everything/);
+  });
+
+  it('puts the task’s case first (adding it when the model left it out) and keeps a record source only for a known record', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const { registerProfileV2 } = await import('@praxis/shared');
+    registerProfileV2(uc2Profile());
+    const f = profileV2ById(UC2_PROFILE_ID)!;
+    const r = itemsFromProposal(
+      f,
+      ctx,
+      {
+        fields: [
+          { tab: 'scenario', field: 'title', value: 'Alert review (TEST)', source: { kind: 'record', ref: 'ALT-201' } },
+          { tab: 'scenario', field: 'brief', value: 'Review the alert (TEST).', source: { kind: 'record', ref: 'ALT-404', quote: 'Review the alert' } },
+        ],
+        cases: [{ tab: 'cases', caseId: 'INV-101', decision: 'recommend_closure' }],
+      },
+      [],
+      { slotCaseId: 'INV-201' },
+    );
+    expect(r.items.filter((i) => i.target.kind === 'case').map((i) => (i.value as { caseId: string }).caseId)).toEqual(['INV-201', 'INV-101']);
+    expect(r.items.find((i) => i.id === 'cases.case.0')!.sources).toEqual([{ kind: 'case', ref: 'INV-201' }]);
+    expect(r.items.find((i) => i.id === 'scenario.title')!.sources).toEqual([{ kind: 'record', ref: 'ALT-201' }]);
+    expect(r.items.find((i) => i.id === 'scenario.brief')!.sources).toEqual([{ kind: 'document', ref: 'the document', quote: 'Review the alert' }]);
+  });
+});

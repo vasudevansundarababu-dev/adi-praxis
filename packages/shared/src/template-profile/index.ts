@@ -21,6 +21,7 @@ export * from './golden-pack';
 export * from './v2';
 export * from './v2-content';
 export * from './v2-task';
+export * from './document-draft';
 export * from './template-spec';
 export { GOLDEN_KYC_EXAMPLE, withRuleVersions } from './golden-kyc-example';
 export { GOLDEN_MARKETING_EXAMPLE } from './golden-marketing-example';

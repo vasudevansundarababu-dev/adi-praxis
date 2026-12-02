@@ -9,6 +9,7 @@ import { decideStage, editPreview, expertEdit, reviewAccess, stageView } from '.
 import { runCommand } from '../platform/command';
 import { definitionFor } from '../tasks/definitions';
 import { draftingView } from '../tasks/drafting/service';
+import { documentDraftHistory } from '../tasks/document-draft/service';
 import { CHECKLIST, completionStatus, decideTask, TaskDecisionRequest } from '../tasks/review-service';
 import type { StoredChecks } from '../tasks/submission';
 import { EXPERT_TASK_TYPES, templateRef } from '../tasks/task-service';
@@ -122,7 +123,8 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       ...(await stageView(db, access)),
       checklist: CHECKLIST,
       // M9 "How this task was made": sources (files open via /review/tasks/:id/sources/:sourceId/file), interview, drafts.
-      drafting: t.taskType === 'AUTHORING' ? await draftingView(db, t) : null,
+      // E-027 §7.1: and each "Author with AI from my document" run, with its times and the SME's marks per tab.
+      drafting: t.taskType === 'AUTHORING' ? { ...(await draftingView(db, t)), documentDrafts: await documentDraftHistory(db, t.id) } : null,
     };
   });
 

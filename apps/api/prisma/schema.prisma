@@ -983,6 +983,7 @@ model TaskInstance {
   sources           TaskSource[]
   interviewTurns    TaskInterviewTurn[]
   draftRuns         TaskDraftRun[]
+  documentDrafts    TaskDocumentDraft[]
   reviews           TaskReview[]
   project           Project              @relation(fields: [projectId], references: [id])
   slot              CoverageSlot?        @relation(fields: [slotId], references: [id])
@@ -4131,4 +4132,45 @@ model ContentEnvelope {
   @@unique([clientId, contentType, contentId, version])
   @@index([clientId, sha256])
   @@index([recordId])
+}
+
+/// E-027 §7 (owner, 2 Dec 2026): "Author with AI from my document" on a v2 task. One row per request: the fit check, then
+/// a proposal for every tab with each value's source, then the SME's Correct / Change / Exclude per item. The AI never
+/// saves or submits: the SME applies the kept items into their own draft, saves and submits.
+model TaskDocumentDraft {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  taskInstanceId String    @map("task_instance_id") @db.Uuid
+  /// The first of the documents read (all of them: sourceIds).
+  sourceId       String    @map("source_id") @db.Uuid
+  sourceIds      Json      @default("[]") @map("source_ids")
+  /// The dataset case this task is for (the SME's pick), when given; the AI uses the part of the documents about it.
+  caseId         String?   @map("case_id")
+  /// RUNNING, NOT_A_FIT, READY, FAILED, JUDGED
+  status         String    @default("RUNNING")
+  /// fit or proposal while RUNNING
+  stage          String    @default("fit")
+  model          String?
+  promptVersion  String    @map("prompt_version")
+  fit            Json?
+  items          Json      @default("[]")
+  /// The checks run on the proposal applied to the draft (taskProblemsV2 and the answer-words warning).
+  problems       Json      @default("[]")
+  notes          String?
+  /// The SME's judgement per item: [{ itemId, decision, changed, valueHash, value?, reason? }].
+  judgements     Json?
+  error          Json?
+  inputTokens    Int       @default(0) @map("input_tokens")
+  outputTokens   Int       @default(0) @map("output_tokens")
+  requestedById  String    @map("requested_by_id") @db.Uuid
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+  /// When the SME first saw the proposal (for the owner's timing comparison).
+  shownAt        DateTime? @map("shown_at")
+  judgedAt       DateTime? @map("judged_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  task TaskInstance @relation(fields: [taskInstanceId], references: [id])
+
+  @@index([taskInstanceId, createdAt])
 }

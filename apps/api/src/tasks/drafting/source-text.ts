@@ -37,10 +37,11 @@ function captionsToText(s: string): string {
 
 const tidy = (t: string) => t.replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
-export async function extractSourceText(buf: Buffer): Promise<{ format: SourceFormat; text: string }> {
-  if (buf.length > MAX_DOCUMENT_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
+/** `maxBytes`: 10 MB for KYC drafting; E-027 §7.1's document authoring allows 20 MB. */
+export async function extractSourceText(buf: Buffer, maxBytes = MAX_DOCUMENT_BYTES): Promise<{ format: SourceFormat; text: string }> {
+  if (buf.length > maxBytes) throw new AppError(413, 'FILE_TOO_LARGE', `The file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
   if (sniff(buf)) {
-    const { kind, text } = await extractDocumentText(buf).catch((err: unknown) => {
+    const { kind, text } = await extractDocumentText(buf, maxBytes).catch((err: unknown) => {
       if (err instanceof AppError && err.code === 'NO_TEXT_FOUND') throw new AppError(422, 'NO_TEXT_FOUND', 'This file has no readable text (it may be a scanned image). Upload a text PDF, a Word file or a text file.');
       throw err;
     });

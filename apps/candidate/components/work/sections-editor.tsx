@@ -4,6 +4,7 @@ import {
   agentViewV2,
   appliesV2,
   applicableRuleIds,
+  applyDocItems,
   authorFieldsOf,
   citationFieldsOf,
   controlsAllChecked,
@@ -22,6 +23,7 @@ import {
   templateToolIds,
   type CriticalFailure,
   type DecisionPoint,
+  type DocItem,
   type ItemField,
   type ProfileProblem,
   type ProfileSectionV2,
@@ -38,6 +40,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { TaskView } from '@/lib/work-types';
 import type { LibraryView } from './policy-picker';
 import { useAutosave } from './use-autosave';
+import { DocumentDraftCard } from './document-draft';
 import { FieldControl } from './profile-editor';
 import { RuleCitationPicker } from './rule-citation-picker';
 import { SubmitPanel } from './submit-panel';
@@ -819,6 +822,12 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
         </div>
       );
     });
+  // E-027 §7: the kept items of an AI proposal from the SME's document go into this draft, then save as the SME's own.
+  const applyDocument = async (kept: DocItem[]) => {
+    setFailures({});
+    update((prev) => applyDocItems(form, prev, kept, ctx.rubricDefaults) as unknown as Output);
+    return flush();
+  };
   const tabKeys = (t: TaskTab) => [t.key, ...(t.folded ? [t.folded.key] : [])];
   const tabProblems = (t: TaskTab) => problems.filter((p) => tabKeys(t).includes(p.section));
   const statuses = tabs.map((t) => tabStatus(tabProblems(t).length, tabKeys(t).reduce((n, k) => n + (failures[k] ?? 0), 0), tabKeys(t).every((k) => contentEmpty(value.sections?.[k]))));
@@ -999,6 +1008,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           onGoTo={(key) => go(Math.max(0, tabIndexOf(key)))}
         />
       )}
+      {!ro && !agent && <DocumentDraftCard taskId={task.id} form={form} ctx={ctx} apply={applyDocument} defaultCaseId={firstCase?.caseId ?? null} />}
       {agent ? (
         <AgentView form={form} output={value} ctx={ctx} />
       ) : (

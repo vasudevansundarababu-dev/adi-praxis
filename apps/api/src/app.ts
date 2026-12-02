@@ -32,7 +32,7 @@ import { healthRoutes } from './routes/health';
 import { jobDescriptionRoutes } from './routes/job-descriptions';
 import { GoogleIdTokenVerifier, MockGoogleVerifier, type GoogleVerifier } from './candidate/google';
 import { MockIdentityProvider, StripeIdentityProvider, type IdentityProvider } from './candidate/identity-provider';
-import { defaultRuleAssistant, type PolicyRuleAssistant } from './policy/rule-assistant';
+import { defaultRuleAssistant, type PolicyRuleAssistant, policyAiModel } from './policy/rule-assistant';
 import { MockProfileAssistant, profileModel, vertexProfileAssistant, type ProfileAssistant } from './candidate/profile-assistant';
 import { MockSuitabilityEvaluator, vertexSuitabilityEvaluator, type SuitabilityEvaluator } from './candidate/suitability';
 import { GcsStorage, stubScanner, type MalwareScanner, type ObjectStorage } from './candidate/storage';
@@ -46,6 +46,8 @@ import { taskReviewRoutes } from './routes/task-review';
 import { anvilRoutes } from './routes/anvil';
 import { datasetRoutes } from './routes/dataset';
 import { draftingRoutes } from './routes/drafting';
+import { documentDraftRoutes, type Background } from './routes/document-draft';
+import { MockDocumentAuthor, VertexDocumentAuthor, type DocumentAuthor } from './tasks/document-draft/author';
 import { partnerApiRoutes } from './routes/partner-api';
 import { partnerPortalRoutes } from './routes/partner-portal';
 import { supplyCandidateRoutes } from './routes/supply-candidate';
@@ -186,6 +188,10 @@ export interface AppDeps {
   dispositionSuggester?: DispositionSuggester;
   /** D-027: field examples and "Check this" (model in vertex mode; null = rule-based only). */
   fieldCoach?: FieldCoachModel | null;
+  /** E-027 §7 "Author with AI from my document": the model on Vertex when configured, otherwise the mock. */
+  documentAuthor?: DocumentAuthor;
+  /** How its fit check and proposal run after the request (tests await them). */
+  documentDraftBackground?: Background;
 }
 
 export function defaultSupport(config: Config): SupportAssistant {
@@ -229,6 +235,11 @@ export function defaultAssistant(config: Config): ProfileAssistant {
   return config.assistantMode === 'vertex'
     ? vertexProfileAssistant(profileModel(config), { projectId: config.VERTEX_PROJECT_ID, location: config.VERTEX_LOCATION })
     : new MockProfileAssistant();
+}
+
+/** E-027 §7: the same model as the policy assistant and AI Extract's QA setting (POLICY_AI_MODEL, else a Gemini AUTHORING_MODEL). */
+export function defaultDocumentAuthor(config: Config): DocumentAuthor {
+  return config.assistantMode === 'vertex' ? new VertexDocumentAuthor(policyAiModel(config), { projectId: config.VERTEX_PROJECT_ID, location: config.VERTEX_LOCATION }) : new MockDocumentAuthor();
 }
 
 /** M9 task drafter: Claude on Vertex when configured, otherwise the deterministic local mock. */
@@ -436,6 +447,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(modelProviderRoutes, { db: deps.db, config: deps.config });
       await v1.register(conversationRoutes, { db: deps.db, selectionGate, dailyModelCallCap: deps.config.AUTHORING_DAILY_CALL_CAP, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
+      await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       await v1.register(policyLibraryRoutes, { db: deps.db, storage });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
       await v1.register(policyClauseRoutes, { db: deps.db, storage, dispositions: deps.dispositionSuggester ?? defaultDispositionSuggester(deps.config), coverage: deps.coverageClient ?? coverageFromConfig(deps.config, deps.outboundFetch) });

@@ -13,7 +13,7 @@ import type { writeAudit } from '../../platform/audit';
 import { templateRef } from '../task-service';
 import { DRAFT_SECTIONS, DrafterUnavailableError, emptySections, PROMPT_VERSION, sanitizeDraft, SECTION_KEYS, type DraftSection, type TaskDrafter } from './drafter';
 import { interviewQuestions, nextQuestion, type InterviewAnswer, type SlotBrief } from './interview';
-import { extractSourceText, scanSource, SOURCE_CONTENT_TYPES, type SourceFlag } from './source-text';
+import { extractSourceText, scanSource, SOURCE_CONTENT_TYPES, type SourceFlag, type SourceFormat } from './source-text';
 
 type Audit = (i: Parameters<typeof writeAudit>[2]) => Promise<void>;
 type Emit = (e: OutboxInput) => Promise<void>;
@@ -66,9 +66,24 @@ export async function uploadSource(
 ) {
   assertEditable(args.task);
   await assertDraftable(tx, args.task);
+  return storeSource(tx, deps, args, audit);
+}
+
+/**
+ * Stores a source file of a task (KYC drafting and E-027 §7's "Author with AI from my document" share it): the
+ * declaration, at most 5 sources, text read from the bytes, the malware scan, likely real identifiers flagged.
+ * `formats` limits the file types (E-027: Word and PDF only).
+ */
+export async function storeSource(
+  tx: Tx,
+  deps: { storage: ObjectStorage; scanner: MalwareScanner },
+  args: { task: TaskInstance; smeUserId: string; kind: 'DOCUMENT' | 'TRANSCRIPT'; fileName: string; buf: Buffer; declaration: boolean; formats?: SourceFormat[]; maxBytes?: number },
+  audit: Audit,
+) {
   if (!args.declaration) throw new AppError(400, 'DECLARATION_REQUIRED', 'Confirm the file contains no customer data and that you may share it.');
   if ((await tx.taskSource.count({ where: { taskInstanceId: args.task.id, deletedAt: null } })) >= 5) throw new AppError(409, 'TOO_MANY_SOURCES', 'A task can have up to 5 sources. Remove one first.');
-  const { format, text } = await extractSourceText(args.buf);
+  const { format, text } = await extractSourceText(args.buf, args.maxBytes);
+  if (args.formats && !args.formats.includes(format)) throw new AppError(415, 'UNSUPPORTED_FILE', 'Upload a Word (.docx) or PDF file.');
   const scan = await deps.scanner.scan(args.buf);
   if (scan === 'INFECTED') throw new AppError(422, 'FILE_REJECTED', 'This file could not be accepted.');
   const { flags } = scanSource(text);

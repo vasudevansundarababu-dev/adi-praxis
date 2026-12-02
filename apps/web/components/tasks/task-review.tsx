@@ -1,6 +1,6 @@
 'use client';
 
-import { exportStatusLine, KYC_SECTIONS, responseArguments, type ExportStatusView, type KycTask, type TaskCheck } from '@praxis/shared';
+import { DOC_GAP_CHANGE_LABEL, exportStatusLine, KYC_SECTIONS, responseArguments, type DocGap, type ExportStatusView, type KycTask, type TaskCheck } from '@praxis/shared';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -46,12 +46,77 @@ interface Drafting {
   interview: { turns: { id: string; speaker: string; questionId: string; content: string; redacted: boolean }[]; answered: number; total: number };
   runs: { id: string; section: string | null; status: string; sections: string[]; model: string | null; problems: string[]; notes: string | null; error: string | null; createdAt: string }[];
   sections: Record<string, { draftedAt: string; confirmedAt: string | null; editedAfterDraft: boolean }>;
+  /** E-027 §7.1: each "Author with AI from my document" run (v2 tasks). */
+  documentDrafts?: DocumentDraftRunView[];
+}
+
+export interface DocumentDraftRunView {
+  id: string;
+  status: 'RUNNING' | 'NOT_A_FIT' | 'READY' | 'FAILED' | 'JUDGED';
+  model: string | null;
+  caseId: string | null;
+  files: string[];
+  uploadedAt: string | null;
+  requestedAt: string;
+  proposedAt: string | null;
+  shownAt: string | null;
+  judgedAt: string | null;
+  items: number;
+  perTab: Record<string, { correct: number; change: number; exclude: number }>;
+  keyDisagreements: { itemId: string; reason: string }[];
+  gaps: DocGap[];
+  error: string | null;
+}
+
+const DOC_RUN_STATUS: Record<DocumentDraftRunView['status'], string> = {
+  RUNNING: 'In progress',
+  NOT_A_FIT: 'The document did not fit',
+  READY: 'Proposed, not judged yet',
+  FAILED: 'Failed',
+  JUDGED: 'Judged and applied',
+};
+
+/** E-027 §7.1: the times the owner compares (upload, proposal, first shown, judging finished) and the marks per tab. */
+export function DocumentDraftRuns({ runs }: { runs: DocumentDraftRunView[] }) {
+  const at = (s: string) => new Date(s).toLocaleString();
+  return (
+    <details open>
+      <summary className="cursor-pointer font-medium">Author with AI from my document ({runs.length})</summary>
+      <ul className="mt-2 space-y-2" aria-label="Author with AI from my document">
+        {runs.map((r) => (
+          <li key={r.id} data-doc-draft-run={r.status}>
+            <span className="font-medium">{DOC_RUN_STATUS[r.status] ?? r.status}</span>
+            {r.files.length > 0 && ` · ${r.files.join(', ')}`}
+            {r.caseId && ` · case ${r.caseId}`}
+            {r.model && ` · ${r.model}`}
+            <span className="block text-xs text-fg-muted">
+              {[r.uploadedAt && `Uploaded ${at(r.uploadedAt)}`, `asked ${at(r.requestedAt)}`, r.proposedAt && `proposal ready ${at(r.proposedAt)}`, r.shownAt && `first shown ${at(r.shownAt)}`, r.judgedAt && `judging finished ${at(r.judgedAt)}`].filter(Boolean).join(' · ')}
+            </span>
+            {Object.keys(r.perTab).length > 0 && (
+              <span className="block">
+                {Object.entries(r.perTab)
+                  .map(([tab, c]) => `${tab}: ${c.correct} correct, ${c.change} changed, ${c.exclude} excluded`)
+                  .join(' · ')}
+              </span>
+            )}
+            {r.keyDisagreements.map((k) => (
+              <span key={k.itemId} className="block text-warning">
+                {k.itemId} differs from the computed key. The author’s reason: {k.reason || '(none given)'}
+              </span>
+            ))}
+            {r.gaps.length > 0 && <span className="block">The project lacks: {r.gaps.map((g) => `${g.need} (${DOC_GAP_CHANGE_LABEL[g.change] ?? g.change})`).join('; ')}</span>}
+            {r.error && <span className="block text-xs text-error">{r.error}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** TASK-DRAFTING section 6: sources (opening one is audited), the interview, drafts and what the author changed. */
 function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
   const drafted = Object.entries(d.sections).sort(([a], [b]) => a.localeCompare(b));
-  if (!d.authorship && !d.sources.length && !d.interview.answered && !d.runs.length) {
+  if (!d.authorship && !d.sources.length && !d.interview.answered && !d.runs.length && !d.documentDrafts?.length) {
     return (
       <section aria-labelledby="made-h" className="card p-4 text-sm">
         <h2 id="made-h" className="font-semibold">How this task was made</h2>
@@ -95,6 +160,7 @@ function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
           <p className="mt-1 text-xs text-fg-muted">Opening a file is recorded in the audit log. Files never go into the dataset.</p>
         </div>
       )}
+      {!!d.documentDrafts?.length && <DocumentDraftRuns runs={d.documentDrafts} />}
       {d.interview.answered > 0 && (
         <details>
           <summary className="cursor-pointer font-medium">AI interview ({d.interview.answered} answers)</summary>

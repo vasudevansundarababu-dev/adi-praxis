@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, tableProblems, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -484,5 +484,20 @@ describe('D-171 (A2 §5): Applicable rules, cited from the library revision by i
   it('with the tab, a decision point names one of the task’s applicable rules', () => {
     expect(of(withTabs(), out([cite()], [{ step: '1. Scope', ruleId: 'R-2', record: ['scope'] }]))).toContain('Decision point 1: rule R-2 is not one of this task’s applicable rules; add it on the Applicable rules tab first');
     expect(of(withTabs(), out([cite(), cite({ ruleId: 'R-2', ruleVersion: 1, textSha256: H('d') })], [{ step: '1. Scope', ruleId: 'R-2', record: ['scope'] }]))).toEqual([]);
+  });
+});
+
+describe('D-172 (A2 §1): a table’s rows under its columns', () => {
+  const section = { key: 'matrix', title: 'Escalation matrix', fields: [field('code', 'text', 'Code'), field('urgency', 'pick_list', 'Urgency', { options: [{ value: 'High', label: 'High' }, { value: 'Normal', label: 'Normal' }] }), field('days', 'number', 'Days')] } as Parameters<typeof tableProblems>[0];
+
+  it('rows checked against their columns; the first column is each row’s key, filled and different (ignoring case)', () => {
+    expect(tableProblems(section, { rows: [{ code: 'ESC-1', urgency: 'High', days: 1 }, { code: 'ESC-2' }] })).toEqual([]);
+    expect(tableProblems(section, { rows: [] })).toEqual(['Escalation matrix: add at least one row']);
+    expect(tableProblems(section, { rows: [{ code: 'ESC-1' }, { code: ' esc-1 ' }] })).toEqual(['Row 2: Code “esc-1” is also row 1’s; each row’s Code is different']);
+    expect(tableProblems(section, { rows: [{ urgency: 'High', other: 1 }] })).toEqual(['Row 1: other is not a column of Escalation matrix', 'Row 1: Code is the row’s key, so it is required']);
+    const typed = tableProblems(section, { rows: [{ code: 'ESC-1', urgency: 'Urgent', days: 'two' }] });
+    expect(typed).toHaveLength(2);
+    expect(typed.every((p) => p.startsWith('Row 1: '))).toBe(true);
+    expect(tableProblems(section, { rows: 'not rows' })[0]).toMatch(/^rows: /);
   });
 });

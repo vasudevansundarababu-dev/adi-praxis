@@ -3577,3 +3577,32 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - KYC's S4 picker ("rule set", its route and switch);
   - forms without the tab (decision points offer every library rule as before);
   - the stored task JSON shape of other kinds.
+
+## D-172: the table setup section (escalation matrix): rows under the family's columns (A2 §1, E-029 widget `table_editor`; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief. A project-level `table` kind whose columns the family defines; UC1's escalation matrix has Code, Trigger, Condition, Route to (queue), Urgency, Due within, Who decides and Conditional SOP. It needs search, add a row, 10 per page, Save as version and Confirm, "like the generic form".
+- **Options (the content):**
+  - (a) **`{rows: [...]}` under the section's fields as columns,** checked row by row with the generic field checks. The first column is the row key: filled and unique, ignoring case.
+    - Pros: any family's table works with no code; the checks match the generic form's.
+    - Cons: the row key is a convention, not a property.
+  - (b) **A declared repeated field in the generic form.**
+    - Pros: no new content shape.
+    - Cons: no search, paging or row key.
+- **Picked (a),** as agreed with Studio (A2 §1).
+- **Options (where the PM edits a row):**
+  - (a) **A row form below the table,** one row at a time, with each column's own control (label and help).
+    - Pros: accessible; long cells (conditions) have room.
+    - Cons: one more click per row.
+  - (b) **Editing cells inside the table.**
+    - Pros: fast for short cells.
+    - Cons: eight controls per row in a narrow table; labels hidden.
+- **Picked (a).**
+- **Now:**
+  - The table is checked when it is saved: at least one row, each row's cells against their columns, no other cell, and the first column filled and different.
+  - **The console's table editor:**
+    - search; "Add a row"; Edit and Remove per row; 10 rows a page;
+    - empty states ("No rows yet", "No matches … Clear search");
+    - Save as version and Confirm, as every setup section.
+  - The section is done when its newest version is confirmed.
+  - A table is a built-in screen, so its rows never travel as project settings in a task. They reach the agent through the library revision (A2 §3, built once A2 is agreed).
+  - **Help text:** help/3.20.
+- **Unchanged:** every other setup section, and KYC.

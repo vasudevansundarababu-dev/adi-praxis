@@ -35,11 +35,15 @@ function initial(d: SectionData): Record<string, unknown> {
   if (latest) return structuredClone(latest);
   if (d.section.kind === 'inputs') return { environment: { id: d.environmentFamily ?? '', version: '' }, dataset: { alias: '', version: 1 } };
   if (d.section.kind === 'rubric') return { passMark: d.declaredScale?.passMark ?? 0, criticalFailures: [] };
+  if (d.section.kind === 'table') return { rows: [] };
   return { values: {} };
 }
 
-function FieldInput({ f, value, onChange }: { f: DeclaredField; value: unknown; onChange: (v: unknown) => void }) {
-  const id = `field-${f.key}`;
+/** D-172: rows per page in a table (the console's convention). */
+const PAGE = 10;
+
+function FieldInput({ f, value, onChange, idPrefix = 'field' }: { f: DeclaredField; value: unknown; onChange: (v: unknown) => void; idPrefix?: string }) {
+  const id = `${idPrefix}-${f.key}`;
   const label = (
     <label htmlFor={id} className="block text-sm font-medium">
       {f.label}
@@ -123,6 +127,137 @@ function FieldInput({ f, value, onChange }: { f: DeclaredField; value: unknown; 
   }
 }
 
+
+type Row = Record<string, unknown>;
+const cellText = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'string' ? v : String(v));
+
+/**
+ * D-172 (A2 §1, E-029 widget `table_editor`): a project-level table: rows under the columns the template's family defines
+ * (UC1's escalation matrix). Search, "Add a row", 10 rows per page; one row is edited at a time below the table. The
+ * first column is each row's key. Save as version and Confirm are the panel's, as for every setup section.
+ */
+export function TableEditor({ section, rows, setRows }: { section: SectionData['section']; rows: Row[]; setRows: (rows: Row[]) => void }) {
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(0);
+  const [editing, setEditing] = useState<number | null>(null);
+  const cols = section.fields;
+  const keyCol = cols[0];
+  const needle = q.trim().toLowerCase();
+  const filtered = rows.map((r, i) => ({ r, i })).filter(({ r }) => !needle || cols.some((c) => cellText(r[c.key]).toLowerCase().includes(needle)));
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
+  const at = Math.min(page, pages - 1);
+  const shown = filtered.slice(at * PAGE, at * PAGE + PAGE);
+  const name = (r: Row, i: number) => cellText(keyCol ? r[keyCol.key] : '') || `row ${i + 1}`;
+  const add = () => {
+    setRows([...rows, {}]);
+    setEditing(rows.length);
+    setQ('');
+    setPage(Math.floor(rows.length / PAGE));
+  };
+  const remove = (i: number) => {
+    setRows(rows.filter((_, j) => j !== i));
+    setEditing(null);
+  };
+  const edit = editing !== null && editing < rows.length ? editing : null;
+  return (
+    <div className="space-y-3" data-table-editor={section.key}>
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={`${section.key}-search`} className="sr-only">
+          Search {section.title}
+        </label>
+        <input id={`${section.key}-search`} type="search" className="input w-64" placeholder="Search rows" value={q} onChange={(e) => {
+          setQ(e.target.value);
+          setPage(0);
+        }} />
+        <span className="text-xs text-fg-muted">
+          {rows.length} {rows.length === 1 ? 'row' : 'rows'}
+          {keyCol ? ` · ${keyCol.label} is each row’s key` : ''}
+        </span>
+        <button type="button" className="btn btn-primary ml-auto" onClick={add}>
+          Add a row
+        </button>
+      </div>
+      {!rows.length ? (
+        <p className="rounded-md border border-dashed border-line p-4 text-sm text-fg-muted" data-table-empty>
+          No rows yet. Add the first row.
+        </p>
+      ) : !filtered.length ? (
+        <p className="text-sm text-fg-muted" data-table-no-match>
+          No matches for “{q.trim()}”.{' '}
+          <button type="button" className="text-link underline" onClick={() => setQ('')}>
+            Clear search
+          </button>
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm" data-table-rows>
+            <thead>
+              <tr>
+                {cols.map((c) => (
+                  <th key={c.key} scope="col" className="py-1 pr-3 text-left text-xs font-semibold text-fg-muted">
+                    {c.label}
+                  </th>
+                ))}
+                <th scope="col" className="py-1 text-left text-xs font-semibold text-fg-muted">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ r, i }) => (
+                <tr key={i} className={`border-t border-line ${edit === i ? 'bg-surface' : ''}`} data-table-row={name(r, i)}>
+                  {cols.map((c) => (
+                    <td key={c.key} className="py-1.5 pr-3 align-top">
+                      {cellText(r[c.key]) || <span className="text-fg-muted">—</span>}
+                    </td>
+                  ))}
+                  <td className="whitespace-nowrap py-1.5 align-top">
+                    <button type="button" className="text-link underline" aria-label={`Edit ${name(r, i)}`} onClick={() => setEditing(i)}>
+                      Edit
+                    </button>{' '}
+                    <button type="button" className="text-link underline" aria-label={`Remove ${name(r, i)}`} onClick={() => remove(i)}>
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {pages > 1 && (
+        <nav aria-label={`${section.title} pages`} className="flex items-center gap-2 text-sm">
+          <button type="button" className="btn btn-secondary" disabled={at === 0} onClick={() => setPage(at - 1)}>
+            Previous
+          </button>
+          <span>
+            Page {at + 1} of {pages}
+          </span>
+          <button type="button" className="btn btn-secondary" disabled={at >= pages - 1} onClick={() => setPage(at + 1)}>
+            Next
+          </button>
+        </nav>
+      )}
+      {edit !== null && (
+        <fieldset className="space-y-3 rounded-md border border-line p-3" data-table-row-form>
+          <legend className="px-1 text-sm font-medium">Row {edit + 1}</legend>
+          {cols.map((c, k) => (
+            <FieldInput key={c.key} idPrefix={`${section.key}-row`} f={k === 0 ? { ...c, required: true } : c} value={rows[edit]![c.key]} onChange={(v) => setRows(rows.map((x, j) => (j === edit ? Object.fromEntries(Object.entries({ ...x, [c.key]: v }).filter(([, val]) => val !== undefined)) : x)))} />
+          ))}
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-secondary" onClick={() => setEditing(null)}>
+              Done
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => remove(edit)}>
+              Remove this row
+            </button>
+          </div>
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 /**
  * D-163 (R-8, the UC2–UC4 rehearsal): whether the form holds the saved version, whatever the key order. The database
  * keeps JSON keys in its own order (dataset before environment), so comparing JSON text left Confirm disabled after
@@ -164,7 +299,10 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
   };
 
   let form: React.ReactNode;
-  if (kind === 'inputs') {
+  if (kind === 'table') {
+    const rows = Array.isArray(c.rows) ? (c.rows as Record<string, unknown>[]) : [];
+    form = <TableEditor section={data.section} rows={rows} setRows={(next) => setC({ ...c, rows: next })} />;
+  } else if (kind === 'inputs') {
     const b = c as unknown as Binding;
     const setB = (patch: Partial<Binding>) => setC({ ...b, ...patch } as unknown as Record<string, unknown>);
     form = (

@@ -23,6 +23,8 @@ PRIMARY AND CONDITIONAL SOPS. A task links one primary SOP (the procedure it fol
 
 ENVIRONMENT AND DATA. The Studio-released environment version and dataset version the project uses. Studio qualifies and releases them; the project only binds them. The environment must be the template's own. When Studio sends a new dataset version it is offered here, and binding it is the PM's choice.
 
+TABLE. A setup section with fixed columns that the template sets, such as an escalation matrix (code, trigger, condition, route to, urgency, due within, who decides, conditional SOP). You add the project's rows: search, "Add a row", Edit or Remove a row, 10 rows a page. The first column is each row's key, so it is filled in and different on every row. Save as a version, then confirm it, as with every setup section. Once the project's library revision carries it, the agent can read the table while it works.
+
 RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside the scale the template declares. Every new task's rubric starts from them. When the template says how each of its critical failures is checked, the project adds none. For instance: "4 × 25, all or nothing, pass 75."
 
 DECLARED SCALE. How the template scores a run: the number of criteria and their points, whether a criterion is all or nothing or anchored at three levels, the pass mark in points, and the critical failures that fail a case whatever the points. A critical failure can also say, in one plain sentence, how it is checked. Set by the template designer in Studio.`;

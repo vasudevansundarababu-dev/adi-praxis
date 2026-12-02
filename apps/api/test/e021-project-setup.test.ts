@@ -89,6 +89,27 @@ describe('E-021: project setup from the template', () => {
     expect(s.waitingFor[0]).toBe('Profiles: Add a profile for each bank entity and confirm it.');
   });
 
+  it('D-172 (A2 §1): a table (the escalation matrix): rows under the family’s columns, the first column each row’s key; saved as versions and confirmed', async () => {
+    const cols: [string, string][] = [['code', 'Code'], ['trigger', 'Trigger'], ['condition', 'Condition'], ['route_to', 'Route to'], ['urgency', 'Urgency'], ['due', 'Due within'], ['authority', 'Who decides'], ['sop', 'Conditional SOP']];
+    const matrix = { key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', level: 'project', fields: cols.map(([key, label]) => ({ key, type: 'text', label, help: `${label} (TEST).` })) };
+    const profile = uc2Profile({ profileId: 'test-aml-uc2-table', catalogWorkflowName: 'TEST Escalated AML Investigation with a matrix', sectionKinds: 'adi.section-kinds.v2', sections: (uc2Profile().sections as Record<string, unknown>[]).flatMap((x) => (x.key === 'review_policy' ? [x, matrix] : [x])) });
+    projectId = await createProject(app, pm, await publishV2Template(app, admin, uc2Pack(profile)), 'TEST UC2 with an escalation matrix');
+    const row = (code: string, extra: Record<string, unknown> = {}) => ({ code, trigger: 'Structuring alert (TEST)', condition: 'Cash under the threshold, 3 or more in 5 days', route_to: 'L2 investigations', urgency: 'High', due: '1 business day', authority: 'L2 lead', sop: 'INV-01', ...extra });
+    const empty = await post('/setup/sections/escalation_matrix', { content: { rows: [] } });
+    expect(empty.statusCode).toBe(422);
+    expect(empty.json().details.problems).toEqual(['Escalation matrix: add at least one row']);
+    const bad = await post('/setup/sections/escalation_matrix', { content: { rows: [row('ESC-1'), row('esc-1'), row('', { nope: 'x' })] } });
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json().details.problems).toEqual(['Row 2: Code “esc-1” is also row 1’s; each row’s Code is different', 'Row 3: nope is not a column of Escalation matrix', 'Row 3: Code is the row’s key, so it is required']);
+    const ok = await post('/setup/sections/escalation_matrix', { content: { rows: [row('ESC-1'), row('ESC-2', { urgency: 'Normal' })] } });
+    expect(ok.statusCode, ok.body).toBe(201);
+    expect((await post('/setup/sections/escalation_matrix/versions/1/confirm')).statusCode).toBe(201);
+    const setup = (await get('/setup')).json();
+    expect(setup.sections.find((x: { key: string }) => x.key === 'escalation_matrix')).toMatchObject({ kind: 'table', builtIn: true, done: true, summary: 'Confirmed (version 1)' });
+    // A table is a built-in screen: its rows reach the agent through the library revision (A2 §3), never as project settings.
+    expect((await get('/setup/sections/escalation_matrix')).json().versions[0].content.rows).toHaveLength(2);
+  });
+
   it('only the owning PM and Admins see it; others get 404, other roles 403', async () => {
     expect((await get('/setup', otherPm)).statusCode).toBe(404);
     expect((await get('/setup', admin)).statusCode).toBe(200);

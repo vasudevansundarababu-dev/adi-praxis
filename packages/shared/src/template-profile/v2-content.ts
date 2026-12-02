@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { sectionFieldProblems } from './helpers';
+import type { TemplateProfileField } from './schema';
 
 /**
  * E-021 / E-022 content bodies Authoring owns (contracts-e022 §5–§9, Authoring's review of draft 1). Snake case: these
@@ -105,6 +107,44 @@ export const RubricDefaults = z
   })
   .strict();
 export type RubricDefaults = z.infer<typeof RubricDefaults>;
+
+/**
+ * D-172 (A2 §1): a project-level table: the PM's rows under the section's fields as columns (UC1's escalation matrix).
+ * The first column is each row's key.
+ */
+export const TableContent = z.object({ rows: z.array(z.record(z.string(), z.unknown())).max(2000) }).strict();
+export type TableContent = z.infer<typeof TableContent>;
+
+/**
+ * Why a table's rows can't be saved (empty = they can): at least one row; each row's cells checked against their columns
+ * (type, required, options), no cell outside the columns; the first column filled and unique (ignoring case). Pure.
+ */
+export function tableProblems(section: { key: string; title: string; fields: TemplateProfileField[] }, content: unknown): string[] {
+  const r = TableContent.safeParse(content);
+  if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'rows'}: ${i.message}`);
+  const cols = section.fields;
+  const known = new Set(cols.map((c) => c.key));
+  const key = cols[0];
+  const out: string[] = [];
+  if (!r.data.rows.length) out.push(`${section.title}: add at least one row`);
+  const seen = new Map<string, number>();
+  r.data.rows.forEach((row, i) => {
+    const n = `Row ${i + 1}`;
+    for (const k of Object.keys(row)) if (!known.has(k)) out.push(`${n}: ${k} is not a column of ${section.title}`);
+    for (const p of sectionFieldProblems(section.key, cols, row)) out.push(`${n}: ${p.message}`);
+    if (!key) return;
+    const raw = row[key.key];
+    const v = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!v) {
+      if (key.required !== true) out.push(`${n}: ${key.label} is the row’s key, so it is required`);
+      return;
+    }
+    const k = v.toLowerCase();
+    if (seen.has(k)) out.push(`${n}: ${key.label} “${v}” is also row ${seen.get(k)! + 1}’s; each row’s ${key.label} is different`);
+    else seen.set(k, i);
+  });
+  return out;
+}
 
 /** Any other project-level kind: the values of the section's declared fields. */
 export const FieldValues = z.object({ values: z.record(z.string(), z.unknown()) }).strict();

@@ -3,6 +3,7 @@ import {
   BankProfileBody,
   durationWords,
   FieldValues,
+  tableProblems,
   hasBuiltInScreen,
   InputsBinding,
   profileById,
@@ -68,6 +69,8 @@ export function sectionContentProblems(form: TemplateProfileV2, section: Profile
     const total = form.declaredScale?.total ?? 0;
     return r.data.passMark > total ? [`The pass mark ${r.data.passMark} is above the template’s total of ${total} points`] : [];
   }
+  // D-172 (A2 §1): a table's rows under its columns.
+  if (section.kind === 'table') return tableProblems(section, content);
   const r = FieldValues.safeParse(content);
   if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'values'}: ${i.message}`);
   const known = new Set(section.fields.map((f) => f.key));

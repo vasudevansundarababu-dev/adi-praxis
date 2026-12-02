@@ -382,7 +382,8 @@ describe('review and publication (AC06–AC08, AC17–AC18, owner checks)', () =
     const rule = (await api(pmCookie).get(`/projects/${projectId}/policy/rules`)).json().items[0];
     const review = await api(pmCookie).post(`/projects/${projectId}/policy/rule-versions/${rule.versionId}/review`, { expectedContentHash: rule.contentHash });
     expect(review.statusCode).toBe(422);
-    expect(review.json().message).toContain('Link the requirement to a quote');
+    // D-128: a missing quote no longer blocks, but a stored quote that isn't in the document does ("remove it").
+    expect(review.json().message).toContain("isn't in the document word for word: remove it.");
     const ex = await api(pmCookie).post(`/projects/${projectId}/policy/rule-versions/${rule.versionId}/exclude`, { expectedContentHash: rule.contentHash, reason: 'Not a requirement for this project.' });
     expect(ex.json().state).toBe('EXCLUDED');
   });

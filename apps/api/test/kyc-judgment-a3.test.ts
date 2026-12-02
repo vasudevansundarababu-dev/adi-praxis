@@ -73,11 +73,13 @@ describe('A3: the review queue', () => {
     await rule('NO-LIBRARY', { library: { kind: 'policy' } });
     await rule('NO-DATE', { effective: { from: null, to: null, conditionText: 'always' } });
     const q = await queue();
-    expect(q.items.map((i) => i.ruleKey).at(-1)).toBe('R-COMPLETE');
+    // Owner, 27 Nov 2026 (D-128): a missing quote is not a flag; the expert's approval backs the line. The rules with no
+    // flag come last.
+    expect(q.items.map((i) => i.ruleKey).slice(-2).sort()).toEqual(['R-COMPLETE', 'R-UNQUOTED']);
     const c = await codes();
     expect(c['R-COMPLETE']).toEqual([]);
     expect(c['R-NO-CONDITION']).toEqual(['condition_not_set']);
-    expect(c['R-UNQUOTED']).toEqual(expect.arrayContaining(['condition_not_quoted', 'not_ready']));
+    expect(c['R-UNQUOTED']).toEqual([]);
     expect(c['R-NO-LIBRARY']).toEqual(['library_incomplete']);
     expect(c['R-NO-DATE']).toEqual(['no_effective_date']);
     const complete = q.items.find((i) => i.ruleKey === 'R-COMPLETE')!;
@@ -165,7 +167,8 @@ describe('A3: bulk confirm (the PM’s approval, never the AI’s)', () => {
 
   it('one flagged, stale or unknown rule refuses the whole batch, with the list; nothing changes', async () => {
     const a = await rule('A');
-    const flagged = await rule('UNQUOTED', {}, false);
+    // A missing quote is no longer a flag (D-128); a rule with no in-force date is.
+    const flagged = await rule('NO-DATE', { effective: { from: null, to: null, conditionText: 'always' } });
     const batches = [
       [{ ruleId: a.ruleId, expectedContentHash: a.contentHash }, { ruleId: flagged.ruleId, expectedContentHash: flagged.contentHash }],
       [{ ruleId: a.ruleId, expectedContentHash: 'f'.repeat(64) }],

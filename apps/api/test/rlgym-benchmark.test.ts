@@ -1060,7 +1060,9 @@ describe('Authoring with Studio and the RL Gym (integration, mocks only)', () =>
     const res = await post(me.cookie, `/me/tasks/${row!.taskId}/help`, { question: 'Explain each item in the Focus on edge case dropdown: sanctions_dob_mismatch and minor_without_tin.' });
     expect(res.statusCode, res.body).toBe(200);
     // The local assistant answers from the help pack and the task's record, which now carries the edge cases.
-    expect(res.json().answer).toMatch(/minor_without_tin|sanctions_dob_mismatch|FOCUS ON EDGE CASE/);
+    // Since help/3.0 (26 Nov) it names them in plain words: the template's edge cases, the task's focus and the help on it.
+    const answer = res.json().answer as string;
+    for (const words of ['Sanctions date of birth mismatch', 'Minor without TIN', 'FOCUS ON EDGE-CASE FAMILY']) expect(answer, words).toContain(words);
   });
 
   it('E-001 Q4: a task held 3 days waiting for a new case kind prompts the PM; releasing it drops the focus and it exports as a normal case', async () => {

@@ -28,6 +28,14 @@ const sha = (t: string) => createHash('sha256').update(Buffer.from(t, 'utf8')).d
  * Studio adds them to the contract). Until then the schema check runs on the library without those three fields.
  */
 const withoutNewFields = (lib: { rules: { versions: Record<string, unknown>[] }[] }) => ({ ...lib, rules: lib.rules.map((r) => ({ ...r, versions: r.versions.map(({ requirement: _r, source_text: _s, source_text_sha256: _h, ...v }) => v) })) });
+/**
+ * C1 v1.1 (Studio 75b97ba, 27 Nov 2026; D-128) adds one `backing` per version; only the v1 schema is vendored here, so
+ * the v1 check runs without it, under v1's schema_version, and the backing is checked on its own.
+ */
+const asV1 = (lib: { schema_version: string; rules: { versions: Record<string, unknown>[] }[] }) => {
+  const plain = withoutNewFields(lib);
+  return { ...plain, schema_version: 'adi.utility.policy-library.v1', rules: plain.rules.map((r) => ({ ...r, versions: r.versions.map(({ backing: _b, ...v }) => v) })) };
+};
 
 const FEDERAL = ['Synthetic federal text', 'A U.S. person is a U.S. citizen.', 'Each U.S. person must give a taxpayer identification number.', 'Banks must report cash transactions over 10,000 dollars.', 'Keep a copy of each identity document.'].join('\n');
 const BANK = ['Synthetic bank operating choices', 'If a minor party has no taxpayer ID on file, request it.', 'Rule GB-03 is withdrawn: a minor’s taxpayer ID is collected after the account opens.'].join('\n');
@@ -111,10 +119,11 @@ describe('A4: the policy library export (C1)', () => {
     const res = await exportNow();
     expect(res.statusCode, res.body).toBe(201);
     const lib = res.json().library;
-    expect(validateC1(withoutNewFields(lib)), JSON.stringify(validateC1.errors)).toBe(true);
+    expect(validateC1(asV1(lib)), JSON.stringify(validateC1.errors)).toBe(true);
+    for (const r of lib.rules) for (const v of r.versions) expect(v.backing, `${r.rule_id} v${v.version}`).toEqual(expect.any(Object));
     // Both texts travel: the PM-approved wording (also `text`, the identity) and the verbatim source passage.
     for (const r of lib.rules) for (const v of r.versions) expect([v.requirement === v.text, v.source_text_sha256 === sha(v.source_text)]).toEqual([true, true]);
-    expect(lib).toMatchObject({ schema_version: 'adi.utility.policy-library.v1', library_id: `project-${projectId}.library`, fact_catalog: 'kyc-judgment-openenv.facts@1', export: { project_id: projectId, library_revision: 1, exported_by: pmId } });
+    expect(lib).toMatchObject({ schema_version: 'adi.utility.policy-library.v1.1', library_id: `project-${projectId}.library`, fact_catalog: 'kyc-judgment-openenv.facts@1', export: { project_id: projectId, library_revision: 1, exported_by: pmId } });
     expect(lib.rules.map((r: { rule_id: string }) => r.rule_id)).toEqual(['R-CTR', 'R-GB-03', 'R-TIN', 'R-US-PERSON-DEFINITION']);
     const gb = lib.rules.find((r: { rule_id: string }) => r.rule_id === 'R-GB-03');
     expect(gb).toMatchObject({ kind: 'business_rule', issuer: 'bank', jurisdiction: 'US', subject: 'party', scope: { process: 'account_opening' } });

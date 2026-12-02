@@ -107,7 +107,8 @@ describe('help bot: authoring v2.1 knowledge for authors, reviewers and approver
   it('the authoring guide explains every owner decision; staff and SMEs both get it', () => {
     for (const phrase of [
       'the PM may reject too',
-      'The same person may be both Expert and PM',
+      // help/3.0 (26 Nov): stated for the earlier flow's console review, mid-sentence.
+      'there the same person may be both Expert and PM',
       'Any change to the rubric or to the reference answer',
       'is always material',
       'Failing a critical criterion fails the whole task',

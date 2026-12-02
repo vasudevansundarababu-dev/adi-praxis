@@ -221,7 +221,8 @@ describe('D-092: the review queue as a table', () => {
       'R-NO-CONDITION': 'set_condition',
       'R-NO-LIBRARY': 'fill_library',
       'R-NO-DATE': 'set_date',
-      'R-UNQUOTED': 'link_quote',
+      // D-128 (owner, 27 Nov): a missing quote no longer blocks; the expert's approval backs the line.
+      'R-UNQUOTED': 'ready',
       'R-MISQUOTED': 'check_quote',
       'R-ASKED': 'answer_question',
       'R-READY': 'ready',

@@ -3722,10 +3722,12 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - Cons: a build that is ready to deploy changes and is tested again.
 - **Picked (a),** as the RL Gym recommended.
 - **Now, under each section's own title:**
-  - **Regulations:** `Regulations in force:`, then `- {title} (regulation {id}, {jurisdiction}, version {version})` for each regulation. Jurisdiction and version are left out when empty.
+  - **Every value** is trimmed of surrounding spaces and a number prints as its digits. An empty part is left out whole, with its comma or brackets. This is how the RL Gym's renderer does it (checked with the RL Gym on 1 Dec).
+  - **Regulations:** `Regulations in force:`, then `- {title} (regulation {id}, {jurisdiction}, version {version})` for each regulation. Jurisdiction and version are left out when empty. The title has no fallback; the regulations library requires one.
   - **A table:** `Table {title} (table {key}, version {version})`. The key stands in for an empty title; version is left out when empty. Rows are never listed.
   - **Cited rules:** the field's label and `:`, then `- Rule {ruleId} v{ruleVersion} ({locator}): "{quote}"` for each citation.
-    - Then `. Applies to: …`, `. Why: …` and `. Exception: …`, each only when that note reaches the agent and is written.
+    - An empty version, locator or quote drops ` v…`, ` (…)` or `: "…"`, for example `- Rule R-1 v3: "Escalate."`.
+    - Then `. Applies to: …`, `. Why: …` and `. Exception: …`, each only when that note reaches the agent and is written. A note of only spaces isn't written.
     - Never the text hash, and never as JSON.
   - **Where:** the SME's "View as agent" and the PM's and reviewer's "What the agent sees" show these lines as they are.
   - **The view's context** carries each regulation's jurisdiction from the library revision.

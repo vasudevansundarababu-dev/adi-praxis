@@ -656,25 +656,36 @@ export interface AgentViewSection {
 
 /**
  * D-177 (A2 R5 (a), R6): the RL Gym's own lines (74129b2) for the regulations in force, a table and a cited rule, word for
- * word, so "View as agent" reads as the agent's text does (which the instructions hash covers). Parts the RL Gym leaves
- * out when empty are left out here too. Pure.
+ * word, so "View as agent" reads as the agent's text does (which the instructions hash covers). As the RL Gym's renderer
+ * does, every value is trimmed, a number prints as its digits, and an empty part is left out whole. Pure.
  */
 export const REGULATIONS_IN_FORCE = 'Regulations in force:';
-export const regulationLine = (g: { regulationId: string; title: string; jurisdiction?: string | null; version?: string | null }): string =>
-  `- ${g.title} (${[`regulation ${g.regulationId}`, g.jurisdiction ?? '', g.version ? `version ${g.version}` : ''].filter(Boolean).join(', ')})`;
-export const tableLine = (t: { tableKey: string; title?: string | null; version?: number | string | null }): string =>
-  `Table ${t.title || t.tableKey} (${[`table ${t.tableKey}`, t.version === undefined || t.version === null || t.version === '' ? '' : `version ${t.version}`].filter(Boolean).join(', ')})`;
-/** A cited rule as the agent reads it: rule, version, locator and quote, then each note that reaches the agent and is written. */
+/** A value as the agent's text prints it: a string trimmed of surrounding spaces, a number as its digits, anything else empty. */
+const printed = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+/** A regulation in force: an empty jurisdiction or version drops that part with its comma. The title has no fallback. */
+export function regulationLine(g: { regulationId: string; title: string; jurisdiction?: string | null; version?: string | null }): string {
+  const version = printed(g.version);
+  return `- ${printed(g.title)} (${[`regulation ${printed(g.regulationId)}`, printed(g.jurisdiction), version ? `version ${version}` : ''].filter(Boolean).join(', ')})`;
+}
+/** A table: the key stands in for an empty title, and an empty version is left out. Its rows are never listed. */
+export function tableLine(t: { tableKey: string; title?: string | null; version?: number | string | null }): string {
+  const [key, version] = [printed(t.tableKey), printed(t.version)];
+  return `Table ${printed(t.title) || key} (${[`table ${key}`, version ? `version ${version}` : ''].filter(Boolean).join(', ')})`;
+}
+/**
+ * A cited rule as the agent reads it: the rule, then its version, locator and quote, each left out whole when empty
+ * (` v…`, ` (…)`, `: "…"`), then each note that reaches the agent and is written. Never the text hash.
+ */
 export function citationLine(c: Record<string, unknown>): string {
-  const s = (k: string) => (typeof c[k] === 'string' || typeof c[k] === 'number' ? String(c[k]) : '');
+  const [version, locator, quote] = [printed(c.ruleVersion), printed(c.locator), printed(c.quote)];
   const notes = (
     [
       ['appliesTo', 'Applies to'],
       ['rationale', 'Why'],
       ['exception', 'Exception'],
     ] as const
-  ).flatMap(([k, label]) => (s(k) ? [`. ${label}: ${s(k)}`] : []));
-  return `- Rule ${s('ruleId')} v${s('ruleVersion')} (${s('locator')}): "${s('quote')}"${notes.join('')}`;
+  ).flatMap(([k, label]) => (printed(c[k]) ? [`. ${label}: ${printed(c[k])}`] : []));
+  return `- Rule ${printed(c.ruleId)}${version ? ` v${version}` : ''}${locator ? ` (${locator})` : ''}${quote ? `: "${quote}"` : ''}${notes.join('')}`;
 }
 
 /**

@@ -579,4 +579,16 @@ describe('D-177 (A2 R5 (a), R6): View as agent uses the RL Gym’s own lines for
     // A task without citations reads as before.
     expect(agentViewV2(parsed(form()), output(), ctx()).sections.some((x) => 'lines' in x)).toBe(false);
   });
+
+  it('as the RL Gym’s renderer: an empty version, locator or quote drops its whole part; values are trimmed; a note of spaces does not arrive', () => {
+    expect(citationLine({ ruleId: 'R-1', ruleVersion: 3, locator: '', quote: 'Escalate.' })).toBe('- Rule R-1 v3: "Escalate."');
+    expect(citationLine({ ruleId: 'R-1', ruleVersion: 3, locator: 'Policy, §4', quote: '' })).toBe('- Rule R-1 v3 (Policy, §4)');
+    expect(citationLine({ ruleId: 'R-1', ruleVersion: 3 })).toBe('- Rule R-1 v3');
+    expect(citationLine({ ruleId: 'R-1', ruleVersion: '', locator: 'Policy, §4', quote: 'Escalate.' })).toBe('- Rule R-1 (Policy, §4): "Escalate."');
+    expect(citationLine({ ruleId: ' R-1 ', ruleVersion: ' 3 ', locator: ' Policy ', quote: ' Escalate. ', rationale: '   ', exception: ' None ' })).toBe('- Rule R-1 v3 (Policy): "Escalate.". Exception: None');
+    expect(regulationLine({ regulationId: ' REG-2 ', title: ' PMLA s.12 ', jurisdiction: '  ', version: ' ' })).toBe('- PMLA s.12 (regulation REG-2)');
+    // The title has no fallback (the regulations library requires one).
+    expect(regulationLine({ regulationId: 'REG-3', title: '', jurisdiction: 'IN', version: '2' })).toBe('-  (regulation REG-3, IN, version 2)');
+    expect(tableLine({ tableKey: 'escalation_matrix', title: '  ', version: '' })).toBe('Table escalation_matrix (table escalation_matrix)');
+  });
 });

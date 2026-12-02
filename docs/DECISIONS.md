@@ -3537,6 +3537,8 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Studio's per-case work item (A2 §6);
   - UC1's output section shape (asked of Studio).
 - **Later:** per-tab Suggest and Check this (E-027 §3), after the owner's open questions.
+- **The owner, 1 Dec (E-027 Q1):** "Yes, tabs complete", relayed by the coordinator. Submit opens once every tab is complete; the server still runs the checks at Submit and refuses with the problems named. That is what was built.
+- **Help wording:** the plain-help test forbids engineering words in SME help, "grader" among them. E-027's own label "Grader only" is on the SME's screen, so the help may quote exactly that label; the word stays refused anywhere else.
 
 ## D-171: the Applicable rules tab: a task picks published rules by identity (E-027 §6, A2 §1 and §5; UC1; 1 Dec 2026)
 - **Why:** the coordinator's brief. A task-level Applicable rules screen picks published rules: their id, version, source and quote are read-only, and the author writes applicability, rationale and exceptions. Procedure's rule dropdown then offers only these rules. UC1's design declares one field: `rules`, a `policy_citation`, author_and_agent, required.

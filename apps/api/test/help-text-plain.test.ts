@@ -21,7 +21,8 @@ describe('help text is plain and safe', () => {
 
   it('SME help uses no engineering words', () => {
     // Bank words such as ID, account and proof of address are fine; system words are not.
-    expect(SME_HELP).not.toMatch(/\b(API|schema|JSON|enum|payload|grader|worker|queue|append-only|sha256|SHA-256|output field|reference output)\b/i);
+    // D-170: the owner's E-027 label "Grader only" is on the SME's screen, so the help may quote it; the word is refused anywhere else.
+    expect(SME_HELP.replaceAll('"Grader only"', '')).not.toMatch(/\b(API|schema|JSON|enum|payload|grader|worker|queue|append-only|sha256|SHA-256|output field|reference output)\b/i);
     expect(SME_HELP).not.toMatch(/\bids?\b/); // lower-case "id" is the system word; "ID" (a document) is the bank word
   });
 

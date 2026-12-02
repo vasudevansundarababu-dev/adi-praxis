@@ -1,10 +1,11 @@
-import { REQUIREMENT_TYPES } from '@praxis/shared';
+import { PROJECT_POLICY_ID_PATTERN, REQUIREMENT_TYPES } from '@praxis/shared';
 
 /**
  * D-163 (the UC2–UC4 rehearsal, 1 Dec 2026): the pure parts of "Add a rule by hand" (add-rule.tsx). They live outside the
  * "use client" module so the server-rendered Policy page can call them too.
  */
-export const RULE_KEY_HINT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/;
+/** D-180: a typed key is the rule's id exactly as typed, so it must be a valid id. */
+export const RULE_KEY_HINT = PROJECT_POLICY_ID_PATTERN;
 export const REQUIREMENT_TYPE_LABEL: Record<(typeof REQUIREMENT_TYPES)[number], string> = {
   obligation: 'Obligation (must)',
   prohibition: 'Prohibition (must not)',
@@ -38,7 +39,7 @@ export interface ManualRuleInput {
 export function manualRuleProblems(i: ManualRuleInput): string[] {
   const out: string[] = [];
   if (!i.documentVersionId) out.push('Choose the document the rule comes from.');
-  if (i.ruleKey.trim() && !RULE_KEY_HINT.test(i.ruleKey.trim())) out.push('The rule key uses letters, digits, dots, hyphens and underscores only (up to 60).');
+  if (i.ruleKey.trim() && !RULE_KEY_HINT.test(i.ruleKey.trim())) out.push('The rule key uses letters, digits, dots, hyphens and underscores only (up to 80), starting with a letter or a digit.');
   if (!i.title.trim()) out.push('Give the rule a title.');
   if (!i.quote.trim()) out.push('Paste the rule’s words from the document.');
   return out;

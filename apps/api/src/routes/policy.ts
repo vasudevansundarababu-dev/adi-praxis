@@ -77,7 +77,7 @@ const DocMeta = z.object({
 const ManualText = DocMeta.extend({ documentId: z.string().uuid().nullish(), text: z.string().min(1).max(500_000), granularity: z.enum(LOCATOR_GRANULARITY).default('line'), format: z.enum(['txt', 'md']).default('txt') });
 const ExtractBody = z.object({ documentVersionIds: z.array(z.string().uuid()).min(1).max(20), profileId: z.string().max(100).nullish(), parentBatchId: z.string().uuid().nullish() });
 const CitationIn = z.object({ documentVersionId: z.string().uuid(), fieldPath: z.string().min(1).max(100), role: z.enum(['supports', 'qualifies', 'exception', 'conflict']), quote: z.string().min(1).max(4000), section: z.string().max(200).nullish() });
-const ManualRule = z.object({ documentVersionId: z.string().uuid(), ruleKey: z.string().trim().max(60).nullish(), body: PolicyRuleBody, citations: z.array(CitationIn.omit({ documentVersionId: true })).max(50) });
+const ManualRule = z.object({ documentVersionId: z.string().uuid(), ruleKey: z.string().trim().max(80).nullish(), body: PolicyRuleBody, citations: z.array(CitationIn.omit({ documentVersionId: true })).max(50) });
 const EditBody = z.object({ expectedContentHash: z.string().length(64), body: PolicyRuleBody, citations: z.array(CitationIn).max(50).optional(), annotationBasedOnRevisionId: z.string().uuid().nullish() });
 const AnnotateBody = z.object({ documentId: z.string().uuid() });
 const AnnotationEdit = z.object({ expectedContentHash: z.string().length(64), annotation: RuleAnnotationInput, basedOnRevisionId: z.string().uuid().nullish() });
@@ -602,7 +602,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       assertRuleJurisdiction(req.body.body);
       const text = await loadText(dv);
       const candidate =CandidateRule.parse({ ...req.body.body, ruleKey: req.body.ruleKey ?? null, citations: req.body.citations.map((c) => ({ fieldPath: c.fieldPath, role: c.role, quote: c.quote, page: null, chunkId: null, lineStart: null, lineEnd: null, confidence: null })) });
-      const r = await createRuleFromCandidate(tx, { clientId: actor.clientId, projectId: p.id, documentVersion: dv, doc: { ...text, format: dv.format }, candidate, origin: 'manual', editedById: actor.userId, ruleKey: req.body.ruleKey ?? null });
+      const r = await createRuleFromCandidate(tx, { clientId: actor.clientId, projectId: p.id, documentVersion: dv, doc: { ...text, format: dv.format }, candidate, origin: 'manual', editedById: actor.userId, ruleKey: req.body.ruleKey ?? null, keyAsGiven: true });
       await audit({ entityType: 'PolicyRuleVersion', entityId: r.version.id, action: 'policy.rule_created', after: { ruleKey: r.rule.ruleKey, state: r.version.state } });
       return { status: 201, body: { ruleId: r.rule.id, ruleKey: r.rule.ruleKey, versionId: r.version.id, state: r.version.state, contentHash: r.version.contentHash } };
     });

@@ -3775,3 +3775,25 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - For Admins it adds "The actions above still work."
     - Create project stays, as the details have it.
 - **Unchanged:** the API, and the page when everything loads.
+
+## D-180: a rule key given as the id is kept exactly; keys made from a title keep whole words (the owner's "Yes, change Authoring"; design D-201; 2 Dec 2026)
+- **Why:**
+  - **Typed keys:** the UC1 US template and the RL Gym cite `PIL-TRG-US-01`, `PIL-EVD-01` and `PIL-CLS-01`. Authoring added `R-` to every key, so a PM who typed `PIL-TRG-US-01` got `R-PIL-TRG-US-01`, and the ids no longer matched. No click gave the exact id.
+  - **Keys made from a title** were cut at 40 characters, often mid-word (`R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOL`).
+- **Options:**
+  - (a) **Keep a given key exactly as given.**
+    - Pros: the id the PM or the design chose is the id the agent gets.
+    - Cons: a code change; a key typed twice can no longer become `-2`.
+  - (b) **Keep the prefix; the template and the RL Gym cite `R-` ids.**
+    - Cons: every design and template must learn Authoring's convention.
+- **Picked (a),** on the owner's "Yes, change Authoring" (2 Dec).
+- **Now:**
+  - **A typed key** ("Add a rule by hand") is the rule's id exactly as typed, without spaces around it. No `R-`, no suffix.
+    - It must be a valid id: letters, digits, dots, underscores and hyphens, up to 80 characters, starting with a letter or a digit (the project-policy id pattern). Otherwise the request is refused (422, `INVALID_RULE_KEY`). The form's limit moves from 60 to 80 to match.
+    - A typed key already used in the project is refused (409): "A rule with the id … is already in this project. Open that rule to change it, or give this one another id." Before, it quietly became `R-…-2`.
+  - **The same rule** holds for the design import's row ids (D-181) and numbered paragraphs (D-185).
+  - **A key made from a title** still starts with `R-`. It is no longer cut at 40 characters: it keeps whole words, up to 72 characters after `R-`, so with a `-2` suffix it stays a valid 80-character id. A second rule with the same title still gets `-2`.
+- **Unchanged:**
+  - Existing rules and their keys: nothing is rewritten. The UC1 project's 8 extracted rules keep their keys.
+  - Keys proposed by an extractor (no live adapter proposes one), the seed job, the library copy and the KYC v8 successor job: `R-` is added as before. The copy jobs copy keys that already have it.
+- **Supersedes:** D-162's note that "Authoring's rule ids carry an `R-` prefix", for typed keys.

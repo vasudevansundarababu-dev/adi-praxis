@@ -37,7 +37,7 @@ describe('R-9: Add a rule by hand', () => {
     expect(manualRuleProblems(input())).toEqual([]);
     expect(manualRuleProblems(input({ documentVersionId: '', title: '', quote: '', ruleKey: 'bad key!' }))).toEqual([
       'Choose the document the rule comes from.',
-      'The rule key uses letters, digits, dots, hyphens and underscores only (up to 60).',
+      'The rule key uses letters, digits, dots, hyphens and underscores only (up to 80), starting with a letter or a digit.',
       'Give the rule a title.',
       'Paste the rule’s words from the document.',
     ]);
@@ -58,7 +58,7 @@ describe('R-9: Add a rule by hand', () => {
   it('renders a labelled form under the document list, and says to add a document first when there is none', () => {
     const html = renderToStaticMarkup(<AddRuleByHand projectId="p" documents={docs} />);
     const t = text(html);
-    for (const s of ['Add a rule by hand', 'Document *', 'Rule key', 'becomes R-AML-ESC-01', 'Title *', 'Kind of rule', 'The rule, quoted from the document *', 'It applies always (no condition)', 'Add as a draft', 'TEST bank policy (synthetic) v2']) expect(t).toContain(s);
+    for (const s of ['Add a rule by hand', 'Document *', 'Rule key', 'The rule keeps this id exactly as typed.', 'Title *', 'Kind of rule', 'The rule, quoted from the document *', 'It applies always (no condition)', 'Add as a draft', 'TEST bank policy (synthetic) v2']) expect(t).toContain(s);
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
     expect(a11yProblems(html)).toEqual([]);
     expect(text(renderToStaticMarkup(<AddRuleByHand projectId="p" documents={[]} />))).toContain('Add a policy document first: every rule quotes its source.');

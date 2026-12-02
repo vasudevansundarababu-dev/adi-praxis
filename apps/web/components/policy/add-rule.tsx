@@ -67,7 +67,7 @@ export function AddRuleByHand({ projectId, documents }: { projectId: string; doc
           </label>
           <label className="block">
             <span className="font-medium">Rule key</span>
-            <span className="block text-xs text-fg-muted">Optional, for example AML-ESC-01. Rule ids start with R-, so it becomes R-AML-ESC-01. Left empty, it is made from the title.</span>
+            <span className="block text-xs text-fg-muted">Optional, for example AML-ESC-01. The rule keeps this id exactly as typed. Left empty, an id is made from the title (it starts with R-).</span>
             <input className="input mt-1 w-full font-mono" name="ruleKey" value={form.ruleKey} onChange={(e) => set({ ruleKey: e.target.value })} />
           </label>
           <label className="block">

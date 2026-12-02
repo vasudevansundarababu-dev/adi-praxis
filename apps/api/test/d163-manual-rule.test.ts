@@ -9,9 +9,9 @@ import { createClient, createUser, db, idem, login, resetDb, testConfig } from '
 /**
  * D-163 (R-9, the UC2–UC4 rehearsal, 1 Dec 2026): the console's "Add a rule by hand" sends the smallest request the
  * route takes (title, the quoted words, the kind of rule, condition null for "applies always") and relies on the body's
- * defaults for the rest. That request is accepted as a draft, keyed as the PM asked (with the R- prefix), audited, and
- * approved the usual way once its library details are filled in. A quote the document does not contain leaves the rule
- * in Needs definition. Synthetic text only.
+ * defaults for the rest. That request is accepted as a draft, keyed exactly as the PM typed it (D-180: no R- prefix),
+ * audited, and approved the usual way once its library details are filled in. A quote the document does not contain
+ * leaves the rule in Needs definition. Synthetic text only.
  */
 const BANK = ['TEST bank policy (synthetic). Next Bank India: AML investigations.', 'An investigator escalates an alerted case for filing review when the account’s activity has no clear lawful purpose.'].join('\n');
 const QUOTE = BANK.split('\n')[1]!;
@@ -52,9 +52,9 @@ describe('D-163: a rule added by hand from the console', () => {
   it('is a draft keyed as asked, audited, and approved the usual way once its library details are set', async () => {
     const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'AML-TEST-ESC-01'));
     expect(r.statusCode, r.body).toBe(201);
-    expect(r.json()).toMatchObject({ ruleKey: 'R-AML-TEST-ESC-01', state: 'DRAFT' });
+    expect(r.json()).toMatchObject({ ruleKey: 'AML-TEST-ESC-01', state: 'DRAFT' });
     const audit = await db.auditEvent.findFirstOrThrow({ where: { action: 'policy.rule_created' } });
-    expect(audit.after).toMatchObject({ ruleKey: 'R-AML-TEST-ESC-01', state: 'DRAFT' });
+    expect(audit.after).toMatchObject({ ruleKey: 'AML-TEST-ESC-01', state: 'DRAFT' });
     const v = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: r.json().ruleId } });
     expect(v.body).toMatchObject({ title: 'Escalate for filing review', requirement: QUOTE, requirementType: 'obligation', applicability: { universal: true }, condition: null });
     // The rule's page then sets its library details (a new draft version), and the PM's tick approves it.
@@ -63,7 +63,7 @@ describe('D-163: a rule added by hand from the console', () => {
     const applied = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${r.json().ruleId}/applied`, { applied: true, expectedContentHash: edit.json().contentHash });
     expect(applied.statusCode, applied.body).toBe(200);
     const rules = (await api(pmCookie).get(`/projects/${projectId}/policy/rules`)).json().items as { ruleKey: string; state: string; applied: boolean }[];
-    expect(rules.map((x) => [x.ruleKey, x.state, x.applied])).toEqual([['R-AML-TEST-ESC-01', 'REVIEWED', true]]);
+    expect(rules.map((x) => [x.ruleKey, x.state, x.applied])).toEqual([['AML-TEST-ESC-01', 'REVIEWED', true]]);
   });
 
   it('without a key, the key is made from the title; a quote the document lacks, or no scope yet, needs definition first', async () => {
@@ -72,11 +72,45 @@ describe('D-163: a rule added by hand from the console', () => {
     expect(plain.json()).toMatchObject({ ruleKey: 'R-ESCALATE-FOR-FILING-REVIEW', state: 'DRAFT' });
     const wrong = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest('Words that are not in the document.', 'AML-TEST-X'));
     expect(wrong.statusCode, wrong.body).toBe(201);
-    expect(wrong.json()).toMatchObject({ ruleKey: 'R-AML-TEST-X', state: 'NEEDS_DEFINITION' });
+    expect(wrong.json()).toMatchObject({ ruleKey: 'AML-TEST-X', state: 'NEEDS_DEFINITION' });
     // "It applies always" unticked: the scope and condition are set on the rule's page.
     const open = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'AML-TEST-Y', false));
     expect(open.statusCode, open.body).toBe(201);
-    expect(open.json()).toMatchObject({ ruleKey: 'R-AML-TEST-Y', state: 'NEEDS_DEFINITION' });
+    expect(open.json()).toMatchObject({ ruleKey: 'AML-TEST-Y', state: 'NEEDS_DEFINITION' });
+  });
+});
+
+describe('D-180: a typed rule key is the rule id exactly as typed', () => {
+  it('keeps the key as typed (no R-, no suffix), refuses a key already used and a key that is not an id, and saves nothing then', async () => {
+    const typed = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'PIL-TRG-US-01'));
+    expect(typed.statusCode, typed.body).toBe(201);
+    expect(typed.json()).toMatchObject({ ruleKey: 'PIL-TRG-US-01', state: 'DRAFT' });
+    expect(await db.policyRule.findFirstOrThrow({ where: { projectId } })).toMatchObject({ ruleKey: 'PIL-TRG-US-01', sourceKey: 'PIL-TRG-US-01' });
+    // A key typed with R- keeps it; spaces around a key are not part of it.
+    expect((await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, '  R-AML-ESC-01 '))).json()).toMatchObject({ ruleKey: 'R-AML-ESC-01' });
+    const again = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'PIL-TRG-US-01'));
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toBe('A rule with the id PIL-TRG-US-01 is already in this project. Open that rule to change it, or give this one another id.');
+    const bad = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'PIL TRG/01'));
+    expect(bad.statusCode).toBe(422);
+    expect(bad.json()).toMatchObject({ error: 'INVALID_RULE_KEY', message: expect.stringContaining('can’t be a rule id') });
+    // An id may be 80 characters long; a longer one is refused by the request's schema.
+    const long80 = `PIL-${'A'.repeat(76)}`;
+    expect((await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, long80))).json()).toMatchObject({ ruleKey: long80 });
+    expect((await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, `${long80}B`))).statusCode).toBe(400);
+    expect(await db.policyRule.count({ where: { projectId } })).toBe(3);
+  });
+
+  it('a key made from the title keeps whole words (no 40-character cut) and stays within an 80-character id', async () => {
+    const title = 'PIL-TRG-US-01 Count to baseline threshold for qualifying inbound payments from distinct verified senders';
+    const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { ...consoleRequest(QUOTE, null), body: { ...consoleRequest(QUOTE, null).body, title } });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().ruleKey).toBe('R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOLD-FOR-QUALIFYING-INBOUND');
+    expect(r.json().ruleKey.length).toBeLessThanOrEqual(80);
+    // The same title again: the made key takes the next free suffix, as before.
+    const twice = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { ...consoleRequest(QUOTE, null), body: { ...consoleRequest(QUOTE, null).body, title } });
+    expect(twice.json().ruleKey).toBe('R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOLD-FOR-QUALIFYING-INBOUND-2');
+    expect(await db.policyRule.findFirstOrThrow({ where: { ruleKey: twice.json().ruleKey } })).toMatchObject({ sourceKey: null });
   });
 });
 

@@ -410,17 +410,20 @@ describe('review and publication (AC06–AC08, AC17–AC18, owner checks)', () =
 
   it('detects the same rule ID with different content as a blocking conflict', async () => {
     const { versionId } = await extractedRule();
-    const make = (requirement: string) =>
+    const make = (requirement: string, ruleKey = 'REFUNDS') =>
       api(pmCookie).post(`/projects/${projectId}/policy/rules`, {
         documentVersionId: versionId,
-        ruleKey: 'REFUNDS',
+        ruleKey,
         body: { title: 'Refunds', requirement, requirementType: 'prohibition', visibility: 'agent_visible', applicability: { universal: true, actors: [], actions: [], entities: [], channels: [], locales: [], jurisdictions: [], conditionText: null }, prerequisites: [], precedence: [], exceptions: { kind: 'none', items: [] }, effective: { from: null, to: null, conditionText: 'always' }, evidenceNeeds: [], verificationHint: null, uncertainty: [] },
         citations: [{ fieldPath: 'requirement', role: 'supports', quote: 'Refunds are out of scope.' }],
       });
     expect((await make('Do not process refunds.')).statusCode).toBe(201);
-    expect((await make('Refunds may be processed by agents.')).statusCode).toBe(201);
+    // D-180: a typed id is kept exactly, so typing it a second time is refused rather than made REFUNDS-2.
+    expect((await make('Refunds may be processed by agents.')).statusCode).toBe(409);
+    // The same id from two sources: the extractor proposed APPROVAL (stored as R-APPROVAL), and the PM typed APPROVAL.
+    expect((await make('Refunds may be processed by agents.', 'APPROVAL')).statusCode).toBe(201);
     const preview = (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
-    expect(preview.conflicts.map((c: { kind: string }) => c.kind)).toContain('same_rule_id_different_content');
+    expect(preview.conflicts).toContainEqual(expect.objectContaining({ kind: 'same_rule_id_different_content', ruleKeys: expect.arrayContaining(['R-APPROVAL', 'APPROVAL']) }));
   });
 });
 
@@ -546,8 +549,8 @@ describe('rules table and Apply to project (PRD 5.6, owner 14 Nov 2026)', () => 
     await api(pmCookie).put(`/projects/${projectId}/policy/rules/${rule.ruleId}/applied`, { applied: true, expectedContentHash: rule.contentHash });
     const preview = (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
     expect(preview.blocking).toEqual([]);
-    expect(preview.notApplied).toEqual([{ ruleKey: 'R-REFUNDS', state: 'NEEDS_DEFINITION', required: true, marking: null }]);
-    expect(preview.excluded).toContainEqual({ ruleKey: 'R-REFUNDS', reason: 'Not applied to this project' });
+    expect(preview.notApplied).toEqual([{ ruleKey: 'REFUNDS', state: 'NEEDS_DEFINITION', required: true, marking: null }]);
+    expect(preview.excluded).toContainEqual({ ruleKey: 'REFUNDS', reason: 'Not applied to this project' });
     const pub = await api(pmCookie).post(`/projects/${projectId}/policy/rule-set`, { expectedLatestVersion: null });
     expect(pub.statusCode).toBe(201);
     const set = await db.projectRuleSet.findUniqueOrThrow({ where: { id: pub.json().id } });
@@ -560,20 +563,25 @@ describe('rules table and Apply to project (PRD 5.6, owner 14 Nov 2026)', () => 
     const ok = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${m.ruleId}/applied`, { applied: true, expectedContentHash: m.contentHash });
     expect(ok.json().warnings.length).toBeGreaterThan(0);
     const preview = (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
-    expect(preview.blocking.join(' ')).toContain('R-REFUNDS is applied but incomplete');
+    expect(preview.blocking.join(' ')).toContain('REFUNDS is applied but incomplete');
     expect((await api(pmCookie).post(`/projects/${projectId}/policy/rule-set`, { expectedLatestVersion: null })).statusCode).toBe(422);
   });
 
   it('a conflict blocks only when it involves an applied rule', async () => {
     const { versionId } = await extractedRule();
-    const make = (requirement: string) => api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: versionId, ruleKey: 'REFUNDS', body: { ...GAPPY, requirement, requirementType: 'prohibition', applicability: { ...GAPPY.applicability, universal: true }, effective: { from: null, to: null, conditionText: 'always' } }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: 'Refunds are out of scope.' }] });
-    const a = (await make('Do not process refunds.')).json();
-    await make('Refunds may be processed by agents.');
-    const rules = (await api(pmCookie).get(`/projects/${projectId}/policy/rules`)).json().items;
-    const approval = rules.find((r: { ruleKey: string }) => r.ruleKey === 'R-APPROVAL');
-    await api(pmCookie).put(`/projects/${projectId}/policy/rules/${approval.ruleId}/applied`, { applied: true, expectedContentHash: approval.contentHash });
+    const make = (requirement: string, ruleKey: string) => api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: versionId, ruleKey, body: { ...GAPPY, requirement, requirementType: 'prohibition', applicability: { ...GAPPY.applicability, universal: true }, effective: { from: null, to: null, conditionText: 'always' } }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: 'Refunds are out of scope.' }] });
+    const refunds = (await make('Do not process refunds.', 'REFUNDS')).json();
+    // D-180: a typed id is the rule's id exactly, so the same id can't be typed twice in a project.
+    const twice = await make('Refunds may be processed by agents.', 'REFUNDS');
+    expect(twice.statusCode, twice.body).toBe(409);
+    expect(twice.json().message).toContain('A rule with the id REFUNDS is already in this project');
+    // The extractor proposed APPROVAL for the extracted rule (stored as R-APPROVAL): typing APPROVAL for other words is
+    // the same id from a second source.
+    const a = (await make('Refunds may be processed by agents.', 'APPROVAL')).json();
+    expect(a.ruleKey).toBe('APPROVAL');
+    await api(pmCookie).put(`/projects/${projectId}/policy/rules/${refunds.ruleId}/applied`, { applied: true, expectedContentHash: refunds.contentHash });
     const p1 = (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
-    expect(p1.conflicts.map((c: { kind: string }) => c.kind)).toContain('same_rule_id_different_content');
+    expect(p1.conflicts).toContainEqual(expect.objectContaining({ kind: 'same_rule_id_different_content', ruleKeys: expect.arrayContaining(['R-APPROVAL', 'APPROVAL']) }));
     expect(p1.blocking).toEqual([]);
     await api(pmCookie).put(`/projects/${projectId}/policy/rules/${a.ruleId}/applied`, { applied: true, expectedContentHash: a.contentHash });
     const p2 = (await api(pmCookie).get(`/projects/${projectId}/policy/rule-set/preview`)).json();
@@ -605,7 +613,7 @@ describe('AI suggestions and definitions only suggest (PR-M02, PR-M06, PR-M09)',
     expect(r.json().model).toBe('mock-policy-1');
     const items = r.json().items as Array<{ ruleKey: string; match: boolean; reason: string; ruleId: string }>;
     expect(items.find((i) => i.ruleKey === 'R-APPROVAL')).toMatchObject({ match: true, reason: expect.stringContaining('launch') });
-    expect(items.find((i) => i.ruleKey === 'R-REFUNDS')).toMatchObject({ match: false });
+    expect(items.find((i) => i.ruleKey === 'REFUNDS')).toMatchObject({ match: false });
     expect(items.every((i) => i.ruleId)).toBe(true);
     expect(await db.policyRuleVersion.findMany({ orderBy: { id: 'asc' }, select: { id: true, state: true, contentHash: true } })).toEqual(before);
     const audit = await db.auditEvent.findFirstOrThrow({ where: { action: 'policy.rule_suggestions_requested' } });

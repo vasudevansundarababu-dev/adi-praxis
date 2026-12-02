@@ -81,8 +81,8 @@ describe('D-162: the environment’s catalog with no facts', () => {
     expect(res.statusCode, res.body).toBe(201);
     const lib = res.json().library;
     expect(lib).toMatchObject({ fact_catalog: 'aml-test.facts@1', export: { project_id: projectId, library_revision: 1, exported_by: pmId } });
-    // Authoring's rule ids carry the R- prefix: the key AML-TEST-ESC-01 is R-AML-TEST-ESC-01 in the revision.
-    expect(lib.rules.map((x: { rule_id: string }) => x.rule_id)).toEqual(['R-AML-TEST-ESC-01']);
+    // D-180: a typed key is the rule's id exactly as typed, in the revision too.
+    expect(lib.rules.map((x: { rule_id: string }) => x.rule_id)).toEqual(['AML-TEST-ESC-01']);
     expect(lib.rules[0].versions[0].condition).toBeNull();
   });
 

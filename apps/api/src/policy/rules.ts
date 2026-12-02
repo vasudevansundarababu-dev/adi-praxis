@@ -1,7 +1,7 @@
 import { conditionProblems, derivedAsFact } from '@praxis/shared';
 import { conditionCatalog, derivedFactProblems } from './fact-catalog';
 import type { Prisma, PolicyDocumentVersion } from '@prisma/client';
-import { PolicyRuleBody, isOpenClarification, type CandidateCitation, type CandidateRule } from '@praxis/shared';
+import { PolicyRuleBody, PROJECT_POLICY_ID_PATTERN, isOpenClarification, type CandidateCitation, type CandidateRule } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { sha256, stableStringify } from '../lib/crypto';
 import { AppError, conflict, notFound } from '../lib/errors';
@@ -13,12 +13,45 @@ import { backingFor, blockingProblems, isBackable } from './backing';
 export const contentHash = (body: PolicyRuleBody, citations: Array<{ documentVersionId: string; fieldPath: string; quote: string }>) =>
   sha256(stableStringify({ body, citations: citations.map((c) => [c.documentVersionId, c.fieldPath, c.quote]).sort() }));
 
-const slug = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'RULE';
+/** D-180: the longest title part of a key made from a title, so `R-`, the title and a `-NN` suffix stay within an 80-character id. */
+export const TITLE_KEY_MAX = 72;
 
-async function uniqueKey(tx: Tx, projectId: string, wanted: string) {
-  const base = wanted.startsWith('R-') ? wanted : `R-${wanted}`;
+/**
+ * D-180 (design D-201): a key made from a rule's title. The title's words in capitals joined by hyphens, cut only
+ * between words (never in the middle of one, as the old 40-character cut did) when it is longer than TITLE_KEY_MAX.
+ * Pure.
+ */
+export function titleSlug(title: string) {
+  const s = title.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (s.length <= TITLE_KEY_MAX) return s || 'RULE';
+  const at = s.slice(0, TITLE_KEY_MAX + 1).lastIndexOf('-');
+  return at > 0 ? s.slice(0, at) : s.slice(0, TITLE_KEY_MAX);
+}
+
+/** The key itself when it is free in the project, otherwise the key with -2, -3, … (the first free one). */
+export async function freeKey(tx: Tx, projectId: string, base: string) {
   let key = base;
   for (let i = 2; await tx.policyRule.findUnique({ where: { projectId_ruleKey: { projectId, ruleKey: key } } }); i++) key = `${base}-${i}`;
+  return key;
+}
+
+/** A key made by Authoring (from a title, or proposed without an id of its own): it starts with R-. */
+const uniqueKey = (tx: Tx, projectId: string, wanted: string) => freeKey(tx, projectId, wanted.startsWith('R-') ? wanted : `R-${wanted}`);
+
+/** Why a given rule key can't be a rule's id (null = it can). Pure. */
+export function ruleKeyProblem(key: string): string | null {
+  return PROJECT_POLICY_ID_PATTERN.test(key) ? null : `“${key}” can’t be a rule id: use letters, digits, dots, underscores and hyphens, up to 80 characters, starting with a letter or a digit.`;
+}
+
+/**
+ * D-180 (the owner's "Yes, change Authoring", 2 Dec 2026): a key given as the rule's id (typed by hand, a design row's
+ * id, a numbered paragraph) is the id the agent gets, exactly as given: no R- prefix, no suffix. A key already used in
+ * the project is refused, so two rules never share the id the PM chose.
+ */
+async function exactKey(tx: Tx, projectId: string, key: string) {
+  const problem = ruleKeyProblem(key);
+  if (problem) throw new AppError(422, 'INVALID_RULE_KEY', problem);
+  if (await tx.policyRule.findUnique({ where: { projectId_ruleKey: { projectId, ruleKey: key } } })) throw conflict(`A rule with the id ${key} is already in this project. Open that rule to change it, or give this one another id.`);
   return key;
 }
 
@@ -29,14 +62,29 @@ async function uniqueKey(tx: Tx, projectId: string, wanted: string) {
  */
 export async function createRuleFromCandidate(
   tx: Tx,
-  input: { clientId: string; projectId: string; documentVersion: PolicyDocumentVersion; doc: { text: string; pages: string[]; format: string }; candidate: CandidateRule; origin: string; editedById: string; extractionJobId?: string | null; ruleKey?: string | null; state?: 'DRAFT' | 'NEEDS_DEFINITION'; annotationSave?: AnnotationSave },
+  input: {
+    clientId: string;
+    projectId: string;
+    documentVersion: PolicyDocumentVersion;
+    doc: { text: string; pages: string[]; format: string };
+    candidate: CandidateRule;
+    origin: string;
+    editedById: string;
+    extractionJobId?: string | null;
+    ruleKey?: string | null;
+    /** D-180: the given key is the rule's id exactly as given (refused when invalid or already used). */
+    keyAsGiven?: boolean;
+    state?: 'DRAFT' | 'NEEDS_DEFINITION';
+    annotationSave?: AnnotationSave;
+  },
 ) {
   const { citations: raw, ruleKey: proposedKey, ...rest } = input.candidate;
   const parsed = PolicyRuleBody.parse(rest);
   if (parsed.library || parsed.condition) await libraryChecks(tx, input.projectId, null, parsed);
   const resolved = raw.map((c: CandidateCitation) => ({ c, r: resolveCitation(c, input.doc) }));
-  const key = await uniqueKey(tx, input.projectId, input.ruleKey ?? proposedKey ?? slug(parsed.title));
-  const rule = await tx.policyRule.create({ data: { clientId: input.clientId, projectId: input.projectId, ruleKey: key, sourceKey: (input.ruleKey ?? proposedKey)?.trim() || null } });
+  const given = (input.ruleKey ?? proposedKey)?.trim() || null;
+  const key = given && input.keyAsGiven ? await exactKey(tx, input.projectId, given) : await uniqueKey(tx, input.projectId, given ?? titleSlug(parsed.title));
+  const rule = await tx.policyRule.create({ data: { clientId: input.clientId, projectId: input.projectId, ruleKey: key, sourceKey: given } });
   const prepared = await prepareAnnotation(tx, rule.id, undefined, parsed);
   const body = prepared.body;
   const citations = resolved.map(({ c, r }) => ({ documentVersionId: input.documentVersion.id, fieldPath: c.fieldPath, quote: r.quote }));

@@ -172,7 +172,7 @@ describe('E-021: project setup from the template', () => {
       expect.objectContaining({ regulation_id: 'IN-PMLA-12', effective_from: '2023-03-07', by_reference: true, approved_by_role: 'pm' }),
     ]);
     expect(published.regulations[1]).not.toHaveProperty('text');
-    expect(published.rules.find((x) => x.rule_id === 'R-AML-TEST-SAR-30')!.versions.at(-1)).toMatchObject({ implements_regulation: { regulation_id: 'US-BSA-SAR' } });
+    expect(published.rules.find((x) => x.rule_id === 'AML-TEST-SAR-30')!.versions.at(-1)).toMatchObject({ implements_regulation: { regulation_id: 'US-BSA-SAR' } });
     expect(built.problems.filter((p) => /regulation/i.test(p))).toEqual([]);
     expect(built.counts).toMatchObject({ regulations: 2, tables: 0 });
     // Published: the regulations section is done.

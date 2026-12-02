@@ -17,8 +17,18 @@ export const PROFILE_V2_SCHEMA_VERSION = 'praxis.template_profile.v2' as const;
 
 /** The kind list Studio owns (contracts-e022 §12, `section_kinds` v1). A new kind is a new list version. */
 export const SECTION_KINDS_VERSION = 'adi.section-kinds.v1' as const;
-export const SECTION_KINDS = ['task', 'facts', 'inputs', 'tools', 'rules', 'sop', 'procedure', 'constraints', 'handoffs', 'output', 'cases', 'rubric', 'safety', 'profile', 'provenance'] as const;
+/**
+ * A2 §1 (UC1, 1 Dec 2026): `adi.section-kinds.v2` adds `regulations` (the regulations library) and `table` (rows under
+ * columns the family defines, such as an escalation matrix). Studio sends v2 only for a form that uses either; a form
+ * that uses neither stays on v1.
+ */
+export const SECTION_KINDS_VERSION_V2 = 'adi.section-kinds.v2' as const;
+export const SECTION_KINDS = ['task', 'facts', 'inputs', 'tools', 'rules', 'sop', 'procedure', 'constraints', 'handoffs', 'output', 'cases', 'rubric', 'safety', 'profile', 'provenance', 'regulations', 'table'] as const;
 export type SectionKind = (typeof SECTION_KINDS)[number];
+/** The kinds only `adi.section-kinds.v2` has; both are project-level only. */
+export const SECTION_KINDS_V2_ONLY: readonly SectionKind[] = ['regulations', 'table'];
+/** A2 §1: the column types a table may use. */
+export const TABLE_COLUMN_TYPES = ['text', 'long_text', 'number', 'date', 'pick_list'] as const;
 export const SECTION_LEVELS = ['template', 'project', 'task'] as const;
 export type SectionLevel = (typeof SECTION_LEVELS)[number];
 
@@ -26,13 +36,15 @@ export type SectionLevel = (typeof SECTION_LEVELS)[number];
  * Where Authoring has a built-in screen for a kind (E-021 §3.3). Any other kind at a level is filled through its
  * declared fields, rendered generically, so a template may use it without code.
  * - project: rules (the policy library), sop (the SOP library), profile (bank profiles), inputs (bind the environment
- *   and dataset versions), rubric (the rubric defaults within the declared scale);
+ *   and dataset versions), rubric (the rubric defaults within the declared scale), regulations (the regulations library)
+ *   and table (rows under the section's fields as columns);
  * - task: facts (the bank profile plus the declared fields), sop (primary and conditional SOP links), procedure (decision
- *   points), cases (test cases with hidden keys), rubric (criteria in the declared scale).
+ *   points), cases (test cases with hidden keys), rubric (criteria in the declared scale) and rules ("Applicable rules":
+ *   published rules picked for the task, each with its applicability, rationale and exceptions).
  */
 export const BUILT_IN_SCREENS: Record<'project' | 'task', readonly SectionKind[]> = {
-  project: ['rules', 'sop', 'profile', 'inputs', 'rubric'],
-  task: ['facts', 'sop', 'procedure', 'cases', 'rubric'],
+  project: ['rules', 'sop', 'profile', 'inputs', 'rubric', 'regulations', 'table'],
+  task: ['facts', 'sop', 'procedure', 'cases', 'rubric', 'rules'],
 };
 export const hasBuiltInScreen = (kind: SectionKind, level: SectionLevel) => level !== 'template' && BUILT_IN_SCREENS[level].includes(kind);
 
@@ -42,7 +54,7 @@ export const SECTION_KIND_HELP: Record<SectionKind, string> = {
   facts: 'The facts that pick the case and the rules: for example the bank entity, the case date and the scenario version.',
   inputs: 'The data the task works on. At project level: the Studio-released environment and dataset versions this project uses.',
   tools: 'The systems the agent may use, from the environment’s tool catalog.',
-  rules: 'The project’s rule library: regulations and bank rules, approved and published as a library revision.',
+  rules: 'In the project: the bank’s rules, approved and published as a library revision. In a task: the published rules that apply to it, each with its applicability, rationale and any exceptions.',
   sop: 'Standard operating procedures. In the project: the bank’s versioned SOP documents. In a task: the primary SOP it follows and the conditional SOPs it may switch to.',
   procedure: 'The steps the agent follows, with decision points: step, the rule that decides it, the conditional SOP it leads to, and what to record.',
   constraints: 'What the agent may not do, and hard limits. A tool refuses and records the attempt.',
@@ -53,6 +65,8 @@ export const SECTION_KIND_HELP: Record<SectionKind, string> = {
   safety: 'Trust and safety: what must never happen, such as tipping-off or unauthorised disclosure.',
   profile: 'A bank entity’s operating settings: time zone, calendar, queues with backups, acknowledgement targets, due times and who may do what.',
   provenance: 'Who wrote and reviewed the task, and the versions it was written against.',
+  regulations: 'The regulations behind the bank’s rules: each with its citation, jurisdiction, version, when it takes effect, issuer and source, held in full text or by reference. Bank rules can say which regulation they implement.',
+  table: 'A table with fixed columns, such as an escalation matrix: the project’s rows, saved as versions and confirmed. The first column is each row’s key.',
 };
 
 /** The grader kinds of the RL Gym (E-022 §4). A rubric criterion names one. */
@@ -154,7 +168,7 @@ export const HandoffDef = z
 export const TemplateProfileV2Schema = z
   .object({
     schemaVersion: z.literal(PROFILE_V2_SCHEMA_VERSION),
-    sectionKinds: z.literal(SECTION_KINDS_VERSION).default(SECTION_KINDS_VERSION),
+    sectionKinds: z.enum([SECTION_KINDS_VERSION, SECTION_KINDS_VERSION_V2]).default(SECTION_KINDS_VERSION),
     profileId: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
     version: z.number().int().positive(),
     /** The workflow (template) name in Authoring; matched case-insensitively. */
@@ -225,6 +239,8 @@ const SINGLETONS: [SectionKind, SectionLevel][] = [
   ['procedure', 'task'],
   ['cases', 'task'],
   ['rubric', 'task'],
+  ['regulations', 'project'],
+  ['rules', 'task'],
 ];
 
 /**
@@ -261,6 +277,15 @@ export function checkProfileV2(given: unknown): string[] {
     }
     if (s.content !== undefined && s.level !== 'template') out.push(`${s.key}: only a template-level section carries the designer's content`);
     if (s.level !== 'template' && !hasBuiltInScreen(s.kind, s.level) && !s.fields.length) out.push(`${s.key}: a ${s.level}-level "${s.kind}" section has no built-in screen, so it needs fields`);
+    // A2 §1: the two v2 kinds are declared by the v2 list, at project level only; a table's fields are its columns.
+    if (SECTION_KINDS_V2_ONLY.includes(s.kind)) {
+      if (p.sectionKinds !== SECTION_KINDS_VERSION_V2) out.push(`${s.key}: the "${s.kind}" kind is in ${SECTION_KINDS_VERSION_V2}, so the form declares sectionKinds "${SECTION_KINDS_VERSION_V2}"`);
+      if (s.level !== 'project') out.push(`${s.key}: a "${s.kind}" section is project-level only`);
+    }
+    if (s.kind === 'table' && s.level === 'project') {
+      if (!s.fields.length) out.push(`${s.key}: a table's fields are its columns, so it needs at least one`);
+      for (const f of s.fields) if (!(TABLE_COLUMN_TYPES as readonly string[]).includes(f.type)) out.push(`${s.key}.${f.key}: a table column is ${TABLE_COLUMN_TYPES.join(', ')} (not ${f.type})`);
+    }
     // contracts-e022 §6: a profile is the operating profile; the section's fields only say which of its parts the agent sees.
     if (s.kind === 'profile' && s.level === 'project')
       for (const f of s.fields) if (!PROFILE_PARTS.includes(f.key)) out.push(`${s.key}.${f.key}: not a part of the operating profile (${PROFILE_PARTS.join(', ')}). A profile section’s fields only say which parts the agent sees; other per-project settings go in a project-level section of their own`);
@@ -276,6 +301,9 @@ export function checkProfileV2(given: unknown): string[] {
   // an approved rule and a fact catalog. Without a rules section the project could never be ready, so it is refused here.
   if (has('sop', 'project') && !has('rules', 'project')) out.push('sections: SOPs are published in the project’s library revision together with its approved rules, so a project-level "sop" section needs a project-level "rules" section');
   if (has('rubric', 'task') && !p.declaredScale) out.push('declaredScale: a task-level rubric needs the template’s declared scale');
+  // A2 §1: Applicable rules cites the project's published rules; regulations are published with them in the library revision.
+  if (has('rules', 'task') && !has('rules', 'project')) out.push('sections: a task-level "rules" section (Applicable rules) picks the project’s published rules, so the template needs a project-level "rules" section');
+  if (has('regulations', 'project') && !has('rules', 'project')) out.push('sections: regulations are published in the project’s library revision together with its approved rules, so a project-level "regulations" section needs a project-level "rules" section');
   // E-021 §3.5 4a: every case starts from a base fixture of the project's bound dataset.
   if (has('cases', 'task') && !has('inputs', 'project')) out.push('sections: a task-level "cases" section starts each case from the project’s dataset, so the template needs a project-level "inputs" section (Environment and data)');
   if (has('rubric', 'project') && !p.declaredScale) out.push('declaredScale: rubric defaults need the template’s declared scale');

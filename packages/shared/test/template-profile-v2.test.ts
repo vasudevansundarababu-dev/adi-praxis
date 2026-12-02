@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, canonicalJson, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -392,5 +392,50 @@ describe('D-167 (contracts-e022 addendum A1): a template control carries its che
     expect(controlsAllChecked(parsed(checked()).declaredScale)).toBe(true);
     expect(controlsAllChecked(parsed(form()).declaredScale)).toBe(false);
     expect(controlsAllChecked(null)).toBe(false);
+  });
+});
+
+describe('D-168 (A2 §1): the kinds regulations and table (adi.section-kinds.v2); Applicable rules built in', () => {
+  const v2Sections = (extra: Record<string, unknown>[]) => [...(form().sections as Record<string, unknown>[]), ...extra];
+  const regs = { key: 'regulations', title: 'Regulations', kind: 'regulations', level: 'project' };
+  const matrix = {
+    key: 'escalation_matrix',
+    title: 'Escalation matrix',
+    kind: 'table',
+    level: 'project',
+    fields: ['code', 'trigger', 'condition', 'route_to', 'urgency', 'due', 'authority', 'sop'].map((k) => field(k, 'text', k.replace('_', ' '))),
+  };
+  const applicable = { key: 'applicable_rules', title: 'Applicable rules', kind: 'rules', level: 'task', fields: [field('rules', 'policy_citation', 'Applicable rules', { required: true, visibility: 'author_and_agent' })] };
+  const v2 = (extra: Record<string, unknown>[], over: Record<string, unknown> = {}) => form({ sectionKinds: 'adi.section-kinds.v2', ...over }, v2Sections(extra));
+
+  it('a v2 form with a regulations library, a table and Applicable rules is registrable; each is a built-in screen', () => {
+    const f = parsed(v2([regs, matrix, applicable]));
+    expect(f.sectionKinds).toBe('adi.section-kinds.v2');
+    expect(hasBuiltInScreen('regulations', 'project')).toBe(true);
+    expect(hasBuiltInScreen('table', 'project')).toBe(true);
+    expect(hasBuiltInScreen('rules', 'task')).toBe(true);
+    // Applicable rules needs no fields of its own (a built-in screen).
+    expect(checkProfileV2(v2([{ ...applicable, fields: [] }]))).toEqual([]);
+    // A form without the new kinds stays on v1, unchanged.
+    expect(parsed(form()).sectionKinds).toBe('adi.section-kinds.v1');
+  });
+
+  it('the new kinds need the v2 list, at project level; a table has columns of the allowed types', () => {
+    expect(checkProfileV2(form({}, v2Sections([regs])))).toEqual(['regulations: the "regulations" kind is in adi.section-kinds.v2, so the form declares sectionKinds "adi.section-kinds.v2"']);
+    expect(checkProfileV2(v2([{ ...matrix, level: 'task' }]))).toContain('escalation_matrix: a "table" section is project-level only');
+    expect(checkProfileV2(v2([{ ...matrix, fields: [] }]))).toEqual(["escalation_matrix: a table's fields are its columns, so it needs at least one"]);
+    expect(checkProfileV2(v2([{ ...matrix, fields: [field('code', 'text', 'Code'), field('owners', 'multi_select', 'Owners', { options: [{ value: 'a', label: 'A' }] })] }]))).toEqual([
+      'escalation_matrix.owners: a table column is text, long_text, number, date, pick_list (not multi_select)',
+    ]);
+    // Any number of tables; one regulations library; one Applicable rules section.
+    expect(checkProfileV2(v2([matrix, { ...matrix, key: 'severity', title: 'Severity matrix' }]))).toEqual([]);
+    expect(checkProfileV2(v2([regs, { ...regs, key: 'regs_2' }]))).toEqual(['sections: at most one project-level "regulations" section (found 2)']);
+    expect(checkProfileV2(v2([applicable, { ...applicable, key: 'rules_2' }]))).toEqual(['sections: at most one task-level "rules" section (found 2)']);
+  });
+
+  it('regulations and Applicable rules both need the project’s rules library (they are published with it)', () => {
+    const withoutRules = (extra: Record<string, unknown>[]) => form({ sectionKinds: 'adi.section-kinds.v2' }, [...(form().sections as Record<string, unknown>[]).filter((x) => x.kind !== 'rules' && x.kind !== 'sop'), ...extra]);
+    expect(checkProfileV2(withoutRules([regs]))).toEqual(['sections: regulations are published in the project’s library revision together with its approved rules, so a project-level "regulations" section needs a project-level "rules" section']);
+    expect(checkProfileV2(withoutRules([applicable]))).toContain('sections: a task-level "rules" section (Applicable rules) picks the project’s published rules, so the template needs a project-level "rules" section');
   });
 });

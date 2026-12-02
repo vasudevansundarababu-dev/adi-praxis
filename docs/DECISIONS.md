@@ -3444,3 +3444,30 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 
   No migration.
 - **How the TEST projects get the checks:** only after Studio releases the next versions. Each project then uses "Move to the newer version", and its tasks go back for approval; a person approves each. Then the project exports again. Each step needs the owner's go. The six TEST tasks have only the template's CF1 and CF2, so each goes back for approval with nothing to fix (checked read-only on 1 Dec).
+
+## D-168: the kinds `regulations` and `table` (adi.section-kinds.v2); task-level `rules` is a built-in screen (UC1, A2 §1; 1 Dec 2026)
+- **Why:** the owner's brief ("Yes, brief Authoring", relayed by the coordinator) for UC1, which is designed the new way (E-029).
+  - UC1's family has a regulations library and an escalation matrix as setup tabs.
+  - E-027 asks for an "Applicable rules" tab.
+- **Options (regulations):**
+  - (a) **A kind of their own, `regulations`.**
+    - Pros: kept apart from bank rules, as the owner asked on 1 Dec. One screen serves every family that has regulations.
+    - Cons: the kinds list moves to v2, a contract change agreed with Studio.
+  - (b) **A document-kind filter inside the rules section.**
+    - Pros: no new kind.
+    - Cons: Studio allows one project-level rules section, so regulations and bank rules would share it. That contradicts "separate".
+- **Picked (a),** as E-029 §2 and Studio agreed.
+- **Options (the table):**
+  - (a) **A `table` kind.** The section's fields are the columns, and the PM's rows are the content.
+    - Pros: any family's matrix works with no code (UC1's escalation matrix, a cyber severity matrix).
+    - Cons: a new built-in screen.
+  - (b) **The generic form with a repeated field.**
+    - Pros: no new kind.
+    - Cons: no search, paging or row key. A long matrix becomes one huge field.
+- **Picked (a).**
+- **Now:**
+  - **The kinds list.** `adi.section-kinds.v2` adds `regulations` and `table`. Studio sends v2 only for a form that uses either; Authoring accepts v1 and v2, and refuses a v1 form that uses either.
+  - **`regulations`:** project level only, at most one, a built-in screen. It needs a project-level `rules` section, because regulations are published in the library revision with the rules.
+  - **`table`:** project level only, any number, built-in. Its fields are the columns (text, long_text, number, date, pick_list), at least one.
+  - **Task-level `rules`:** a built-in screen ("Applicable rules"), at most one per form, needing a project-level `rules` section.
+- **Unchanged:** v1 forms, KYC and every stored form.

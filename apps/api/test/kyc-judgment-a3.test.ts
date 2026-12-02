@@ -56,7 +56,8 @@ beforeEach(async () => {
 
 async function rule(key: string, over: Record<string, unknown> = {}, quoteCondition = true) {
   const citations = [{ fieldPath: 'requirement', role: 'supports', quote: line(1) }, ...(quoteCondition ? [{ fieldPath: 'applicability.conditionText', role: 'qualifies', quote: line(2) }] : [])];
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docVersionId, ruleKey: key, body: { ...COMPLETE, title: key, requirement: line(1), ...over }, citations });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docVersionId, ruleKey: `R-${key}`, body: { ...COMPLETE, title: key, requirement: line(1), ...over }, citations });
   expect(r.statusCode, r.body).toBe(201);
   return r.json() as { ruleId: string; contentHash: string };
 }

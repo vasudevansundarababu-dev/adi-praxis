@@ -49,7 +49,8 @@ beforeEach(async () => {
   expect(d.statusCode, d.body).toBe(201);
   for (const [key, n] of [['TIN', 1], ['ADDRESS', 2]] as const) {
     const quote = POLICY.split('\n')[n]!;
-    const r = await api().post(`/projects/${from}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: key, body: { ...BASE, title: key, requirement: quote }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
+    // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+    const r = await api().post(`/projects/${from}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: `R-${key}`, body: { ...BASE, title: key, requirement: quote }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
     expect(r.statusCode, r.body).toBe(201);
     expect((await api().put(`/projects/${from}/policy/rules/${r.json().ruleId}/applied`, { applied: true, expectedContentHash: r.json().contentHash })).statusCode).toBe(200);
   }

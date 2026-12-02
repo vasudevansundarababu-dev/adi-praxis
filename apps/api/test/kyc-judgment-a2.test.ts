@@ -80,7 +80,8 @@ async function extracted(key: string, n: number, extra: Record<string, unknown> 
   return { ruleId: r.rule.id, contentHash: r.version.contentHash };
 }
 async function byPerson(key: string, n: number) {
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docVersionId, ruleKey: key, body: { ...BASE, title: key, requirement: line(n) }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: line(n) }] });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docVersionId, ruleKey: `R-${key}`, body: { ...BASE, title: key, requirement: line(n) }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: line(n) }] });
   expect(r.statusCode, r.body).toBe(201);
   return r.json() as { ruleId: string; contentHash: string };
 }

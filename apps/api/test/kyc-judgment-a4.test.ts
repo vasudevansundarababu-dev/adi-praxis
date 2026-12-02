@@ -62,7 +62,8 @@ async function doc(key: string, title: string, text: string, jurisdiction: strin
   docs[key] = { documentId, versionId: d.json().version.id };
 }
 async function rule(key: string, d: string, quote: string, extra: Record<string, unknown>, apply = true) {
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docs[d]!.versionId, ruleKey: key, body: { ...BASE, title: key, requirement: quote, ...extra }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: docs[d]!.versionId, ruleKey: `R-${key}`, body: { ...BASE, title: key, requirement: quote, ...extra }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
   expect(r.statusCode, r.body).toBe(201);
   if (!apply) return r.json() as { ruleId: string; contentHash: string };
   const a = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${r.json().ruleId}/applied`, { applied: true, expectedContentHash: r.json().contentHash });

@@ -53,7 +53,8 @@ async function publishedRule() {
   const d = await api(pmCookie).post(`/projects/${projectId}/policy/documents/text`, { title: 'Synthetic KYC policy', text: POLICY, format: 'txt', granularity: 'line' });
   expect(d.statusCode, d.body).toBe(201);
   expect((await api(pmCookie).put(`/projects/${projectId}/policy/fact-catalog`, { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'kyc.project.facts', version: 1, owner: { kind: 'project_scope', id: projectId }, facts: FACTS })).statusCode).toBe(201);
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: 'CA-JOINT', body: { ...BASE, title: 'CA joint ID', requirement: QUOTE, condition: CA }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: QUOTE }] });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: 'R-CA-JOINT', body: { ...BASE, title: 'CA joint ID', requirement: QUOTE, condition: CA }, citations: [{ fieldPath: 'requirement', role: 'supports', quote: QUOTE }] });
   expect(r.statusCode, r.body).toBe(201);
   const applied = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${r.json().ruleId}/applied`, { applied: true, expectedContentHash: r.json().contentHash });
   expect(applied.statusCode, applied.body).toBe(200);

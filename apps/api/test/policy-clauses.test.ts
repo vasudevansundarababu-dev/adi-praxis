@@ -89,7 +89,8 @@ async function caRule(applicability: object = BASE.applicability) {
   const d = await api(pmCookie).post(`/projects/${projectId}/policy/documents/text`, { title: 'Synthetic KYC policy', text: POLICY, format: 'txt', granularity: 'line' });
   expect(d.statusCode, d.body).toBe(201);
   const quote = POLICY.split('\n')[1]!;
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: 'CA-JOINT', body: { ...BASE, applicability, title: 'CA joint ID', requirement: quote }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey: 'R-CA-JOINT', body: { ...BASE, applicability, title: 'CA joint ID', requirement: quote }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
   expect(r.statusCode, r.body).toBe(201);
   return r.json() as { ruleId: string; contentHash: string };
 }

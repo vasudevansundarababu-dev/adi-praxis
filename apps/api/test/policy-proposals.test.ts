@@ -242,7 +242,8 @@ describe('Wave 3: SME policy proposals and policy retrieval', () => {
     const rule = (key: string, title: string, quote: string, visibility: string, effective: { from: string | null; to: string | null }) =>
       post(pm, `/projects/${p.projectId}/policy/rules`, {
         documentVersionId: versionId,
-        ruleKey: key,
+        // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+        ruleKey: `R-${key}`,
         body: { title, requirement: quote, requirementType: 'obligation', visibility, applicability: { universal: true, actors: [], actions: [], entities: [], channels: [], locales: [], jurisdictions: [], conditionText: null }, prerequisites: [], precedence: [], exceptions: { kind: 'none', items: [] }, effective: { ...effective, conditionText: effective.from || effective.to ? null : 'always' }, evidenceNeeds: [], verificationHint: null, uncertainty: [] },
         citations: [{ fieldPath: 'requirement', role: 'supports', quote }],
       });

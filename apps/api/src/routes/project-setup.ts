@@ -2,7 +2,8 @@ import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { DESIGN_PARTS, SOP_ID, projectSectionsOf, readDesignSetup, sectionOf, type DesignPart, type SectionKind } from '@praxis/shared';
+import { createHash } from 'node:crypto';
+import { DESIGN_PARTS, MAX_SOPS_PER_FILE, NO_SOPS_FOUND, SOP_ID, projectSectionsOf, readDesignSetup, sectionOf, sopChoiceProblems, sopSections, splitSops, type DesignPart, type SectionKind } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
 import { confirmedRegulations } from '../projects/task-context';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
@@ -52,6 +53,8 @@ const SopMeta = z.object({
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
 const SopText = SopMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') });
+/** D-186: the SOPs the PM ticked in one file holding several (each heading's index, with its id and title as edited). */
+const SopFileChoices = z.array(z.object({ index: z.number().int().min(0).max(MAX_SOPS_PER_FILE - 1), sopId: z.string().max(60), title: z.string().max(400) }).strict()).min(1).max(MAX_SOPS_PER_FILE);
 /** E-030: the design agent's setup values (the file as JSON), the bank to take from a bundle, and the parts the PM ticked. */
 const DesignImportBody = z
   .object({
@@ -391,6 +394,86 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     });
     return reply;
   });
+
+  /**
+   * D-186 (A2): one file holding several SOPs, each starting with a line headed by its id. dryRun=1 lists the headings
+   * found (id, title, size, first words, and whether the SOP is new, the next version of one, or listed by a design
+   * import) and saves nothing. Otherwise the file is read again and each ticked SOP is added as a draft, from its
+   * heading to the next ticked one, in one transaction. Approving each stays the PM's.
+   */
+  app.post(
+    '/projects/:projectId/setup/sops/file',
+    { config: { access: POLICY_ACCESS, rateLimit: perSession(30) }, schema: { tags: ['projects'], params: ProjectParams, querystring: z.object({ dryRun: z.enum(['0', '1']).default('0') }) } },
+    async (req, reply) => {
+      const file = await req.file({ limits: { fileSize: MAX_POLICY_BYTES + 1, files: 1, fields: 10 } });
+      if (!file) throw badRequest('Attach the file that holds the SOPs');
+      const buf = await file.toBuffer();
+      if (file.file.truncated || buf.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
+      const fields = Object.fromEntries(Object.entries(file.fields).map(([k, v]) => [k, (v as { value?: string } | undefined)?.value || undefined]));
+      const project = await policyProject(db, req.actor!, req.params.projectId);
+      const sha256 = createHash('sha256').update(buf).digest('hex');
+      const read = await readPolicyDocument(buf, file.filename, maxPages);
+      const headings = splitSops(read.text);
+      if (!headings.length) throw new AppError(422, 'NO_SOPS_FOUND', NO_SOPS_FOUND);
+      if (headings.length > MAX_SOPS_PER_FILE) throw new AppError(422, 'TOO_MANY_SOPS', sopChoiceProblems(headings, [])[0]!);
+      const head = { fileName: file.filename, sha256, format: read.format };
+
+      if (req.query.dryRun === '1') {
+        const p = project;
+        await formWith(db, p, 'sop');
+        const [docs, imports, allIds] = await Promise.all([
+          db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop', archivedAt: null, sopId: { in: [...new Set(headings.map((h) => h.sopId))] } }, select: { sopId: true, title: true, latestVersion: true } }),
+          designImportsOf(db, req.actor!.clientId, p.id),
+          db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop' }, select: { sopId: true } }),
+        ]);
+        const current = new Map(docs.map((d) => [d.sopId!, d]));
+        const listed = new Map(sopsTextNeeded(imports, new Set(allIds.map((d) => d.sopId).filter((x): x is string => !!x))).map((s) => [s.sopId, s]));
+        const before = read.text.slice(0, headings[0]!.start).trim().length;
+        return reply.send({
+          ...head,
+          preambleChars: before,
+          headings: headings.map((h) => {
+            const c = current.get(h.sopId);
+            const d = listed.get(h.sopId);
+            return { ...h, suggestedTitle: h.title || c?.title || d?.title || '', current: c ? { version: c.latestVersion, title: c.title } : null, listedByDesign: d?.designRun ?? null };
+          }),
+        });
+      }
+
+      if (fields.sha256 && fields.sha256 !== sha256) throw conflict('The file has changed since you chose it. Choose it again to see its SOPs.');
+      let raw: unknown;
+      try {
+        raw = JSON.parse(fields.sections ?? '[]');
+      } catch {
+        throw badRequest('Tick at least one SOP to add.');
+      }
+      const parsed = SopFileChoices.safeParse(raw);
+      if (!parsed.success) throw badRequest(Array.isArray(raw) && raw.length === 0 ? 'Tick at least one SOP to add.' : `Check the SOPs: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+      const choices = parsed.data.map((c) => ({ index: c.index, sopId: c.sopId.trim(), title: c.title.trim() }));
+      const problems = sopChoiceProblems(headings, choices);
+      if (problems.length) throw new AppError(422, 'SOPS_INVALID', problems.length === 1 ? problems[0]! : `${problems.length} things to fix before the SOPs can be added.`, { problems });
+      const byIndex = new Map(choices.map((c) => [c.index, c]));
+      const ext = read.format === 'md' ? 'md' : 'txt';
+      const parts = await Promise.all(
+        sopSections(read.text, headings, choices.map((c) => c.index)).map(async (s) => {
+          const c = byIndex.get(s.index)!;
+          const fileName = `${c.sopId}.${ext}`;
+          const text = Buffer.from(s.text, 'utf8');
+          return { c, fileName, text, read: await readPolicyDocument(text, fileName, maxPages) };
+        }),
+      );
+      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        const p = await policyProject(tx, actor, req.params.projectId);
+        // One file at a time per project, so two adds never create the same SOP twice.
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
+        const added = [];
+        for (const x of parts) added.push((await addSop(tx, actor, audit, p, { sopId: x.c.sopId, title: x.c.title, jurisdiction: null, effectiveFrom: null }, x.fileName, x.text, 'UPLOAD', x.read)).body);
+        await audit({ entityType: 'Project', entityId: p.id, action: 'policy.sops_added_from_file', after: { ...head, sops: added.map((a) => ({ sopId: a.sopId, version: a.version, created: a.created })) } });
+        return { status: 201, body: { ...head, added } };
+      });
+      return reply;
+    },
+  );
 
   app.post(
     '/projects/:projectId/setup/sops/:documentId/versions/:versionId/approve',

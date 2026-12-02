@@ -51,3 +51,4 @@ export * from './policy-help';
 export * from './project-setup-help';
 export * from './design-import';
 export * from './design-import-merge';
+export * from './sop-split';

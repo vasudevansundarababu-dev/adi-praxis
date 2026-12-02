@@ -3889,3 +3889,36 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - the UC1 project's 8 extracted rules (rule set v1; the PM unticks them);
   - the extractor and its prompt;
   - rules added by hand and by the design import, which already use the given id.
+
+## D-186: one file holding several SOPs adds one SOP per section headed by its id (A2; 2 Dec 2026)
+- **Why:** a bank often keeps its procedures in one document. In the UC1 US design these are `SOP-L1-TRIAGE`, `ESC-02`, `ESC-03` and `ESC-04`. Until now each SOP had to be uploaded on its own, with its id and title typed by hand.
+- **Now:** the SOP card has a third way to upload, "One file with several SOPs" (PDF, Word, text or Markdown).
+  - **The headings:** a fixed step (no AI) finds each line that begins with an SOP id followed by its title.
+    - The id is capitals and digits with at least one hyphen, up to 40 characters.
+    - The title comes after a dash, a colon or a full stop ("SOP-L1-TRIAGE — Level 1 alert triage", "ESC-02: Level 2 escalation", "ESC-03. Urgent routing"), or the line holds the id alone.
+    - Markdown heading and bold marks are allowed ("## ESC-02 Level 2 escalation", "**ESC-03.** …").
+  - **Not headings:**
+    - On a plain line, a title longer than a heading (over 120 characters or 14 words), such as a bank's numbered rule sentence;
+    - an id in the middle of a line;
+    - a sub-number ("ESC-02.1");
+    - anything in a code block.
+  - **The review, before anything is saved:** each SOP found, ticked, with its id and title filled in and editable.
+    - The title comes from the heading. For an id alone, it comes from the SOP of that id in the library, or from the design import's list.
+    - Each SOP shows its line, size and first words, and whether it is a new SOP, the next version of one in the library, or listed by a design run.
+  - **Unticking** a line that doesn't start an SOP keeps its text in the SOP above it. Text before the first ticked SOP isn't added; the review says how much.
+  - **Add N SOPs:** the API reads the same file again (the review's file hash must match), splits it the same way, and adds each ticked SOP in one transaction.
+    - Each SOP runs from its heading line to the next ticked one, stored as `<id>.md` (Markdown files) or `<id>.txt`.
+    - An id already in the library gets its next version; the same text again reuses that version.
+    - Each is a draft: approving it stays the PM's. The design's "Text needed" row goes once its SOP has text.
+  - **When Add is disabled, it says what is missing:**
+    - none ticked;
+    - an id missing or not an SOP id;
+    - a title missing;
+    - two SOPs with one id;
+    - an SOP with no text under its heading;
+    - a file with no SOP heading (with an example of one);
+    - more than 50 SOPs in one file.
+    - The single upload's button now says what is missing too: the id and title, a valid id, the file, or the pasted text.
+- **Audit:** each SOP is audited as before (`policy.sop_created`, `policy.document_version_added`), plus one `policy.sops_added_from_file` with the file's name, hash and the SOPs added.
+- **API:** `POST /projects/:id/setup/sops/file` (multipart). `?dryRun=1` lists the headings and saves nothing. Otherwise the request carries the fields `sha256` and `sections` (the ticked headings with their ids and titles), then the file.
+- **Unchanged:** the single upload, approving an SOP, and the library revision.

@@ -3,6 +3,8 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate, upload } from '@/lib/client-api';
+import { SopFileReview } from './sop-file';
+import { addedMessage, choicesOf, initialRows, singleSopProblem, type SopAdded, type SopFilePlan, type SopRow } from './sop-file-logic';
 
 /**
  * E-021 SOP kind (project level): the bank's procedures as versioned documents. Approved like rules and published in the
@@ -28,13 +30,17 @@ export interface SopTextNeeded {
 
 export function SopLibrary({ projectId, items, latestRevision, textNeeded = [] }: { projectId: string; items: SopItem[]; latestRevision: number | null; textNeeded?: SopTextNeeded[] }) {
   const router = useRouter();
-  const [mode, setMode] = useState<'file' | 'text'>('file');
+  const [mode, setMode] = useState<'file' | 'text' | 'several'>('file');
   const [sopId, setSopId] = useState('');
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ error?: string; ok?: string } | null>(null);
+  const [msg, setMsg] = useState<{ error?: string; problems?: string[]; ok?: string } | null>(null);
+  // D-186: one file holding several SOPs: the file, the headings the API found, and the PM's ticks, ids and titles.
+  const [several, setSeveral] = useState<{ file: File; plan: SopFilePlan; rows: SopRow[] } | null>(null);
+  const [inputKey, setInputKey] = useState(0);
+  const why = mode === 'several' ? null : singleSopProblem({ mode, sopId, title, hasFile: !!file, text });
 
   const add = async () => {
     setBusy(true);
@@ -59,6 +65,34 @@ export function SopLibrary({ projectId, items, latestRevision, textNeeded = [] }
     setText('');
     router.refresh();
   };
+  const chooseSeveral = async (f: File | null) => {
+    setMsg(null);
+    setSeveral(null);
+    if (!f) return;
+    const fd = new FormData();
+    fd.append('file', f);
+    setBusy(true);
+    const r = await upload<SopFilePlan>(`/projects/${projectId}/setup/sops/file?dryRun=1`, fd);
+    setBusy(false);
+    if (!r.ok) return setMsg({ error: r.error ?? 'The file could not be read.', problems: r.problems });
+    setSeveral({ file: f, plan: r.data!, rows: initialRows(r.data!) });
+  };
+  const addSeveral = async () => {
+    if (!several) return;
+    // The fields go before the file: the API reads them with it.
+    const fd = new FormData();
+    fd.append('sha256', several.plan.sha256);
+    fd.append('sections', JSON.stringify(choicesOf(several.rows)));
+    fd.append('file', several.file);
+    setBusy(true);
+    const r = await upload<{ added: SopAdded[] }>(`/projects/${projectId}/setup/sops/file`, fd);
+    setBusy(false);
+    if (!r.ok) return setMsg({ error: r.error ?? 'Not added', problems: r.problems });
+    setMsg({ ok: addedMessage(r.data!.added) });
+    setSeveral(null);
+    setInputKey((k) => k + 1);
+    router.refresh();
+  };
   const approve = async (it: SopItem, v: SopItem['versions'][number]) => {
     setBusy(true);
     const r = await mutate('POST', `/projects/${projectId}/setup/sops/${it.documentId}/versions/${v.id}/approve`);
@@ -75,47 +109,89 @@ export function SopLibrary({ projectId, items, latestRevision, textNeeded = [] }
           Upload an SOP
         </h3>
         <p className="text-fg-muted">PDF, Word (.docx), plain text or Markdown. A new upload with an existing SOP id is that SOP’s next version; earlier versions never change.</p>
-        <div className="mt-3 grid gap-3 md:grid-cols-3">
-          <label className="block">
-            <span className="font-medium">SOP id *</span>
-            <span className="block text-xs text-fg-muted">For example INV-01 or EDD-REQ</span>
-            <input className="input mt-1 w-full font-mono" value={sopId} onChange={(e) => setSopId(e.target.value.toUpperCase())} />
-          </label>
-          <label className="block md:col-span-2">
-            <span className="font-medium">Title *</span>
-            <span className="block text-xs text-fg-muted">What the procedure is for</span>
-            <input className="input mt-1 w-full" value={title} onChange={(e) => setTitle(e.target.value)} />
-          </label>
-        </div>
         <fieldset className="mt-3">
           <legend className="sr-only">Upload as</legend>
           <label className="mr-4">
             <input type="radio" name="sop-mode" checked={mode === 'file'} onChange={() => setMode('file')} /> A file
           </label>
-          <label>
+          <label className="mr-4">
             <input type="radio" name="sop-mode" checked={mode === 'text'} onChange={() => setMode('text')} /> Pasted text
           </label>
+          <label>
+            <input type="radio" name="sop-mode" checked={mode === 'several'} onChange={() => setMode('several')} /> One file with several SOPs
+          </label>
         </fieldset>
-        {mode === 'file' ? (
-          <label className="mt-2 block">
-            <span className="sr-only">SOP file</span>
-            <input type="file" accept=".pdf,.docx,.txt,.md,.markdown" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </label>
+        {mode === 'several' ? (
+          <div data-sop-several>
+            <p className="mt-2 text-xs text-fg-muted">Each SOP starts with a line that begins with its id, such as “SOP-L1-TRIAGE — Level 1 alert triage” or “## ESC-02: Level 2 escalation”. You see the SOPs found, with their ids and titles, before anything is added.</p>
+            <label className="mt-2 block">
+              <span className="sr-only">File with several SOPs</span>
+              <input key={inputKey} type="file" accept=".pdf,.docx,.txt,.md,.markdown" disabled={busy} onChange={(e) => void chooseSeveral(e.target.files?.[0] ?? null)} />
+            </label>
+            {several && (
+              <SopFileReview
+                plan={several.plan}
+                rows={several.rows}
+                busy={busy}
+                onChange={(i, patch) => setSeveral((x) => (x ? { ...x, rows: x.rows.map((r, j) => (j === i ? { ...r, ...patch } : r)) } : x))}
+                onAdd={addSeveral}
+                onCancel={() => {
+                  setSeveral(null);
+                  setInputKey((k) => k + 1);
+                }}
+              />
+            )}
+          </div>
         ) : (
-          <label className="mt-2 block">
-            <span className="sr-only">SOP text</span>
-            <textarea className="input min-h-32 w-full font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} placeholder="The procedure, step by step" />
-          </label>
+          <>
+            <div className="mt-3 grid gap-3 md:grid-cols-3">
+              <label className="block">
+                <span className="font-medium">SOP id *</span>
+                <span className="block text-xs text-fg-muted">For example INV-01 or EDD-REQ</span>
+                <input className="input mt-1 w-full font-mono" value={sopId} onChange={(e) => setSopId(e.target.value.toUpperCase())} />
+              </label>
+              <label className="block md:col-span-2">
+                <span className="font-medium">Title *</span>
+                <span className="block text-xs text-fg-muted">What the procedure is for</span>
+                <input className="input mt-1 w-full" value={title} onChange={(e) => setTitle(e.target.value)} />
+              </label>
+            </div>
+            {mode === 'file' ? (
+              <label className="mt-2 block">
+                <span className="sr-only">SOP file</span>
+                <input type="file" accept=".pdf,.docx,.txt,.md,.markdown" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              </label>
+            ) : (
+              <label className="mt-2 block">
+                <span className="sr-only">SOP text</span>
+                <textarea className="input min-h-32 w-full font-mono text-xs" value={text} onChange={(e) => setText(e.target.value)} placeholder="The procedure, step by step" />
+              </label>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" className="btn btn-primary" disabled={busy || !!why} onClick={add} aria-describedby={why ? 'sop-upload-why' : undefined} data-sop-upload>
+                Upload SOP
+              </button>
+              {why && (
+                <span id="sop-upload-why" className="text-sm text-fg-muted">
+                  {why}
+                </span>
+              )}
+            </div>
+          </>
         )}
-        <button type="button" className="btn btn-primary mt-3" disabled={busy || !sopId || !title} onClick={add}>
-          Upload SOP
-        </button>
       </div>
 
       {msg?.error && (
-        <p role="alert" className="text-sm text-error">
-          {msg.error}
-        </p>
+        <div role="alert" className="text-sm text-error">
+          <p>{msg.error}</p>
+          {msg.problems && msg.problems.length > 0 && (
+            <ul className="list-disc pl-5">
+              {msg.problems.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {msg?.ok && (
         <p role="status" className="text-sm text-success">
@@ -212,6 +288,7 @@ export function SopLibrary({ projectId, items, latestRevision, textNeeded = [] }
                         onClick={() => {
                           setSopId(s.sopId);
                           setTitle(s.title);
+                          if (mode === 'several') setMode('file');
                           setMsg(null);
                           document.getElementById('sop-upload-h')?.scrollIntoView({ behavior: 'smooth' });
                         }}

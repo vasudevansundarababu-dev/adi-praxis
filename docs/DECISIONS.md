@@ -3757,3 +3757,21 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Open:**
   - **Studio's skills:** Studio split them at commas, which cut sentences in two (for example, "the bank's escalation matrix and SAR referral routes."). These skills feed the job descriptions, so Studio should fix the split in a later revision.
   - **Intake limit:** a length limit at intake for joint proposals would change the contract, so it isn't made here.
+
+## D-179: the template page says what failed instead of "not found" (the owner's "Yes, fix it here"; 1 Dec 2026)
+- **Why:** on 1 Dec, the UC1 US draft's page showed "not found" because its details request failed (D-178). The page treated every failure as "not found". That hid the Publish button and sent everyone looking for a template that was there.
+- **Options:**
+  - (a) **Say what failed, and keep the rest of the page.**
+    - Pros: the owner sees the real problem, and actions that don't need the details still work.
+    - Cons: none found.
+  - (b) **Keep "not found" for every failure.**
+    - Cons: misleading, as on 1 Dec.
+- **Picked (a).**
+- **Now:**
+  - **"Not found"** shows only when the template request answers 404: the template isn't there, or this user may not see it.
+  - **Any other failure of the template request:** the page says "Could not load this template ({status}). Try again in a moment."
+  - **Version details that fail to load:** everything else still shows: title, status, actions (Publish on a draft), versions, tutorial and benchmark.
+    - In place of the details, the page says "Could not load this version’s details ({status}). Try again in a moment."
+    - For Admins it adds "The actions above still work."
+    - Create project stays, as the details have it.
+- **Unchanged:** the API, and the page when everything loads.

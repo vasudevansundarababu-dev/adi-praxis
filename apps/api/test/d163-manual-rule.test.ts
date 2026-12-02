@@ -79,3 +79,14 @@ describe('D-163: a rule added by hand from the console', () => {
     expect(open.json()).toMatchObject({ ruleKey: 'R-AML-TEST-Y', state: 'NEEDS_DEFINITION' });
   });
 });
+
+describe('D-173: a project without a regulations library', () => {
+  it('refuses a rule that names a regulation it implements', async () => {
+    const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, consoleRequest(QUOTE, 'AML-TEST-REG'));
+    expect(r.statusCode, r.body).toBe(201);
+    const v = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: r.json().ruleId } });
+    const edit = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${r.json().ruleId}`, { expectedContentHash: r.json().contentHash, body: { ...(v.body as object), library: { ...LIB, implementsRegulation: 'US-BSA-SAR' } }, citations: [{ documentVersionId: versionId, fieldPath: 'requirement', role: 'supports', quote: QUOTE }] });
+    expect(edit.statusCode).toBe(422);
+    expect(edit.json().error).toBe('UNKNOWN_REGULATION');
+  });
+});

@@ -3,6 +3,7 @@ import {
   BankProfileBody,
   durationWords,
   FieldValues,
+  regulationsProblems,
   tableProblems,
   hasBuiltInScreen,
   InputsBinding,
@@ -71,6 +72,8 @@ export function sectionContentProblems(form: TemplateProfileV2, section: Profile
   }
   // D-172 (A2 §1): a table's rows under its columns.
   if (section.kind === 'table') return tableProblems(section, content);
+  // D-173 (A2 §2): the regulations library.
+  if (section.kind === 'regulations') return regulationsProblems(content);
   const r = FieldValues.safeParse(content);
   if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'values'}: ${i.message}`);
   const known = new Set(section.fields.map((f) => f.key));

@@ -2,7 +2,8 @@ import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { SOP_ID, projectSectionsOf, sectionOf, type SectionKind } from '@praxis/shared';
+import { RegulationsContent, SOP_ID, projectSectionsOf, sectionOf, type SectionKind } from '@praxis/shared';
+import { confirmedRegulations } from '../projects/task-context';
 import { jcsSha256 } from '../anvil/jcs';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Config } from '../config';
@@ -49,6 +50,23 @@ const SopMeta = z.object({
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
 const SopText = SopMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') });
+/** D-173: a regulation's text: a new regulation document, or the next version of one (its id). */
+const RegulationTextMeta = z.object({ documentId: z.string().uuid().optional(), title: z.string().trim().min(1).max(300) });
+const RegulationTextBody = RegulationTextMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') }).strict();
+
+/** D-173: each regulation's text is this project's regulation document at that version and fingerprint. */
+async function regulationTextProblems(tx: Db | Tx, projectId: string, content: unknown): Promise<string[]> {
+  const r = RegulationsContent.safeParse(content);
+  if (!r.success) return [];
+  const out: string[] = [];
+  for (const [i, g] of r.data.regulations.entries()) {
+    if (!g.text) continue;
+    const v = await tx.policyDocumentVersion.findFirst({ where: { documentId: g.text.documentId, version: g.text.documentVersion, document: { projectId, libraryKind: 'regulation', archivedAt: null } }, select: { sha256: true } });
+    if (!v) out.push(`Regulation ${i + 1} (${g.regulationId}): its text is not version ${g.text.documentVersion} of a regulation document of this project`);
+    else if (v.sha256 !== g.text.sha256) out.push(`Regulation ${i + 1} (${g.regulationId}): its text’s fingerprint is not version ${g.text.documentVersion}’s`);
+  }
+  return out;
+}
 
 export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner }> = async (app, { db, config, storage, scanner }) => {
   const maxPages = config.policy.maxPages;
@@ -181,7 +199,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
         const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
-        const problems = sectionContentProblems(form, section, req.body.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) });
+        const problems = [...sectionContentProblems(form, section, req.body.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }), ...(section.kind === 'regulations' ? await regulationTextProblems(tx, p.id, req.body.content) : [])];
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `${section.title} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
         const sha = jcsSha256(req.body.content);
         const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' } });
@@ -251,6 +269,56 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         }),
       })),
     };
+  });
+
+  /** D-173: a regulation's text, as a policy document of kind "regulation" (new, or the next version of the one given). */
+  const addRegulationText = async (tx: Tx, actor: Actor, audit: Parameters<typeof addDocumentVersion>[3], project: { id: string; templateId: string }, meta: z.infer<typeof RegulationTextMeta>, fileName: string, buf: Buffer, origin: 'UPLOAD' | 'MANUAL_TEXT', read: Awaited<ReturnType<typeof readPolicyDocument>>) => {
+    await formWith(tx, project, 'regulations');
+    const existing = meta.documentId ? await tx.policyDocument.findFirst({ where: { id: meta.documentId, projectId: project.id, libraryKind: 'regulation', archivedAt: null } }) : null;
+    if (meta.documentId && !existing) throw notFound('Regulation document');
+    const r = await addDocumentVersion(tx, { storage, scanner, maxPages }, { clientId: actor.clientId, projectId: project.id, actorId: actor.userId, documentId: existing?.id ?? null, meta: { title: meta.title, jurisdiction: null, effectiveFrom: null }, fileName, buf, origin, read }, audit);
+    if (!existing) {
+      await tx.policyDocument.update({ where: { id: r.document.id }, data: { libraryKind: 'regulation' } });
+      await audit({ entityType: 'PolicyDocument', entityId: r.document.id, action: 'policy.regulation_text_created', after: { projectId: project.id, title: meta.title } });
+    } else if (!r.created) await audit({ entityType: 'PolicyDocumentVersion', entityId: r.version.id, action: 'policy.regulation_text_reused', after: { documentId: r.document.id, sha256: r.version.sha256 } });
+    return { status: r.created ? 201 : 200, body: { documentId: r.document.id, version: r.version.version, versionId: r.version.id, sha256: r.version.sha256, created: r.created } };
+  };
+
+  app.post('/projects/:projectId/setup/regulations', { config: { access: POLICY_ACCESS, rateLimit: perSession(30) }, schema: { tags: ['projects'], params: ProjectParams } }, async (req, reply) => {
+    const file = await req.file({ limits: { fileSize: MAX_POLICY_BYTES + 1, files: 1, fields: 10 } });
+    if (!file) throw badRequest('Attach the regulation’s file');
+    const buf = await file.toBuffer();
+    if (file.file.truncated || buf.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
+    const fields = Object.fromEntries(Object.entries(file.fields).map(([k, v]) => [k, (v as { value?: string } | undefined)?.value || undefined]));
+    const meta = RegulationTextMeta.safeParse({ ...fields, title: fields.title || file.filename });
+    if (!meta.success) throw badRequest(`Check the regulation’s details: ${meta.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+    const read = await readPolicyDocument(buf, file.filename, maxPages);
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      return addRegulationText(tx, actor, audit, p, meta.data, file.filename, buf, 'UPLOAD', read);
+    });
+    return reply;
+  });
+
+  app.post('/projects/:projectId/setup/regulations/text', { config: { access: POLICY_ACCESS, rateLimit: perSession(30) }, schema: { tags: ['projects'], params: ProjectParams, body: RegulationTextBody } }, async (req, reply) => {
+    const b = req.body;
+    const buf = Buffer.from(b.text, 'utf8');
+    if (buf.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The text is larger than 10 MB.');
+    const fileName = `regulation.${b.format}`;
+    const read = await readPolicyDocument(buf, fileName, maxPages);
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      return addRegulationText(tx, actor, audit, p, { documentId: b.documentId, title: b.title }, fileName, buf, 'MANUAL_TEXT', read);
+    });
+    return reply;
+  });
+
+  /** D-173: the project's confirmed regulations (for a bank rule's "implements regulation"); none without the section. */
+  app.get('/projects/:projectId/setup/regulations', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const pf = await projectFormV2(db, p);
+    const regulations = pf ? await confirmedRegulations(db, req.actor!.clientId, p.id, pf.form) : [];
+    return { regulations: regulations.map((g) => ({ regulationId: g.regulationId, title: g.title, jurisdiction: g.jurisdiction, version: g.version })) };
   });
 
   /** Creates the SOP document (or adds a version to the SOP with this id). */

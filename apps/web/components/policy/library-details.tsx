@@ -32,6 +32,8 @@ export interface LibraryForm {
   /** A derived fact this rule defines (C1 derived_facts), e.g. us_person; its definition names catalog facts only. */
   definesId: string;
   definesDefinition: string;
+  /** D-173: the regulation of the project's regulations library this rule implements ('' when none). */
+  implementsRegulation: string;
 }
 
 export function libraryForm(body: PolicyRuleBody): LibraryForm {
@@ -53,6 +55,7 @@ export function libraryForm(body: PolicyRuleBody): LibraryForm {
     condition: body.condition ? JSON.stringify(body.condition, null, 2) : '',
     definesId: l.defines?.id ?? '',
     definesDefinition: l.defines ? JSON.stringify(l.defines.definition, null, 2) : '',
+    implementsRegulation: l.implementsRegulation ?? '',
   };
 }
 
@@ -90,8 +93,10 @@ export function libraryBody(body: PolicyRuleBody, f: LibraryForm): { body: Polic
     effectiveMode: f.effectiveMode,
     ...(f.changeKind ? { change: { kind: f.changeKind, summary: f.changeSummary.trim() } } : {}),
     ...(defines ? { defines } : {}),
+    ...(f.implementsRegulation ? { implementsRegulation: f.implementsRegulation } : {}),
   } as NonNullable<PolicyRuleBody['library']>;
   if (!f.definesId.trim()) delete (library as { defines?: unknown }).defines;
+  if (!f.implementsRegulation) delete (library as { implementsRegulation?: unknown }).implementsRegulation;
   // Owner, 27 Nov 2026: "Applies always within its process" also clears the older "when it applies" sentence (and marks
   // the rule as applying everywhere), so the sentence no longer needs a source quote. The checks are unchanged.
   const applicability = f.always ? { ...body.applicability, universal: true, conditionText: null } : body.applicability;
@@ -101,7 +106,7 @@ export function libraryBody(body: PolicyRuleBody, f: LibraryForm): { body: Polic
 
 const label = (v: string) => v.replace(/_/g, ' ');
 
-export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, approved, fixes = [] }: { projectId: string; ruleId: string; contentHash: string; body: PolicyRuleBody; approved: boolean; fixes?: readonly FixItem[] }) {
+export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, approved, fixes = [], regulations = [] }: { projectId: string; ruleId: string; contentHash: string; body: PolicyRuleBody; approved: boolean; fixes?: readonly FixItem[]; regulations?: { regulationId: string; title: string }[] }) {
   const router = useRouter();
   const [f, setF] = useState<LibraryForm>(() => libraryForm(body));
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -177,6 +182,20 @@ export function LibraryDetailsEditor({ projectId, ruleId, contentHash, body, app
           <input id="lib-jurisdiction" className={`input mt-1 ${outline('jurisdiction')}`} value={f.jurisdiction} onChange={(e) => set('jurisdiction', e.target.value.trim().toUpperCase())} />
           <FixHint fixes={fixes} field="jurisdiction" value={valueFor('jurisdiction')} />
         </label>
+        {(regulations.length > 0 || f.implementsRegulation) && (
+          <label htmlFor="lib-regulation" className="flex flex-col text-sm" data-implements-regulation>
+            <span className="font-medium">Implements regulation</span>
+            <select id="lib-regulation" className="input mt-1" value={f.implementsRegulation} onChange={(e) => set('implementsRegulation', e.target.value)}>
+              <option value="">Not set</option>
+              {f.implementsRegulation && !regulations.some((g) => g.regulationId === f.implementsRegulation) && <option value={f.implementsRegulation}>{f.implementsRegulation} (not in the confirmed regulations)</option>}
+              {regulations.map((g) => (
+                <option key={g.regulationId} value={g.regulationId}>
+                  {g.regulationId}: {g.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {select('lib-subject', 'Evaluated for', 'subject', LIBRARY_SUBJECTS)}
         {select('lib-process', 'Process', 'process', LIBRARY_PROCESSES)}
         {select('lib-effect', 'Effect', 'effect', ['obligation', 'withdrawn'])}

@@ -8,6 +8,8 @@ import { CandidateRule, LOCATOR_GRANULARITY, PolicyRuleBody, ProjectRuleSetConte
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Config } from '../config';
 import type { Db } from '../db';
+import { projectFormV2 } from '../projects/setup';
+import { confirmedRegulations } from '../projects/task-context';
 import { AppError, badRequest, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { checkFixesFor } from '../policy/project-rule-check';
@@ -157,6 +159,15 @@ function ruleDto(r: Current, ann: ReturnType<typeof annotationDto>) {
  * Policy Rules (docs/prd/PRD-POLICY-RULES.md, docs/architecture/ARCH-POLICY-RULES.md). Owning PM and Admin only;
  * every change goes through runCommand (idempotency, audit, outbox in one transaction).
  */
+/** D-173 (A2 §2): a bank rule implements one of the project's confirmed regulations, or none. */
+async function assertImplementsRegulation(tx: Db | Tx, clientId: string, project: { id: string; templateId: string }, body: unknown) {
+  const id = (body as { library?: { implementsRegulation?: string } } | null)?.library?.implementsRegulation;
+  if (!id) return;
+  const pf = await projectFormV2(tx, project);
+  const known = pf ? await confirmedRegulations(tx, clientId, project.id, pf.form) : [];
+  if (!known.some((g) => g.regulationId === id)) throw new AppError(422, 'UNKNOWN_REGULATION', `${id} is not a confirmed regulation of this project. Add it to the project’s regulations and confirm them first.`);
+}
+
 export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner; adapters: Adapters; assistant: PolicyRuleAssistant }> = async (app, { db, config, storage, scanner, adapters, assistant }) => {
   const policy = config.policy;
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
@@ -166,7 +177,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     const p = await policyProject(db, req.actor!, req.params.projectId);
     // E-021: SOP documents (libraryKind "sop") live in the SOP library on the project's setup, not among the documents
     // rules are extracted from.
-    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null, OR: [{ libraryKind: null }, { libraryKind: { not: 'sop' } }] }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
+    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null, OR: [{ libraryKind: null }, { libraryKind: { notIn: ['sop', 'regulation'] } }] }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
     return {
       maxPages: policy.maxPages,
       items: docs.map((d) => ({ id: d.id, title: d.title, libraryKind: d.libraryKind, captureSourceUrl: d.captureSourceUrl, captureDownloadedOn: d.captureDownloadedOn?.toISOString().slice(0, 10) ?? null, category: d.category, language: d.language, jurisdiction: d.jurisdiction, effectiveFrom: d.effectiveFrom, effectiveTo: d.effectiveTo, latestVersion: d.latestVersion, versions: d.versions.map(versionDto) })),
@@ -602,6 +613,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
       assertRuleJurisdiction(req.body.body);
+      await assertImplementsRegulation(tx, actor.clientId, p, req.body.body);
       const annotationSave ={ source: 'AUTHOR_EDIT' as const, editedById: actor.userId, editedRole: editorRole(actor.roles), basedOnRevisionId: req.body.annotationBasedOnRevisionId ?? null };
       const v = await editRule(tx, { loadText }, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, body: req.body.body, citations: req.body.citations as CitationEdit[] | undefined, annotationSave }, audit);
       // Owner, 27 Nov 2026: a save that changes nothing (for example a quote that resolves to the same words) used to fail

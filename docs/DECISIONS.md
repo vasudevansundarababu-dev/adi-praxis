@@ -3606,3 +3606,45 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - A table is a built-in screen, so its rows never travel as project settings in a task. They reach the agent through the library revision (A2 §3, built once A2 is agreed).
   - **Help text:** help/3.20.
 - **Unchanged:** every other setup section, and KYC.
+
+## D-173: the regulations library, and a bank rule's "implements regulation" (A2 §2, E-029 widget `regulations_library`; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief.
+  - A project-level `regulations` section: upload a regulation or add it by reference, with jurisdiction, version, effective-from and source.
+  - Publish it so bank rules can cite it: a rule gains an optional "implements regulation" link.
+  - Keep it separate from bank rules, and reuse the Policy page's document handling.
+  - Studio's UC1 design adds: the citation and title as one value, the issuer, the status, and "effective" as a date or a note.
+- **Options (where a regulation lives):**
+  - (a) **The section's own content,** a versioned list confirmed like every setup section. Each regulation's text, when it is held, is a policy document of a new kind "regulation" (uploaded or pasted through the same document handling), referenced by id, version and fingerprint.
+    - Pros: by reference is simply no document; one Confirm covers the list; the migration only widens the document-kind check.
+    - Cons: a regulation's metadata is not on the document row.
+  - (b) **Each regulation a policy document, like an SOP,** with its own approvals.
+    - Pros: per-regulation approval.
+    - Cons: new columns (id, issuer, version label, effective note, status, source); "by reference" means a document with no text; a new approval type.
+  - (c) **Pasted text kept inside the list.**
+    - Pros: no migration.
+    - Cons: no file upload, and no reuse of the document handling.
+- **Picked (a).**
+- **Now:**
+  - **The list.** Each regulation has an id of the PM's choosing, its citation and title, ISO jurisdiction, version, effective (a date or a note), issuer, status, source, and either its text or "by reference".
+  - **The checks:**
+    - at least one regulation, and ids that are different (ignoring case);
+    - each holds its text or is by reference, not both;
+    - a held text is this project's regulation document at that version and fingerprint.
+  - **The text routes:**
+    - `POST /setup/regulations` takes an upload, and `/setup/regulations/text` takes pasted text. Each makes a new document or the next version of the one given.
+    - These documents are kept off the Policy page's list, like SOPs.
+  - **The list route:** `GET /setup/regulations` gives the confirmed regulations.
+  - **The rule link.** A bank rule's library details can name a confirmed regulation (`implementsRegulation`). The rule edit refuses any other.
+  - **The console:**
+    - the regulations editor: search, add, 10 a page, one edited at a time with Upload, Paste or By reference;
+    - "Implements regulation" on the rule page.
+  - **Help text:** help/3.21.
+  - **The migration** `20261213000000_regulation_documents` (additive: the document-kind check gains `regulation`).
+- **Interim, until A2 §3 is built:**
+  - The section is done when confirmed with at least one regulation.
+  - Once the library revision carries `regulations[]` (A2 §3, after A2 is agreed), it is done when the newest published revision holds one, as the brief says.
+  - `implements_regulation` goes into the revision then too.
+- **Unchanged:**
+  - the bank's rules and documents on the Policy page;
+  - SOPs;
+  - KYC: a project without a regulations section refuses an "implements regulation".

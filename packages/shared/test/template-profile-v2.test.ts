@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, tableProblems, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, regulationsProblems, RuleLibraryMeta, tableProblems, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -499,5 +499,24 @@ describe('D-172 (A2 §1): a table’s rows under its columns', () => {
     expect(typed).toHaveLength(2);
     expect(typed.every((p) => p.startsWith('Row 1: '))).toBe(true);
     expect(tableProblems(section, { rows: 'not rows' })[0]).toMatch(/^rows: /);
+  });
+});
+
+describe('D-173 (A2 §2): the regulations library', () => {
+  const reg = (over: Record<string, unknown> = {}) => ({ regulationId: 'US-BSA-SAR', title: '31 CFR 1020.320, Reports by banks of suspicious transactions (TEST)', jurisdiction: 'US', version: 'current', effective: 'case-date specific', issuer: 'FinCEN', status: 'Published', source: 'https://www.ecfr.gov/ (TEST)', byReference: true, ...over });
+  const text = { documentId: '00000000-0000-4000-8000-000000000001', documentVersion: 1, sha256: H('a') };
+
+  it('each regulation holds its text or is by reference; ids are different; at least one', () => {
+    expect(regulationsProblems({ regulations: [reg(), reg({ regulationId: 'IN-PMLA-12', jurisdiction: 'IN', byReference: undefined, text })] })).toEqual([]);
+    expect(regulationsProblems({ regulations: [] })).toEqual(['Regulations: add at least one regulation']);
+    expect(regulationsProblems({ regulations: [reg(), reg({ regulationId: 'us-bsa-sar' })] })).toEqual(['Regulation 2 (us-bsa-sar): the id is used twice']);
+    expect(regulationsProblems({ regulations: [reg({ byReference: undefined })] })).toEqual(['Regulation 1 (US-BSA-SAR): upload or paste its text, or mark it by reference']);
+    expect(regulationsProblems({ regulations: [reg({ text })] })).toEqual(['Regulation 1 (US-BSA-SAR): either hold its text or mark it by reference, not both']);
+    expect(regulationsProblems({ regulations: [reg({ jurisdiction: 'USA' })] })[0]).toMatch(/jurisdiction/);
+  });
+
+  it('a bank rule may name the regulation it implements', () => {
+    expect(RuleLibraryMeta.safeParse({ implementsRegulation: 'US-BSA-SAR' }).success).toBe(true);
+    expect(RuleLibraryMeta.safeParse({ implementsRegulation: 'not an id!' }).success).toBe(false);
   });
 });

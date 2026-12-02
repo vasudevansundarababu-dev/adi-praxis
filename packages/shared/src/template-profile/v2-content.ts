@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ISO_JURISDICTION, REGULATION_ID } from '../policy';
 import { sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
 
@@ -142,6 +143,47 @@ export function tableProblems(section: { key: string; title: string; fields: Tem
     const k = v.toLowerCase();
     if (seen.has(k)) out.push(`${n}: ${key.label} “${v}” is also row ${seen.get(k)! + 1}’s; each row’s ${key.label} is different`);
     else seen.set(k, i);
+  });
+  return out;
+}
+
+/**
+ * D-173 (A2 §2): the project's regulations library (kind `regulations`), the PM's content. Each regulation: its key, its
+ * citation and title, jurisdiction, version, when it takes effect (a date or a note), issuer, status and source, and its
+ * text held as a policy document of kind "regulation" (uploaded or pasted) or "by reference".
+ */
+export const RegulationText = z.object({ documentId: z.string().uuid(), documentVersion: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const RegulationEntry = z
+  .object({
+    regulationId: z.string().regex(REGULATION_ID, 'letters, numbers and - _ . : (up to 80)'),
+    title: text(300),
+    jurisdiction: z.string().regex(ISO_JURISDICTION, 'an ISO code such as US, IN or US-CA'),
+    version: text(40),
+    effective: text(200),
+    issuer: text(200),
+    status: text(40),
+    source: text(500),
+    text: RegulationText.optional(),
+    byReference: z.boolean().optional(),
+  })
+  .strict();
+export type RegulationEntry = z.infer<typeof RegulationEntry>;
+export const RegulationsContent = z.object({ regulations: z.array(RegulationEntry).max(500) }).strict();
+export type RegulationsContent = z.infer<typeof RegulationsContent>;
+
+/** Why a regulations library can't be saved (empty = it can): at least one; ids different; each holds its text or is by reference. Pure. */
+export function regulationsProblems(content: unknown): string[] {
+  const r = RegulationsContent.safeParse(content);
+  if (!r.success) return r.error.issues.map((i) => `${i.path.join('.') || 'regulations'}: ${i.message}`);
+  const out: string[] = [];
+  if (!r.data.regulations.length) out.push('Regulations: add at least one regulation');
+  const seen = new Set<string>();
+  r.data.regulations.forEach((g, i) => {
+    const n = `Regulation ${i + 1} (${g.regulationId})`;
+    if (seen.has(g.regulationId.toLowerCase())) out.push(`${n}: the id is used twice`);
+    seen.add(g.regulationId.toLowerCase());
+    if (g.text && g.byReference) out.push(`${n}: either hold its text or mark it by reference, not both`);
+    else if (!g.text && !g.byReference) out.push(`${n}: upload or paste its text, or mark it by reference`);
   });
   return out;
 }

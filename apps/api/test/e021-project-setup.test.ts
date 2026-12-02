@@ -110,6 +110,50 @@ describe('E-021: project setup from the template', () => {
     expect((await get('/setup/sections/escalation_matrix')).json().versions[0].content.rows).toHaveLength(2);
   });
 
+  it('D-173 (A2 §2): the regulations library: text pasted as a regulation document (off the Policy page) or by reference; confirmed; a bank rule names a confirmed one', async () => {
+    const regs = { key: 'regulations', title: 'Regulations', kind: 'regulations', level: 'project' };
+    const profile = uc2Profile({ profileId: 'test-aml-uc2-regs', catalogWorkflowName: 'TEST Escalated AML Investigation with regulations', sectionKinds: 'adi.section-kinds.v2', sections: (uc2Profile().sections as Record<string, unknown>[]).flatMap((x) => (x.key === 'rules' ? [x, regs] : [x])) });
+    projectId = await createProject(app, pm, await publishV2Template(app, admin, uc2Pack(profile)), 'TEST UC2 with regulations');
+    // The text, pasted: a policy document of kind "regulation". The same text again is the same version.
+    const text = 'A bank shall file a report of any suspicious transaction relevant to a possible violation of law (TEST).';
+    const t1 = await post('/setup/regulations/text', { title: '31 CFR 1020.320 (TEST)', text, format: 'md' });
+    expect(t1.statusCode, t1.body).toBe(201);
+    const held = t1.json() as { documentId: string; version: number; sha256: string };
+    expect((await post('/setup/regulations/text', { documentId: held.documentId, title: '31 CFR 1020.320 (TEST)', text, format: 'md' })).json()).toMatchObject({ version: 1, created: false });
+    expect((await db.policyDocument.findUniqueOrThrow({ where: { id: held.documentId } })).libraryKind).toBe('regulation');
+    // Kept apart from the bank's rules: not among the Policy page's documents.
+    expect((await get('/policy/documents')).body).not.toContain(held.documentId);
+    const ref = { documentId: held.documentId, documentVersion: held.version, sha256: held.sha256 };
+    const reg = (over: Record<string, unknown>) => ({ regulationId: 'US-BSA-SAR', title: '31 CFR 1020.320, Reports by banks of suspicious transactions (TEST)', jurisdiction: 'US', version: 'current', effective: 'case-date specific', issuer: 'FinCEN', status: 'Published', source: 'https://www.ecfr.gov/ (TEST)', ...over });
+    const wrong = await post('/setup/sections/regulations', { content: { regulations: [reg({ text: { ...ref, sha256: 'f'.repeat(64) } })] } });
+    expect(wrong.statusCode).toBe(422);
+    expect(wrong.json().details.problems).toEqual(['Regulation 1 (US-BSA-SAR): its text’s fingerprint is not version 1’s']);
+    const ok = await post('/setup/sections/regulations', { content: { regulations: [reg({ text: ref }), reg({ regulationId: 'IN-PMLA-12', title: 'PMLA 2002, section 12 (TEST)', jurisdiction: 'IN', version: '2023', effective: '2023-03-07', issuer: 'Government of India', byReference: true })] } });
+    expect(ok.statusCode, ok.body).toBe(201);
+    // Only confirmed regulations can be named by a rule.
+    expect((await get('/setup/regulations')).json()).toEqual({ regulations: [] });
+    expect((await post('/setup/sections/regulations/versions/1/confirm')).statusCode).toBe(201);
+    expect((await get('/setup/regulations')).json().regulations.map((g: { regulationId: string }) => g.regulationId)).toEqual(['US-BSA-SAR', 'IN-PMLA-12']);
+    expect((await get('/setup')).json().sections.find((x: { key: string }) => x.key === 'regulations')).toMatchObject({ kind: 'regulations', builtIn: true, done: true });
+    // A bank rule names the regulation it implements: a confirmed one only.
+    const bank = 'TEST bank policy (synthetic).\nAn investigator files a suspicious activity report within 30 days of detection.';
+    const quote = bank.split('\n')[1]!;
+    const d = await post('/policy/documents/text', { title: 'TEST bank policy (synthetic)', text: bank, format: 'txt', granularity: 'line', jurisdiction: 'US', effectiveFrom: '2026-01-01' });
+    expect(d.statusCode, d.body).toBe(201);
+    const versionId = d.json().version.id as string;
+    const r = await post('/policy/rules', { documentVersionId: versionId, ruleKey: 'AML-TEST-SAR-30', body: { title: 'File a SAR within 30 days', requirement: quote, requirementType: 'obligation', applicability: { universal: true }, condition: null }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
+    expect(r.statusCode, r.body).toBe(201);
+    const v = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: r.json().ruleId } });
+    const lib = { kind: 'business_rule', issuer: 'bank', jurisdiction: 'US', subject: 'case', scope: { process: 'transaction_monitoring' } };
+    const put = (implementsRegulation: string) => app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/rules/${r.json().ruleId}`, headers: { cookie: pm, ...idem() }, payload: { expectedContentHash: r.json().contentHash, body: { ...(v.body as object), library: { ...lib, implementsRegulation } }, citations: [{ documentVersionId: versionId, fieldPath: 'requirement', role: 'supports', quote }] } });
+    const unknown = await put('US-NOT-THERE');
+    expect(unknown.statusCode).toBe(422);
+    expect(unknown.json()).toMatchObject({ error: 'UNKNOWN_REGULATION' });
+    const linked = await put('US-BSA-SAR');
+    expect(linked.statusCode, linked.body).toBe(200);
+    expect((await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: r.json().ruleId }, orderBy: { version: 'desc' } })).body).toMatchObject({ library: { implementsRegulation: 'US-BSA-SAR' } });
+  });
+
   it('only the owning PM and Admins see it; others get 404, other roles 403', async () => {
     expect((await get('/setup', otherPm)).statusCode).toBe(404);
     expect((await get('/setup', admin)).statusCode).toBe(200);

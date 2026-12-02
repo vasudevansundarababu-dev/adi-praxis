@@ -15,7 +15,8 @@ export default async function PolicyRulePage({ params, searchParams }: { params:
   const { id, ruleId } = await params;
   // Owner, 27 Nov 2026: back to exactly where the reviewer came from (filter, search, page and this rule).
   const back = backHref(id, (await searchParams)?.from);
-  const [{ data: project }, { data: rule }] = await Promise.all([apiGet<ProjectDto>(`/projects/${id}`), apiGet<RuleDetailData>(`/projects/${id}/policy/rules/${ruleId}`)]);
+  // D-173: the project's confirmed regulations, for the rule's "Implements regulation".
+  const [{ data: project }, { data: rule }, { data: regs }] = await Promise.all([apiGet<ProjectDto>(`/projects/${id}`), apiGet<RuleDetailData>(`/projects/${id}/policy/rules/${ruleId}`), apiGet<{ regulations: { regulationId: string; title: string }[] }>(`/projects/${id}/setup/regulations`)]);
   if (!project || !rule) notFound();
   return (
     <div>
@@ -31,7 +32,7 @@ export default async function PolicyRulePage({ params, searchParams }: { params:
       <p className="font-mono text-sm text-fg-muted">{rule.ruleKey}</p>
       <RuleDetail projectId={id} d={rule} />
       {/* D-094: the KYC Judgment layout places Library details itself. */}
-      {rule.approvalRoute !== 'review_queue' && <LibraryDetailsEditor projectId={id} ruleId={rule.ruleId} contentHash={rule.contentHash} body={rule.body} approved={rule.state === 'REVIEWED'} />}
+      {rule.approvalRoute !== 'review_queue' && <LibraryDetailsEditor projectId={id} ruleId={rule.ruleId} contentHash={rule.contentHash} body={rule.body} approved={rule.state === 'REVIEWED'} regulations={regs?.regulations ?? []} />}
       <FocusOnLoad />
     </div>
   );

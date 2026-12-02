@@ -101,6 +101,9 @@ export type LibraryScope = z.infer<typeof LibraryScope>;
  * the export refuses a rule whose parts are incomplete. Optional and never defaulted on the body, so rules without it
  * keep their content hash.
  */
+/** D-173 (A2 §2): a regulation's key in the project's regulations library. */
+export const REGULATION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
+
 export const RuleLibraryMeta = z
   .object({
     kind: z.enum(LIBRARY_RULE_KINDS).optional(),
@@ -114,6 +117,8 @@ export const RuleLibraryMeta = z
     /** How this version changes the approved version before it (required by the export from the second version on). */
     change: z.object({ kind: z.enum(LIBRARY_CHANGE_KINDS), summary: shortText.min(1) }).strict().optional(),
     defines: DerivedFactDef.optional(),
+    /** D-173 (A2 §2): the regulation of the project's regulations library this bank rule implements. */
+    implementsRegulation: z.string().regex(REGULATION_ID).optional(),
   })
   .strict();
 export type RuleLibraryMeta = z.infer<typeof RuleLibraryMeta>;

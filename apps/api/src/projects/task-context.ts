@@ -1,4 +1,4 @@
-import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, RegulationsContent, type RegulationEntry, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
@@ -59,6 +59,14 @@ export function ruleLibraryOf(lib: RevisionBody, revision: number): RuleLibraryV
     (doc ?? other).rules.push({ ruleKey: r.rule_id, ruleVersionId: key(r.rule_id, v.version), contentHash: null, version: v.version, textSha256: v.text_sha256, title: r.title ?? r.rule_id, requirement: v.requirement ?? v.text ?? '', marking: null, appliesWhen: null, quote: src?.quote ?? null, locator: src?.locator ?? null });
   }
   return { setVersion: revision, documents: [...docs.values(), other].filter((d) => d.rules.length) };
+}
+
+/** D-173 (A2 §2): the project's regulations as last confirmed (its regulations section's newest confirmed version), or []. */
+export async function confirmedRegulations(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<RegulationEntry[]> {
+  const s = sectionOf(form, 'regulations', 'project');
+  if (!s) return [];
+  const parsed = RegulationsContent.safeParse((await confirmedSection(db, clientId, projectId, s.key, 'regulations'))?.content);
+  return parsed.success ? parsed.data.regulations : [];
 }
 
 /** A library revision's SOPs and rules, and its id (the library id the content API serves it under). */

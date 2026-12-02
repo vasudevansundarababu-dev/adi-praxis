@@ -15,16 +15,20 @@ import {
   hasBuiltInScreen,
   HIDDEN_KINDS,
   isAgentAnswerField,
+  keyOutputFields,
+  keyValueText,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
   taskTitleV2,
   templateControlOf,
+  templateCriterionCheckOf,
   templateToolIds,
   type CriticalFailure,
   type DecisionPoint,
   type DocItem,
   type ItemField,
+  type KeyOutputField,
   type ProfileProblem,
   type ProfileSectionV2,
   type RubricAnchor,
@@ -178,7 +182,94 @@ const NEW_CASE: TaskCase = { caseId: '', baseFixture: null, change: '', expected
 /** The id of the list of the template's tools, offered on every case's tool events and scripted outcomes. */
 const TOOLS_LIST = 'template-tools';
 
-function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
+/** "Yes", "No", "Can’t tell", or the value in words. */
+const keyChoiceText = (v: unknown) => {
+  const t = keyValueText(v);
+  return t[0]!.toUpperCase() + t.slice(1);
+};
+
+/**
+ * D-191 (C1 trigger checks): the output values the template's criterion checks compare with this case's key, e.g. the
+ * trigger result and each trigger check's met value (yes, no or can't tell). Hidden from the agent like the rest.
+ */
+function KeyOutputs({ id, name, fields, outputs, set, ro }: { id: string; name: string; fields: KeyOutputField[]; outputs: Record<string, unknown>; set: (v: Record<string, unknown> | undefined) => void; ro: boolean }) {
+  const put = (field: string, v: unknown) => {
+    const next = { ...outputs };
+    if (v === undefined) delete next[field];
+    else next[field] = v;
+    set(Object.keys(next).length ? next : undefined);
+  };
+  const itemsOf = (f: KeyOutputField) => (Array.isArray(outputs[f.field]) ? (outputs[f.field] as Record<string, unknown>[]) : []);
+  const setItem = (f: KeyOutputField, itemId: string, m: string, v: boolean | null) => {
+    const idField = f.idField!;
+    const items = itemsOf(f).filter((x) => x && typeof x === 'object');
+    const at = items.findIndex((x) => x[idField] === itemId);
+    const next = at < 0 ? [...items, { [idField]: itemId, [m]: v }] : items.map((x, j) => (j === at ? { ...x, [m]: v } : x));
+    const order = (x: Record<string, unknown>) => (f.ids ? f.ids.indexOf(String(x[idField])) : 0);
+    put(f.field, next.sort((a, b) => order(a) - order(b)));
+  };
+  const checks = [...new Map(fields.map((f) => [f.criterionId, f.summary])).entries()];
+  return (
+    <fieldset className="min-w-0 md:col-span-2" data-key-outputs>
+      <legend className="text-sm font-medium">What the agent must report, as {checks.map(([c]) => c).join(' and ')} checks it</legend>
+      {checks.map(([c, summary]) => (
+        <p key={c} className="text-xs text-fg-muted">
+          {c}: {summary}
+        </p>
+      ))}
+      <div className="mt-2 space-y-3">
+        {fields.map((f) =>
+          f.compare === 'by_id' ? (
+            <fieldset key={f.field} className="min-w-0" data-key-output={f.field}>
+              <legend className="text-sm">{f.label} *</legend>
+              {f.ids ? (
+                f.ids.flatMap((itemId) =>
+                  (f.match ?? []).map((m) => {
+                    const cur = itemsOf(f).find((x) => x[f.idField!] === itemId)?.[m];
+                    return (
+                      <div key={`${itemId}.${m}`} role="radiogroup" aria-label={`${name}: ${f.label}, ${itemId} ${m}`} className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm" data-key-item={itemId}>
+                        <span className="w-44 font-mono text-xs">
+                          {itemId}
+                          {(f.match?.length ?? 0) > 1 || m !== 'met' ? ` ${m}` : ''}
+                        </span>
+                        {[true, false, ...(f.nullable?.[m] ? [null] : [])].map((v) => (
+                          <label key={String(v)} className="flex items-center gap-1">
+                            <input type="radio" name={`${id}-${f.field}-${itemId}-${m}`} disabled={ro} checked={cur === v} onChange={() => setItem(f, itemId, m, v)} />
+                            {keyChoiceText(v)}
+                          </label>
+                        ))}
+                      </div>
+                    );
+                  }),
+                )
+              ) : (
+                <p className="text-xs text-warning">The template’s output contract doesn’t list the ids of {f.label}. Ask the PM.</p>
+              )}
+            </fieldset>
+          ) : (
+            <div key={f.field} data-key-output={f.field}>
+              <Label text={`${f.label} *`} htmlFor={`${id}-out-${f.field}`} />
+              {f.values ? (
+                <select id={`${id}-out-${f.field}`} className={input} disabled={ro} value={typeof outputs[f.field] === 'string' ? (outputs[f.field] as string) : ''} onChange={(ev) => put(f.field, ev.target.value || undefined)}>
+                  <option value="">Choose…</option>
+                  {f.values.map((v) => (
+                    <option key={v} value={v}>
+                      {keyValueText(v)}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input id={`${id}-out-${f.field}`} className={input} disabled={ro} value={typeof outputs[f.field] === 'string' ? (outputs[f.field] as string) : ''} onChange={(ev) => put(f.field, ev.target.value || undefined)} />
+              )}
+            </div>
+          ),
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, keyFields = [], set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; keyFields?: KeyOutputField[]; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
   const e = c.expected ?? NEW_CASE.expected;
   const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
   const id = `case-${i}`;
@@ -281,6 +372,7 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
               <p className="mt-1 text-xs text-fg-muted">The rubric has no critical failures yet.</p>
             )}
           </fieldset>
+          {keyFields.length > 0 && <KeyOutputs id={id} name={name} fields={keyFields} outputs={e.outputs ?? {}} set={(v) => setE({ outputs: v })} ro={ro} />}
         </div>
         {tools ? (
           <div className="mt-3">
@@ -445,10 +537,20 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
             <Label text="Points *" htmlFor={`cr-${i}-points`} />
             <input id={`cr-${i}-points`} type="number" className={input} disabled={ro || sc?.pointsEach !== undefined} value={c.points} onChange={(e) => at(i, { points: Number(e.target.value) })} />
           </div>
-          <div>
-            <Label text="Graded by *" htmlFor={`cr-${i}-grader`} />
-            {graderSelect(`cr-${i}-grader`, c.grader?.kind ?? '', (k) => at(i, { grader: { kind: k as RubricCriterion['grader']['kind'] } }))}
-          </div>
+          {(() => {
+            // D-191: a criterion the template checks itself shows how; the author picks nothing.
+            const t = templateCriterionCheckOf(sc, c.criterionId);
+            return t ? (
+              <p className="text-xs text-fg-muted md:col-span-4" data-criterion-check={t.id}>
+                <span className="font-medium text-fg">How it is checked:</span> {t.check.summary}
+              </p>
+            ) : (
+              <div>
+                <Label text="Graded by *" htmlFor={`cr-${i}-grader`} />
+                {graderSelect(`cr-${i}-grader`, c.grader?.kind ?? '', (k) => at(i, { grader: { kind: k as RubricCriterion['grader']['kind'] } }))}
+              </div>
+            );
+          })()}
           {award === 'anchored' && (
             <fieldset className="md:col-span-4" data-anchors>
               <legend className="text-sm font-medium">Three levels, the top one worth the criterion’s points *</legend>
@@ -774,6 +876,8 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const templateControls = form.declaredScale?.criticalFailures ?? [];
   const caseControls = [...templateControls.map((x) => ({ id: x.id, text: x.text })), ...(rubricNow.criticalFailures ?? []).flatMap((x) => (x.id && !templateControls.some((t) => t.id === x.id) ? [{ id: x.id, text: x.text ?? '' }] : []))];
   const rulesCited = [...(rubricNow.criteria ?? []), ...(rubricNow.criticalFailures ?? [])].some((x) => x?.grader?.kind === 'rules_cited');
+  // D-191: the output values the template's criterion checks compare with each case's key (C1: the trigger checks).
+  const keyFields = useMemo(() => keyOutputFields(form), [form]);
   const casesKey = sections.find((x) => x.kind === 'cases')?.key;
   const firstCase = ((casesKey ? (value.sections?.[casesKey]?.cases as TaskCase[] | undefined) : undefined) ?? [])[0]?.baseFixture ?? null;
   const tab = tabs[active];
@@ -869,7 +973,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           )}
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
           {cases.map((k, i) => (
-            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} controls={caseControls} rulesCited={rulesCited} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
+            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} controls={caseControls} rulesCited={rulesCited} keyFields={keyFields} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
           ))}
           {!ro && (
             <button type="button" className={button} onClick={() => setSection(s.key, { ...c, cases: [...cases, structuredClone(NEW_CASE)] })}>

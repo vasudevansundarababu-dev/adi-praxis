@@ -1,4 +1,4 @@
-import { controlCriterion, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { controlCriterion, keyOutputFields, keyOutputsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
@@ -97,8 +97,11 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
     ...(typeof facts.profileKey === 'string' && typeof facts.profileVersion === 'number' ? { profile: { key: facts.profileKey, version: facts.profileVersion } } : {}),
     ...(projectSections.length ? { project_sections: projectSections.map((p) => ({ key: p.key, title: p.title, kind: p.kind, version: p.version, values: p.values })) } : {}),
   };
+  // D-191 (C1 trigger checks, a contracts-e022 §8 addition): the output values the template's criterion checks compare.
+  const keyFields = keyOutputFields(form);
   const task_cases = {
     cases: ((casesSec.cases as TaskCase[] | undefined) ?? []).map((c) => {
+      const outputs = keyOutputsOf(keyFields, c.expected.outputs);
       const f = c.baseFixture;
       const sha = f ? caseHash(f.datasetAlias, f.datasetVersion, f.caseId) : null;
       return {
@@ -115,13 +118,20 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
           critical_controls: (c.expected.criticalControls ?? []).map((id) => ({ id, text: controlText(id) })),
           // The rules and SOPs that apply (the rules_cited grader); [] means none does, and is sent as such.
           ...(Array.isArray(c.expected.rules) ? { rules: c.expected.rules } : {}),
+          // Only the fields a check compares, by output-contract field name; the RL Gym refuses any other key.
+          ...(outputs ? { outputs } : {}),
         },
         script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
       };
     }),
   };
   const rubric = {
-    criteria: (rubricSec.criteria ?? []).map((c) => ({ criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: { kind: c.grader.kind } })),
+    // D-191: a criterion the template checks itself is graded by that check under `<kind>-<id in lower case>`
+    // (C1: {kind: field_match, criterion: field_match-c1}); the check stays on the template and is not copied here.
+    criteria: (rubricSec.criteria ?? []).map((c) => {
+      const checked = templateCriterionCheckOf(form.declaredScale, c.criterionId)?.check;
+      return { criterion_id: c.criterionId, text: c.text, points: c.points, award: c.award, ...(c.award === 'anchored' && c.anchors?.length ? { anchors: c.anchors.map((a) => ({ points: a.points, description: a.description })) } : {}), grader: checked ? { kind: checked.kind, criterion: controlCriterion(checked.kind, c.criterionId) } : { kind: c.grader.kind } };
+    }),
     pass_mark: rubricSec.passMark ?? null,
     // contracts-e022 addendum A1 §4: a template control that carries its check goes with that check verbatim (JCS-identical
     // to the pinned template's), graded by its kind under the criterion `<kind>-<id in lower case>`; the RL Gym admits the

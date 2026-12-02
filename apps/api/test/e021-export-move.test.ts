@@ -721,4 +721,145 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     // Append-only: the earlier record's rubric is unchanged (its path-only bindings stay valid for it).
     expect(await rubricOf(record.id)).toEqual(before);
   });
+
+  /**
+   * D-191 (the C1 trigger checks contract, owner 2 Dec 2026): the template checks rubric criterion C1 itself
+   * (`declaredScale.criterionChecks`), comparing the trigger result and each trigger check's met value with the key's
+   * `outputs`. TEST shapes on the UC2-like form, whose output contract gains the two trigger fields.
+   */
+  const C1_CHECK = {
+    kind: 'field_match',
+    params: {
+      all: true,
+      fields: [
+        { field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' },
+        { field: 'trigger_checks', from_key: 'outputs.trigger_checks', compare: 'by_id', id_field: 'id', match: ['met'] },
+      ],
+    },
+    summary: 'Trigger result and each trigger check’s met value equal the key.',
+  };
+  const TRIGGER_CONTRACT = {
+    type: 'object',
+    properties: {
+      decision: { enum: ['recommend_closure', 'route_filing_review', 'keep_open_for_evidence'] },
+      trigger_verification: { type: 'string', enum: ['met', 'not_met', 'unable_to_verify'] },
+      trigger_checks: { type: 'array', items: { type: 'object', required: ['id', 'met'], properties: { id: { type: 'string', enum: ['credit_count', 'distinct_senders', 'ratio_to_average'] }, observed: { type: 'number' }, met: { type: ['boolean', 'null'] } } } },
+    },
+  };
+  const c1Profile = (profileId: string, over: Record<string, unknown> = {}) => {
+    const base = uc2Profile({ profileId, outputContract: TRIGGER_CONTRACT, ...over }) as Record<string, unknown> & { declaredScale: Record<string, unknown> };
+    return { ...base, declaredScale: { ...base.declaredScale, criterionChecks: [{ id: 'C1', check: C1_CHECK }] } };
+  };
+  /** TD-04's key (contract §7): two checks met, the ratio can't be told. As an SME may give it: out of order, with observed values. */
+  const TD04 = { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'ratio_to_average', observed: 2.4, met: null }, { id: 'credit_count', observed: 14, met: true }, { id: 'distinct_senders', observed: 9, met: true }] };
+  /** TD-02's key: nothing met. */
+  const TD02 = { trigger_verification: 'not_met', trigger_checks: [{ id: 'credit_count', met: false }, { id: 'distinct_senders', met: false }, { id: 'ratio_to_average', met: false }] };
+  /** The I01 task keyed for C1 (case by case; null leaves a case without), C1 graded as Studio's worked example writes it. */
+  const c1Output = (profileId: string, keys: (Record<string, unknown> | null)[] = [TD04, TD02]) => {
+    const o = outputFor(profileId) as unknown as { sections: { cases: { cases: { expected: Record<string, unknown> }[] }; rubric: { criteria: { grader: Record<string, unknown> }[] } } };
+    o.sections.cases.cases.forEach((c, i) => {
+      if (keys[i]) c.expected.outputs = keys[i]!;
+    });
+    o.sections.rubric.criteria[0]!.grader = { kind: 'field_match', criterion: 'field_match-c1' };
+    return o as unknown as Record<string, unknown>;
+  };
+
+  it('D-191: Studio’s proposal with C1’s check and a worked example keyed with expected.outputs is stored as sent; an example without the trigger values is refused', async () => {
+    const profileId = `test-aml-uc1-c1-${randomUUID().slice(0, 8)}`;
+    const tool = (id: string) => ({ id, input_schema: { type: 'object' }, output_schema: { type: 'object' }, error_schema: { type: 'object' } });
+    const profile = c1Profile(profileId, { catalogWorkflowName: `TEST AML trigger checks ${profileId.slice(-8)}` });
+    const proposal = (examples: { name: string; output: Record<string, unknown> }[]) => ({
+      schemaVersion: 'praxis.anvil.template-spec.v1',
+      anvil_template_key: `aml-c1-test-${profileId.slice(-8)}`,
+      requirement: { reference: 'TEST AML C1 trigger checks (synthetic)' },
+      authoring: { profile, template: uc2Pack().template, examples },
+      execution: { schema_version: 'anvil.template-execution.v2', environments: [{ environment_key: 'aml-uc2-env@1' }], tools: [tool('case_manager'), tool('route_handoff')], evaluators: [], output_schema: TRIGGER_CONTRACT, paid_calls: false },
+      skills: { schema_version: 'anvil.template-skills.v1', authoring: { mandatory: ['AML investigations'] }, reviewing: { mandatory: ['AML review'] } },
+    });
+    const propose = (body: object) => app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/proposals', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: body });
+    // A worked example whose first case gives no trigger values is refused with what is missing; nothing is stored.
+    const refused = await propose(proposal([{ name: 'TD-04 (TEST)', output: c1Output(profileId, [null, TD02]) }]));
+    expect(refused.statusCode, refused.body).toBe(422);
+    expect(refused.body).toContain('I01-01: Trigger verification is needed (C1 checks it)');
+    expect(refused.body).toContain('I01-01: Trigger checks: credit_count met is needed (yes, no or can’t tell; C1 checks it)');
+    expect(await db.uploadedProfile.findUnique({ where: { profileId } })).toBeNull();
+    // Keyed in full: stored exactly as Studio sent it (criterionChecks; the example's outputs and its C1 grader.criterion).
+    const example = c1Output(profileId);
+    const proposed = await propose(proposal([{ name: 'TD-04 (TEST)', output: example }]));
+    expect(proposed.statusCode, proposed.body).toBe(201);
+    const stored = await db.uploadedProfile.findUniqueOrThrow({ where: { profileId } });
+    expect(jcs((stored.profile as { declaredScale: { criterionChecks: unknown } }).declaredScale.criterionChecks)).toBe(jcs([{ id: 'C1', check: C1_CHECK }]));
+    expect(stored.examples).toEqual([{ name: 'TD-04 (TEST)', output: example }]);
+  });
+
+  it('D-191: the approved key gives C1’s compared values as expected.outputs (task_cases only); the rubric grades C1 by the template’s check under field_match-c1 and carries no copy of it', async () => {
+    const id = 'test-aml-uc1-c1-export';
+    const template = await qualify(await publishV2Template(app, admin, uc2Pack(c1Profile(id))), 1);
+    const pid = await readyProject(template.id);
+    // The PM's Setup tab has the template's check (the screens show its summary).
+    expect((await get(pm, `/projects/${pid}/setup`)).json().declaredScale.criterionChecks).toEqual([{ id: 'C1', check: C1_CHECK }]);
+    // The SME's C1 kept an earlier pick ("evidence"): the template's check decides.
+    const output = c1Output(id) as unknown as { sections: { rubric: { criteria: { grader: Record<string, unknown> }[] } } };
+    output.sections.rubric.criteria[0]!.grader = { kind: 'evidence' };
+    const { record } = await authorAndApprove(pid, output as unknown as Record<string, unknown>);
+    const envelopeOf = async (contentType: string) => (await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType } })).envelope as unknown as { sha256: string; body: Record<string, any> };
+    const cases = await envelopeOf('task_cases');
+    // Only the compared fields: each trigger check as its id and met (observed is not graded), in the contract's order; null stays null.
+    expect(cases.body.cases.map((c: { expected: { outputs?: unknown } }) => c.expected.outputs)).toEqual([
+      { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'distinct_senders', met: true }, { id: 'ratio_to_average', met: null }] },
+      { trigger_verification: 'not_met', trigger_checks: [{ id: 'credit_count', met: false }, { id: 'distinct_senders', met: false }, { id: 'ratio_to_average', met: false }] },
+    ]);
+    expect(cases.body.cases[0].expected.decision).toBe('route_filing_review');
+    expect(jcsSha256(cases.body)).toBe(cases.sha256);
+    const rubric = await rubricOf(record.id);
+    expect(rubric.body.criteria.map((c: { criterion_id: string; grader: unknown }) => [c.criterion_id, c.grader])).toEqual([
+      ['C1', { kind: 'field_match', criterion: 'field_match-c1' }],
+      ['C2', { kind: 'judge' }],
+      ['C3', { kind: 'field_match' }],
+      ['C4', { kind: 'trace' }],
+    ]);
+    // The check lives only in the template (contract §8): no copy on the rubric.
+    expect(rubric.body.declared_scale).not.toHaveProperty('criterion_checks');
+    expect(JSON.stringify(rubric.body)).not.toContain('from_key');
+    // The agent's task never holds the key.
+    expect(JSON.stringify((await envelopeOf('task')).body)).not.toMatch(/"met":(true|false|null)/);
+    // The export sends them as issued at approval.
+    const res = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(calls[0]!.body.tasks[0].task_cases).toEqual(cases);
+    expect(calls[0]!.body.tasks[0].rubric).toEqual(rubric);
+  });
+
+  it('D-191: Move to the version whose template checks C1: an approved task without the trigger values goes back to its author with what is missing; nothing is invented; the earlier record is kept', async () => {
+    const { pid, taskId, record } = await exportableProject();
+    const before = await rubricOf(record.id);
+    // Studio's next version: the same form with C1's check and the trigger fields (a changed form, so a new form ID).
+    const V2 = `${UC2_PROFILE_ID}-v2-c1`;
+    const pack = uc2Pack({ ...c1Profile(V2), version: 2 });
+    const uploaderId = (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } })).id;
+    const stored = await db.$transaction((tx) => storePack(tx, { clientId, uploaderId, body: pack, audit: async () => undefined, newVersionOfExisting: true, from: 'anvil_proposal' }));
+    await loadUploadedProfiles(db);
+    expect((await post(admin, `/templates/${stored.createdTemplateId}/publish`)).statusCode).toBe(200);
+    // The PM sees, before moving, that the task goes back for its trigger values, case by case.
+    const state = (await get(pm, `/projects/${pid}/setup/move`)).json();
+    expect(state.approved).toEqual([expect.objectContaining({ taskId, outcome: 'sent_back' })]);
+    expect(state.approved[0].problems).toEqual(
+      expect.arrayContaining([
+        'cases: I01-01: Trigger verification is needed (C1 checks it)',
+        'cases: I01-01: Trigger checks: ratio_to_average met is needed (yes, no or can’t tell; C1 checks it)',
+        'cases: I01-05: Trigger verification is needed (C1 checks it)',
+      ]),
+    );
+    expect(state.approved[0].problems.every((p: string) => p.includes('C1 checks it'))).toBe(true);
+    expect((await post(pm, `/projects/${pid}/setup/move`, { toTemplateId: stored.createdTemplateId })).json()).toMatchObject({ resubmitted: 0, sentBack: 1 });
+    // With its author again on the new form, the work carried as it was: no trigger value is filled in for them.
+    const back = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
+    expect(back.status).not.toBe('ACCEPTED');
+    const carried = back.output as { profile: { id: string }; sections: { cases: { cases: { expected: Record<string, unknown> }[] } } };
+    expect(carried.profile.id).toBe(V2);
+    expect(carried.sections.cases.cases.map((c) => c.expected.outputs)).toEqual([undefined, undefined]);
+    // Append-only: the earlier record and its rubric are unchanged.
+    expect((await db.approvedTaskRecord.findUniqueOrThrow({ where: { id: record.id } })).output).toEqual(record.output);
+    expect(await rubricOf(record.id)).toEqual(before);
+  });
 });

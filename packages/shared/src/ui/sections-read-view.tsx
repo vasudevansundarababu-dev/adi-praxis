@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { ItemField } from '../template-profile';
-import { agentViewV2, sectionValue, taskSectionsOf, templateControlOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
+import { agentViewV2, keyOutputFields, keyOutputsText, sectionValue, taskSectionsOf, templateControlOf, templateCriterionCheckOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
 
 /**
  * E-021: a task written in a template's own sections (v2 form), as a reviewer reads it (the PM in the console, the
@@ -84,6 +84,9 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
           const rubricKey = taskSectionsOf(form).find((x) => x.kind === 'rubric')?.key;
           const failures = [...(((rubricKey ? sectionValue(output, rubricKey).criticalFailures : undefined) as { id?: string; text?: string }[] | undefined) ?? []), ...(form.declaredScale?.criticalFailures ?? [])];
           const control = (id: string) => `${id} ${failures.find((f) => f.id === id)?.text ?? ''}`.trim();
+          // D-191: the output values the template's criterion checks compare (C1: the trigger result and checks).
+          const keyFields = keyOutputFields(form);
+          const keyText = (o: unknown) => keyOutputsText(keyFields, o);
           body = (
             <div className="overflow-x-auto">
               <Fields fields={s.fields as ItemField[]} values={(c.values as Record<string, unknown>) ?? {}} FieldValue={FieldValue} />
@@ -115,6 +118,7 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                         ))}
                         {Array.isArray(k.expected?.rules) ? <span className="block text-xs">Rules that apply: {k.expected.rules.length ? k.expected.rules.join(', ') : 'none'}</span> : null}
                         {k.expected?.criticalControls?.length ? <span className="block text-xs text-fg-muted">Critical controls tested: {k.expected.criticalControls.map(control).join('; ')}</span> : null}
+                        {keyFields.length && keyText(k.expected?.outputs) ? <span className="block text-xs" data-key-outputs>{keyText(k.expected?.outputs)}</span> : null}
                       </td>
                       <td className={TD}>{(k.expected?.events ?? []).map((e) => `${e.operationId}${fieldsText(e.result) ? ` ${fieldsText(e.result)}` : ''}`).join(' → ') || '—'}</td>
                       <td className={`${TD} text-xs`}>{(k.script ?? []).map((x) => `${x.operationId} #${x.callN}: ${JSON.stringify(x.returns)}`).join('; ') || '—'}</td>
@@ -148,7 +152,20 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                         {x.award === 'anchored' && x.anchors?.length ? <span className="block text-xs text-fg-muted">Levels: {x.anchors.map((a) => `${a.points}: ${a.description}`).join(' · ')}</span> : null}
                       </td>
                       <td className={TD}>{x.points}</td>
-                      <td className={TD}>{x.grader?.kind?.replace(/_/g, ' ')}</td>
+                      {(() => {
+                        // D-191: a criterion the template checks is graded by that check, whatever the author's earlier pick.
+                        const checked = templateCriterionCheckOf(form.declaredScale, x.criterionId);
+                        return (
+                          <td className={TD}>
+                            {(checked?.check.kind ?? x.grader?.kind)?.replace(/_/g, ' ')}
+                            {checked ? (
+                              <span className="block text-xs text-fg-muted" data-criterion-check={checked.id}>
+                                Checked by the template: {checked.check.summary}
+                              </span>
+                            ) : null}
+                          </td>
+                        );
+                      })()}
                     </tr>
                   ))}
                 </tbody>

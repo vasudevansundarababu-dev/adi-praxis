@@ -4,10 +4,12 @@ import {
   applyDocItems,
   authorFieldsOf,
   citationFieldsOf,
+  cleanKeyOutputs,
   decisionsOf,
   docCaseChoices,
   DOC_JUDGEMENTS,
   GRADER_KINDS,
+  keyOutputFields,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
@@ -128,6 +130,7 @@ export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: Auth
     queues,
     handoffs,
     slot,
+    keyOutputs: keyOutputFields(form),
   };
 }
 
@@ -281,6 +284,8 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
   const decisions = decisionsOf(form);
   const controls = new Set((form.declaredScale?.criticalFailures ?? []).map((c) => c.id));
   const libraryIds = new Set([...ruleIds, ...sopIds]);
+  // D-191: the output values the template's criterion checks compare (C1: the trigger result and checks).
+  const keyFields = keyOutputFields(form);
   if (casesTab) {
     let i = 0;
     const used = new Set<string>();
@@ -307,6 +312,9 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
         criticalControls: strs(x.criticalControls, 40).filter((c) => controls.has(c)),
         ...(Array.isArray(x.rules) ? { rules: strs(x.rules, 120).filter((c) => libraryIds.has(c)) } : {}),
       };
+      const key = cleanKeyOutputs(keyFields, x.outputs, `Case ${caseId}`);
+      dropped.push(...key.dropped);
+      if (key.outputs) expected.outputs = key.outputs;
       items.push({
         id: `${casesTab.key}.case.${i}`,
         section: casesTab.key,

@@ -20,7 +20,7 @@ export interface DeclaredField {
 }
 export interface SectionData {
   section: { key: string; title: string; kind: string; help: string | null; fields: DeclaredField[] };
-  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: { id: string; text: string; check?: { kind: string; summary: string } }[] } | null;
+  declaredScale: { kind: string; criteria?: number; pointsEach?: number; total: number; passMark: number; criticalFailures: { id: string; text: string; check?: { kind: string; summary: string } }[]; criterionChecks?: { id: string; check: { kind: string; summary: string } }[] } | null;
   /** The template's own environment (Studio key without version); the binding must use it. Null when it declares none. */
   environmentFamily?: string | null;
   datasets: { alias: string; version: number; sha256: string; receivedAt: string }[];
@@ -575,6 +575,16 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
             )}
           </ul>
         )}
+        {sc?.criterionChecks?.length ? (
+          // D-191: rubric criteria the template checks itself (C1: the trigger result and checks); every task's rubric has them.
+          <ul className="list-disc pl-5 text-xs text-fg-muted" data-criterion-checks>
+            {sc.criterionChecks.map((x) => (
+              <li key={x.id}>
+                <span className="font-mono">{x.id}</span> is checked by the template: {x.check.summary}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {allChecked ? (
           <p className="text-sm text-fg-muted" data-no-extra-controls>
             The template says how each of its critical failures is checked, so this project adds none of its own.

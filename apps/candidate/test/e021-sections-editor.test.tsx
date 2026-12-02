@@ -501,3 +501,81 @@ describe('D-174 (A2): the agent’s answer form has no tab', () => {
     expect(a11yProblems(m)).toEqual([]);
   });
 });
+
+describe('D-191 (C1 trigger checks contract): the template checks C1 itself; each case gives the trigger result and each trigger check', () => {
+  const C1_CHECK = {
+    kind: 'field_match' as const,
+    params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }, { field: 'trigger_checks', from_key: 'outputs.trigger_checks', compare: 'by_id', id_field: 'id', match: ['met'] }] },
+    summary: 'Trigger result and each trigger check’s met value equal the key.',
+  };
+  const checks = (ids?: string[]) => ({ type: 'array', items: { type: 'object', properties: { ...(ids ? { id: { type: 'string', enum: ids } } : { id: { type: 'string' } }), observed: { type: 'number' }, met: { type: ['boolean', 'null'] } } } });
+  const c1Form = (ids: string[] | null = ['credit_count', 'distinct_senders', 'ratio_to_average']) =>
+    TemplateProfileV2Schema.parse({
+      ...FORM,
+      outputContract: { properties: { decision: { enum: ['file', 'no_file', 'pending_approval'] }, trigger_verification: { type: 'string', enum: ['met', 'not_met', 'unable_to_verify'] }, trigger_checks: checks(ids ?? undefined) } },
+      declaredScale: { ...FORM.declaredScale, criterionChecks: [{ id: 'C1', check: C1_CHECK }] },
+    });
+  /** TD-04's key (contract §7): met, met, can't tell. */
+  const TD04 = { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'distinct_senders', met: true }, { id: 'ratio_to_average', met: null }] };
+  const screen = (form: TemplateProfileV2, section: number | string, edit: (sections: Record<string, any>) => void = () => undefined, agent = false) => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, any> } & Record<string, unknown>;
+    edit(out.sections);
+    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: form, output: out })} form={form} ctx={CTX} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
+  };
+
+  it('the Cases tab: the trigger result to choose, and yes / no / can’t tell for each trigger check, with C1’s own words', () => {
+    const m = screen(c1Form(), 'cases', (s) => (s.cases.cases[0].expected.outputs = TD04));
+    const t = text(m);
+    expect(t).toContain('What the agent must report, as C1 checks it');
+    expect(t).toContain(`C1: ${C1_CHECK.summary}`);
+    // The trigger result: the contract's values, in words; TD-04's chosen.
+    expect(m).toContain('<label for="case-0-out-trigger_verification"');
+    expect(m).toMatch(/<option value="">Choose…<\/option><option value="met">met<\/option><option value="not_met">not met<\/option><option value="unable_to_verify" selected="">unable to verify<\/option>/);
+    // One choice per trigger check, in the contract's order: yes, no, or can't tell (met null).
+    expect([...m.matchAll(/data-key-item="([a-z_]+)"/g)].map((x) => x[1])).toEqual(['credit_count', 'distinct_senders', 'ratio_to_average']);
+    expect(m).toContain('role="radiogroup" aria-label="R01-02: Trigger checks, credit_count met"');
+    expect(m).toMatch(/name="case-0-trigger_checks-credit_count-met" checked=""\/>Yes/);
+    expect(m).toMatch(/name="case-0-trigger_checks-ratio_to_average-met" checked=""\/>Can’t tell/);
+    expect(m).not.toMatch(/name="case-0-trigger_checks-ratio_to_average-met" checked=""\/>No/);
+    expect(m).not.toMatch(/skill/i);
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('the tab is complete only with every trigger value; nothing is chosen for the author', () => {
+    const empty = screen(c1Form(), 'cases');
+    expect(empty).toMatch(/id="tab-cases"[^>]*data-tab-status="(in_progress|not_started|has_problems)"/);
+    expect(empty).toMatch(/<option value="" selected="">Choose…<\/option>/);
+    expect(empty).not.toMatch(/name="case-0-trigger_checks-[a-z_]+-met" checked=""/);
+    const keyed = screen(c1Form(), 'cases', (s) => (s.cases.cases[0].expected.outputs = TD04));
+    expect(keyed).toMatch(/id="tab-cases"[^>]*data-tab-status="complete"/);
+  });
+
+  it('View as agent never shows the key’s trigger values', () => {
+    const m = screen(c1Form(), 0, (s) => (s.cases.cases[0].expected.outputs = TD04), true);
+    expect(m).not.toContain('data-key-outputs');
+    expect(text(m)).not.toContain('Can’t tell');
+    expect(text(m)).not.toContain('as C1 checks it');
+  });
+
+  it('the Rubric tab: C1 says how the template checks it instead of a grader to pick; the other criteria keep theirs', () => {
+    const m = screen(c1Form(), 'rubric', (s) => {
+      s.rubric.criteria = [
+        { criterionId: 'C1', text: 'Verifies the trigger (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } },
+        { criterionId: 'C2', text: 'Files on time (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'judge' } },
+      ];
+    });
+    const t = text(m);
+    expect(m).toContain('data-criterion-check="C1"');
+    expect(t).toContain(`How it is checked: ${C1_CHECK.summary}`);
+    expect(m).not.toContain('id="cr-0-grader"');
+    expect(m).toContain('id="cr-1-grader"');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('when the output contract lists no trigger-check ids, the author is told to ask the PM (nothing is guessed)', () => {
+    const m = screen(c1Form(null), 'cases');
+    expect(text(m)).toContain('The template’s output contract doesn’t list the ids of Trigger checks. Ask the PM.');
+    expect(m).not.toContain('data-key-item');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+});

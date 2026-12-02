@@ -263,3 +263,32 @@ describe('E-027 §7: Author with AI from my document (SME screen)', () => {
     expect(ro).not.toContain('data-document-draft');
   });
 });
+
+describe('D-191: a proposed case shows its trigger values when the template checks C1', () => {
+  const C1 = { kind: 'field_match', params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }, { field: 'trigger_checks', from_key: 'outputs.trigger_checks', compare: 'by_id', id_field: 'id', match: ['met'] }] }, summary: 'Trigger result and each trigger check’s met value equal the key.' };
+  const C1_FORM = TemplateProfileV2Schema.parse({
+    ...FORM,
+    graderKinds: ['field_match', 'judge', 'trace', 'evidence'],
+    outputContract: { type: 'object', properties: { trigger_verification: { type: 'string', enum: ['met', 'not_met', 'unable_to_verify'] }, trigger_checks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string', enum: ['credit_count', 'distinct_senders', 'ratio_to_average'] }, met: { type: ['boolean', 'null'] } } } } } },
+    declaredScale: { ...FORM.declaredScale, criterionChecks: [{ id: 'C1', check: C1 }] },
+  });
+  const caseItem = (outputs?: unknown): DocItem => ({
+    id: 'cases.case.0',
+    section: 'cases',
+    target: { kind: 'case' },
+    label: 'Case TRG-US-1045',
+    value: { caseId: 'TRG-US-1045', change: 'None (TEST).', expected: { evidenceIds: [], state: [], events: [], criticalControls: [], ...(outputs ? { outputs } : {}) }, script: [] },
+    sources: [{ kind: 'case', ref: 'TRG-US-1045' }],
+  });
+
+  it('the trigger values in words, or that the SME picks them on the tab; C1 is checked by the template', () => {
+    const proposed = previewOf(caseItem({ trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'distinct_senders', met: true }, { id: 'ratio_to_average', met: null }] }), C1_FORM);
+    expect(proposed).toContain('Trigger verification: unable to verify · Trigger checks: credit_count yes, distinct_senders yes, ratio_to_average can’t tell');
+    expect(previewOf(caseItem(), C1_FORM)).toContain('Trigger verification and Trigger checks: (you pick them on the tab)');
+    // A template without the check: as before.
+    expect(previewOf(caseItem(), FORM)).not.toContain('Trigger');
+    const criterion: DocItem = { id: 'rubric.criterion.0', section: 'rubric', target: { kind: 'criterion' }, label: 'Criterion C1', value: { criterionId: 'C1', text: 'Verifies the trigger (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }, sources: [] };
+    expect(previewOf(criterion, C1_FORM)).toBe('C1 (25 points, checked by the template): Verifies the trigger (TEST).');
+    expect(previewOf(criterion, FORM)).toBe('C1 (25 points, evidence): Verifies the trigger (TEST).');
+  });
+});

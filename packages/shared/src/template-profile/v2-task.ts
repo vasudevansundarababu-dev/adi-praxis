@@ -1,6 +1,7 @@
 import { isEmpty, itemFieldsOf, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
-import { controlsAllChecked, declaresDecision, GRADER_KINDS, projectSectionsOf, taskSectionsOf, templateControlOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
+import { caseOutputProblems, keyOutputFields } from './criterion-checks';
+import { controlsAllChecked, declaresDecision, GRADER_KINDS, projectSectionsOf, taskSectionsOf, templateControlOf, templateCriterionCheckOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
  * E-021 §3.5 step 4: a task (one scenario) authored in the template's task-level sections, in its order, with one screen
@@ -70,6 +71,12 @@ export interface TaskCase {
      * grader; [] when none applies. Required on every case when the rubric grades with rules_cited.
      */
     rules?: string[];
+    /**
+     * D-191 (C1 trigger checks): the output values the template's criterion checks compare with the key, by output
+     * field, e.g. {trigger_verification: "met", trigger_checks: [{id: "credit_count", met: true}, …]} (met null = can't
+     * tell). Exported as `expected.outputs`, holding only the compared fields.
+     */
+    outputs?: Record<string, unknown>;
   };
   script: ScriptStep[];
 }
@@ -82,8 +89,11 @@ export interface RubricCriterion {
   text: string;
   points: number;
   award: 'all_or_zero' | 'anchored';
-  /** How it is scored: one of the template's grader kinds. Its configuration is the template's (contracts-e022 §9: no config_ref). */
-  grader: { kind: GraderKind };
+  /**
+   * How it is scored: one of the template's grader kinds. Its configuration is the template's (contracts-e022 §9: no
+   * config_ref). D-191: a criterion the template checks itself is graded by that check, `criterion` `<kind>-<id>`.
+   */
+  grader: { kind: GraderKind; criterion?: string };
   /** Anchored criteria only: exactly three levels, the top one at the criterion's points. */
   anchors?: RubricAnchor[];
 }
@@ -451,6 +461,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
       }
       case 'cases': {
         const cases = Array.isArray(c.cases) ? (c.cases as unknown[]) : [];
+        // D-191: the output values the template's criterion checks compare with each case's key.
+        const keyFields = keyOutputFields(form);
         if (!cases.length) push(s.key, `${s.key}.cases`, 'Test cases: add at least one case with its hidden expected outcome');
         const ids = new Set<string>();
         cases.forEach((raw, i) => {
@@ -532,8 +544,9 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
             if (calls.has(key)) push(s.key, `${at}.script`, `${name}: ${str(sc.operationId)} call ${String(sc.callN)} is scripted twice`);
             calls.add(key);
           });
+          for (const p of caseOutputProblems(keyFields, e.outputs, name)) push(s.key, `${at}.expected.outputs.${p.field}`, p.message);
           // A rules list (even [], "no rule applies") is an expectation the rules_cited grader scores.
-          if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length && !Array.isArray(e.rules)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
+          if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length && !Array.isArray(e.rules) && !(isObj(e.outputs) && Object.keys(e.outputs).length)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
         });
         break;
       }
@@ -569,8 +582,10 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
             else if (new Set(values).size !== 3) push(s.key, `${at}.anchors`, `${name}: the three levels need different points`);
             else if (points !== null && Math.max(...values) !== points) push(s.key, `${at}.anchors`, `${name}: the top level must be worth the criterion’s ${points} points`);
           } else if (k.anchors !== undefined && (!Array.isArray(k.anchors) || k.anchors.length)) push(s.key, `${at}.anchors`, `${name}: only an anchored criterion has levels`);
-          if (!k.grader || !allowedGraders.has(k.grader.kind)) push(s.key, `${at}.grader`, `${name}: choose how it is scored (${[...allowedGraders].join(', ')})`);
+          // D-191: a criterion the template checks itself is graded by that check; the author picks nothing.
+          if (!templateCriterionCheckOf(sc, k.criterionId) && (!k.grader || !allowedGraders.has(k.grader.kind))) push(s.key, `${at}.grader`, `${name}: choose how it is scored (${[...allowedGraders].join(', ')})`);
         });
+        for (const t of sc?.criterionChecks ?? []) if (criteria.length && !ids.has(t.id.toLowerCase())) push(s.key, `${s.key}.criteria`, `Rubric: the template checks ${t.id} itself (“${t.check.summary}”), so the rubric needs a criterion ${t.id}`);
         if (sc && criteria.length && Math.abs(total - sc.total) > 1e-9) push(s.key, `${s.key}.criteria`, `Rubric: points must add up to ${sc.total} (now ${total})`);
         if (typeof r.passMark !== 'number') push(s.key, `${s.key}.passMark`, 'Rubric: the pass mark is required');
         else if (r.passMark < 0 || (criteria.length ? r.passMark > total : sc ? r.passMark > sc.total : false)) push(s.key, `${s.key}.passMark`, `Rubric: the pass mark is in points, between 0 and ${criteria.length ? total : (sc?.total ?? 0)}`);

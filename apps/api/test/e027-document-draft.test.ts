@@ -9,8 +9,8 @@ import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { MockSupportAssistant } from '../src/support/assistant';
-import { MockDocumentAuthor, DocumentAuthorUnavailableError, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
-import { itemsFromProposal } from '../src/tasks/document-draft/service';
+import { MockDocumentAuthor, DocumentAuthorUnavailableError, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
+import { briefFor, itemsFromProposal } from '../src/tasks/document-draft/service';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { docxWithText } from './documents';
 import { call, forgeKit } from './forge-helpers';
@@ -418,5 +418,35 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     expect(r.items.find((i) => i.id === 'cases.case.0')!.sources).toEqual([{ kind: 'case', ref: 'INV-201' }]);
     expect(r.items.find((i) => i.id === 'scenario.title')!.sources).toEqual([{ kind: 'record', ref: 'ALT-201' }]);
     expect(r.items.find((i) => i.id === 'scenario.brief')!.sources).toEqual([{ kind: 'document', ref: 'the document', quote: 'Review the alert' }]);
+  });
+
+  it('D-191: when the template checks C1, the model is told which trigger values each case gives, and only the contract’s survive', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const { registerProfileV2 } = await import('@praxis/shared');
+    const C1 = { kind: 'field_match', params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }, { field: 'trigger_checks', from_key: 'outputs.trigger_checks', compare: 'by_id', id_field: 'id', match: ['met'] }] }, summary: 'Trigger result and each trigger check’s met value equal the key.' };
+    const contract = { type: 'object', properties: { decision: { enum: ['recommend_closure', 'route_filing_review', 'keep_open_for_evidence'] }, trigger_verification: { type: 'string', enum: ['met', 'not_met', 'unable_to_verify'] }, trigger_checks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string', enum: ['credit_count', 'distinct_senders', 'ratio_to_average'] }, met: { type: ['boolean', 'null'] } } } } } };
+    const base = uc2Profile({ profileId: 'test-aml-uc2-doc-c1', outputContract: contract }) as Record<string, unknown> & { declaredScale: Record<string, unknown> };
+    registerProfileV2({ ...base, declaredScale: { ...base.declaredScale, criterionChecks: [{ id: 'C1', check: C1 }] } });
+    registerProfileV2(uc2Profile());
+    const f = profileV2ById('test-aml-uc2-doc-c1')!;
+    const r = itemsFromProposal(f, ctx, {
+      cases: [
+        { tab: 'cases', caseId: 'INV-101', decision: 'route_filing_review', outputs: { trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'ratio_to_average', met: null, observed: 2.2 }, { id: 'credit_count', met: true }, { id: 'distinct_senders', met: 'mostly' }] } },
+        { tab: 'cases', caseId: 'INV-201', decision: 'route_filing_review' },
+      ],
+    });
+    const cases = r.items.filter((i) => i.target.kind === 'case').map((i) => (i.value as { expected: { outputs?: unknown } }).expected.outputs);
+    expect(cases).toEqual([{ trigger_verification: 'unable_to_verify', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'ratio_to_average', met: null }] }, undefined]);
+    expect(r.dropped).toContain('Case INV-101: Trigger checks: distinct_senders met “mostly” isn’t yes, no or can’t tell; the SME picks it.');
+    // The model's request names the fields, their values and ids; the instructions say how to give them.
+    const fit: DocFit = { fits: true, summary: 'TEST', reasons: [], covers: [] };
+    const brief = briefFor(f, ctx);
+    expect(brief.keyOutputs.map((k) => [k.field, k.compare])).toEqual([['trigger_verification', 'exact'], ['trigger_checks', 'by_id']]);
+    expect(JSON.parse(proposeUser(brief, { name: 'write-up.docx', text: 'TEST' }, fit)).template.keyOutputs).toEqual(brief.keyOutputs);
+    expect(PROPOSE_SYSTEM).toContain('When template.keyOutputs lists fields, each case gives them in "outputs"');
+    // A template without checks: the request is as before.
+    const plain = briefFor(profileV2ById(UC2_PROFILE_ID)!, ctx);
+    expect(plain.keyOutputs).toEqual([]);
+    expect(JSON.parse(proposeUser(plain, { name: 'write-up.docx', text: 'TEST' }, fit)).template).not.toHaveProperty('keyOutputs');
   });
 });

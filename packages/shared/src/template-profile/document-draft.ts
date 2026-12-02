@@ -171,8 +171,17 @@ export function applyDocItems(form: TemplateProfileV2, output: unknown, kept: Do
   for (const [at, items] of lists) {
     const [sk, key] = at.split('\u0000') as [string, string];
     const content = out.sections[sk] as Record<string, unknown>;
-    content[key] = items;
     const s = sections.get(sk)!;
+    // D-191: a kept case that gives no trigger values (the key's outputs) keeps the ones the SME already chose for it.
+    if (s.kind === 'cases' && key === 'cases' && Array.isArray(content.cases)) {
+      const before = (content.cases as unknown[]).filter(isObj);
+      for (const c of items.filter(isObj)) {
+        const e = isObj(c.expected) ? c.expected : null;
+        const prev = before.find((b) => b.caseId === c.caseId && isObj(b.expected) && isObj(b.expected.outputs));
+        if (e && !isObj(e.outputs) && prev) e.outputs = clone((prev.expected as Record<string, unknown>).outputs);
+      }
+    }
+    content[key] = items;
     if (s.kind === 'rubric' && key === 'criteria') {
       const sc = form.declaredScale;
       const passMark = rubricDefaults?.passMark ?? sc?.passMark;

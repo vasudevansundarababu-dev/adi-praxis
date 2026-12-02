@@ -107,11 +107,24 @@ export type ControlCheck = z.infer<typeof ControlCheck>;
 export const CriticalFailureDef = z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), text: z.string().trim().min(1).max(300), check: ControlCheck.optional() }).strict();
 export type CriticalFailureDef = z.infer<typeof CriticalFailureDef>;
 
+/**
+ * D-191 (D-220, the C1 trigger checks contract, 2 Dec 2026): a rubric criterion the template checks itself, as A1 does for
+ * a control: `{id, check {kind, params, summary}}` in `declaredScale.criterionChecks`. Studio writes it at release. The
+ * task rubric's criterion with that id is graded by it under `<kind>-<id in lower case>` (C1: field_match-c1), so the
+ * author picks nothing; Authoring stores it as given and never copies it onto the rubric. A field_match check's
+ * `fields[].from_key` "outputs.<field>" names the output-contract fields each case's key gives (`expected.outputs`).
+ */
+export const CriterionCheckDef = z.object({ id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), check: ControlCheck }).strict();
+export type CriterionCheckDef = z.infer<typeof CriterionCheckDef>;
+
 /** A1 §3: the criterion a checked control is bound under: `<kind>-<control id in lower case>` (e.g. trace-cf1). */
 export const controlCriterion = (kind: string, id: string) => `${kind}-${id.toLowerCase()}`;
 /** The template's own critical failure with this id (ids compare case-insensitively), or null. */
 export const templateControlOf = (scale: { criticalFailures: CriticalFailureDef[] } | null | undefined, id: unknown): CriticalFailureDef | null =>
   typeof id === 'string' && id ? (scale?.criticalFailures.find((c) => c.id.toLowerCase() === id.toLowerCase()) ?? null) : null;
+/** D-191: the template's check of the rubric criterion with this id (ids compare case-insensitively), or null. */
+export const templateCriterionCheckOf = (scale: { criterionChecks?: CriterionCheckDef[] } | null | undefined, id: unknown): CriterionCheckDef | null =>
+  typeof id === 'string' && id ? (scale?.criterionChecks?.find((c) => c.id.toLowerCase() === id.toLowerCase()) ?? null) : null;
 /** A1 §4: the template sets every critical failure and how each is checked, so a task adds none of its own. */
 export const controlsAllChecked = (scale: { criticalFailures: { check?: unknown }[] } | null | undefined) => !!scale && scale.criticalFailures.length > 0 && scale.criticalFailures.every((c) => !!c.check);
 
@@ -136,6 +149,8 @@ export const DeclaredScale = z
       .max(50)
       .default([])
       .transform((list): CriticalFailureDef[] => list.map((c, i) => (typeof c === 'string' ? { id: `CF${i + 1}`, text: c } : c))),
+    /** D-191: rubric criteria the template checks itself (C1: the trigger result and the trigger checks). */
+    criterionChecks: z.array(CriterionCheckDef).max(50).optional(),
   })
   .strict();
 export type DeclaredScale = z.infer<typeof DeclaredScale>;
@@ -195,6 +210,24 @@ export const TemplateProfileV2Schema = z
 export type TemplateProfileV2 = z.infer<typeof TemplateProfileV2Schema>;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * D-191: the key fields a field_match check's params compare: each `fields[]` entry (or the one-field form) whose
+ * `from_key` is `outputs.<field>`. Other keys (decision, evidence) are the case's own expected values. Pure.
+ */
+export function checkKeyFields(params: unknown): { field: string; compare: string; idField?: string; match?: string[] }[] {
+  if (!isObj(params)) return [];
+  const entries = Array.isArray(params.fields) ? params.fields : typeof params.field === 'string' ? [params] : [];
+  const out: { field: string; compare: string; idField?: string; match?: string[] }[] = [];
+  for (const e of entries) {
+    if (!isObj(e) || typeof e.from_key !== 'string') continue;
+    const m = /^outputs\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(e.from_key);
+    if (!m || out.some((x) => x.field === m[1])) continue;
+    const match = Array.isArray(e.match) ? e.match.filter((x): x is string => typeof x === 'string') : undefined;
+    out.push({ field: m[1]!, compare: typeof e.compare === 'string' ? e.compare : 'exact', ...(typeof e.id_field === 'string' ? { idField: e.id_field } : {}), ...(match ? { match } : {}) });
+  }
+  return out;
+}
 
 /** True when a form declares the v2 shape (sections by kind). */
 export const isProfileV2 = (raw: unknown): boolean => isObj(raw) && raw.schemaVersion === PROFILE_V2_SCHEMA_VERSION;
@@ -317,6 +350,16 @@ export function checkProfileV2(given: unknown): string[] {
       cf.add(c.id.toLowerCase());
       // contracts-e022 addendum A1 §1: a control's check is graded by one of the template's grader kinds.
       if (c.check && p.graderKinds && !p.graderKinds.includes(c.check.kind)) out.push(`declaredScale.criticalFailures: ${c.id} is checked by "${c.check.kind}", which is not one of the template’s grader kinds (${p.graderKinds.join(', ')})`);
+    }
+    // D-191: a checked criterion is a rubric criterion (never a control), checked once, by one of the template's kinds.
+    const checked = new Set<string>();
+    for (const c of d.criterionChecks ?? []) {
+      if (checked.has(c.id.toLowerCase())) out.push(`declaredScale.criterionChecks: ${c.id} is checked twice`);
+      checked.add(c.id.toLowerCase());
+      if (cf.has(c.id.toLowerCase())) out.push(`declaredScale.criterionChecks: ${c.id} is a critical failure’s id; a criterion check names a rubric criterion`);
+      if (p.graderKinds && !p.graderKinds.includes(c.check.kind)) out.push(`declaredScale.criterionChecks: ${c.id} is checked by "${c.check.kind}", which is not one of the template’s grader kinds (${p.graderKinds.join(', ')})`);
+      const props = isObj(p.outputContract) && isObj(p.outputContract.properties) ? p.outputContract.properties : null;
+      for (const f of checkKeyFields(c.check.params)) if (props && !(f.field in props)) out.push(`declaredScale.criterionChecks: ${c.id} reads outputs.${f.field} from the key, which is not a field of the output contract`);
     }
   }
   if (p.authority?.length) {

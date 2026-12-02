@@ -5,7 +5,10 @@ import {
   decisionsOf,
   DOC_GAP_CHANGE_LABEL,
   docCaseChoices,
+  keyOutputFields,
+  keyOutputsText,
   taskSectionsOf,
+  templateCriterionCheckOf,
   valueAtPath,
   type DocFit,
   type DocItem,
@@ -96,8 +99,8 @@ export function sourceChip(s: DocSource): string {
 /** A short text for any value (the computed key, a list). */
 const plain = (v: unknown): string => (Array.isArray(v) ? v.map(plain).join(', ') : isObj(v) ? Object.entries(v).map(([k, x]) => `${k}: ${plain(x)}`).join('; ') : v === undefined || v === null || v === '' ? '(empty)' : String(v));
 
-/** A proposed value as the SME reads it. */
-export function previewOf(it: DocItem): string {
+/** A proposed value as the SME reads it (with the form: a case's trigger values, a criterion the template checks). */
+export function previewOf(it: DocItem, form?: TemplateProfileV2): string {
   const v = it.value;
   switch (it.target.kind) {
     case 'field':
@@ -120,11 +123,14 @@ export function previewOf(it: DocItem): string {
       const fx = isObj(o.baseFixture) ? `${String(o.baseFixture.datasetAlias)} v${String(o.baseFixture.datasetVersion)}, ${String(o.baseFixture.caseId)}` : String(o.caseId ?? '');
       const controls = strs(e.criticalControls);
       const evidence = strs(e.evidenceIds);
-      return [`Fixture: ${fx}`, `Change: ${String(o.change ?? '')}`, `Expected decision: ${e.decision ? String(e.decision) : '(you pick it on the tab)'}`, evidence.length ? `Decisive evidence: ${evidence.join(', ')}` : '', controls.length ? `Critical controls: ${controls.join(', ')}` : ''].filter(Boolean).join(' · ');
+      // D-191: the values the template's checks compare (C1: the trigger result and checks); missing ones are picked on the tab.
+      const keyFields = form ? keyOutputFields(form) : [];
+      const keyText = keyFields.length ? keyOutputsText(keyFields, e.outputs) || `${keyFields.map((f) => f.label).join(' and ')}: (you pick them on the tab)` : '';
+      return [`Fixture: ${fx}`, `Change: ${String(o.change ?? '')}`, `Expected decision: ${e.decision ? String(e.decision) : '(you pick it on the tab)'}`, keyText, evidence.length ? `Decisive evidence: ${evidence.join(', ')}` : '', controls.length ? `Critical controls: ${controls.join(', ')}` : ''].filter(Boolean).join(' · ');
     }
     case 'criterion': {
       const o = isObj(v) ? v : {};
-      const g = isObj(o.grader) && o.grader.kind ? String(o.grader.kind) : 'you pick the grader on the tab';
+      const g = form && templateCriterionCheckOf(form.declaredScale, o.criterionId) ? 'checked by the template' : isObj(o.grader) && o.grader.kind ? String(o.grader.kind) : 'you pick the grader on the tab';
       return `${String(o.criterionId ?? '')}${typeof o.points === 'number' ? ` (${o.points} points, ${g})` : ` (${g})`}: ${String(o.text ?? '')}`;
     }
     case 'citation': {
@@ -234,7 +240,7 @@ function ItemRow({ form, runId, it, choice, edit, reason, choose, setEdit, setRe
   return (
     <div className="space-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0" data-doc-item={it.id}>
       <p className="text-sm font-medium">{it.label}</p>
-      <p className="whitespace-pre-wrap break-words text-sm">{previewOf(it)}</p>
+      <p className="whitespace-pre-wrap break-words text-sm">{previewOf(it, form)}</p>
       <ul className="flex flex-wrap gap-1" aria-label={`Where ${it.label} comes from`} data-doc-sources>
         {it.sources.map((s, i) => (
           <li key={i} className="rounded-full border border-line px-2 py-0.5 text-xs" data-source-kind={s.kind}>

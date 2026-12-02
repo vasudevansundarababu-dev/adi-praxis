@@ -3797,3 +3797,67 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Existing rules and their keys: nothing is rewritten. The UC1 project's 8 extracted rules keep their keys.
   - Keys proposed by an extractor (no live adapter proposes one), the seed job, the library copy and the KYC v8 successor job: `R-` is added as before. The copy jobs copy keys that already have it.
 - **Supersedes:** D-162's note that "Authoring's rule ids carry an `R-` prefix", for typed keys.
+
+## D-181: "Import from design" on the Setup tab: a review per part, only the ticked parts, each import kept with its design run (E-030 B; the owner's "both, start with B"; 2 Dec 2026)
+- **Why:** the template design's setup values already hold a bank's profile, regulations, rules, SOPs, escalation matrix, and environment and data. The PM retyped them tab by tab.
+- **Now:**
+  - **Where:** the project Setup tab, card "Import from design". The project's PM or an Admin; a Reviewer gets 403, another PM 404.
+  - **The file:** the setup values file (`uc1-us-setup-values.json`: `design_run` and `values`) or the design bundle (`bundle.json`: `setup_values.<BANK>`), JSON up to 2 MB. A bundle with several banks asks which bank first.
+  - **The review** (a dry run; nothing is saved) shows, per part (Bank profile, Regulations, Bank rules, SOPs, each table such as the escalation matrix, Environment and data):
+    - what importing it adds;
+    - what the project already holds and keeps (D-182);
+    - notes on what the design leaves out (D-183);
+    - problems that stop it.
+  - **Ticked at first:** the parts that add something, have no problems and don't replace a confirmed version.
+    - A part with problems or nothing to add can't be ticked, and says why.
+    - The button says "Import N parts". With none ticked it is disabled and says "Tick at least one part to import."
+  - **Import:** only the ticked parts, in one transaction.
+    - A ticked part with a problem stops the whole import (422 `DESIGN_PART_BLOCKED`), and nothing is saved.
+    - Ticked parts with nothing to add: 422 `NOTHING_TO_IMPORT`.
+  - **What lands:**
+    - **Bank profile:** a new version, not confirmed.
+    - **Regulations:** a new version of the section, the design's regulations by reference, not confirmed.
+    - **Bank rules:** one rule per row, keyed by the row's id exactly as given (D-180), as unticked drafts with origin `design:<run>`.
+      - Each quotes the generated policy document "Design import: ENTITY rules": a bank policy in the profile's jurisdiction, one numbered paragraph per rule. A later import adds a version to the same document.
+    - **SOPs:** listed on the SOPs tab as "Text needed" (id and title, with "Add its text"). No document is made without its text.
+    - **Tables:** a new version with the rows under the template's columns. The design's "—" is an empty cell.
+    - **Environment and data:** D-184.
+  - **Never** confirmed, approved, ticked or published by the import. The PM still does each, on its tab or the Policy page.
+  - **Kept:** each import is a `ProjectDesignImport` row: design run, bank, the file's fingerprint, the parts and what each saved.
+    - Append-only, enforced in the database. Audited as `project_setup.design_imported`; each rule as `policy.rule_created` "from design run …".
+    - The screens say "From design run X" on a profile or section version an import created, on SOPs whose text is needed, and as a rule version's origin. The card lists earlier imports.
+- **Unchanged:** saving and confirming on each tab (the profile and section saves now share their code with the import); every existing project's content. No import was run on any project.
+
+## D-182: what the project already holds wins; the design only adds what is missing (E-030 B; 2 Dec 2026)
+- **Bank profile:** the design fills the newest profile of the same entity.
+  - It adds only what is missing: working hours, holidays (by date), queues (by id), internal due times (by item), authority (by role) and hierarchy sources. Saved values stay.
+  - If that profile's newest version is confirmed, tasks keep using it until the PM confirms the new one. The part is not ticked at first, and says so.
+  - The design's profile key is used only for a new profile. If another entity already uses it, the part can't be imported.
+- **Regulations:** a design regulation is already held when:
+  - its given id is in the library, or
+  - a held regulation's title or source starts with its citation (the title's part before " · "). For example, "31 CFR 1020.320, Reports by banks…" holds "31 CFR 1020.320 · U.S. bank SAR rule".
+  - A made-up id that is already used gets `-2`.
+- **Bank rules:** a row whose id is already a rule in the project is left as it is. No new version is made.
+- **SOPs:** an id already in the library is left. An archived id is noted, not listed.
+- **Tables:** rows are matched by their key (the first column, ignoring case). Rows already held stay as they are.
+- The review lists each of these under "Already in the project, kept as it is".
+
+## D-183: what the design doesn't give is left for the PM, in plain words, never guessed (E-030 B; 2 Dec 2026)
+- **Regulations come without their text:** they are added by reference. The PM uploads or pastes the text later, or keeps them by reference.
+- **Regulation ids the design doesn't give** are made from the jurisdiction and issuer (`US-FINCEN`), with a note that the PM may change them before confirming.
+- **A rule without a kind** (must, must not, may, definition) gets kind "unknown", so it needs definition until the PM chooses it on the rule's page. A "kind" column is read when the design has one.
+- **Left out with a note:**
+  - holidays given only as a count ("11 in 2026");
+  - a due time without a duration;
+  - working hours that aren't a start and end time;
+  - a queue whose acknowledgement target isn't a duration.
+- **SOP text:** the design gives none, so each SOP is listed as "Text needed" until its text is uploaded. With A2 (D-186), one file may hold several SOPs.
+
+## D-184: environment and data are bound only to the template's environment and to versions Studio has released (E-030 B; 2 Dec 2026)
+- **Bound only when** all of these hold:
+  - the design's environment id is the template's environment (its family);
+  - the environment version is a version number (`3`, `v3`, `version 3`). Words such as "(released after Environment Studio)" are not one;
+  - Studio has sent the dataset, and the version given. With no version number, the newest version Studio has sent is used, with a note.
+- **Otherwise:** the part says "Environment and data stays as it is: it is bound only to versions Studio has released", with each reason.
+- **Ticked at first** only when the section has no binding yet. An existing binding gets a new version only when the PM ticks the part.
+- **UC1 US today:** the design's file binds nothing. Its environment version isn't released, and it names `uc1-us-env`, while the live UC1 US template's environment is `uc1-us-a2`.

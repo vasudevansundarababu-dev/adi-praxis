@@ -3959,3 +3959,28 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Still strict: `New_York` doesn't match `New York`, `NewYork` or `New*York`, and `snake case` doesn't match `snake_case`.
 - **Effect:** A1 now quotes such a paragraph with single spaces, like any other. The resolver is shared by extraction (the policy worker) and by rule edits (the API): both take it when they restart.
 - **Unchanged:** quotes already saved, and their resolutions.
+
+## D-190: "Author with AI from my document" on the AML (v2) SME task screen (E-027 §7.1; owner, 2 Dec 2026)
+- **Why:** the owner's ask of 2 Dec, 13:30 CST, for the bank SME's run on 3 Dec. The design is E-027 §7.1 (design repo); the checks are the /author-task flow's (`check_task.py`).
+- **Where:** a card above the tabs of an editable v2 task (`sectionsForm`). KYC's "Start from a document" is unchanged, and so is its 10 MB upload.
+- **The flow:**
+  1. **Upload:** Word (.docx) or PDF, up to 5 files of 20 MB each, with the "no customer data" declaration. Each file goes through the KYC upload's own text reading, malware scan and real-identifier scan; a file that looks real is refused before any model call. The SME app's proxy lets 20 MB through on this one route only.
+  2. **The case:** "Which case is this task about?" lists the newest dataset version's cases for the project's bank, starting on the task's own case. "Let the AI find it in my document" is the other choice. A task doesn't store its case slot yet, so the SME picks it (deviation, below).
+  3. **Fit check first** (one model call). The document doesn't fit when:
+     - it shares nothing with the template's workflow;
+     - no part of it matches the task's case, or it holds several parts and no case was picked (nothing is guessed);
+     - its part is about another case than the one picked;
+     - the project lacks something the document needs. Each gap is listed with the change it needs: (1) new records of existing kinds, (2) a new SOP, queue or decision value, (3) a new record kind or tool. Nothing is filled; the SME is told the Admin follows up, and the gaps go on the task's history.
+  4. **The proposal:** every tab except the agent's answer. Each value has its source chips: the document's page or line with a quote, a rule id, an SOP id, a case id, a record id (a work-item value of the case), or the computed key. Values are kept to each field's type and allowed values; cases come only from the dataset for the bank, the task's case first. The screen says which files were read and which part was used.
+  5. **The checks** (`check_task.py`'s, on the draft the proposal would make): required fields; no give-away words in fields the agent sees (the objective is exempt); the case is in the dataset and its bank matches; allowed decisions only; every rubric criterion filled; critical controls listed. A case with no decisive evidence ids, or no critical controls, gets a warning.
+  6. **Judging:** Correct, Change (edited inline, in the item's own control) or Exclude for every item. When a changed value differs from the item's computed key, the screen keeps both and asks for one line of reason; the SME's value wins, and the difference goes to the Admin (`task.document_draft.key_disagreement`).
+  7. **Apply** puts the kept items into the draft and saves it. The SME then uses Save, Run checks and Submit as usual. The AI never saves without Apply, never submits and never decides.
+- **The task's history, for the Admin** ("How this task was made" on the review page): per run, the files, when they were uploaded, when the proposal was asked for, ready and first shown, when judging finished, Correct / Change / Exclude per tab, each key difference with the SME's reason, and the gaps. The same times and counts are in the audit log (`task.document_draft.requested`, `.proposed` or `.not_a_fit`, `.shown`, `.judged`, `.reapplied`).
+- **Model:** `AUTHORING_MODEL` on Vertex (ADC), as AI Extract. Tests use the mock. A busy model says to try again in about a minute; every error is shown as the server words it. The screen never says "skill".
+- **Help:** four help texts (help/3.23): Author with AI from my document, Fit check, Source chip, Correct, Change or Exclude.
+- **Data:** a new table, `TaskDocumentDraft` (migration `20261215000000_task_document_drafts`, additive). Documents are stored as the KYC upload stores them (`TaskSource`); the dataset never holds them.
+- **Deviations from E-027 §7.1, for the owner:**
+  - The SME picks the task's case, because tasks don't store their case slot yet. It starts on the task's own case.
+  - Whether decisive evidence ids exist can't be checked: Authoring holds no records. A case without any gets a warning.
+  - `check_task.py`'s "route and status agree" check is UC2-specific and isn't run.
+  - No computed keys exist in Authoring yet. The disagreement rule is built and tested and works as soon as a case carries a key (D-191).

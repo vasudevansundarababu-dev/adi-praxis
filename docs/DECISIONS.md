@@ -3740,7 +3740,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Why:**
   - **What happened:** Studio's UC1 US release (rev 7) reached Authoring as draft `f4c65165-1d97-48c6-abe6-3e6fa41367e9`. Its first authoring skill is 105 characters.
   - **Why it failed:** the template page's blueprint allowed 100 characters per skill. Its request failed (500), and the page showed "not found", so the Admin had no Publish button.
-  - **Why Studio couldn't fix it by sending again:** a workflow takes no new version while a draft exists, and retiring the draft needs the same page.
+  - **Why Studio couldn't fix it by sending again:** a workflow takes no new version while a draft exists. A draft can only be published (only published versions can be retired), and publishing needs the same page.
 - **The cause:** a Studio (joint) proposal's skills part is the RL Gym's schema. Authoring stores it as received and checks only that mandatory skills are listed; it sets no length. What Authoring read back was held to a tighter limit than what it accepted.
 - **Options:**
   - (a) **Raise the limit where a template's skills are read back** (the template page's catalog, template edits, job descriptions) to 300 characters, the length the rubric already allows for a skill.

@@ -2,9 +2,9 @@ import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { RegulationsContent, SOP_ID, projectSectionsOf, sectionOf, type SectionKind } from '@praxis/shared';
-import { confirmedRegulations } from '../projects/task-context';
+import { DESIGN_PARTS, SOP_ID, projectSectionsOf, readDesignSetup, sectionOf, type DesignPart, type SectionKind } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
+import { confirmedRegulations } from '../projects/task-context';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Config } from '../config';
 import type { Db, Tx } from '../db';
@@ -16,6 +16,8 @@ import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader'
 import { addDocumentVersion } from '../policy/documents';
 import { environmentFamilyOf, OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
 import { moveProjectV2, moveStateV2 } from '../projects/move-v2';
+import { regulationTextProblems, saveProfileVersion, saveSectionVersion } from '../projects/setup-save';
+import { applyDesignImport, designProvenance, planDesignImport, publicParts, sopsTextNeeded } from '../projects/design-import';
 
 /**
  * E-021 §3.5 steps 2–3: the setup of a project built from a v2 template (sections by kind). PM (owner) or Admin only,
@@ -50,23 +52,18 @@ const SopMeta = z.object({
   effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
 });
 const SopText = SopMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') });
+/** E-030: the design agent's setup values (the file as JSON), the bank to take from a bundle, and the parts the PM ticked. */
+const DesignImportBody = z
+  .object({
+    file: z.record(z.string(), z.unknown()),
+    bank: z.string().trim().min(1).max(60).nullish(),
+    parts: z.array(z.enum(DESIGN_PARTS as unknown as [DesignPart, ...DesignPart[]])).max(DESIGN_PARTS.length).optional(),
+  })
+  .strict();
+const designImportsOf = (tx: Db | Tx, clientId: string, projectId: string) => tx.projectDesignImport.findMany({ where: { clientId, projectId }, orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, designRun: true, bank: true, fileSha256: true, summary: true, createdAt: true } });
 /** D-173: a regulation's text: a new regulation document, or the next version of one (its id). */
 const RegulationTextMeta = z.object({ documentId: z.string().uuid().optional(), title: z.string().trim().min(1).max(300) });
 const RegulationTextBody = RegulationTextMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') }).strict();
-
-/** D-173: each regulation's text is this project's regulation document at that version and fingerprint. */
-async function regulationTextProblems(tx: Db | Tx, projectId: string, content: unknown): Promise<string[]> {
-  const r = RegulationsContent.safeParse(content);
-  if (!r.success) return [];
-  const out: string[] = [];
-  for (const [i, g] of r.data.regulations.entries()) {
-    if (!g.text) continue;
-    const v = await tx.policyDocumentVersion.findFirst({ where: { documentId: g.text.documentId, version: g.text.documentVersion, document: { projectId, libraryKind: 'regulation', archivedAt: null } }, select: { sha256: true } });
-    if (!v) out.push(`Regulation ${i + 1} (${g.regulationId}): its text is not version ${g.text.documentVersion} of a regulation document of this project`);
-    else if (v.sha256 !== g.text.sha256) out.push(`Regulation ${i + 1} (${g.regulationId}): its text’s fingerprint is not version ${g.text.documentVersion}’s`);
-  }
-  return out;
-}
 
 export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner }> = async (app, { db, config, storage, scanner }) => {
   const maxPages = config.policy.maxPages;
@@ -98,10 +95,12 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   app.get('/projects/:projectId/setup/profiles', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const { section } = await formWith(db, p, 'profile');
-    const [rows, approvals] = await Promise.all([
+    const [rows, approvals, imports] = await Promise.all([
       db.projectProfile.findMany({ where: { projectId: p.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }] }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'profile' } }),
+      designImportsOf(db, req.actor!.clientId, p.id),
     ]);
+    const fromDesign = designProvenance(imports).profiles;
     const byId = new Map(approvals.map((a) => [a.contentId, a]));
     const keys = [...new Set(rows.map((r) => r.profileKey))];
     return {
@@ -112,7 +111,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
           .filter((r) => r.profileKey === key)
           .map((r) => {
             const a = byId.get(r.id);
-            return { version: r.version, body: r.body, bodySha256: r.bodySha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null };
+            return { version: r.version, body: r.body, bodySha256: r.bodySha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null, fromDesignRun: fromDesign.get(`${r.profileKey}@${r.version}`) ?? null };
           }),
       })),
     };
@@ -127,15 +126,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         await formWith(tx, p, 'profile');
         const problems = profileBodyProblems(req.body.body);
         if (problems.length) throw new AppError(422, 'PROFILE_INVALID', `The profile has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
-        const sha = jcsSha256(req.body.body);
-        const latest = await tx.projectProfile.findFirst({ where: { projectId: p.id, profileKey: req.body.profileKey }, orderBy: { version: 'desc' } });
-        if (latest?.bodySha256 === sha) {
-          await audit({ entityType: 'ProjectProfile', entityId: latest.id, action: 'project_profile.unchanged', after: { projectId: p.id, profileKey: latest.profileKey, version: latest.version } });
-          return { status: 200, body: { profileKey: latest.profileKey, version: latest.version, bodySha256: sha, created: false } };
-        }
-        const row = await tx.projectProfile.create({ data: { clientId: actor.clientId, projectId: p.id, profileKey: req.body.profileKey, version: (latest?.version ?? 0) + 1, body: req.body.body as object, bodySha256: sha, createdById: actor.userId } });
-        await audit({ entityType: 'ProjectProfile', entityId: row.id, action: 'project_profile.saved', after: { projectId: p.id, profileKey: row.profileKey, version: row.version, bodySha256: sha } });
-        return { status: 201, body: { profileKey: row.profileKey, version: row.version, bodySha256: sha, created: true } };
+        const { row, sha, created } = await saveProfileVersion(tx, audit, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, profileKey: req.body.profileKey, body: req.body.body });
+        return { status: created ? 201 : 200, body: { profileKey: row.profileKey, version: row.version, bodySha256: sha, created } };
       });
       return reply;
     },
@@ -174,12 +166,14 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   app.get('/projects/:projectId/setup/sections/:sectionKey', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ sectionKey: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) }) } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const { form, section, template } = await contentSection(db, p, req.params.sectionKey);
-    const [rows, approvals, datasets] = await Promise.all([
+    const [rows, approvals, datasets, imports] = await Promise.all([
       db.projectSectionContent.findMany({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind }, orderBy: { version: 'desc' } }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'section' } }),
       section.kind === 'inputs' ? db.studioDatasetVersion.findMany({ where: { clientId: req.actor!.clientId }, orderBy: [{ alias: 'asc' }, { version: 'desc' }], select: { alias: true, version: true, sha256: true, receivedAt: true } }) : Promise.resolve([]),
+      designImportsOf(db, req.actor!.clientId, p.id),
     ]);
     const byId = new Map(approvals.map((a) => [a.contentId, a]));
+    const fromDesign = designProvenance(imports).sections;
     return {
       section: { key: section.key, title: section.title, kind: section.kind, help: section.help ?? null, fields: section.fields },
       declaredScale: form.declaredScale ?? null,
@@ -187,7 +181,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       environmentFamily: environmentFamilyOf(template.anvilSpec),
       versions: rows.map((r) => {
         const a = byId.get(r.id);
-        return { version: r.version, content: r.content, contentSha256: r.contentSha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null, problems: sectionContentProblems(form, section, r.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }) };
+        return { version: r.version, content: r.content, contentSha256: r.contentSha256, createdAt: r.createdAt.toISOString(), confirmed: a ? { role: a.approvedRole, at: a.approvedAt.toISOString() } : null, problems: sectionContentProblems(form, section, r.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }), fromDesignRun: fromDesign.get(`${section.key}@${r.version}`) ?? null };
       }),
     };
   });
@@ -201,15 +195,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
         const problems = [...sectionContentProblems(form, section, req.body.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }), ...(section.kind === 'regulations' ? await regulationTextProblems(tx, p.id, req.body.content) : [])];
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `${section.title} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
-        const sha = jcsSha256(req.body.content);
-        const latest = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key }, orderBy: { version: 'desc' } });
-        if (latest?.contentSha256 === sha && latest.kind === section.kind) {
-          await audit({ entityType: 'ProjectSectionContent', entityId: latest.id, action: 'project_section.unchanged', after: { projectId: p.id, sectionKey: latest.sectionKey, version: latest.version } });
-          return { status: 200, body: { sectionKey: section.key, version: latest.version, contentSha256: sha, created: false } };
-        }
-        const row = await tx.projectSectionContent.create({ data: { clientId: actor.clientId, projectId: p.id, sectionKey: section.key, kind: section.kind, version: (latest?.version ?? 0) + 1, content: req.body.content as object, contentSha256: sha, createdById: actor.userId } });
-        await audit({ entityType: 'ProjectSectionContent', entityId: row.id, action: 'project_section.saved', after: { projectId: p.id, sectionKey: row.sectionKey, kind: row.kind, version: row.version, contentSha256: sha } });
-        return { status: 201, body: { sectionKey: row.sectionKey, version: row.version, contentSha256: sha, created: true } };
+        const { row, sha, created } = await saveSectionVersion(tx, audit, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, section, content: req.body.content });
+        return { status: created ? 201 : 200, body: { sectionKey: section.key, version: row.version, contentSha256: sha, created } };
       });
       return reply;
     },
@@ -237,14 +224,54 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     },
   );
 
+  // ───────── Import from design (E-030; PM or Admin) ─────────
+  /**
+   * The design agent's setup values for this project. dryRun=1 shows what importing each part would do and saves
+   * nothing; otherwise the parts the PM ticked are imported, as new versions and drafts the PM still confirms.
+   */
+  app.post(
+    '/projects/:projectId/setup/design-import',
+    { config: { access: POLICY_ACCESS, rateLimit: perSession(30) }, bodyLimit: 2_000_000, schema: { tags: ['projects'], params: ProjectParams, querystring: z.object({ dryRun: z.enum(['0', '1']).default('0') }), body: DesignImportBody } },
+    async (req, reply) => {
+      const read = readDesignSetup(req.body.file, req.body.bank ?? null);
+      if (!read.ok) throw new AppError(422, 'DESIGN_FILE_INVALID', read.problem, { banks: read.banks });
+      const { setup } = read;
+      const fileSha256 = jcsSha256(req.body.file);
+      const head = { designRun: setup.designRun, bank: setup.bank, banks: read.banks, fileSha256 };
+      if (req.query.dryRun === '1') {
+        const p = await policyProject(db, req.actor!, req.params.projectId);
+        return reply.send({ ...head, parts: publicParts(await planDesignImport(db, { clientId: req.actor!.clientId, project: p, setup })) });
+      }
+      const chosen = [...new Set(req.body.parts ?? [])];
+      if (!chosen.length) throw badRequest('Tick at least one part to import.');
+      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        const p = await policyProject(tx, actor, req.params.projectId);
+        // One import at a time per project, so two imports never add the same rule or row twice.
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
+        const parts = await planDesignImport(tx, { clientId: actor.clientId, project: p, setup });
+        const r = await applyDesignImport({ tx, audit, clientId: actor.clientId, projectId: p.id, actorId: actor.userId, deps: { storage, scanner, maxPages } }, { setup, fileSha256, parts, chosen });
+        return { status: 201, body: { ...head, importId: r.row.id, applied: r.applied, summary: r.summary } };
+      });
+      return reply;
+    },
+  );
+
+  app.get('/projects/:projectId/setup/design-imports', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const rows = await designImportsOf(db, req.actor!.clientId, p.id);
+    return { items: rows.map((r) => ({ id: r.id, designRun: r.designRun, bank: r.bank, fileSha256: r.fileSha256, createdAt: r.createdAt.toISOString(), summary: r.summary })) };
+  });
+
   // ───────── SOP library (kind "sop": policy documents with libraryKind "sop") ─────────
   app.get('/projects/:projectId/setup/sops', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const { section } = await formWith(db, p, 'sop');
-    const [docs, approvals, latestRev] = await Promise.all([
+    const [docs, approvals, latestRev, imports, allIds] = await Promise.all([
       db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop', archivedAt: null }, orderBy: { sopId: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'sop' } }),
       db.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' }, select: { revision: true, bytes: true } }),
+      designImportsOf(db, req.actor!.clientId, p.id),
+      db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop' }, select: { sopId: true } }),
     ]);
     const byId = new Map(approvals.map((a) => [a.contentId, a]));
     let inRev = new Map<string, number>();
@@ -257,6 +284,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     return {
       section: { key: section.key, title: section.title, help: section.help ?? null },
       latestRevision: latestRev?.revision ?? null,
+      // E-030: SOPs an import from design listed whose text isn't uploaded yet.
+      textNeeded: sopsTextNeeded(imports, new Set(allIds.map((d) => d.sopId).filter((x): x is string => !!x))),
       items: docs.map((d) => ({
         documentId: d.id,
         sopId: d.sopId,

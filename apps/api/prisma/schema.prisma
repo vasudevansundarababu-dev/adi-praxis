@@ -4012,6 +4012,23 @@ model ProjectProfile {
   @@index([clientId, projectId])
 }
 
+/// E-030: each "Import from design" on a project's Setup tab: the design run, the file's fingerprint and what it filled
+/// (the versions it saved, the rules it added, the SOPs it expects). Append-only.
+model ProjectDesignImport {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  designRun   String   @map("design_run")
+  bank        String?
+  fileSha256  String   @map("file_sha256")
+  summary     Json
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
+  @@index([projectId, createdAt])
+}
+
 /// E-021: a project-level section's content for kinds without their own store (the Environment and data binding, the
 /// rubric defaults, and any kind filled through its declared fields). Each save is a new immutable version. Append-only.
 model ProjectSectionContent {

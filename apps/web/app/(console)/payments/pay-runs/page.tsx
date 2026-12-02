@@ -17,9 +17,9 @@ const NEXT_STEP: Record<string, string> = {
 };
 
 /** Weekly pay runs (Monday to Monday): build → PM confirm → Finance approve → submit → provider → reconcile. */
-export default async function PayRunsPage({ searchParams }: { searchParams: Promise<{ before?: string }> }) {
-  const { before } = await searchParams;
-  const { status, data } = await apiGet<{ items: PayRunDto[]; nextCursor: string | null }>(`/pay-runs${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+export default async function PayRunsPage({ searchParams }: { searchParams: Promise<{ before?: string; beforeId?: string }> }) {
+  const { before, beforeId } = await searchParams;
+  const { status, data } = await apiGet<{ items: PayRunDto[]; nextCursor: string | null; nextId: string | null }>(`/pay-runs${before ? `?before=${encodeURIComponent(before)}${beforeId ? `&beforeId=${encodeURIComponent(beforeId)}` : ''}` : ''}`);
   if (status === 404) return <SupplyOff title="Pay runs" />;
   const items = data?.items ?? [];
   return (
@@ -64,7 +64,7 @@ export default async function PayRunsPage({ searchParams }: { searchParams: Prom
           </table>
         </div>
       )}
-      {data?.nextCursor && <Link href={`/payments/pay-runs?before=${encodeURIComponent(data.nextCursor)}`} className="mt-4 inline-block text-link underline">Older pay runs</Link>}
+      {data?.nextCursor && <Link href={`/payments/pay-runs?before=${encodeURIComponent(data.nextCursor)}&beforeId=${encodeURIComponent(data.nextId!)}`} className="mt-4 inline-block text-link underline">Older pay runs</Link>}
     </div>
   );
 }

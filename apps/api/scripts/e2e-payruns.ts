@@ -12,7 +12,11 @@ const db = new PrismaClient({ datasources: { db: { url: raw } } });
 try {
   const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'pagination@e2e.local', SEED_ADMIN_PASSWORD: 'pagination-local-password', TASKFLOW_PATH: '/none' });
   const start = Date.UTC(2026, 0, 5);
-  await db.payRun.createMany({ data: Array.from({ length: 66 }, (_, i) => ({ clientId: client.id, periodStart: new Date(start - i * 604800000), periodEnd: new Date(start - (i - 1) * 604800000), status: i === 65 ? 'CANCELLED' as const : 'DRAFT' as const })), skipDuplicates: true });
+  for (let i = 0; i < 66; i++) {
+    const periodStart = new Date(start - i * 604800000);
+    if (await db.payRun.findFirst({ where: { clientId: client.id, periodStart } })) continue;
+    await db.payRun.create({ data: { clientId: client.id, periodStart, periodEnd: new Date(start - (i - 1) * 604800000), status: i === 65 ? 'CANCELLED' : 'DRAFT' } });
+  }
   console.log('Prepared 66 synthetic weekly pay runs for the local pagination browser test');
 } finally {
   await db.$disconnect();

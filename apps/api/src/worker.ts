@@ -41,7 +41,7 @@ const supplyJobs: Record<string, () => Promise<unknown>> = config.SME_SUPPLY_ENA
         const week = previousWeek();
         let made = 0;
         for (const c of await db.client.findMany({ select: { id: true } })) {
-          if (await db.payRun.findUnique({ where: { clientId_periodStart: { clientId: c.id, periodStart: week.periodStart } } })) continue;
+          if (await db.payRun.findFirst({ where: { clientId: c.id, periodStart: week.periodStart } })) continue;
           await db.$transaction((tx) => buildPayRun(tx, c.id, week, { type: 'SYSTEM', id: 'pay-run-schedule' }));
           made++;
         }

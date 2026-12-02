@@ -46,9 +46,9 @@ async function holdReason(tx: Tx, smeUserId: string) {
 
 /** Builds the run for a week: one item per SME and currency. Idempotent per week (unique period). */
 export async function buildPayRun(tx: Tx, clientId: string, period: { periodStart: Date; periodEnd: Date }, actor: { type: 'USER' | 'SYSTEM'; id: string }, audit?: Audit) {
-  const existing = await tx.payRun.findUnique({ where: { clientId_periodStart: { clientId, periodStart: period.periodStart } } });
-  if (existing && existing.status !== 'CANCELLED') throw new AppError(409, 'PAY_RUN_EXISTS', 'A pay run for this week already exists.', { payRunId: existing.id });
-  if (existing) await tx.payRun.update({ where: { id: existing.id }, data: { periodStart: new Date(existing.periodStart.getTime() - 1) } }); // keep the cancelled run, free the week
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${clientId + ':' + period.periodStart.toISOString()}, 0))`;
+  const existing = await tx.payRun.findFirst({ where: { clientId, periodStart: period.periodStart, status: { not: 'CANCELLED' } } });
+  if (existing) throw new AppError(409, 'PAY_RUN_EXISTS', 'A pay run for this week already exists.', { payRunId: existing.id });
   const run = await tx.payRun.create({ data: { clientId, periodStart: period.periodStart, periodEnd: period.periodEnd, createdById: actor.id } });
   const consumed = await consumedEntryIds(tx, clientId);
   const entries = (await tx.earningEntry.findMany({ where: { clientId, earnedAt: { lt: period.periodEnd } }, orderBy: { earnedAt: 'asc' } })).filter((e) => !consumed.has(e.id));

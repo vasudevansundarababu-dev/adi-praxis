@@ -2,6 +2,26 @@
 
 ## Active request and checkpoint
 
+### Cancelled pay-run rebuilds — 2 December 2026, local checkpoint
+
+#147 reproduced: the third build after two cancellations returned conflict. #99
+shares the cause: rebuilding shifted a cancelled run's periodStart by1ms to free
+the unique week. New migration enforces one non-cancelled run per client/week;
+cancelled rows retain their period ranges. Builds serialize by client/week with
+a transaction advisory lock. Existing historical shifted dates are left intact;
+this prevents new shifts without claiming a historical data correction.
+
+Pay-run pagination now uses date plus id because cancelled replacements can share
+a week. Scheduler keeps its existing skip-if-any-run behavior. Guarded synthetic
+browser seed explicitly checks existing weeks instead of relying on uniqueness.
+
+Passed full isolated API481/29, repeated cancellation/rebuild with unchanged ranges,
+concurrent builds (one201/one409), limit1 pagination across equal-date cancelled
+rows, fresh-database migration deployment, typecheck and production build. Focused
+real-page pagination browser test passed (1 test), including running the fixture
+twice before the test. Published evidence will identify the commit in PR5; no
+cloud rollout or issue closure. GCP reauthentication remains pending.
+
 ### Staffing decline history — 30 November 2026, local checkpoint
 
 #166: match responses include latest decline metadata scoped to the authorized

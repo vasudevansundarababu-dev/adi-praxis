@@ -1,4 +1,4 @@
-import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, RegulationsContent, type RegulationEntry, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { caseScenarioOf, type CaseScenario, FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, RegulationsContent, type RegulationEntry, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
@@ -13,7 +13,7 @@ type Project = { id: string; templateId: string };
 
 /**
  * Every version Studio has sent of a dataset: case ids and, when Studio's manifest gives them (`cases[]`, contracts-e022
- * §4), each case's SHA-256 and bank entity code.
+ * §4), each case's SHA-256 and bank entity code, its work item and (D-193) its scenario's checks.
  */
 /**
  * D-176 (A2 §6): a case's work item as Studio gives it (`cases[].work_item`): display pairs, shown verbatim on the SME's
@@ -41,16 +41,20 @@ export async function datasetVersions(db: Db | Tx, clientId: string, alias: stri
     const caseHashes: Record<string, string> = {};
     const caseEntities: Record<string, string> = {};
     const workItems: Record<string, { label: string; value: string }[]> = {};
+    const caseScenarios: Record<string, CaseScenario> = {};
     if (Array.isArray(body.cases))
-      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown; work_item?: unknown }[]) {
+      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown; work_item?: unknown; scenario?: unknown }[]) {
         if (typeof c?.case_id !== 'string') continue;
         ids.add(c.case_id);
         if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) caseHashes[c.case_id] = c.sha256;
         if (typeof c.entity === 'string' && c.entity) caseEntities[c.case_id] = c.entity;
         const w = workItemOf(c.work_item);
         if (w) workItems[c.case_id] = w;
+        // D-193 (the C1 contract's §9): the case's alert scenario and its checks, the ids of its trigger checks.
+        const sc = caseScenarioOf(c.scenario);
+        if (sc) caseScenarios[c.case_id] = sc;
       }
-    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities, ...(Object.keys(workItems).length ? { workItems } : {}) };
+    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities, ...(Object.keys(workItems).length ? { workItems } : {}), ...(Object.keys(caseScenarios).length ? { caseScenarios } : {}) };
   });
 }
 

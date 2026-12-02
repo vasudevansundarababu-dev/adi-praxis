@@ -20,7 +20,7 @@ import { formV2Of } from '../src/projects/setup';
 import { datasetVersions, taskContextV2, workItemOf } from '../src/projects/task-context';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
-import { AUTHORSHIP_VERSION } from '@praxis/shared';
+import { AUTHORSHIP_VERSION, taskProblemsV2 } from '@praxis/shared';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { e01Output, INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Output, makeReady, makeReadyUc4, publishV2Template, uc2Pack, uc2Profile, uc4Pack, UC2_CASE_HASHES, UC2_PROFILE_ID, UC4_CASE_HASHES, UC4_PROFILE_ID, type TestBank } from './e021-fixtures';
 
@@ -861,5 +861,74 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     // Append-only: the earlier record and its rubric are unchanged.
     expect((await db.approvedTaskRecord.findUniqueOrThrow({ where: { id: record.id } })).output).toEqual(record.output);
     expect(await rubricOf(record.id)).toEqual(before);
+  });
+
+  /**
+   * D-193 (the C1 contract's §9, owner 2 Dec ~16:40 CST): trigger checks are defined by each scenario. The id is a plain
+   * string; each case's allowed ids are its alert scenario's parameters.checks, which Studio's dataset version gives per
+   * case (`cases[].scenario`). TEST scenarios: INV-101 is an RM alert, INV-201 a P2P one.
+   */
+  const RM = { id: 'US-SCN-RM', version: '1', checks: ['incoming_total', 'outflow_share', 'distinct_beneficiaries'] };
+  const P2P = { id: 'US-SCN-06-P2P', version: '1', checks: ['credit_count', 'distinct_senders', 'ratio_to_average'] };
+  const SCENARIO_CONTRACT = { ...TRIGGER_CONTRACT, properties: { ...TRIGGER_CONTRACT.properties, trigger_checks: { type: 'array', items: { type: 'object', required: ['id', 'met'], properties: { id: { type: 'string' }, observed: { type: 'number' }, met: { type: ['boolean', 'null'] } } } } } };
+
+  it('D-193: Studio’s dataset version gives each case’s scenario and its checks in Studio’s strict form, taken whole; anything else is ignored whole', async () => {
+    const manifest = {
+      case_ids: ['cas-2-00001', 'cas-2-00002', 'cas-2-00003', 'cas-2-00004', 'cas-2-00005', 'cas-2-00006'],
+      cases: [
+        { case_id: 'cas-2-00001', sha256: '1'.repeat(64), entity: 'NB-US', scenario: RM },
+        // Outside the strict form: a check twice; a version that is not a string.
+        { case_id: 'cas-2-00002', sha256: '2'.repeat(64), entity: 'NB-US', scenario: { id: 'US-SCN-06-P2P', version: '1', checks: ['credit_count', 'credit_count'] } },
+        { case_id: 'cas-2-00004', sha256: '4'.repeat(64), entity: 'NB-US', scenario: { id: 'US-SCN-06-P2P', version: 1, checks: ['credit_count'] } },
+        { case_id: 'cas-2-00003', sha256: '3'.repeat(64), entity: 'NB-US', scenario: { id: 'US-SCN-STR-SB', version: '1', checks: ['deposit_count', 'each_under_10000', 'total_over_10000'] } },
+        // A scenario record without checks: the scenario, with none. A case with no alert: no scenario.
+        { case_id: 'cas-2-00005', sha256: '5'.repeat(64), entity: 'NB-US', scenario: { id: 'US-SCN-RM', version: '1' } },
+        { case_id: 'cas-2-00006', sha256: '6'.repeat(64), entity: 'NB-US' },
+      ],
+    };
+    const pushed = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', body_schema: 'urn:adi-labs:content:dataset_version:v1', id: 'aml_uc1_us_v2_cases', version: '1', sha256: jcsSha256(manifest), owner_app: 'studio', created_at: '2026-12-02T23:00:00Z', approval: { state: 'approved', by_role: 'environment_author', at: '2026-12-02T23:00:00Z' }, pins: [], body: manifest } });
+    expect(pushed.statusCode, pushed.body).toBe(201);
+    const [v1] = await datasetVersions(db, clientId, 'aml_uc1_us_v2_cases');
+    expect(v1!.caseScenarios).toEqual({ 'cas-2-00001': RM, 'cas-2-00003': { id: 'US-SCN-STR-SB', version: '1', checks: ['deposit_count', 'each_under_10000', 'total_over_10000'] }, 'cas-2-00005': { id: 'US-SCN-RM', version: '1' } });
+    // The envelope is stored as Studio sent it (the intake passes case entries through).
+    const stored = await db.studioDatasetVersion.findFirstOrThrow({ where: { clientId, alias: 'aml_uc1_us_v2_cases' } });
+    expect((stored.envelope as { body: { cases: unknown[] } }).body.cases).toEqual(manifest.cases);
+    // A dataset from before §9 has none: the view carries no caseScenarios at all.
+    const older = { case_ids: ['cas-3-00001'], cases: [{ case_id: 'cas-3-00001', sha256: '4'.repeat(64) }] };
+    expect((await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', body_schema: 'urn:adi-labs:content:dataset_version:v1', id: 'aml_uc1_old_cases', version: '1', sha256: jcsSha256(older), owner_app: 'studio', created_at: '2026-12-02T23:00:00Z', approval: { state: 'approved', by_role: 'environment_author', at: '2026-12-02T23:00:00Z' }, pins: [], body: older } })).statusCode).toBe(201);
+    expect((await datasetVersions(db, clientId, 'aml_uc1_old_cases'))[0]).not.toHaveProperty('caseScenarios');
+  });
+
+  it('D-193: each case is keyed with its own scenario’s checks; another scenario’s checks are refused by name; the export orders each case by its scenario', async () => {
+    const id = 'test-aml-uc1-d193-export';
+    // The project's dataset gives each case's scenario (written before makeReady, which then keeps it).
+    const manifest = { case_ids: Object.keys(UC2_CASE_HASHES), cases: [{ case_id: 'INV-101', sha256: UC2_CASE_HASHES['INV-101'], entity: 'NB-US', scenario: RM }, { case_id: 'INV-201', sha256: UC2_CASE_HASHES['INV-201'], entity: 'NB-US', scenario: P2P }] };
+    await db.studioDatasetVersion.create({ data: { clientId, alias: 'uc2-cases', version: 1, sha256: jcsSha256(manifest), envelope: { content_type: 'dataset_version', id: 'uc2-cases', version: '1', body: manifest } } });
+    const template = await qualify(await publishV2Template(app, admin, uc2Pack(c1Profile(id, { outputContract: SCENARIO_CONTRACT }))), 1);
+    const pid = await readyProject(template.id);
+    // I01-01 on INV-101 (RM), I01-05 on INV-201 (P2P): each keyed with its own checks, as an SME may give them (out of order).
+    const RM_KEY = { trigger_verification: 'met', trigger_checks: [{ id: 'distinct_beneficiaries', observed: 6, met: true }, { id: 'incoming_total', met: true }, { id: 'outflow_share', met: null }] };
+    const P2P_KEY = { trigger_verification: 'not_met', trigger_checks: [{ id: 'ratio_to_average', met: false }, { id: 'credit_count', met: false }, { id: 'distinct_senders', met: false }] };
+    const keyed = (keys: Record<string, unknown>[]) => {
+      const o = c1Output(id, keys) as unknown as { sections: { cases: { cases: { baseFixture: { caseId: string } }[] } } };
+      o.sections.cases.cases[1]!.baseFixture.caseId = 'INV-201';
+      return o as unknown as Record<string, unknown>;
+    };
+    // The task's checks read the scenarios from the project's dataset: the RM case given the P2P checks is refused by name.
+    const form = (await formV2Of(db, { workflowName: template.workflowName, profileId: template.profileId }))!;
+    const ctx = await taskContextV2(db, clientId, { id: pid, templateId: template.id }, form);
+    expect(ctx.dataset?.versions[0]?.caseScenarios).toEqual({ 'INV-101': RM, 'INV-201': P2P });
+    const wrong = taskProblemsV2(form, keyed([P2P_KEY, P2P_KEY]), ctx).map((p) => p.message);
+    expect(wrong).toContain('I01-01: Trigger checks: incoming_total met is needed (yes, no or can’t tell; C1 checks it)');
+    expect(wrong).toContain('I01-01: Trigger checks: credit_count is not one of the checks of scenario US-SCN-RM (incoming_total, outflow_share, distinct_beneficiaries)');
+    expect(wrong.some((m) => m.startsWith('I01-05:') && m.includes('Trigger checks'))).toBe(false);
+    // Keyed right, it is approved; task_cases gives each case's checks in its scenario's order (id and met only).
+    const { record } = await authorAndApprove(pid, keyed([RM_KEY, P2P_KEY]));
+    const cases = (await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType: 'task_cases' } })).envelope as unknown as { sha256: string; body: { cases: { expected: { outputs?: unknown } }[] } };
+    expect(cases.body.cases.map((c) => c.expected.outputs)).toEqual([
+      { trigger_verification: 'met', trigger_checks: [{ id: 'incoming_total', met: true }, { id: 'outflow_share', met: null }, { id: 'distinct_beneficiaries', met: true }] },
+      { trigger_verification: 'not_met', trigger_checks: [{ id: 'credit_count', met: false }, { id: 'distinct_senders', met: false }, { id: 'ratio_to_average', met: false }] },
+    ]);
+    expect(jcsSha256(cases.body)).toBe(cases.sha256);
   });
 });

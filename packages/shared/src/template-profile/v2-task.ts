@@ -1,6 +1,6 @@
 import { isEmpty, itemFieldsOf, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
-import { caseOutputProblems, keyOutputFields } from './criterion-checks';
+import { caseKeyOutputFields, caseOutputProblems, keyOutputFields, type CaseScenario } from './criterion-checks';
 import { controlsAllChecked, declaresDecision, GRADER_KINDS, projectSectionsOf, taskSectionsOf, templateControlOf, templateCriterionCheckOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
@@ -128,6 +128,19 @@ export interface DatasetVersionView {
   caseEntities: Record<string, string>;
   /** A2 §6: per case, its work item as Studio's display pairs (`cases[].work_item`), shown verbatim on the Starting point. */
   workItems?: Record<string, { label: string; value: string }[]>;
+  /** D-193 (the C1 contract's §9): per case, its alert scenario and that scenario's checks (`cases[].scenario`). */
+  caseScenarios?: Record<string, CaseScenario>;
+}
+
+/**
+ * D-193: the scenario of a case's base fixture, as the project's dataset gives it: undefined when there is nothing to
+ * read (no context, no fixture, or a dataset version Studio hasn't sent), null when the version gives no checks for it.
+ */
+export function caseScenarioFor(ctx: Pick<TaskContextV2, 'dataset'> | null | undefined, fixture: { datasetAlias?: string; datasetVersion: number; caseId: string } | null | undefined): CaseScenario | null | undefined {
+  if (!ctx?.dataset || !fixture?.caseId || (fixture.datasetAlias !== undefined && fixture.datasetAlias !== ctx.dataset.alias)) return undefined;
+  const v = ctx.dataset.versions.find((x) => x.version === fixture.datasetVersion);
+  if (!v) return undefined;
+  return v.caseScenarios?.[fixture.caseId] ?? null;
 }
 
 /**
@@ -544,7 +557,9 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
             if (calls.has(key)) push(s.key, `${at}.script`, `${name}: ${str(sc.operationId)} call ${String(sc.callN)} is scripted twice`);
             calls.add(key);
           });
-          for (const p of caseOutputProblems(keyFields, e.outputs, name)) push(s.key, `${at}.expected.outputs.${p.field}`, p.message);
+          // D-193: a by_id list's ids are the checks of this case's scenario, from the project's dataset.
+          const caseFields = keyFields.length && hasDataset ? caseKeyOutputFields(keyFields, caseScenarioFor(ctx, k.baseFixture)) : keyFields;
+          for (const p of caseOutputProblems(caseFields, e.outputs, name)) push(s.key, `${at}.expected.outputs.${p.field}`, p.message, p.owner ?? 'author');
           // A rules list (even [], "no rule applies") is an expectation the rules_cited grader scores.
           if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length && !Array.isArray(e.rules) && !(isObj(e.outputs) && Object.keys(e.outputs).length)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
         });

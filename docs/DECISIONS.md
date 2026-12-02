@@ -4042,3 +4042,60 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - The quote becomes one of the case's sources on the judging list.
   - **TD-01's send-back on the move (D-191) is acceptable for today, for TD-01 only.** The owner redoes its four trigger values.
   - **Follow-up, needed before real SME tasks are accepted: "Admin completes new fields without re-review".** The owner's rule is that a new version of the same use case keeps the SME's approval. An accepted task would stay accepted, and an Admin would fill the fields the new version adds in one audited step. Not built.
+
+## D-193: Trigger checks are defined by each scenario; decisions come only from the template (C1 trigger checks contract §9; owner, 2 Dec 2026 ~16:40 CST)
+- **Why:** the six SME tasks span four alert scenarios, each with its own trigger checks. Contract §9 (coordinator, relayed 2 Dec):
+  - `trigger_checks.id` is a plain string, with no enum.
+  - A case's allowed ids are its alert scenario's `parameters.checks`:
+
+    | Scenario | Checks |
+    |---|---|
+    | US-SCN-06-P2P | credit_count, distinct_senders, ratio_to_average |
+    | US-SCN-RM | incoming_total, outflow_share, distinct_beneficiaries |
+    | US-SCN-STR-RTL and US-SCN-STR-SB | deposit_count, each_under_10000, total_over_10000 |
+
+  - Grading is unchanged: by_id on `met`, with strict null.
+  - The key carries the case's own scenario's ids.
+  - Authoring's Cases tab lists the case's scenario checks, not three fixed ones.
+- **Where Authoring reads them: the "case scenario checks" interface.**
+  - **Before this,** Authoring received only `case_id`, `sha256`, `entity` and `work_item` per case, and `collections` held summaries without rows.
+  - **The shape:** each `cases[]` entry of Studio's dataset version may carry `scenario: {id, version, checks}`. Authoring proposed it on 2 Dec. The coordinator agreed it, and Studio takes it (studio-case-scenario-checks.md, an addendum to contracts-e022 like A2 §6). Studio ships it with its A and B commits.
+  - **Studio's strict form, read exactly:**
+    - `scenario` is optional, and closed.
+    - `id` (the alert's `scenario_code`) and `version` (the catalog's version, e.g. `"1"`) are required strings of 1–80 characters.
+    - `checks` is optional, and absent when the scenario record has none. When present, it is 1–20 unique non-empty strings of at most 80 characters, copied verbatim and in order from the record's `parameters.checks`.
+    - A case with no alert has no `scenario`.
+  - **How Authoring reads it:** a `scenario` in this form is taken whole. Anything else (a version that isn't a string, a check twice, an empty list) is ignored whole, never read half. Studio's own gate blocks a publication whose checks break the form.
+  - **Intake:** the intake route passes case entries through and stores the envelope as sent. So Authoring already accepts `cases[].scenario`, live build included. This change is what reads it.
+  - **Never parsed from display text:** the work item's "Scenario" line stays display text only.
+- **One case's checks** (`caseKeyOutputFields`), wherever a case's key is read:
+  - **Present:** a by_id list's ids are the scenario's checks, in the scenario's order.
+  - **Missing for a case whose fixture is chosen** (no scenario, or a scenario without checks):
+    - the task's checks raise one problem for the template's owner, not the author: "the project's dataset doesn't give the checks of this case's scenario; ask the PM";
+    - the Cases tab says so and lists nothing.
+    - **Only templates that need per-case checks** (coordinator, 2 Dec): the problem arises only when the template's criterion check compares a by_id list without listed ids, as UC1's C1 does. A template without one is never asked for checks, so a case without a scenario raises nothing. This covers UC4 (no alerts at all), KYC, and a check comparing only one value.
+  - **Before a fixture is chosen:** the Cases tab says "Choose the base fixture first: its scenario gives the checks."
+  - **A template whose output contract still lists ids:** those ids are the fallback when the dataset gives none. A scenario check outside them is a problem for the template's owner.
+  - **The template's own worked examples** (no project): the ids are the ones the example gives, each with `met` (as D-191).
+- **Where the per-case checks apply:**
+  - **The Cases tab:** lists the case's checks and names the scenario ("The checks of this case's scenario, US-SCN-RM."). The tab and Submit wait until each case has every one of its own checks.
+  - **Changing a case's fixture:** keeps only the values the new case's checks take, because another scenario's checks don't apply to it. The trigger result and every other value are kept.
+  - **The task checks and the move (D-191):** another scenario's check is refused by name: "credit_count is not one of the checks of scenario US-SCN-RM (…)".
+  - **The export:** `task_cases` `expected.outputs.trigger_checks` holds the case's checks in its scenario's order, each as id and `met`. The shape `outputs.trigger_checks[{id, met}]` is unchanged.
+  - **AI from my document (D-190):**
+    - The request gives each dataset case its checks (`dataset.cases[].checks`). The fit check's case list is unchanged.
+    - A proposed value is kept to that case's checks; any other check is named and dropped.
+    - The prompt is now `v2-document-draft/4`.
+- **Decisions are never a fixed list.** Authoring reads them only from each template's output contract (`decision.enum`):
+  - the Cases tab's expected-decision pick list;
+  - the task checks;
+  - the AI request and its cleaning;
+  - the mock author.
+  
+  The new UC1 US v2 decisions (`sanctions_specialist_referral` and `duplicate_of_existing_case`) arrive with the new template version, with no code change. Searching the v2 code found no fixed decision list. Old S1–S8 profile help text still names other decision words, and is not used by v2 forms.
+- **The UC1 US v2 setup file** (`uc1-us-v2-setup-values.json`) reads with Authoring's own reader at 0 problems. Its new queue `Q-US-SANCTIONS-REVIEW` and escalation rows need no change.
+- **No migration. KYC is unaffected:** its forms check nothing.
+- **Open:**
+  - Studio builds `cases[].scenario` (its third commit) and publishes the UC1 US v2 dataset, deployed on the owner's go.
+  - The uc1_us_a2 v1 dataset (live, 60 cases, all P2P) carries no scenarios, and Studio keeps it as published. Under a template with the §9 contract, its cases show "ask the PM" until a version that carries them is used.
+  - The keys for the v2 cases (`keys.json`, 230 cases) live outside this repository and were not read. Whether they enter Authoring is the owner's decision (D-192).

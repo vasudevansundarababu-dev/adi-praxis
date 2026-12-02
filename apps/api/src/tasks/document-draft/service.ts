@@ -3,6 +3,7 @@ import {
   answerWords,
   applyDocItems,
   authorFieldsOf,
+  caseKeyOutputFields,
   citationFieldsOf,
   cleanKeyOutputs,
   decisionsOf,
@@ -20,6 +21,7 @@ import {
   type DocItem,
   type DocJudgement,
   type DocSource,
+  type CaseScenario,
   type SectionKind,
   type TaskContextV2,
   type TemplateProfileField,
@@ -85,15 +87,25 @@ export async function assertDocDraftable(tx: Db | Tx, t: TaskWithProject, consen
   if (setup.model === 'v2' && !setup.ready) throw new AppError(409, 'PROJECT_NOT_READY', 'AI help opens when the project’s setup is finished (the PM’s Setup tab).');
 }
 
-/** The newest dataset version and the cases of the task's bank in it, with Studio's work item lines as the summary. */
+/**
+ * The newest dataset version and the cases of the task's bank in it, with Studio's work item lines as the summary and
+ * (D-193) each case's scenario checks, the ids of its trigger checks, when the dataset gives them.
+ */
 function datasetCases(ctx: TaskContextV2, entity: string | null) {
   const ds = ctx.dataset;
   const v = ds?.versions.length ? ds.versions.reduce((a, b) => (b.version > a.version ? b : a)) : null;
-  if (!ds || !v) return { alias: null as string | null, version: null as number | null, cases: [] as { caseId: string; summary: string }[], records: new Set<string>() };
+  if (!ds || !v) return { alias: null as string | null, version: null as number | null, cases: [] as { caseId: string; summary: string; checks?: string[] }[], records: new Set<string>(), scenarios: {} as Record<string, CaseScenario> };
   const ids = v.caseIds.filter((id) => !entity || !v.caseEntities[id] || v.caseEntities[id] === entity).slice(0, 120);
   // The record ids Authoring knows: the values of each case's work item (its alert id, for example).
   const records = new Set(ids.flatMap((id) => (v.workItems?.[id] ?? []).map((w) => String(w.value))));
-  return { alias: ds.alias, version: v.version, cases: ids.map((caseId) => ({ caseId, summary: (v.workItems?.[caseId] ?? []).map((w) => `${w.label}: ${w.value}`).join('; ') })), records };
+  const scenarios = v.caseScenarios ?? {};
+  return {
+    alias: ds.alias,
+    version: v.version,
+    cases: ids.map((caseId) => ({ caseId, summary: (v.workItems?.[caseId] ?? []).map((w) => `${w.label}: ${w.value}`).join('; '), ...(scenarios[caseId]?.checks?.length ? { checks: scenarios[caseId]!.checks } : {}) })),
+    records,
+    scenarios,
+  };
 }
 
 /** The bank's dataset cases the task may use (the newest dataset version, the task's bank). */
@@ -338,7 +350,8 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
         criticalControls: strs(x.criticalControls, 40).filter((c) => controls.has(c)),
         ...(Array.isArray(x.rules) ? { rules: strs(x.rules, 120).filter((c) => libraryIds.has(c)) } : {}),
       };
-      const key = cleanKeyOutputs(keyFields, x.outputs, `Case ${caseId}`);
+      // D-193: kept to this case's scenario checks (the dataset's), not one list for every case.
+      const key = cleanKeyOutputs(keyFields.length ? caseKeyOutputFields(keyFields, ds.scenarios[caseId] ?? null) : keyFields, x.outputs, `Case ${caseId}`);
       dropped.push(...key.dropped);
       // D-192 (coordinator, 2 Dec): the key's values come only from the SME's document, with its own words as the
       // source; otherwise the SME picks them on the tab, unproposed.

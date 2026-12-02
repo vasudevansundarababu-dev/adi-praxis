@@ -1,7 +1,7 @@
-import { SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
+import { keyOutputFields, SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AgentView, contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
+import { AgentView, caseWithFixture, contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
 import { HelpDrawer } from '@/components/forge/task-aids';
 import { checkSectionLabel } from '@/components/work/submit-panel';
 import { TaskPage } from '@/components/work/task-page';
@@ -572,10 +572,74 @@ describe('D-191 (C1 trigger checks contract): the template checks C1 itself; eac
     expect(a11yProblems(m)).toEqual([]);
   });
 
-  it('when the output contract lists no trigger-check ids, the author is told to ask the PM (nothing is guessed)', () => {
+  it('when neither the output contract nor the dataset gives the trigger-check ids, the author is told to ask the PM (nothing is guessed)', () => {
+    // D-193: with no ids in the contract, the case's scenario gives them; this project's dataset gives none.
     const m = screen(c1Form(null), 'cases');
-    expect(text(m)).toContain('The template’s output contract doesn’t list the ids of Trigger checks. Ask the PM.');
+    expect(text(m)).toContain('The project’s dataset doesn’t give the checks of this case’s scenario. Ask the PM.');
     expect(m).not.toContain('data-key-item');
     expect(a11yProblems(m)).toEqual([]);
+  });
+
+  describe('D-193 (the C1 contract §9): the checks listed are the case’s own scenario’s', () => {
+    const RM = { id: 'US-SCN-RM', version: '1', checks: ['incoming_total', 'outflow_share', 'distinct_beneficiaries'] };
+    const P2P = { id: 'US-SCN-06-P2P', version: '1', checks: ['credit_count', 'distinct_senders', 'ratio_to_average'] };
+    // RPT-301 (the task's case) is an RM alert; RPT-303 a P2P one; RPT-302 has none in the dataset.
+    const SCTX: TaskContextV2 = { ...CTX, dataset: { ...CTX.dataset!, versions: CTX.dataset!.versions.map((v) => ({ ...v, caseScenarios: { 'RPT-301': RM, 'RPT-303': P2P } })) } };
+    const scenarioScreen = (edit: (sections: Record<string, any>) => void = () => undefined, ctx: TaskContextV2 = SCTX) => {
+      const form = c1Form(null);
+      const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, any> } & Record<string, unknown>;
+      edit(out.sections);
+      return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: form, output: out, taskContext: ctx })} form={form} ctx={ctx} onSubmitted={() => undefined} initialSection="cases" />);
+    };
+    const RM_KEY = { trigger_verification: 'not_met', trigger_checks: [{ id: 'incoming_total', met: true }, { id: 'outflow_share', met: false }, { id: 'distinct_beneficiaries', met: null }] };
+
+    it('the Cases tab lists the checks of the case’s scenario, in its order, and names the scenario', () => {
+      const m = scenarioScreen((s) => (s.cases.cases[0].expected.outputs = RM_KEY));
+      expect(m).toContain('data-key-scenario="US-SCN-RM"');
+      expect(text(m)).toContain('The checks of this case’s scenario, US-SCN-RM.');
+      expect([...m.matchAll(/data-key-item="([a-z_]+)"/g)].map((x) => x[1])).toEqual(RM.checks);
+      expect(m).not.toContain('data-key-item="credit_count"');
+      expect(m).toMatch(/name="case-0-trigger_checks-outflow_share-met" checked=""\/>No/);
+      expect(m).toMatch(/name="case-0-trigger_checks-distinct_beneficiaries-met" checked=""\/>Can’t tell/);
+      expect(m).toMatch(/id="tab-cases"[^>]*data-tab-status="complete"/);
+      expect(m).not.toMatch(/skill/i);
+      expect(a11yProblems(m)).toEqual([]);
+    });
+
+    it('two cases of two scenarios: each lists its own checks; the tab waits for every one of them', () => {
+      const m = scenarioScreen((s) => {
+        s.cases.cases[0].expected.outputs = RM_KEY;
+        s.cases.cases.push({ ...structuredClone(s.cases.cases[0]), caseId: 'R01-03', baseFixture: { datasetAlias: 'uc3-cases', datasetVersion: 2, caseId: 'RPT-303' }, expected: { ...structuredClone(s.cases.cases[0].expected), outputs: { trigger_verification: 'met', trigger_checks: [{ id: 'credit_count', met: true }] } } });
+      });
+      expect([...m.matchAll(/data-key-item="([a-z_]+)"/g)].map((x) => x[1])).toEqual([...RM.checks, ...P2P.checks]);
+      expect(m).toContain('data-key-scenario="US-SCN-06-P2P"');
+      expect(m).not.toMatch(/id="tab-cases"[^>]*data-tab-status="complete"/);
+      expect(text(m)).toContain('R01-03: Trigger checks: distinct_senders met is needed');
+    });
+
+    it('before a fixture is chosen, the author is told the fixture’s scenario gives the checks', () => {
+      const m = scenarioScreen((s) => (s.cases.cases[0].baseFixture = null));
+      expect(text(m)).toContain('Choose the base fixture first: its scenario gives the checks.');
+      expect(m).not.toContain('data-key-item');
+    });
+
+    it('a fixture whose scenario the dataset doesn’t give: ask the PM; nothing is listed', () => {
+      const m = scenarioScreen((s) => (s.cases.cases[0].baseFixture = { datasetAlias: 'uc3-cases', datasetVersion: 1, caseId: 'RPT-302' }));
+      expect(text(m)).toContain('The project’s dataset doesn’t give the checks of this case’s scenario. Ask the PM.');
+      expect(m).not.toContain('data-key-item');
+    });
+
+    it('moving a case to a fixture of another scenario keeps only the values its own checks take', () => {
+      const keyFields = keyOutputFields(c1Form(null));
+      const c = { caseId: 'R01-02', baseFixture: { datasetAlias: 'uc3-cases', datasetVersion: 2, caseId: 'RPT-301' }, change: 'None (TEST).', expected: { decision: 'file', evidenceIds: [], state: [], events: [], criticalControls: [], outputs: { trigger_verification: 'met', trigger_checks: [...RM_KEY.trigger_checks, { id: 'credit_count', met: true }] } }, script: [] };
+      const toP2P = caseWithFixture(c, { datasetAlias: 'uc3-cases', datasetVersion: 2, caseId: 'RPT-303' }, keyFields, SCTX);
+      expect(toP2P.baseFixture?.caseId).toBe('RPT-303');
+      expect(toP2P.expected.outputs).toEqual({ trigger_verification: 'met', trigger_checks: [{ id: 'credit_count', met: true }] });
+      expect(toP2P.expected.decision).toBe('file');
+      // No fixture: nothing is known about the new case, so nothing is dropped.
+      expect(caseWithFixture(c, null, keyFields, SCTX).expected.outputs).toEqual(c.expected.outputs);
+      // A template without checks: the case is only moved.
+      expect(caseWithFixture(c, { datasetAlias: 'uc3-cases', datasetVersion: 2, caseId: 'RPT-303' }, [], SCTX).expected).toBe(c.expected);
+    });
   });
 });

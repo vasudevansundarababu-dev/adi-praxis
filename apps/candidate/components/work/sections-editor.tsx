@@ -6,6 +6,8 @@ import {
   applicableRuleIds,
   applyDocItems,
   authorFieldsOf,
+  caseKeyOutputFields,
+  caseScenarioFor,
   citationFieldsOf,
   controlsAllChecked,
   declaresDecision,
@@ -17,6 +19,7 @@ import {
   isAgentAnswerField,
   keyOutputFields,
   keyValueText,
+  outputsForCase,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
@@ -191,8 +194,9 @@ const keyChoiceText = (v: unknown) => {
 /**
  * D-191 (C1 trigger checks): the output values the template's criterion checks compare with this case's key, e.g. the
  * trigger result and each trigger check's met value (yes, no or can't tell). Hidden from the agent like the rest.
+ * D-193: the checks listed are this case's own, its scenario's (`fields` are the case's, `caseKeyOutputFields`).
  */
-function KeyOutputs({ id, name, fields, outputs, set, ro }: { id: string; name: string; fields: KeyOutputField[]; outputs: Record<string, unknown>; set: (v: Record<string, unknown> | undefined) => void; ro: boolean }) {
+function KeyOutputs({ id, name, fields, outputs, set, ro, fixtureChosen = true }: { id: string; name: string; fields: KeyOutputField[]; outputs: Record<string, unknown>; set: (v: Record<string, unknown> | undefined) => void; ro: boolean; fixtureChosen?: boolean }) {
   const put = (field: string, v: unknown) => {
     const next = { ...outputs };
     if (v === undefined) delete next[field];
@@ -222,6 +226,11 @@ function KeyOutputs({ id, name, fields, outputs, set, ro }: { id: string; name: 
           f.compare === 'by_id' ? (
             <fieldset key={f.field} className="min-w-0" data-key-output={f.field}>
               <legend className="text-sm">{f.label} *</legend>
+              {f.scenario && f.ids ? (
+                <p className="text-xs text-fg-muted" data-key-scenario={f.scenario}>
+                  The checks of this case’s scenario, {f.scenario}.
+                </p>
+              ) : null}
               {f.ids ? (
                 f.ids.flatMap((itemId) =>
                   (f.match ?? []).map((m) => {
@@ -242,6 +251,10 @@ function KeyOutputs({ id, name, fields, outputs, set, ro }: { id: string; name: 
                     );
                   }),
                 )
+              ) : f.idsMissing ? (
+                <p className="text-xs text-warning">The project’s dataset doesn’t give the checks of this case’s scenario. Ask the PM.</p>
+              ) : !fixtureChosen ? (
+                <p className="text-xs text-fg-muted">Choose the base fixture first: its scenario gives the checks.</p>
               ) : (
                 <p className="text-xs text-warning">The template’s output contract doesn’t list the ids of {f.label}. Ask the PM.</p>
               )}
@@ -269,6 +282,18 @@ function KeyOutputs({ id, name, fields, outputs, set, ro }: { id: string; name: 
   );
 }
 
+/**
+ * D-193: a case moved to another base fixture. Its key keeps only the values the new case's own scenario checks take:
+ * another scenario's checks don't apply to it. Pure.
+ */
+export function caseWithFixture(c: TaskCase, baseFixture: TaskCase['baseFixture'], keyFields: KeyOutputField[], ctx: TaskContextV2): TaskCase {
+  const e = c.expected ?? NEW_CASE.expected;
+  if (!keyFields.length || !e.outputs) return { ...c, baseFixture };
+  const outputs = outputsForCase(caseKeyOutputFields(keyFields, caseScenarioFor(ctx, baseFixture)), e.outputs);
+  const { outputs: _, ...rest } = e;
+  return { ...c, baseFixture, expected: outputs ? { ...rest, outputs } : rest };
+}
+
 function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, keyFields = [], set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; keyFields?: KeyOutputField[]; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
   const e = c.expected ?? NEW_CASE.expected;
   const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
@@ -280,7 +305,9 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
   // Only the task's bank entity's fixtures, when Studio's manifest says whose each fixture is (contracts-e022 §6, P1).
   const shown = ds?.versions.find((v) => v.version === version);
   const fixtures = (shown?.caseIds ?? []).filter((x) => !entity || !shown?.caseEntities[x] || shown.caseEntities[x] === entity);
-  const fixture = (caseId: string, v = version) => set({ ...c, baseFixture: caseId && ds && v !== undefined ? { datasetAlias: ds.alias, datasetVersion: v, caseId } : null });
+  // D-193: the key's checks are this case's scenario's.
+  const caseFields = keyFields.length ? caseKeyOutputFields(keyFields, caseScenarioFor(ctx, c.baseFixture)) : keyFields;
+  const fixture = (caseId: string, v = version) => set(caseWithFixture(c, caseId && ds && v !== undefined ? { datasetAlias: ds.alias, datasetVersion: v, caseId } : null, keyFields, ctx));
   return (
     <details open className="rounded-md border border-line p-3" data-case={c.caseId || i}>
       <summary className="cursor-pointer text-sm font-semibold">{name}</summary>
@@ -372,7 +399,7 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
               <p className="mt-1 text-xs text-fg-muted">The rubric has no critical failures yet.</p>
             )}
           </fieldset>
-          {keyFields.length > 0 && <KeyOutputs id={id} name={name} fields={keyFields} outputs={e.outputs ?? {}} set={(v) => setE({ outputs: v })} ro={ro} />}
+          {keyFields.length > 0 && <KeyOutputs id={id} name={name} fields={caseFields} outputs={e.outputs ?? {}} set={(v) => setE({ outputs: v })} ro={ro} fixtureChosen={!ds || !!c.baseFixture} />}
         </div>
         {tools ? (
           <div className="mt-3">

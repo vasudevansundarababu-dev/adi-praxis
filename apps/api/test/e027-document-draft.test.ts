@@ -9,7 +9,7 @@ import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { MockSupportAssistant } from '../src/support/assistant';
-import { MockDocumentAuthor, DocumentAuthorUnavailableError, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
+import { MockDocumentAuthor, DocumentAuthorUnavailableError, fitUser, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
 import { briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { docxWithText } from './documents';
@@ -555,5 +555,41 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     const plain = briefFor(profileV2ById(UC2_PROFILE_ID)!, ctx);
     expect(plain.keyOutputs).toEqual([]);
     expect(JSON.parse(proposeUser(plain, { name: 'write-up.docx', text: 'TEST' }, fit)).template).not.toHaveProperty('keyOutputs');
+  });
+
+  it('D-193 (the C1 contract §9): each case is kept to its own scenario’s checks, and the model is given each case’s checks', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const { registerProfileV2 } = await import('@praxis/shared');
+    const C1 = { kind: 'field_match', params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }, { field: 'trigger_checks', from_key: 'outputs.trigger_checks', compare: 'by_id', id_field: 'id', match: ['met'] }] }, summary: 'Trigger result and each trigger check’s met value equal the key.' };
+    // §9: the id is a plain string; the case's scenario gives the ids.
+    const contract = { type: 'object', properties: { decision: { enum: ['recommend_closure', 'route_filing_review', 'keep_open_for_evidence'] }, trigger_verification: { type: 'string', enum: ['met', 'not_met', 'unable_to_verify'] }, trigger_checks: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, met: { type: ['boolean', 'null'] } } } } } };
+    const base = uc2Profile({ profileId: 'test-aml-uc2-doc-d193', outputContract: contract }) as Record<string, unknown> & { declaredScale: Record<string, unknown> };
+    registerProfileV2({ ...base, declaredScale: { ...base.declaredScale, criterionChecks: [{ id: 'C1', check: C1 }] } });
+    const f = profileV2ById('test-aml-uc2-doc-d193')!;
+    const RM = { id: 'US-SCN-RM', version: '1', checks: ['incoming_total', 'outflow_share', 'distinct_beneficiaries'] };
+    const P2P = { id: 'US-SCN-06-P2P', version: '1', checks: ['credit_count', 'distinct_senders', 'ratio_to_average'] };
+    const sctx: TaskContextV2 = { ...ctx, dataset: { ...ctx.dataset!, versions: ctx.dataset!.versions.map((v) => ({ ...v, caseScenarios: { 'INV-101': RM, 'INV-201': P2P } })) } };
+    const quote = { kind: 'document', ref: 'write-up, page 2', quote: 'Inflows of 40,000 then most of it sent on to six payees (TEST).' };
+    const proposal = { cases: [{ tab: 'cases', caseId: 'INV-101', decision: 'route_filing_review', outputs: { trigger_verification: 'met', trigger_checks: [{ id: 'credit_count', met: true }, { id: 'outflow_share', met: true }, { id: 'incoming_total', met: true }] }, outputsSource: quote }] };
+    const outputsOf = (r: ReturnType<typeof itemsFromProposal>) => r.items.filter((i) => i.target.kind === 'case').map((i) => (i.value as { expected: { outputs?: unknown } }).expected.outputs);
+    // INV-101 is an RM alert: only its checks survive, in its scenario's order; a P2P check is named and dropped.
+    const r = itemsFromProposal(f, sctx, proposal);
+    expect(outputsOf(r)).toEqual([{ trigger_verification: 'met', trigger_checks: [{ id: 'incoming_total', met: true }, { id: 'outflow_share', met: true }] }]);
+    expect(r.dropped).toContain('Case INV-101: Trigger checks: “credit count” isn’t one of the checks of scenario US-SCN-RM (incoming_total, outflow_share, distinct_beneficiaries).');
+    // A dataset that gives no scenario for the case: no check value is kept, and the SME is told why.
+    const none = itemsFromProposal(f, ctx, proposal);
+    expect(outputsOf(none)).toEqual([{ trigger_verification: 'met' }]);
+    expect(none.dropped).toContain('Case INV-101: the project’s dataset doesn’t give the checks of this case’s scenario, so no Trigger checks value was kept.');
+    // The request: each case with its own checks; the fit check's case list is as before.
+    const fit: DocFit = { fits: true, summary: 'TEST', reasons: [], covers: [] };
+    const doc = { name: 'write-up.docx', text: 'TEST' };
+    const brief = briefFor(f, sctx);
+    expect(brief.cases.find((c) => c.caseId === 'INV-101')).toMatchObject({ checks: RM.checks });
+    expect(brief.cases.find((c) => c.caseId === 'INV-201')).toMatchObject({ checks: P2P.checks });
+    expect(JSON.parse(proposeUser(brief, doc, fit)).dataset.cases.find((c: { caseId: string }) => c.caseId === 'INV-101').checks).toEqual(RM.checks);
+    expect(JSON.parse(fitUser(brief, doc)).project.cases.some((c: Record<string, unknown>) => 'checks' in c)).toBe(false);
+    expect(PROPOSE_SYSTEM).toContain('a "by_id" field is a list with one item per id: the case\'s own "checks" (dataset.cases) when it has them, else the field\'s "ids"');
+    // Without scenarios, a case carries no checks in the request.
+    expect(briefFor(f, ctx).cases.some((c) => 'checks' in c)).toBe(false);
   });
 });

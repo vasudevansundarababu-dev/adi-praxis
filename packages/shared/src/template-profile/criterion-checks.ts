@@ -6,7 +6,9 @@ import { checkKeyFields, type TemplateProfileV2 } from './v2';
  * - `compare: "exact"`: one value, e.g. trigger_verification = met | not_met | unable_to_verify;
  * - `compare: "by_id"`: a list matched on `id_field`, each key item giving its `match` fields, e.g. trigger_checks =
  *   [{id: credit_count, met: true}, …]. `met` null means "can't tell" (strict: null is not false).
- * The output contract gives the allowed values and ids. The object holds only the fields a check compares. Pure.
+ * The output contract gives the allowed values. D-193 (the contract's §9, owner 2 Dec ~16:40 CST): a by_id list's ids
+ * are each case's own, its alert scenario's `parameters.checks` (see `caseKeyOutputFields`); the contract's ids, when
+ * it still lists them, are the fallback. The object holds only the fields a check compares. Pure.
  */
 export interface KeyOutputField {
   /** The checked criterion (C1) and its check's summary, shown verbatim. */
@@ -25,6 +27,12 @@ export interface KeyOutputField {
   match?: string[];
   /** by_id: per compared item field, whether "can't tell" (null) is allowed. */
   nullable?: Record<string, boolean>;
+  /** D-193, by_id, one case's fields only: the case's scenario, when `ids` are its checks. */
+  scenario?: string;
+  /** D-193, by_id: the case's scenario checks that the output contract's own ids leave out. */
+  outsideContract?: string[];
+  /** D-193, by_id: the project's dataset gives no checks for the case's scenario, and the contract lists no ids. */
+  idsMissing?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -59,16 +67,87 @@ export function keyOutputFields(form: Pick<TemplateProfileV2, 'declaredScale' | 
   return out;
 }
 
+/**
+ * D-193 (the C1 contract's §9): one case's alert scenario and its checks (`parameters.checks`, verbatim and in the
+ * scenario's order), as Studio's dataset version gives them per case: `cases[].scenario`, the "case scenario checks"
+ * interface, in the strict form Studio's schema gives it (studio-case-scenario-checks.md, 2 Dec): `id` and `version`
+ * required strings of 1–80 characters; `checks` optional (absent when the scenario record has none), 1–20 unique
+ * non-empty strings of at most 80 characters. Taken whole when it fits, otherwise ignored whole: never read half. A
+ * case with no alert has no scenario. Pure.
+ */
+export interface CaseScenario {
+  id: string;
+  version: string;
+  checks?: string[];
+}
+export function caseScenarioOf(v: unknown): CaseScenario | null {
+  const text = (x: unknown): x is string => typeof x === 'string' && x.length >= 1 && x.length <= 80;
+  if (!isObj(v) || !text(v.id) || !text(v.version)) return null;
+  if (v.checks === undefined) return { id: v.id, version: v.version };
+  const checks = v.checks;
+  if (!Array.isArray(checks) || !checks.length || checks.length > 20 || !checks.every(text) || new Set(checks).size !== checks.length) return null;
+  return { id: v.id, version: v.version, checks: [...checks] };
+}
+
+/**
+ * D-193: one case's key fields. A by_id list takes the case's scenario checks as its ids, in the scenario's order (any
+ * the contract's own ids leave out are named in `outsideContract`). `scenario` undefined (no case, or no project data to
+ * read) leaves the template's fields as they are; null, or a scenario without checks (the dataset gives none for this
+ * case), keeps the contract's ids when it lists them and otherwise marks the list `idsMissing`. Only a template whose
+ * criterion check compares a by_id list has such a list, so a template without one (UC4's, KYC's) is never asked for
+ * checks, whatever its cases' scenarios. Pure.
+ */
+export function caseKeyOutputFields(fields: KeyOutputField[], scenario: CaseScenario | null | undefined): KeyOutputField[] {
+  if (scenario === undefined) return fields;
+  const checks = scenario?.checks?.length ? scenario.checks : null;
+  return fields.map((f) => {
+    if (f.compare !== 'by_id') return f;
+    if (!checks) return f.ids ? f : { ...f, idsMissing: true };
+    const outside = f.ids ? checks.filter((c) => !f.ids!.includes(c)) : [];
+    return { ...f, ids: [...checks], scenario: scenario!.id, ...(outside.length ? { outsideContract: outside } : {}) };
+  });
+}
+
+/**
+ * D-193: a case's key once its fixture changes: a by_id list keeps only the items of the new case's checks (another
+ * scenario's checks don't apply to it); every other value is kept. Undefined when nothing is left. Pure.
+ */
+export function outputsForCase(fields: KeyOutputField[], outputs: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!outputs) return outputs;
+  const res: Record<string, unknown> = { ...outputs };
+  for (const f of fields) {
+    const v = res[f.field];
+    if (f.compare !== 'by_id' || !f.ids || !f.idField || !Array.isArray(v)) continue;
+    const kept = v.filter((x) => isObj(x) && typeof x[f.idField!] === 'string' && f.ids!.includes(x[f.idField!] as string));
+    if (kept.length) res[f.field] = kept;
+    else delete res[f.field];
+  }
+  return Object.keys(res).length ? res : undefined;
+}
+
+/** D-193: "the checks of scenario X (a, b)" or the contract's ids, as a problem names the ids allowed. */
+const idsText = (f: KeyOutputField) => (f.scenario ? `the checks of scenario ${f.scenario} (${(f.ids ?? []).join(', ')})` : (f.ids ?? []).join(', '));
+
 /** How a compared value reads to the author: yes, no, can't tell, or the value in words. */
 export const keyValueText = (v: unknown): string => (v === true ? 'yes' : v === false ? 'no' : v === null ? 'can’t tell' : typeof v === 'string' ? v.replace(/_/g, ' ') : JSON.stringify(v));
 
-/** What the author must still give in one case's `expected.outputs` (empty when it is complete). */
-export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, name: string): { field: string; message: string }[] {
+/**
+ * What the author must still give in one case's `expected.outputs` (empty when it is complete). D-193: with one case's
+ * fields (`caseKeyOutputFields`), a list whose checks the dataset doesn't give, or whose scenario checks the contract
+ * doesn't allow, is the template's to fix (`owner`), not the author's.
+ */
+export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, name: string): { field: string; message: string; owner?: 'template' }[] {
   const o = isObj(outputs) ? outputs : {};
-  const out: { field: string; message: string }[] = [];
+  const out: { field: string; message: string; owner?: 'template' }[] = [];
   for (const f of fields) {
     const v = o[f.field];
     const by = `${f.criterionId} checks it`;
+    if (f.compare === 'by_id' && f.idsMissing) {
+      out.push({ field: f.field, message: `${name}: the project’s dataset doesn’t give the checks of this case’s scenario, so ${f.label} can’t be listed; ask the PM`, owner: 'template' });
+      continue;
+    }
+    if (f.compare === 'by_id' && f.outsideContract?.length)
+      out.push({ field: f.field, message: `${name}: ${f.label}: scenario ${f.scenario} checks ${f.outsideContract.join(', ')}, which the template’s output contract doesn’t allow; ask the PM`, owner: 'template' });
     if (f.compare !== 'by_id') {
       if (v === undefined || v === null || v === '') out.push({ field: f.field, message: `${name}: ${f.label} is needed (${by})` });
       else if (f.values && !f.values.includes(String(v))) out.push({ field: f.field, message: `${name}: ${f.label}: “${keyValueText(v)}” is not one of ${f.values.map(keyValueText).join(', ')}` });
@@ -90,14 +169,15 @@ export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, n
         if (!found.length || val === undefined || (val === null && !f.nullable?.[m]) || (val !== null && typeof val !== 'boolean')) out.push({ field: f.field, message: `${name}: ${f.label}: ${id} ${m} is needed (${allowed}; ${by})` });
       }
     }
-    if (f.ids) for (const x of items) if (typeof x[idField] === 'string' && !f.ids.includes(x[idField] as string)) out.push({ field: f.field, message: `${name}: ${f.label}: ${String(x[idField])} is not one of ${f.ids.join(', ')}` });
+    if (f.ids) for (const x of items) if (typeof x[idField] === 'string' && !f.ids.includes(x[idField] as string)) out.push({ field: f.field, message: `${name}: ${f.label}: ${String(x[idField])} is not one of ${idsText(f)}` });
   }
   return out;
 }
 
 /**
  * The key's `outputs` for the export (contracts-e022 §8 addition): only the fields a check compares; a by_id list keeps
- * each item's id and compared fields, in the contract's order of ids. Null when the template checks none.
+ * each item's id and compared fields, in the order of its ids (D-193: with one case's fields, its scenario's order). Null
+ * when the template checks none.
  */
 export function keyOutputsOf(fields: KeyOutputField[], outputs: unknown): Record<string, unknown> | null {
   if (!fields.length || !isObj(outputs)) return null;
@@ -134,9 +214,9 @@ export function keyOutputsText(fields: KeyOutputField[], outputs: unknown): stri
 
 /**
  * D-191: a proposed `outputs` (the AI's, from the SME's document) kept to the template's checks: an exact field only
- * with one of the contract's values; a by_id list only with the contract's ids, each compared field true, false, or
- * null where the contract allows "can't tell"; nothing else (an observed value is not graded). Each value left out is
- * named, so the SME knows to pick it on the tab. Pure.
+ * with one of the contract's values; a by_id list only with its ids (D-193: with one case's fields, the checks of the
+ * case's scenario), each compared field true, false, or null where the contract allows "can't tell"; nothing else (an
+ * observed value is not graded). Each value left out is named, so the SME knows to pick it on the tab. Pure.
  */
 export function cleanKeyOutputs(fields: KeyOutputField[], raw: unknown, name: string): { outputs: Record<string, unknown> | null; dropped: string[] } {
   const dropped: string[] = [];
@@ -152,14 +232,14 @@ export function cleanKeyOutputs(fields: KeyOutputField[], raw: unknown, name: st
     }
     const idField = f.idField!;
     if (!f.ids) {
-      dropped.push(`${name}: the template’s output contract doesn’t list the ids of ${f.label}, so none was kept.`);
+      dropped.push(f.idsMissing ? `${name}: the project’s dataset doesn’t give the checks of this case’s scenario, so no ${f.label} value was kept.` : `${name}: the template’s output contract doesn’t list the ids of ${f.label}, so none was kept.`);
       continue;
     }
     const items: Record<string, unknown>[] = [];
     for (const x of Array.isArray(v) ? v.filter(isObj) : []) {
       const id = x[idField];
       if (typeof id !== 'string' || !f.ids.includes(id)) {
-        dropped.push(`${name}: ${f.label}: “${keyValueText(id ?? '')}” isn’t one of ${f.ids.join(', ')}.`);
+        dropped.push(`${name}: ${f.label}: “${keyValueText(id ?? '')}” isn’t one of ${idsText(f)}.`);
         continue;
       }
       if (items.some((y) => y[idField] === id)) continue;

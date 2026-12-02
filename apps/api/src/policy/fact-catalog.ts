@@ -77,6 +77,17 @@ export function templateBoundFacts(anvilSpec: unknown): { factCatalog: string; f
   return { factCatalog: typeof b.fact_catalog === 'string' ? b.fact_catalog : '', facts: b.facts.filter(isObj).map((f) => String(f.fact ?? '')).filter(Boolean) };
 }
 
+/**
+ * D-189 (UC1 US Policy page, 2 Dec 2026): a project builds a policy library when its template binds the environment's
+ * facts (D-091), or binds the environment's fact catalog by name with no facts yet: Studio's AML templates bind
+ * `aml-test.facts@1` with `facts: []` (D-162), and they build libraries all the same. A fact catalog the project loads
+ * on its own, for clause conditions, still doesn't count, and neither does a binding with no catalog name and no facts.
+ */
+export function buildsPolicyLibrary(anvilSpec: unknown): boolean {
+  const b = templateBoundFacts(anvilSpec);
+  return !!b && (b.facts.length > 0 || b.factCatalog.trim() !== '');
+}
+
 /** The project's approved (Reviewed) clause versions, each with its condition in plain language and whether the template binds every fact it needs. */
 export async function approvedClauses(tx: Db | Tx, clientId: string, projectId: string, anvilSpec: unknown) {
   const catalog = await projectFactCatalog(tx, projectId);

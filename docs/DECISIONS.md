@@ -3337,6 +3337,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Screen:** Library setup says "It has no facts, so the rules here have no conditions." for a loaded catalog with none.
 - **Unchanged:** facts with no name give a project-scope catalog; no bindings give nothing to start from; a project that already has a catalog is untouched (loading is refused once it has one), KYC project f66dbf90 among them. The approval route stays as in D-091: with no bound facts, rules are approved with the Apply tick. No migration.
 - **Also found:** Authoring’s rule ids carry an `R-` prefix, so a rule keyed `AML-TEST-ESC-01` is `R-AML-TEST-ESC-01` in the revision. The worked examples’ TEST rule ids need no change: a template’s own examples are checked without a project, so not against any library.
+- **Superseded in part by D-189 (proposed, 2 Dec 2026), if the owner takes it:** the approval-route line. A template that binds the environment’s catalog with no facts would build a library, so its projects would approve rules in the review queue.
 
 ## D-163: a rule can be added by hand on the Policy page; a saved setup section can be confirmed at once (the UC2–UC4 rehearsal; 1 Dec 2026)
 - **Found by the rehearsal, as the TEST PM, on screens:**
@@ -3959,3 +3960,28 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Still strict: `New_York` doesn't match `New York`, `NewYork` or `New*York`, and `snake case` doesn't match `snake_case`.
 - **Effect:** A1 now quotes such a paragraph with single spaces, like any other. The resolver is shared by extraction (the policy worker) and by rule edits (the API): both take it when they restart.
 - **Unchanged:** quotes already saved, and their resolutions.
+
+## D-189 (proposed, not merged): a template that binds the environment's fact catalog builds a policy library, even before it has facts (the UC1 US Policy page; 2 Dec 2026)
+- **Why:** UC1 US project 3dacf985 opened its Policy page as a plain project, not with the five tabs (D-199).
+  - The plain page has the rule table with "Apply to project" ticks, then the review queue, then "Library setup", with Export at its foot. There is no Export & publish tab.
+  - D-091 counts a project as building a policy library when its template binds the environment's facts.
+  - Studio's AML templates (UC1 US-A2, and the TEST UC2–UC4 ones) bind `aml-test.facts@1` with `facts: []`, because their rules have no conditions (D-162). So they counted as plain projects.
+  - D-162 kept that route on purpose ("with no bound facts, rules are approved with the Apply tick").
+- **Options:**
+  - (a) A template that binds the environment's catalog by name, with or without facts, builds a library.
+    - Pros: one test for the Policy page, the rule page, the Policies tab's redirect and the approval gate; no Studio change; no data change.
+    - Cons: these projects approve rules in the review queue, where a flagged rule can't be ticked.
+  - (b) The five tabs for such projects, keeping the Apply tick. Cons: the Review rules tab is the review queue, so the page would have two ways to approve a rule.
+  - (c) Studio binds facts in the AML templates. Cons: the AML catalog has no facts to bind; a Studio release for each template.
+- **Proposed: (a).** Built on 2 Dec and parked on branch `d189-library-route`, for the owner's flow decision. It is merged and deployed only on the owner's go.
+- **Now:** `buildsPolicyLibrary` (fact-catalog.ts) is the one test, used by the approval route and the review queue. It passes on bound facts, or on the catalog by name.
+- **Still doesn't count:**
+  - a fact catalog the project loads on its own, for clause conditions (D-091);
+  - a binding with no catalog name and no facts.
+- **Who it moves (a read-only count on 2 Dec):**
+  - the 3 projects on "AML UC1 · Alert Triage (L1) · US-A2" v1 (ecf902f9, 4a3ca0ce, 3dacf985);
+  - the 6 projects on the TEST AML UC2–UC4 templates.
+  - Rules they approved with the tick stay approved. Their published rule sets and library revisions don't change.
+- **Unchanged:**
+  - KYC: KYC onboarding v6 (f66dbf90) binds 3 facts and KYC Judgment v1 binds 22 to 24, so both were library projects already.
+  - No migration.

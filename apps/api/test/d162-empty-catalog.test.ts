@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
-import { templateCatalog } from '../src/policy/fact-catalog';
+import { buildsPolicyLibrary, templateCatalog } from '../src/policy/fact-catalog';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
 
@@ -51,7 +51,7 @@ beforeEach(async () => {
 });
 
 describe('D-162: the environment’s catalog with no facts', () => {
-  it('loads under the template’s exact name, audited; rules are approved with the Apply tick, as for any project without bound facts', async () => {
+  it('loads under the template’s exact name, audited; the project builds a library, so its rules are approved in the review queue (D-189)', async () => {
     await bind({ fact_catalog: 'aml-test.facts@1', facts: [] });
     const r = await load();
     expect(r.statusCode, r.body).toBe(201);
@@ -60,7 +60,8 @@ describe('D-162: the environment’s catalog with no facts', () => {
     expect(cat.catalog).toEqual({ schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'aml-test.facts', version: 1, owner: { kind: 'environment_version', id: 'aml-test.facts@1' }, facts: [] });
     const audit = await db.auditEvent.findFirstOrThrow({ where: { action: 'policy.fact_catalog_saved' } });
     expect(audit.after).toMatchObject({ version: 1, catalog: 'aml-test.facts@1', facts: [], from: 'template' });
-    expect((await api(pmCookie).get(`/projects/${projectId}/policy/review-queue`)).json().approvalRoute).toBe('apply_tick');
+    // D-189 (2 Dec 2026): was 'apply_tick' under D-162; a template binding the environment's catalog builds a library.
+    expect((await api(pmCookie).get(`/projects/${projectId}/policy/review-queue`)).json().approvalRoute).toBe('review_queue');
     // Loading again is refused: the project has its catalog.
     expect((await load()).statusCode).toBe(409);
   });
@@ -116,6 +117,52 @@ describe('D-162: the environment’s catalog with no facts', () => {
     expect(r.json()).toEqual({ version: 1, catalog: 'project.facts@1', facts: ['alert_kind'] });
     const cat = (await api(pmCookie).get(`/projects/${projectId}/policy/fact-catalog`)).json().catalog;
     expect(cat).toMatchObject({ catalog_id: 'project.facts', owner: { kind: 'project_scope', id: projectId } });
+  });
+});
+
+describe('D-189: a template that binds the environment’s catalog with no facts builds a policy library', () => {
+  const rule = async (ruleKey: string, library: Record<string, unknown>) => {
+    const d = await api(pmCookie).post(`/projects/${projectId}/policy/documents/text`, { title: `TEST bank policy ${ruleKey} (synthetic)`, text: BANK, format: 'txt', granularity: 'line', jurisdiction: 'US', effectiveFrom: '2026-01-01' });
+    expect(d.statusCode, d.body).toBe(201);
+    const quote = BANK.split('\n')[1]!;
+    const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId: d.json().version.id, ruleKey, body: { ...BASE, title: 'Escalate for filing review', requirement: quote, condition: null, library }, citations: [{ fieldPath: 'requirement', role: 'supports', quote }] });
+    expect(r.statusCode, r.body).toBe(201);
+    return r.json() as { ruleId: string; contentHash: string };
+  };
+
+  it('its project takes the review-queue route: the queue and the rule page say so, and a flagged rule can’t be ticked', async () => {
+    await bind({ fact_catalog: 'aml-test.facts@1', facts: [] });
+    expect((await api(pmCookie).get(`/projects/${projectId}/policy/review-queue`)).json().approvalRoute).toBe('review_queue');
+    const flagged = await rule('AML-TEST-ESC-02', { kind: 'policy' });
+    const page = (await api(pmCookie).get(`/projects/${projectId}/policy/rules/${flagged.ruleId}`)).json();
+    expect(page.approvalRoute).toBe('review_queue');
+    expect(page.library).not.toBeNull();
+    const tick = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${flagged.ruleId}/applied`, { applied: true, expectedContentHash: flagged.contentHash });
+    expect(tick.statusCode, tick.body).toBe(409);
+    expect(tick.json().error).toBe('RULE_FLAGGED');
+    expect((await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: flagged.ruleId } })).state).not.toBe('REVIEWED');
+  });
+
+  it('unchanged: no bindings, or a binding with no catalog name and no facts, keeps the Apply tick', async () => {
+    expect((await api(pmCookie).get(`/projects/${projectId}/policy/review-queue`)).json().approvalRoute).toBe('apply_tick');
+    await bind({ facts: [] });
+    expect((await api(pmCookie).get(`/projects/${projectId}/policy/review-queue`)).json().approvalRoute).toBe('apply_tick');
+    const plain = await rule('AML-TEST-ESC-03', { kind: 'policy' });
+    const tick = await api(pmCookie).put(`/projects/${projectId}/policy/rules/${plain.ruleId}/applied`, { applied: true, expectedContentHash: plain.contentHash });
+    expect(tick.statusCode, tick.body).toBe(200);
+  });
+
+  it('buildsPolicyLibrary (pure): bound facts, or the catalog by name; nothing else', () => {
+    const spec = (policy_bindings: Record<string, unknown>) => ({ execution: { policy_bindings } });
+    expect(buildsPolicyLibrary(spec({ fact_catalog: 'aml-test.facts@1', facts: [] }))).toBe(true);
+    expect(buildsPolicyLibrary(spec({ fact_catalog: 'kyc-judgment-openenv.facts@1', facts: [{ fact: 'customer_type' }] }))).toBe(true);
+    expect(buildsPolicyLibrary(spec({ facts: [{ fact: 'customer_type' }] }))).toBe(true);
+    expect(buildsPolicyLibrary({ policies: { policy_bindings: { fact_catalog: 'aml-test.facts@1', facts: [] } } })).toBe(true);
+    expect(buildsPolicyLibrary(spec({ facts: [] }))).toBe(false);
+    expect(buildsPolicyLibrary(spec({ fact_catalog: '  ', facts: [] }))).toBe(false);
+    expect(buildsPolicyLibrary(spec({ fact_catalog: 'aml-test.facts@1' }))).toBe(false);
+    expect(buildsPolicyLibrary(null)).toBe(false);
+    expect(buildsPolicyLibrary({ execution: {} })).toBe(false);
   });
 });
 

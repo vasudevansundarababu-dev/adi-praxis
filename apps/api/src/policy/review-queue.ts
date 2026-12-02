@@ -1,6 +1,6 @@
 import { conditionFacts, conditionLabel, conditionProblems, jurisdictionProblem, PolicyRuleBody, type FactCatalog } from '@praxis/shared';
 import type { Db, Tx } from '../db';
-import { conditionCatalog, templateBoundFacts } from './fact-catalog';
+import { buildsPolicyLibrary, conditionCatalog } from './fact-catalog';
 import { currentVersions, definitionProblems, evidenceProblems, inheritedEffectiveFrom, reviewProblems } from './rules';
 import { blockingProblems } from './backing';
 import { currentExclusions, suggestedReason, unsure } from './exclusion';
@@ -197,8 +197,8 @@ async function context(tx: Db | Tx, projectId: string, items: Current[]): Promis
   // Owner, 27 Nov 2026: answering a question settles it (the answer is kept verbatim, with who and when).
   const answered = new Map<string, Set<string>>();
   for (const a of answers) answered.set(a.ruleId, new Set([...(answered.get(a.ruleId) ?? []), a.question.trim()]));
-  // The same test as approvalRoute (D-091): the template binds the environment's facts.
-  const libraryProject = (templateBoundFacts(project?.template?.anvilSpec ?? null)?.facts.length ?? 0) > 0;
+  // The same test as approvalRoute (D-091, D-189): the template binds the environment's facts or its fact catalog.
+  const libraryProject = buildsPolicyLibrary(project?.template?.anvilSpec ?? null);
   const latestIds = new Set(ids);
   const cov = new Map<string, Context['coverage'] extends Map<string, infer V> ? V : never>();
   for (const c of coverage) cov.set(`${c.ruleVersionId}:${c.contentHash}`, { status: c.status, gaps: c.gaps, environmentVersionId: c.environmentVersionId, checkedAt: c.checkedAt });

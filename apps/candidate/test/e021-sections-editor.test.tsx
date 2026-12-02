@@ -471,3 +471,21 @@ describe('D-171 (E-027 §6): the Applicable rules tab', () => {
     expect(text(none)).toContain('Pick the task’s rules on the Applicable rules tab first');
   });
 });
+
+describe('D-174 (A2): the agent’s answer form has no tab', () => {
+  it('an output section of answer fields only gets no tab; its fields show read-only on the Cases tab', () => {
+    const answerForm = TemplateProfileV2Schema.parse({
+      ...FORM,
+      outputContract: { properties: { decision: { enum: ['file', 'no_file', 'pending_approval'] } }, required: ['decision'] },
+      sections: FORM.sections.flatMap((x) => (x.key === 'cases' ? [{ key: 'outcome', title: 'Output', kind: 'output', level: 'task', fields: [f('decision', 'pick_list', 'Decision', { role: 'output', options: [{ value: 'file', label: 'File' }, { value: 'no_file', label: 'Do not file' }] }), f('rationale', 'long_text', 'Rationale', { role: 'output' })] }, x] : [x])),
+    });
+    expect(taskTabsOf(answerForm).map((t) => t.key)).not.toContain('outcome');
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: answerForm })} form={answerForm} ctx={CTX} onSubmitted={() => undefined} initialSection="cases" />);
+    const t = text(m);
+    expect(m).not.toContain('id="tab-outcome"');
+    expect(m).toContain('data-answer-field="decision"');
+    expect(t).toContain('Decision * File · Do not file');
+    expect(t).toContain('Rationale long text');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+});

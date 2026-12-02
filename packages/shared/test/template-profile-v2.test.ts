@@ -520,3 +520,21 @@ describe('D-173 (A2 §2): the regulations library', () => {
     expect(RuleLibraryMeta.safeParse({ implementsRegulation: 'not an id!' }).success).toBe(false);
   });
 });
+
+describe('D-174 (A2): a field with role "output" is the agent’s answer form', () => {
+  const withOutput = (fields: unknown[]) => parsed(form({}, [...(form().sections as Record<string, unknown>[]).flatMap((x) => (x.key === 'cases' ? [{ key: 'outcome', title: 'Output', kind: 'output', level: 'task', fields }, x] : [x]))]));
+
+  it('the SME is not asked for it, a task is not checked for it, and it never reaches the agent', () => {
+    const f = withOutput([field('decision', 'pick_list', 'Decision', { required: true, role: 'output', options: [{ value: 'close', label: 'Close' }, { value: 'escalate', label: 'Escalate' }] }), field('rationale', 'long_text', 'Rationale', { required: true, role: 'output' })]);
+    expect(messages(f, output())).toEqual([]);
+    const drafted = { ...output(), sections: { ...output().sections, outcome: { decision: 'escalate', rationale: 'An expected answer (TEST)' } } };
+    expect(taskBodySectionsV2(f, drafted)).not.toHaveProperty('outcome');
+    expect(JSON.stringify(agentViewV2(f, drafted, ctx()))).not.toContain('An expected answer (TEST)');
+  });
+
+  it('a field without the role stays the SME’s, as UC2–UC4’s deliverable', () => {
+    const f = withOutput([field('deliverable', 'long_text', 'Deliverable', { required: true })]);
+    expect(messages(f, output())).toContain('author|Deliverable: required');
+    expect(taskBodySectionsV2(f, { ...output(), sections: { ...output().sections, outcome: { deliverable: 'A memo (TEST)' } } }).outcome).toEqual({ deliverable: 'A memo (TEST)' });
+  });
+});

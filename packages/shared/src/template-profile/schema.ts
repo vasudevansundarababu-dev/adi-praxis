@@ -80,7 +80,10 @@ export interface TemplateProfileField {
   example?: string;
   required?: RequiredRule;
   visibility?: FieldVisibility;
-  /** E-009 field role (v2 forms, sections by kind): what the value is for. Metadata only; never changes checks. */
+  /**
+   * E-009 field role (v2 forms, sections by kind): what the value is for. Metadata, except `output` (D-174, A2): such a
+   * field is the agent's answer form, so the SME never fills it, a task isn't checked for it, and it is never sent.
+   */
   role?: ProfileFieldRole;
   /** pick_list / multi_select values; tool_call: the allowed tools; evidence_record: the evidence types. */
   options?: PickOption[];

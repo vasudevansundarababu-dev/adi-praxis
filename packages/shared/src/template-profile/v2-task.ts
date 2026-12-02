@@ -303,6 +303,15 @@ export function applicableRuleIds(form: TemplateProfileV2, output: unknown): Set
   return new Set(citationFieldsOf(s).flatMap((f) => (Array.isArray(c[f.key]) ? (c[f.key] as unknown[]) : []).flatMap((it) => (isObj(it) && str(it.ruleId) ? [str(it.ruleId)] : []))));
 }
 
+/**
+ * D-174 (A2, UC1's task form): a field with role "output" is the agent's answer form (UC1's outcome section: alert id,
+ * decision, rationale…), not something the SME writes. The SME gets no input for it, a task isn't checked for it, and it
+ * never travels in the task body (the RL Gym blocks a body that carries one, R7).
+ */
+export const isAgentAnswerField = (f: { role?: string }) => f.role === 'output';
+/** D-174: a task section's fields the SME writes: every declared field except the agent's answer form. */
+export const authorFieldsOf = (s: Pick<ProfileSectionV2, 'fields'>): TemplateProfileField[] => (s.fields as TemplateProfileField[]).filter((f) => !isAgentAnswerField(f));
+
 /** Case ids follow the shared content id rule (contracts-e022 draft 2). */
 export const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /**
@@ -358,7 +367,7 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
     // D-171: a task-level rules section's citations are checked by identity (integer version and text SHA-256).
-    const declared = s.kind === 'rules' ? rulesSectionFields(s) : (s.fields as TemplateProfileField[]);
+    const declared = (s.kind === 'rules' ? rulesSectionFields(s) : (s.fields as TemplateProfileField[])).filter((f) => !isAgentAnswerField(f));
     if (declared.length) for (const p of sectionFieldProblems(s.key, declared, fieldValuesOf(s, c), lookup)) push(s.key, p.path, p.message);
     switch (s.kind) {
       case 'facts': {
@@ -623,7 +632,8 @@ export function taskBodySectionsV2(form: TemplateProfileV2, output: unknown): Re
   for (const s of taskSectionsOf(form)) {
     // D-153: the cases and the rubric never reach the agent, whatever their declared fields say.
     if (HIDDEN_KINDS.has(s.kind)) continue;
-    const values = visibleValues(s.fields as Field[], fieldValuesOf(s, sectionValue(output, s.key)));
+    // D-174: the agent's answer form never travels, whatever a draft holds for it.
+    const values = visibleValues(authorFieldsOf(s) as Field[], fieldValuesOf(s, sectionValue(output, s.key)));
     if (Object.keys(values).length) out[s.key] = values;
   }
   return out;
@@ -656,8 +666,8 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
       hidden.push(s.title);
       continue;
     }
-    const content: Record<string, unknown> = visibleValues(s.fields as Field[], fieldValuesOf(s, c));
-    if (s.fields.some((f) => !visible(f) && !isEmpty(fieldValuesOf(s, c)[f.key]))) hidden.push(`${s.title}: private fields`);
+    const content: Record<string, unknown> = visibleValues(authorFieldsOf(s) as Field[], fieldValuesOf(s, c));
+    if (authorFieldsOf(s).some((f) => !visible(f) && !isEmpty(fieldValuesOf(s, c)[f.key]))) hidden.push(`${s.title}: private fields`);
     if (s.kind === 'facts' && str(c.profileKey)) {
       const p = ctx?.profiles.find((x) => x.key === str(c.profileKey) && x.version === c.profileVersion) ?? ctx?.profiles.find((x) => x.key === str(c.profileKey));
       content.profile = p ? `${p.name} (${p.entity})` : str(c.profileKey);

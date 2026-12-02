@@ -4,13 +4,16 @@ import {
   agentViewV2,
   appliesV2,
   applicableRuleIds,
+  authorFieldsOf,
   citationFieldsOf,
   controlsAllChecked,
   declaresDecision,
   decisionsOf,
   emptyTaskOutputV2,
   GRADER_KINDS,
+  hasBuiltInScreen,
   HIDDEN_KINDS,
+  isAgentAnswerField,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
@@ -628,7 +631,10 @@ export function taskTabsOf(form: TemplateProfileV2): TaskTab[] {
   const secs = taskSectionsOf(form);
   const task = secs.find((s) => s.kind === 'task');
   const facts = secs.find((s) => s.kind === 'facts');
-  return secs.filter((s) => !(task && s === facts)).map((s) => ({ key: s.key, title: s.title, section: s, folded: task && facts && s === task ? facts : null }));
+  // D-174: a section with nothing for the SME (only the agent's answer form, as UC1's outcome) has no tab; its fields show
+  // read-only in the answer panel on Cases.
+  const forAuthor = (s: ProfileSectionV2) => hasBuiltInScreen(s.kind as SectionKind, 'task') || authorFieldsOf(s).length > 0;
+  return secs.filter((s) => !(task && s === facts) && forAuthor(s)).map((s) => ({ key: s.key, title: s.title, section: s, folded: task && facts && s === task ? facts : null }));
 }
 
 const agentVisible = (f: { visibility?: string }) => (f.visibility ?? 'author_and_agent') === 'author_and_agent';
@@ -689,21 +695,36 @@ function StartingPoint({ facts, c, ctx, firstCase, set, ro, children }: { facts:
   );
 }
 
-/** E-027 §2: the agent's answer contract, read-only: on the Cases tab as a reference, and on an Output tab. */
+/**
+ * E-027 §2: the agent's answer, read-only: on the Cases tab as a reference, and on an Output tab. D-174: the template's
+ * answer-form fields (role "output") with their labels and values, then any other part of the output contract.
+ */
 function AnswerContract({ form }: { form: TemplateProfileV2 }) {
-  const props = (form.outputContract as { properties?: Record<string, { enum?: unknown[]; type?: string; description?: string }> } | undefined)?.properties;
-  if (!props || !Object.keys(props).length) return null;
+  const contract = form.outputContract as { properties?: Record<string, { enum?: unknown[]; type?: string; description?: string }>; required?: unknown[] } | undefined;
+  const props = contract?.properties ?? {};
+  const required = new Set((contract?.required ?? []).filter((x): x is string => typeof x === 'string'));
+  const answers = taskSectionsOf(form).flatMap((s) => s.fields.filter(isAgentAnswerField));
+  const rows = [
+    ...answers.map((f) => ({ key: f.key, label: f.label, values: f.options?.length ? f.options.map((o) => o.label ?? o.value).join(' · ') : props[f.key]?.enum ? props[f.key]!.enum!.map(String).join(' · ') : (props[f.key]?.type ?? f.type.replace(/_/g, ' ')), help: f.help })),
+    ...Object.entries(props)
+      .filter(([k]) => !answers.some((f) => f.key === k))
+      .map(([k, p]) => ({ key: k, label: k, values: p.enum ? p.enum.map(String).join(' · ') : (p.type ?? 'any value'), help: p.description })),
+  ];
+  if (!rows.length) return null;
   return (
     <details className="rounded-md border border-line p-3 text-sm" data-answer-contract open>
       <summary className="cursor-pointer font-medium">The agent’s answer (read-only)</summary>
       <p className="mt-1 text-xs text-fg-muted">What the agent’s final answer holds and the values it may use. Each case gives its own expected values.</p>
       <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[12rem_1fr]">
-        {Object.entries(props).map(([k, p]) => (
-          <Fragment key={k}>
-            <dt className="font-mono text-xs">{k}</dt>
+        {rows.map((r) => (
+          <Fragment key={r.key}>
+            <dt className={r.label === r.key ? 'font-mono text-xs' : 'text-sm'} data-answer-field={r.key}>
+              {r.label}
+              {required.has(r.key) ? ' *' : ''}
+            </dt>
             <dd>
-              {p.enum ? p.enum.map(String).join(' · ') : (p.type ?? 'any value')}
-              {p.description ? ` (${p.description})` : ''}
+              {r.values}
+              {r.help ? <span className="block text-xs text-fg-muted">{r.help}</span> : null}
             </dd>
           </Fragment>
         ))}
@@ -777,8 +798,9 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
     void flush();
     setActive(Math.min(Math.max(0, i), tabs.length - 1));
   };
+  // D-174: the agent's answer form is never an input.
   const fields = (sec: ProfileSectionV2, values: Record<string, unknown>, onChange: (v: Record<string, unknown>) => void) =>
-    sec.fields.map((f) => {
+    authorFieldsOf(sec).map((f) => {
       const control = <FieldControl key={f.key} field={f} value={values[f.key]} path={`${sec.key}.${f.key}`} problems={asProfileProblems(sec.key)} lookup={lookup} onChange={(v) => onChange({ ...values, [f.key]: v })} />;
       return agentVisible(f) ? (
         control

@@ -3650,3 +3650,20 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - the bank's rules and documents on the Policy page;
   - SOPs;
   - KYC: a project without a regulations section refuses an "implements regulation".
+
+## D-174: a field with role "output" is the agent's answer form, not the SME's (A2, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** UC1's task form, from Studio: its `outcome` section has 16 fields, each `role: "output"`, which are the agent's answer form (alert id, decision, rationale…). Under D-170's rule ("an output section keeps its tab while it has fields the SME writes"), UC1 would have shown a tab of 16 answer fields, and no task could have been complete. UC2–UC4's `deliverable` has no role and stays the SME's (checked read-only).
+- **Options:**
+  - (a) **The field's role marks it** (`role: "output"`, already in the field-role list). Agreed in A2, which the owner approved.
+    - Pros: per field, generic, and data only.
+    - Cons: a template must set the role.
+  - (b) **Every field of a task-level `output` section is the agent's.**
+    - Pros: no marker needed.
+    - Cons: breaks UC2–UC4's `deliverable`.
+- **Picked (a).**
+- **Now:**
+  - The SME gets no input for an answer field, and a task is not checked for one.
+  - It never travels in the task body or "View as agent", whatever a draft holds for it. The RL Gym blocks a body that carries one (R7).
+  - A section with nothing for the SME gets no tab.
+  - The answer panel on Cases lists the answer fields with their labels, values and help, then the rest of the output contract; a field the contract requires is marked *.
+- **Unchanged:** fields without the role; UC2–UC4; KYC.

@@ -3861,3 +3861,31 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Otherwise:** the part says "Environment and data stays as it is: it is bound only to versions Studio has released", with each reason.
 - **Ticked at first** only when the section has no binding yet. An existing binding gets a new version only when the PM ticks the part.
 - **UC1 US today:** the design's file binds nothing. Its environment version isn't released, and it names `uc1-us-env`, while the live UC1 US template's environment is `uc1-us-a2`.
+
+## D-185: a numbered paragraph is one rule, keyed by its number (A1; design D-201; 2 Dec 2026)
+- **Why:** in the UC1 US project the extractor read the bank's three numbered paragraphs (`PIL-TRG-US-01`, `PIL-EVD-01`, `PIL-CLS-01`) as eight rules.
+  - Each was keyed from its own title, cut at 40 characters (`R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOL`).
+  - The template and the RL Gym cite the paragraph numbers.
+- **Now:** after the extractor answers and before any rule is saved, a fixed step runs (no AI decides it).
+  - **It finds the document's numbered paragraphs.** A numbered paragraph starts with a line that begins with an id and a full stop ("PIL-TRG-US-01. "). The id is capitals and digits with at least one hyphen, up to 72 characters (a rule id is up to 80, with room for `-2`); Markdown marks around it are allowed. The paragraph runs to the next blank line or the next numbered line.
+  - **It places each candidate** by its requirement's quote, or else its requirement, or else another of its quotes.
+  - **It saves the candidates of one numbered paragraph as one rule,** keyed by the number exactly (D-180):
+    - **Requirement:** the paragraph's own words. Its quote is the whole paragraph with its number, with single spaces; or exactly as in the document when only that is found (a paragraph over several lines holding an id such as `America/New_York`).
+    - **Title:** the extractor's titles of its parts, joined.
+    - **Kind:** the parts' kind when they agree. When they don't, it is unknown, so the rule needs definition and the PM chooses.
+    - **Lists:** scope, prerequisites, evidence, exceptions, precedence and open questions hold all the parts' items, without repeats. Each part's quotes follow its items.
+    - **A note** in the rule's open questions says how many rules the extractor read in the paragraph, and where the parts disagreed (kind, effective dates, visibility).
+  - **Candidates outside a numbered paragraph** are saved as before.
+  - **The number already used:** if the number is already a rule's id in the project (the same document extracted again), the next free id is used (`PIL-TRG-US-01-2`). Nothing existing is rewritten.
+  - **Left as the extractor read it:** a paragraph longer than a rule can hold (4,000 characters).
+  - **Nothing invented:** a numbered paragraph the extractor found no rule in gets none. The step joins candidates; it doesn't add rules.
+  - **PDF:** a paragraph split across a page break may not resolve as one quote; the rule then needs definition until the PM fixes the quote.
+  - **Audit:** `policy.extraction_completed` also says how many candidates the extractor read and how many numbered paragraphs became one rule each.
+- **Checked on UC1 US's own extraction** (read only, nothing saved): its 8 candidates become 3 rules.
+  - `PIL-TRG-US-01` from 4 parts, `PIL-EVD-01` from 2, `PIL-CLS-01` from 2. Every requirement quote resolves.
+  - `PIL-TRG-US-01` and `PIL-CLS-01` need definition: their parts were read as different kinds of rule.
+- **Where it runs:** the policy worker. It takes effect when the worker restarts, which is the owner's decision.
+- **Unchanged:**
+  - the UC1 project's 8 extracted rules (rule set v1; the PM unticks them);
+  - the extractor and its prompt;
+  - rules added by hand and by the design import, which already use the given id.

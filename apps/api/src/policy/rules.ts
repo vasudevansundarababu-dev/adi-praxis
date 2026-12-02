@@ -46,11 +46,13 @@ export function ruleKeyProblem(key: string): string | null {
 /**
  * D-180 (the owner's "Yes, change Authoring", 2 Dec 2026): a key given as the rule's id (typed by hand, a design row's
  * id, a numbered paragraph) is the id the agent gets, exactly as given: no R- prefix, no suffix. A key already used in
- * the project is refused, so two rules never share the id the PM chose.
+ * the project is refused, so two rules never share the id the PM chose. D-185: a numbered paragraph extracted again
+ * (`taken: 'next'`) takes the next free id instead (-2, -3, …), since nobody chose it and nothing existing is rewritten.
  */
-async function exactKey(tx: Tx, projectId: string, key: string) {
+async function exactKey(tx: Tx, projectId: string, key: string, taken: 'refuse' | 'next' = 'refuse') {
   const problem = ruleKeyProblem(key);
   if (problem) throw new AppError(422, 'INVALID_RULE_KEY', problem);
+  if (taken === 'next') return freeKey(tx, projectId, key);
   if (await tx.policyRule.findUnique({ where: { projectId_ruleKey: { projectId, ruleKey: key } } })) throw conflict(`A rule with the id ${key} is already in this project. Open that rule to change it, or give this one another id.`);
   return key;
 }
@@ -74,6 +76,8 @@ export async function createRuleFromCandidate(
     ruleKey?: string | null;
     /** D-180: the given key is the rule's id exactly as given (refused when invalid or already used). */
     keyAsGiven?: boolean;
+    /** D-185: with keyAsGiven, a key already used is refused (the default) or replaced by the next free one ('next'). */
+    keyTaken?: 'refuse' | 'next';
     state?: 'DRAFT' | 'NEEDS_DEFINITION';
     annotationSave?: AnnotationSave;
   },
@@ -83,7 +87,7 @@ export async function createRuleFromCandidate(
   if (parsed.library || parsed.condition) await libraryChecks(tx, input.projectId, null, parsed);
   const resolved = raw.map((c: CandidateCitation) => ({ c, r: resolveCitation(c, input.doc) }));
   const given = (input.ruleKey ?? proposedKey)?.trim() || null;
-  const key = given && input.keyAsGiven ? await exactKey(tx, input.projectId, given) : await uniqueKey(tx, input.projectId, given ?? titleSlug(parsed.title));
+  const key = given && input.keyAsGiven ? await exactKey(tx, input.projectId, given, input.keyTaken) : await uniqueKey(tx, input.projectId, given ?? titleSlug(parsed.title));
   const rule = await tx.policyRule.create({ data: { clientId: input.clientId, projectId: input.projectId, ruleKey: key, sourceKey: given } });
   const prepared = await prepareAnnotation(tx, rule.id, undefined, parsed);
   const body = prepared.body;

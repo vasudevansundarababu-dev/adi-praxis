@@ -54,15 +54,22 @@ test('the SME writes a task in the template’s sections; View as agent shows th
   const { taskId } = await smeTask(page, 'ready');
   await gatedBackend(page, taskId);
   await page.goto(`${base}/tasks/${taskId}`);
-  const nav = page.getByRole('navigation', { name: 'Task sections' });
-  await expect(nav).toBeVisible({ timeout: 30_000 });
+  // D-170 (E-027 §2): one tab per task section, in the template's order; Facts is folded into the Task tab as its
+  // Starting point.
+  const tabs = page.getByRole('tablist', { name: 'Task sections' });
+  await expect(tabs).toBeVisible({ timeout: 30_000 });
   // The sections editor is the task's only editor: no Classic or Chatbot view (D-156).
   await expect(page.getByLabel('Authoring view')).toHaveCount(0);
-  for (const step of ['1. Scenario', '2. Facts', '3. Primary and conditional SOPs', '4. Decision points', '5. Test cases', '6. Rubric', '7. Check and submit']) await expect(nav.getByRole('button', { name: new RegExp(`^${step.replace('.', '\\.')}`) })).toBeVisible();
+  const titles = ['Scenario', 'Primary and conditional SOPs', 'Decision points', 'Test cases', 'Rubric'];
+  await expect(tabs.getByRole('tab')).toHaveCount(titles.length);
+  for (const [i, title] of titles.entries()) await expect(tabs.getByRole('tab').nth(i)).toContainText(title);
+  // Submit stays off, with its reason, until every tab is complete (the owner's "Yes, tabs complete").
+  await expect(page.getByRole('button', { name: 'Submit for review' })).toBeDisabled();
+  await expect(page.locator('[data-submit-blocked]')).toBeVisible();
 
   await page.getByLabel(/^Task title/).fill('I01 Investigate an escalated pattern (TEST)');
-  await nav.getByRole('button', { name: /^2\. Facts/ }).click();
-  await page.getByLabel(/^Profile/).selectOption('next-bank-us');
+  // The project's one bank profile is taken on the Task tab's Starting point (no choice to make).
+  await expect(page.locator('[data-starting-point]')).toContainText('Next Bank US (TEST)');
   await page.getByRole('button', { name: 'View as agent' }).click();
   const agent = page.locator('[data-agent-view]');
   await expect(agent).toContainText('Next Bank US (TEST) (NB-US)');
@@ -71,7 +78,7 @@ test('the SME writes a task in the template’s sections; View as agent shows th
   await expect(agent).not.toContainText('Verified bank records');
   await page.getByRole('button', { name: 'Back to the form' }).click();
 
-  await nav.getByRole('button', { name: /^5\. Test cases/ }).click();
+  await tabs.getByRole('tab', { name: /^Test cases/ }).click();
   await page.getByRole('button', { name: 'Add a case' }).click();
   await expect(page.getByLabel(/^Dataset version/)).toHaveValue('1');
   await expect(page.getByLabel(/^Base fixture/).locator('option')).toHaveText(['Choose…', 'INV-101', 'INV-201']);

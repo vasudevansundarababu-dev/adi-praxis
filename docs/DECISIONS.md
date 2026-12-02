@@ -3694,3 +3694,19 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Help text:** help/3.22.
 - **Deploy order (A2 §7):** the RL Gym's part (`74129b2`) goes first. No v1.3 revision is published on any stack before the RL Gym confirms its deploy, each deploy on the owner's go.
 - **Unchanged:** every revision already published; KYC; UC2–UC4.
+
+## D-176: the Starting point shows each case's work item from Studio's dataset version (A2 §6, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** E-027 §2, with Facts folded into the Task tab as a read-only "Starting point": case and alert id, bank, scenario and version, review window, assigned and due. Studio's design takes these from the case fixture, but Authoring held only `{case_id, entity, sha256, variant}` per case. A2 §6, approved by the owner: Studio's `dataset_version.cases[]` gains an optional `work_item: [{label, value}]`, which Studio derives at publish from a label-to-field list kept with the dataset.
+- **Options (a malformed work item):**
+  - (a) **Ignore it whole.**
+    - Pros: never half-read; the Starting point falls back to the case id and the bank.
+    - Cons: Studio isn't told.
+  - (b) **Refuse the dataset push.**
+    - Pros: Studio learns at once.
+    - Cons: a display field would block the data every task depends on.
+- **Picked (a),** as Authoring told Studio.
+- **Now:**
+  - Each dataset version's view carries `workItems` per case, taken whole when well formed: at most 20 pairs, a label of 1–80 characters, a value of at most 500.
+  - The Starting point (D-170) shows them verbatim for the task's first case.
+  - The intake already lets the extra case field through; it is stored with the envelope as sent.
+- **Unchanged:** datasets without work items (the Starting point shows the case id and the bank); the RL Gym, which never reads it (R3).

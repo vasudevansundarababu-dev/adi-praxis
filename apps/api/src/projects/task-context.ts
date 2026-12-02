@@ -15,6 +15,24 @@ type Project = { id: string; templateId: string };
  * Every version Studio has sent of a dataset: case ids and, when Studio's manifest gives them (`cases[]`, contracts-e022
  * §4), each case's SHA-256 and bank entity code.
  */
+/**
+ * D-176 (A2 §6): a case's work item as Studio gives it (`cases[].work_item`): display pairs, shown verbatim on the SME's
+ * Starting point. Taken whole when well formed (at most 20 pairs, a label of 1–80 characters, a value of at most 500),
+ * otherwise ignored whole: never shown half-read. Pure.
+ */
+export function workItemOf(v: unknown): { label: string; value: string }[] | null {
+  if (!Array.isArray(v) || !v.length || v.length > 20) return null;
+  const out: { label: string; value: string }[] = [];
+  for (const x of v) {
+    const p = x as { label?: unknown; value?: unknown } | null;
+    if (!p || typeof p !== 'object' || typeof p.label !== 'string' || typeof p.value !== 'string') return null;
+    const label = p.label.trim();
+    if (!label || label.length > 80 || p.value.length > 500) return null;
+    out.push({ label, value: p.value });
+  }
+  return out;
+}
+
 export async function datasetVersions(db: Db | Tx, clientId: string, alias: string): Promise<DatasetVersionView[]> {
   const rows = await db.studioDatasetVersion.findMany({ where: { clientId, alias }, orderBy: { version: 'asc' }, select: { version: true, envelope: true } });
   return rows.map((r) => {
@@ -22,14 +40,17 @@ export async function datasetVersions(db: Db | Tx, clientId: string, alias: stri
     const ids = new Set<string>(Array.isArray(body.case_ids) ? body.case_ids.filter((x): x is string => typeof x === 'string') : []);
     const caseHashes: Record<string, string> = {};
     const caseEntities: Record<string, string> = {};
+    const workItems: Record<string, { label: string; value: string }[]> = {};
     if (Array.isArray(body.cases))
-      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown }[]) {
+      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown; work_item?: unknown }[]) {
         if (typeof c?.case_id !== 'string') continue;
         ids.add(c.case_id);
         if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) caseHashes[c.case_id] = c.sha256;
         if (typeof c.entity === 'string' && c.entity) caseEntities[c.case_id] = c.entity;
+        const w = workItemOf(c.work_item);
+        if (w) workItems[c.case_id] = w;
       }
-    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities };
+    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities, ...(Object.keys(workItems).length ? { workItems } : {}) };
   });
 }
 

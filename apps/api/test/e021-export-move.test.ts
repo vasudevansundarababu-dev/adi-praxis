@@ -17,7 +17,7 @@ import { V2_SLOT_BRIEF } from '../src/tasks/task-service';
 import { taskLabel, v2TaskTitle } from '../src/forge/sourcing';
 import { storePack } from '../src/templates/golden-pack-store';
 import { formV2Of } from '../src/projects/setup';
-import { taskContextV2 } from '../src/projects/task-context';
+import { datasetVersions, taskContextV2, workItemOf } from '../src/projects/task-context';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
 import { AUTHORSHIP_VERSION } from '@praxis/shared';
@@ -379,6 +379,19 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const task = (await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType: 'task' } })).envelope as unknown as { body: { sections: Record<string, Record<string, unknown>> } };
     expect(task.body.sections.applicable).toEqual({ rules: [{ ruleId, ruleVersion: 2, locator: 'Next Bank AML policy (TEST) · section 4.2', quote }] });
     expect(JSON.stringify(task.body)).not.toContain('Every escalated case is scoped first');
+  });
+
+  it('D-176 (A2 §6): Studio’s dataset version gives each case’s work item, taken whole for the Starting point; a malformed one is ignored whole', async () => {
+    const workItem = [{ label: 'Case', value: 'cas-1-00001' }, { label: 'Alert', value: 'ALT-77 (TEST)' }, { label: 'Scenario', value: 'STRUCT-01 v3' }, { label: 'Review window', value: '2026-10-01 to 2026-10-31' }, { label: 'Assigned / due', value: '2026-11-02 / 2026-11-04' }];
+    const manifest = { case_ids: ['cas-1-00001', 'cas-1-00002', 'cas-1-00003'], cases: [{ case_id: 'cas-1-00001', sha256: '1'.repeat(64), entity: 'NB-US', work_item: workItem }, { case_id: 'cas-1-00002', sha256: '2'.repeat(64), entity: 'NB-US', work_item: [{ label: 'Case', value: 'cas-1-00002' }, { label: '', value: 'no label' }] }, { case_id: 'cas-1-00003', sha256: '3'.repeat(64), entity: 'NB-IN' }] };
+    const pushed = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions', headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', body_schema: 'urn:adi-labs:content:dataset_version:v1', id: 'aml_uc1_triage_cases', version: '1', sha256: jcsSha256(manifest), owner_app: 'studio', created_at: '2026-12-01T18:00:00Z', approval: { state: 'approved', by_role: 'environment_author', at: '2026-12-01T18:00:00Z' }, pins: [], body: manifest } });
+    expect(pushed.statusCode, pushed.body).toBe(201);
+    const [v1] = await datasetVersions(db, clientId, 'aml_uc1_triage_cases');
+    expect(v1!.workItems).toEqual({ 'cas-1-00001': workItem });
+    expect(v1!.caseEntities).toEqual({ 'cas-1-00001': 'NB-US', 'cas-1-00002': 'NB-US', 'cas-1-00003': 'NB-IN' });
+    // Without any work item, the view has none (the Starting point then shows the case id and the bank only).
+    expect(workItemOf(undefined)).toBeNull();
+    expect(workItemOf([{ label: 'Case', value: 1 }])).toBeNull();
   });
 
   it('a newer library revision the task no longer matches is a warning: the task is still sent against what it pinned', async () => {

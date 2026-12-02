@@ -60,13 +60,13 @@ type RevisionBody = {
   documents?: { document_id: string; document_version: number; title: string; jurisdiction?: string | null; sha256: string }[];
   sops?: { sop_id: string; title: string; version: number; text?: unknown }[];
   rules?: { rule_id: string; title?: string; versions?: RevisionVersion[] }[];
-  regulations?: { regulation_id: string; title: string; version: string }[];
+  regulations?: { regulation_id: string; title: string; jurisdiction?: string; version: string }[];
   tables?: { table_key: string; title: string; version: number }[];
 };
 
 /** D-175 (A2 §4): the revision's regulations and tables, as View as agent lists them (undefined when it has neither). */
 function libraryOf(lib: RevisionBody): TaskContextV2['library'] {
-  const regulations = (lib.regulations ?? []).map((g) => ({ regulationId: g.regulation_id, title: g.title, version: g.version }));
+  const regulations = (lib.regulations ?? []).map((g) => ({ regulationId: g.regulation_id, title: g.title, jurisdiction: g.jurisdiction ?? null, version: g.version }));
   const tables = (lib.tables ?? []).map((t) => ({ tableKey: t.table_key, title: t.title, version: t.version }));
   return regulations.length || tables.length ? { regulations, tables } : undefined;
 }

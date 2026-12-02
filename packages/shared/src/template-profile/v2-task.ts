@@ -163,7 +163,8 @@ export interface TaskContextV2 {
   /** D-171: the Applicable rules picker's view of the revision; only for a form with a task-level rules section. */
   ruleLibrary?: RuleLibraryView;
   /** D-175 (A2 §4, R5 (a)): the revision's regulations and tables, which the agent reads with regulation.read and table.read. */
-  library?: { regulations: { regulationId: string; title: string; version: string }[]; tables: { tableKey: string; title: string; version: number }[] };
+  /** D-177: with each regulation's jurisdiction, which the agent's text names. */
+  library?: { regulations: { regulationId: string; title: string; jurisdiction?: string | null; version: string }[]; tables: { tableKey: string; title: string; version: number }[] };
   /** `body` is the confirmed version's operating profile (contracts-e022 §6), for the parts the agent sees. */
   profiles: { key: string; version: number; name: string; entity: string; body: Record<string, unknown> }[];
   environment: { id: string; version: string } | null;
@@ -646,6 +647,34 @@ export interface AgentViewSection {
   title: string;
   kind: string;
   content: Record<string, unknown>;
+  /**
+   * D-177: the lines the agent's text has under this section's title where the RL Gym fixes their wording (regulations,
+   * tables and cited rules), shown as they are.
+   */
+  lines?: string[];
+}
+
+/**
+ * D-177 (A2 R5 (a), R6): the RL Gym's own lines (74129b2) for the regulations in force, a table and a cited rule, word for
+ * word, so "View as agent" reads as the agent's text does (which the instructions hash covers). Parts the RL Gym leaves
+ * out when empty are left out here too. Pure.
+ */
+export const REGULATIONS_IN_FORCE = 'Regulations in force:';
+export const regulationLine = (g: { regulationId: string; title: string; jurisdiction?: string | null; version?: string | null }): string =>
+  `- ${g.title} (${[`regulation ${g.regulationId}`, g.jurisdiction ?? '', g.version ? `version ${g.version}` : ''].filter(Boolean).join(', ')})`;
+export const tableLine = (t: { tableKey: string; title?: string | null; version?: number | string | null }): string =>
+  `Table ${t.title || t.tableKey} (${[`table ${t.tableKey}`, t.version === undefined || t.version === null || t.version === '' ? '' : `version ${t.version}`].filter(Boolean).join(', ')})`;
+/** A cited rule as the agent reads it: rule, version, locator and quote, then each note that reaches the agent and is written. */
+export function citationLine(c: Record<string, unknown>): string {
+  const s = (k: string) => (typeof c[k] === 'string' || typeof c[k] === 'number' ? String(c[k]) : '');
+  const notes = (
+    [
+      ['appliesTo', 'Applies to'],
+      ['rationale', 'Why'],
+      ['exception', 'Exception'],
+    ] as const
+  ).flatMap(([k, label]) => (s(k) ? [`. ${label}: ${s(k)}`] : []));
+  return `- Rule ${s('ruleId')} v${s('ruleVersion')} (${s('locator')}): "${s('quote')}"${notes.join('')}`;
 }
 
 /**
@@ -664,10 +693,11 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
   for (const p of ctx?.projectSections ?? []) if (Object.keys(p.values).length) sections.push({ key: p.key, title: p.title, kind: p.kind, content: p.values });
   // D-175 (A2 §4, R5 (a)): the regulations and tables the agent can read, listed under the template's own section titles;
   // their text and rows are read through regulation.read and table.read, never copied here.
+  // D-177: in the RL Gym's own lines.
   for (const s of projectSectionsOf(form)) {
-    if (s.kind === 'regulations' && ctx?.library?.regulations.length) sections.push({ key: s.key, title: s.title, kind: s.kind, content: { regulations: ctx.library.regulations.map((g) => `${g.regulationId}: ${g.title} (${g.version})`) } });
+    if (s.kind === 'regulations' && ctx?.library?.regulations.length) sections.push({ key: s.key, title: s.title, kind: s.kind, content: {}, lines: [REGULATIONS_IN_FORCE, ...ctx.library.regulations.map(regulationLine)] });
     const t = s.kind === 'table' ? ctx?.library?.tables.find((x) => x.tableKey === s.key) : undefined;
-    if (t) sections.push({ key: s.key, title: s.title, kind: s.kind, content: { table: `${t.title} (${t.tableKey}), version ${t.version}` } });
+    if (t) sections.push({ key: s.key, title: s.title, kind: s.kind, content: {}, lines: [tableLine(t)] });
   }
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
@@ -677,6 +707,14 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
     }
     const content: Record<string, unknown> = visibleValues(authorFieldsOf(s) as Field[], fieldValuesOf(s, c));
     if (authorFieldsOf(s).some((f) => !visible(f) && !isEmpty(fieldValuesOf(s, c)[f.key]))) hidden.push(`${s.title}: private fields`);
+    // D-177 (R6): cited rules read as the RL Gym's lines under their field's label, never as JSON or with the text hash.
+    const lines: string[] = [];
+    for (const f of authorFieldsOf(s)) {
+      const items = f.type === 'policy_citation' ? content[f.key] : undefined;
+      if (!Array.isArray(items)) continue;
+      lines.push(`${f.label}:`, ...items.map((it) => citationLine(isObj(it) ? it : {})));
+      delete content[f.key];
+    }
     if (s.kind === 'facts' && str(c.profileKey)) {
       const p = ctx?.profiles.find((x) => x.key === str(c.profileKey) && x.version === c.profileVersion) ?? ctx?.profiles.find((x) => x.key === str(c.profileKey));
       content.profile = p ? `${p.name} (${p.entity})` : str(c.profileKey);
@@ -705,7 +743,7 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
       if (strs(l.conditional).length) content.conditional = strs(l.conditional).map(name);
     }
     if (s.kind === 'procedure' && Array.isArray(c.decisionPoints)) content.decisionPoints = (c.decisionPoints as DecisionPoint[]).map((d) => ({ step: d.step, ...(d.ruleId ? { rule: d.ruleId } : {}), ...(d.sopId ? { sop: d.sopId } : {}), record: d.record }));
-    if (Object.keys(content).length) sections.push({ key: s.key, title: s.title, kind: s.kind, content });
+    if (Object.keys(content).length || lines.length) sections.push({ key: s.key, title: s.title, kind: s.kind, content, ...(lines.length ? { lines } : {}) });
   }
   return { title: taskTitleV2(form, output), sections, hidden };
 }

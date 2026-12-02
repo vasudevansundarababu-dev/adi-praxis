@@ -208,7 +208,12 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
         {agent.sections.map((s) => (
           <div key={s.key} className="mt-3 text-sm">
             <p className="font-medium">{s.title}</p>
-            <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(s.content, null, 1)}</pre>
+            {Object.keys(s.content).length > 0 && <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(s.content, null, 1)}</pre>}
+            {s.lines && (
+              <pre className="whitespace-pre-wrap break-words text-xs" data-agent-lines={s.key}>
+                {s.lines.join('\n')}
+              </pre>
+            )}
           </div>
         ))}
         {agent.hidden.length > 0 && <p className="mt-3 text-xs text-fg-muted">Not shown to the agent: {agent.hidden.join(' · ')}.</p>}

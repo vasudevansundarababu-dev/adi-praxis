@@ -44,7 +44,8 @@ export const blocking = (c: TaskCheck) => !c.ok && c.severity !== 'warning';
 /** E-021: the text the near-duplicate search compares for a v2 task: its title and agent-visible content. */
 const v2Text = (form: Parameters<typeof agentViewV2>[0], output: unknown) => {
   const v = agentViewV2(form, output);
-  return [v.title, ...v.sections.map((x) => JSON.stringify(x.content))].join('\n');
+  // D-177: a section's fixed lines (cited rules) count too; a section without them reads exactly as before.
+  return [v.title, ...v.sections.map((x) => [JSON.stringify(x.content), ...(x.lines ?? [])].join('\n'))].join('\n');
 };
 
 /** Every automated check for the task's current output (TASK-KYC section 5), without changing anything. */

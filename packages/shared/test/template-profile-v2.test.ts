@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentViewV2, BankProfileBody, canonicalJson, hasBuiltInScreen, regulationsProblems, RuleLibraryMeta, tableProblems, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
+import { agentViewV2, BankProfileBody, citationLine, regulationLine, tableLine, canonicalJson, hasBuiltInScreen, regulationsProblems, RuleLibraryMeta, tableProblems, CONTROL_CHECK_PARAMS_MAX_BYTES, controlCriterion, controlsAllChecked, taskBodySectionsV2, checkProfileV2, normaliseProfileV2, PROFILE_PARTS, taskProblemsV2, templateControlOf, templateToolIds, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '../src';
 
 /**
  * E-021 / E-022 (owner approved 30 Nov 2026): the template form with sections by kind (`praxis.template_profile.v2`)
@@ -542,11 +542,41 @@ describe('D-174 (A2): a field with role "output" is the agent’s answer form', 
 describe('D-175 (A2 §4, R5 (a)): View as agent lists the regulations and tables the agent can read', () => {
   it('under the template’s own section titles; their text and rows are never copied in', () => {
     const f = parsed(form({ sectionKinds: 'adi.section-kinds.v2' }, [...(form().sections as Record<string, unknown>[]), { key: 'regulations', title: 'Regulations', kind: 'regulations', level: 'project' }, { key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', level: 'project', fields: [field('code', 'text', 'Code')] }]));
-    const library = { regulations: [{ regulationId: 'US-BSA-SAR', title: '31 CFR 1020.320 (TEST)', version: 'current' }], tables: [{ tableKey: 'escalation_matrix', title: 'Escalation matrix', version: 2 }] };
+    const library = { regulations: [{ regulationId: 'US-BSA-SAR', title: '31 CFR 1020.320 (TEST)', jurisdiction: 'US', version: 'current' }], tables: [{ tableKey: 'escalation_matrix', title: 'Escalation matrix', version: 2 }] };
     const v = agentViewV2(f, output(), { ...ctx(), library });
-    expect(v.sections.find((x) => x.key === 'regulations')).toEqual({ key: 'regulations', title: 'Regulations', kind: 'regulations', content: { regulations: ['US-BSA-SAR: 31 CFR 1020.320 (TEST) (current)'] } });
-    expect(v.sections.find((x) => x.key === 'escalation_matrix')).toEqual({ key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', content: { table: 'Escalation matrix (escalation_matrix), version 2' } });
+    // D-177: in the RL Gym's own lines (74129b2).
+    expect(v.sections.find((x) => x.key === 'regulations')).toEqual({ key: 'regulations', title: 'Regulations', kind: 'regulations', content: {}, lines: ['Regulations in force:', '- 31 CFR 1020.320 (TEST) (regulation US-BSA-SAR, US, version current)'] });
+    expect(v.sections.find((x) => x.key === 'escalation_matrix')).toEqual({ key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', content: {}, lines: ['Table Escalation matrix (table escalation_matrix, version 2)'] });
     // Nothing published yet: nothing listed.
     expect(agentViewV2(f, output(), ctx()).sections.some((x) => x.kind === 'regulations' || x.kind === 'table')).toBe(false);
+  });
+});
+
+describe('D-177 (A2 R5 (a), R6): View as agent uses the RL Gym’s own lines for regulations, tables and cited rules', () => {
+  it('a regulation or a table leaves out its empty parts; a table with no title goes by its key', () => {
+    expect(regulationLine({ regulationId: 'IN-PMLA-12', title: 'PMLA 2002, section 12 (TEST)', jurisdiction: 'IN', version: '2023' })).toBe('- PMLA 2002, section 12 (TEST) (regulation IN-PMLA-12, IN, version 2023)');
+    expect(regulationLine({ regulationId: 'IN-PMLA-12', title: 'PMLA 2002 (TEST)', jurisdiction: null, version: '' })).toBe('- PMLA 2002 (TEST) (regulation IN-PMLA-12)');
+    expect(regulationLine({ regulationId: 'IN-PMLA-12', title: 'PMLA 2002 (TEST)', version: '2023' })).toBe('- PMLA 2002 (TEST) (regulation IN-PMLA-12, version 2023)');
+    expect(tableLine({ tableKey: 'escalation_matrix', title: '', version: 3 })).toBe('Table escalation_matrix (table escalation_matrix, version 3)');
+    expect(tableLine({ tableKey: 'escalation_matrix', title: 'Escalation matrix', version: null })).toBe('Table Escalation matrix (table escalation_matrix)');
+  });
+
+  it('a cited rule is one line under its field’s label: rule, version, locator and quote, then only the notes that reach the agent and are written', () => {
+    const citation = { ruleId: 'R-1', ruleVersion: 2, textSha256: 'a'.repeat(64), locator: 'Bank policy (TEST) · section 4', quote: 'Escalate within 2 days.', appliesTo: 'Step 2', rationale: 'Why it applies (TEST)', exception: '', hardFailure: false };
+    const withRules = (itemFields?: unknown[]) => (form().sections as Record<string, unknown>[]).map((x) => (x.key === 'scenario' ? { ...x, fields: [...(x.fields as unknown[]), field('rules', 'policy_citation', 'Applicable rules', { ...(itemFields ? { itemFields } : {}) })] } : x));
+    const out = { ...output(), sections: { ...output().sections, scenario: { ...output().sections.scenario, rules: [citation] } } };
+    const scenario = (itemFields?: unknown[]) => agentViewV2(parsed(form({}, withRules(itemFields))), out, ctx()).sections.find((x) => x.key === 'scenario')!;
+    const plain = scenario();
+    expect(plain.lines).toEqual(['Applicable rules:', '- Rule R-1 v2 (Bank policy (TEST) · section 4): "Escalate within 2 days."']);
+    // Never as JSON, never with the text hash or a note kept from the agent.
+    expect(plain.content).not.toHaveProperty('rules');
+    expect(JSON.stringify(plain)).not.toContain('a'.repeat(64));
+    expect(JSON.stringify(plain)).not.toContain('Why it applies');
+    // Notes the template makes agent-visible follow, each only when written: here "Why", not the empty exception.
+    const notes = [{ key: 'rationale', type: 'long_text', label: 'Rationale', help: 'Why.', visibility: 'author_and_agent' }, { key: 'exception', type: 'long_text', label: 'Exception', help: 'Any.', visibility: 'author_and_agent' }];
+    expect(scenario(notes).lines).toEqual(['Applicable rules:', '- Rule R-1 v2 (Bank policy (TEST) · section 4): "Escalate within 2 days.". Why: Why it applies (TEST)']);
+    expect(citationLine({ ruleId: 'R-2', ruleVersion: 1, locator: '§3', quote: 'Q.', appliesTo: 'Step 1', rationale: 'R.', exception: 'E.' })).toBe('- Rule R-2 v1 (§3): "Q.". Applies to: Step 1. Why: R.. Exception: E.');
+    // A task without citations reads as before.
+    expect(agentViewV2(parsed(form()), output(), ctx()).sections.some((x) => 'lines' in x)).toBe(false);
   });
 });

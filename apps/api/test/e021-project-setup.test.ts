@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkGoldenPack, checkProfileV2 } from '@praxis/shared';
+import { agentViewV2, checkGoldenPack, checkProfileV2, normaliseProfileV2, TemplateProfileV2Schema } from '@praxis/shared';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
 import { loadVersionText } from '../src/policy/documents';
 import { buildPolicyLibrary } from '../src/policy/library-export';
+import { agentViewContextV2 } from '../src/projects/task-context';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
@@ -177,6 +178,13 @@ describe('E-021: project setup from the template', () => {
     // Published: the regulations section is done.
     await db.policyLibraryExport.create({ data: { clientId, projectId, revision: 1, exportId: 'plx-test-regs-r1', contentSha256: jcsSha256(built.content), bytes: jcs(built.content), bytesSha256: jcsSha256(built.content), rules: built.counts.rules, versions: built.counts.versions, createdById: (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'PM' } } })).id } });
     expect((await get('/setup')).json().sections.find((x: { key: string }) => x.key === 'regulations')).toMatchObject({ done: true, summary: 'Revision 1 carries 2 regulations' });
+    // D-177: View as agent, from the revision's own bytes: the RL Gym's lines, with each regulation's jurisdiction.
+    const form = TemplateProfileV2Schema.parse(normaliseProfileV2(profile));
+    expect(agentViewV2(form, {}, await agentViewContextV2(db, clientId, projectId, form)).sections.find((x) => x.key === 'regulations')?.lines).toEqual([
+      'Regulations in force:',
+      '- 31 CFR 1020.320, Reports by banks of suspicious transactions (TEST) (regulation US-BSA-SAR, US, version current)',
+      '- PMLA 2002, section 12 (TEST) (regulation IN-PMLA-12, IN, version 2023)',
+    ]);
   });
 
   it('only the owning PM and Admins see it; others get 404, other roles 403', async () => {

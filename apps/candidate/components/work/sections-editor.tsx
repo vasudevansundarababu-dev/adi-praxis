@@ -578,14 +578,22 @@ export function AgentView({ form, output, ctx }: { form: TemplateProfileV2; outp
       {v.sections.map((s) => (
         <div key={s.key}>
           <h3 className="font-semibold">{s.title}</h3>
-          <dl className="mt-1 space-y-1">
-            {Object.entries(s.content).map(([k, val]) => (
-              <div key={k}>
-                <dt className="text-xs text-fg-muted">{k}</dt>
-                <dd className="whitespace-pre-wrap break-words">{typeof val === 'string' ? val : JSON.stringify(val, null, 1)}</dd>
-              </div>
-            ))}
-          </dl>
+          {Object.keys(s.content).length > 0 && (
+            <dl className="mt-1 space-y-1">
+              {Object.entries(s.content).map(([k, val]) => (
+                <div key={k}>
+                  <dt className="text-xs text-fg-muted">{k}</dt>
+                  <dd className="whitespace-pre-wrap break-words">{typeof val === 'string' ? val : JSON.stringify(val, null, 1)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {/* D-177: the agent's own lines (regulations, tables, cited rules), as they are. */}
+          {s.lines && (
+            <p className="mt-1 whitespace-pre-wrap break-words" data-agent-lines={s.key}>
+              {s.lines.join('\n')}
+            </p>
+          )}
         </div>
       ))}
       {v.hidden.length > 0 && (

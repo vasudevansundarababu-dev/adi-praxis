@@ -1,7 +1,7 @@
 import { SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
+import { AgentView, contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
 import { HelpDrawer } from '@/components/forge/task-aids';
 import { checkSectionLabel } from '@/components/work/submit-panel';
 import { TaskPage } from '@/components/work/task-page';
@@ -469,6 +469,18 @@ describe('D-171 (E-027 §6): the Applicable rules tab', () => {
     const none = at('decisions', []);
     expect(none).not.toContain('<option value="R-RPT-30DAY"');
     expect(text(none)).toContain('Pick the task’s rules on the Applicable rules tab first');
+  });
+
+  it('D-177: View as agent shows each applicable rule as the agent reads it, one line each; never a note kept from the agent or the text hash', () => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
+    out.sections.applicable = { rules: cited };
+    const m = renderToStaticMarkup(<AgentView form={RULES_FORM} output={out} ctx={ctx} />);
+    expect(m).toContain('data-agent-lines="applicable"');
+    expect(text(m)).toContain('Applicable rules Applicable rules: - Rule R-RPT-30DAY v2 (Bank policy (TEST) · section 3): "File within 30 days (TEST)."');
+    expect(m).not.toContain('c'.repeat(64));
+    expect(m).not.toContain('The deadline decides the filing (TEST).');
+    expect(text(m)).not.toContain('"ruleId"');
+    expect(a11yProblems(m)).toEqual([]);
   });
 });
 

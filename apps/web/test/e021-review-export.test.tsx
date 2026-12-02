@@ -68,6 +68,18 @@ describe('E-021: the reviewer reads a v2 task by kind', () => {
     expect(text(agent)).toContain('EDD-01 Enhanced due diligence (TEST) (v3)');
     expect(a11yProblems(m)).toEqual([]);
   });
+
+  it('D-177: what the agent sees shows a cited rule in the agent’s own line, never as JSON or with its text hash', () => {
+    const cites = TemplateProfileV2Schema.parse({ ...FORM, sections: FORM.sections.map((s) => (s.key === 'scenario' ? { ...s, fields: [...s.fields, f('rules', 'policy_citation', 'Rules that apply')] } : s)) });
+    const output = { ...OUTPUT, sections: { ...OUTPUT.sections, scenario: { ...OUTPUT.sections.scenario, rules: [{ ruleId: 'R-BO-25', ruleVersion: 3, textSha256: 'e'.repeat(64), locator: 'Bank policy (TEST) · section 2', quote: 'Owners at 25% or more are verified (TEST).', rationale: 'Kept from the agent (TEST)' }] } } };
+    const m = renderToStaticMarkup(<SectionsReadView form={cites} output={output} ctx={{ sops: [], profiles: [] }} />);
+    const agent = m.slice(m.indexOf('data-agent-view'));
+    expect(agent).toContain('data-agent-lines="scenario"');
+    expect(text(agent)).toContain('Rules that apply: - Rule R-BO-25 v3 (Bank policy (TEST) · section 2): "Owners at 25% or more are verified (TEST)."');
+    for (const secret of ['e'.repeat(64), 'Kept from the agent']) expect(agent).not.toContain(secret);
+    expect(text(agent)).not.toContain('"ruleId"');
+    expect(a11yProblems(m)).toEqual([]);
+  });
 });
 
 describe('E-022: the PM’s edge-case requests', () => {

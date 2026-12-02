@@ -3710,3 +3710,26 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - The Starting point (D-170) shows them verbatim for the task's first case.
   - The intake already lets the extra case field through; it is stored with the envelope as sent.
 - **Unchanged:** datasets without work items (the Starting point shows the case id and the bank); the RL Gym, which never reads it (R3).
+
+## D-177: "View as agent" words regulations, tables and cited rules as the agent's text does (the RL Gym's lines; UC1; 1 Dec 2026)
+- **Why:** the RL Gym found that "View as agent" (D-175) worded regulations and tables differently from the text the RL Gym gives the agent (`74129b2`), and that it showed cited rules as JSON. The SME's preview has to read as the agent's text does, which is also what the instructions hash covers. One side had to change.
+- **Options:**
+  - (a) **The preview uses the RL Gym's lines.**
+    - Pros: the preview matches the agent's text and its hash; the RL Gym's build, ready to deploy, stays as it is.
+    - Cons: Authoring follows the RL Gym's wording.
+  - (b) **Keep Authoring's wording; the RL Gym switches.**
+    - Pros: no change here.
+    - Cons: a build that is ready to deploy changes and is tested again.
+- **Picked (a),** as the RL Gym recommended.
+- **Now, under each section's own title:**
+  - **Regulations:** `Regulations in force:`, then `- {title} (regulation {id}, {jurisdiction}, version {version})` for each regulation. Jurisdiction and version are left out when empty.
+  - **A table:** `Table {title} (table {key}, version {version})`. The key stands in for an empty title; version is left out when empty. Rows are never listed.
+  - **Cited rules:** the field's label and `:`, then `- Rule {ruleId} v{ruleVersion} ({locator}): "{quote}"` for each citation.
+    - Then `. Applies to: …`, `. Why: …` and `. Exception: …`, each only when that note reaches the agent and is written.
+    - Never the text hash, and never as JSON.
+  - **Where:** the SME's "View as agent" and the PM's and reviewer's "What the agent sees" show these lines as they are.
+  - **The view's context** carries each regulation's jurisdiction from the library revision.
+  - **The near-duplicate text** keeps a section's lines. A section without them reads exactly as before.
+- **Unchanged:**
+  - what the RL Gym receives (the task body and the library revision);
+  - UC2–UC4 and KYC: no v2 form other than UC1 has a citation field (checked read-only on the serving database).

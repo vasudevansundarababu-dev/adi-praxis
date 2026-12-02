@@ -132,6 +132,23 @@ export interface ProjectSectionView {
   values: Record<string, unknown>;
 }
 
+/** D-171: the Applicable rules picker's view of a library revision: each source document with its rules (the KYC picker's shape). */
+export interface RuleLibraryView {
+  setVersion: number | null;
+  documents: {
+    documentVersionId: string;
+    title: string;
+    jurisdiction: string | null;
+    category: string | null;
+    effectiveFrom: string | null;
+    policyId: string;
+    version: string;
+    publicationRef: string;
+    sha256: string;
+    rules: { ruleKey: string; ruleVersionId: string; contentHash: string | null; version: number | null; textSha256: string; title: string; requirement: string; marking: string | null; appliesWhen: string | null; quote: string | null; locator: unknown }[];
+  }[];
+}
+
 /**
  * What the project offers a task to link to, read from its setup: the library revision's approved SOPs and rules, the
  * confirmed profiles, the bound environment and dataset (with every version Studio has sent of that dataset), the
@@ -141,7 +158,10 @@ export interface TaskContextV2 {
   libraryRevision: { revision: number; exportId: string; sha256: string } | null;
   /** `text`: the SOP's text in the library revision, when the revision carries it (the primary SOP reaches the agent in full). */
   sops: { sopId: string; title: string; version: number; text?: string }[];
-  rules: { ruleId: string; title: string }[];
+  /** D-171: each rule's versions in the revision (integer version and text SHA-256), for the Applicable rules checks. */
+  rules: { ruleId: string; title: string; versions?: { version: number; textSha256: string }[] }[];
+  /** D-171: the Applicable rules picker's view of the revision; only for a form with a task-level rules section. */
+  ruleLibrary?: RuleLibraryView;
   /** `body` is the confirmed version's operating profile (contracts-e022 §6), for the parts the agent sees. */
   profiles: { key: string; version: number; name: string; entity: string; body: Record<string, unknown> }[];
   environment: { id: string; version: string } | null;
@@ -245,6 +265,44 @@ export function fieldValuesOf(section: Pick<ProfileSectionV2, 'kind'>, content: 
   return WITH_VALUES.has(section.kind) ? (isObj(content.values) ? content.values : {}) : content;
 }
 
+/**
+ * D-171 (A2 §5): a v2 task cites the library revision's rules by C1 identity: the rule's integer version and the SHA-256
+ * of its text, as the revision serves them. A `policy_citation` field in a task-level rules section is read that way.
+ */
+export function identityCitationField<F extends TemplateProfileField>(f: F): F {
+  if (f.type !== 'policy_citation') return f;
+  const declared = (f.itemFields ?? []) as TemplateProfileField[];
+  const rv = declared.find((x) => x.key === 'ruleVersion');
+  const th = declared.find((x) => x.key === 'textSha256');
+  const rest = declared.filter((x) => x.key !== 'ruleVersion' && x.key !== 'textSha256');
+  const version = { ...(rv ?? { key: 'ruleVersion', label: 'Rule version', help: 'The exact published version.' }), type: 'number' } as TemplateProfileField;
+  const hash = th ?? ({ key: 'textSha256', type: 'text', label: 'Text SHA-256', help: 'The SHA-256 of the rule version’s text, as served.' } as TemplateProfileField);
+  return { ...f, itemFields: [...rest, version, hash] };
+}
+/** D-171: the citation field of a task-level rules section that declares none (Applicable rules is a built-in screen). */
+export const APPLICABLE_RULES_FIELD = {
+  key: 'rules',
+  type: 'policy_citation',
+  label: 'Applicable rules',
+  help: 'The published rules that apply to this task. Pick each from the library; then say what it applies to, why, and any exception.',
+  required: true,
+  visibility: 'private_reference',
+} as TemplateProfileField;
+/** D-171: a task-level rules section's citation fields, its own or the built-in one, each read by identity. */
+export function citationFieldsOf(s: Pick<ProfileSectionV2, 'fields'>): TemplateProfileField[] {
+  const own = (s.fields as TemplateProfileField[]).filter((f) => f.type === 'policy_citation');
+  return (own.length ? own : [APPLICABLE_RULES_FIELD]).map(identityCitationField);
+}
+/** D-171: every field of a task-level rules section as it is checked: its citation fields, then its other fields. */
+export const rulesSectionFields = (s: Pick<ProfileSectionV2, 'fields'>): TemplateProfileField[] => [...citationFieldsOf(s), ...(s.fields as TemplateProfileField[]).filter((f) => f.type !== 'policy_citation')];
+/** D-171: the rule ids a task applies (its task-level rules section's citations), or null when the form has no such section. */
+export function applicableRuleIds(form: TemplateProfileV2, output: unknown): Set<string> | null {
+  const s = taskSectionsOf(form).find((x) => x.kind === 'rules');
+  if (!s) return null;
+  const c = sectionValue(output, s.key);
+  return new Set(citationFieldsOf(s).flatMap((f) => (Array.isArray(c[f.key]) ? (c[f.key] as unknown[]) : []).flatMap((it) => (isObj(it) && str(it.ruleId) ? [str(it.ruleId)] : []))));
+}
+
 /** Case ids follow the shared content id rule (contracts-e022 draft 2). */
 export const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 /**
@@ -299,7 +357,9 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
 
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
-    if (s.fields.length) for (const p of sectionFieldProblems(s.key, s.fields as TemplateProfileField[], fieldValuesOf(s, c), lookup)) push(s.key, p.path, p.message);
+    // D-171: a task-level rules section's citations are checked by identity (integer version and text SHA-256).
+    const declared = s.kind === 'rules' ? rulesSectionFields(s) : (s.fields as TemplateProfileField[]);
+    if (declared.length) for (const p of sectionFieldProblems(s.key, declared, fieldValuesOf(s, c), lookup)) push(s.key, p.path, p.message);
     switch (s.kind) {
       case 'facts': {
         if (!hasProfiles) break;
@@ -313,6 +373,32 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
         if (!ctx.profiles.length) push(s.key, `${s.key}.profileKey`, 'No profile of this project is confirmed yet; ask the PM to confirm one', 'pm');
         else if (!p) push(s.key, `${s.key}.profileKey`, `Profile: "${key}" is not a confirmed profile of this project`);
         else if (c.profileVersion !== p.version) push(s.key, `${s.key}.profileVersion`, `Profile: ${p.name} is now at confirmed version ${p.version}; choose it again`);
+        break;
+      }
+      case 'rules': {
+        // D-171 (A2 §5): each cited rule is in the task's library revision, at that version, with that text.
+        if (!ctx) break;
+        if (!ctx.libraryRevision || !ctx.rules.length) {
+          push(s.key, `${s.key}`, 'No published library revision has rules yet; ask the PM to publish one', 'pm');
+          break;
+        }
+        for (const f of citationFieldsOf(s)) {
+          const items = Array.isArray(c[f.key]) ? (c[f.key] as unknown[]) : [];
+          const seen = new Set<string>();
+          items.forEach((raw, i) => {
+            const it = isObj(raw) ? raw : {};
+            const at = `${s.key}.${f.key}[${i}]`;
+            const id = str(it.ruleId);
+            if (!id) return;
+            if (seen.has(id)) push(s.key, `${at}.ruleId`, `${f.label}: ${id} is listed twice`);
+            seen.add(id);
+            const rule = ctx.rules.find((r) => r.ruleId === id);
+            if (!rule) return push(s.key, `${at}.ruleId`, `${f.label}: ${id} is not a rule of the library revision; pick it again`);
+            const v = (rule.versions ?? []).find((x) => x.version === it.ruleVersion);
+            if (rule.versions && !v) push(s.key, `${at}.ruleVersion`, `${f.label}: ${id} version ${String(it.ruleVersion ?? '')} is not in the library revision; pick it again`);
+            else if (v && v.textSha256 !== str(it.textSha256)) push(s.key, `${at}.ruleVersion`, `${f.label}: ${id}’s text is not the library revision’s; pick it again`);
+          });
+        }
         break;
       }
       case 'sop': {
@@ -337,11 +423,15 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
         const dps = Array.isArray(c.decisionPoints) ? (c.decisionPoints as unknown[]) : [];
         if (!dps.length) push(s.key, `${s.key}.decisionPoints`, 'Decision points: add at least one (step, the rule that settles it, the SOP it leads to, what to record)');
         const rules = new Set((ctx?.rules ?? []).map((r) => r.ruleId));
+        // D-171: with an Applicable rules tab, a decision point's rule is one of the task's applicable rules.
+        const applicable = applicableRuleIds(form, output);
+        const rulesTab = taskSectionsOf(form).find((x) => x.kind === 'rules');
         dps.forEach((raw, i) => {
           const d = (isObj(raw) ? raw : {}) as Partial<DecisionPoint>;
           const at = `${s.key}.decisionPoints[${i}]`;
           if (!str(d.step)) push(s.key, `${at}.step`, `Decision point ${i + 1}: the step is required`);
-          if (str(d.ruleId) && ctx?.rules.length && !rules.has(str(d.ruleId))) push(s.key, `${at}.ruleId`, `Decision point ${i + 1}: rule ${str(d.ruleId)} is not in the library revision`);
+          if (str(d.ruleId) && applicable && !applicable.has(str(d.ruleId))) push(s.key, `${at}.ruleId`, `Decision point ${i + 1}: rule ${str(d.ruleId)} is not one of this task’s applicable rules; add it on the ${rulesTab?.title ?? 'Applicable rules'} tab first`);
+          else if (str(d.ruleId) && ctx?.rules.length && !rules.has(str(d.ruleId))) push(s.key, `${at}.ruleId`, `Decision point ${i + 1}: rule ${str(d.ruleId)} is not in the library revision`);
           if (str(d.sopId) && !conditional.has(str(d.sopId))) push(s.key, `${at}.sopId`, `Decision point ${i + 1}: ${str(d.sopId)} is not one of this task’s conditional SOPs`);
           if (!strs(d.record).length) push(s.key, `${at}.record`, `Decision point ${i + 1}: say what the agent must record`);
         });

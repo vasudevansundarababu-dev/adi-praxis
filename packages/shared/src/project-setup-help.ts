@@ -38,6 +38,8 @@ HELP (AI). The Help (AI) button opens Help on the tab you are on: it starts from
 
 BANK PROFILE ON A TASK. The bank entity the scenario happens at (for instance Next Bank US). When the project has one bank, the task takes it; otherwise you choose it (in Facts, or on the Task tab's Starting point). Its routing, due times, calendar and clock apply to the task. If the project manager confirms a newer version of that profile, choose it again.
 
+APPLICABLE RULES ON A TASK. On the Applicable rules tab you pick the project's published rules that apply to the task, from its library revision. Each rule's ID, version, source and quotation are filled in and can't be changed; you write what it applies to, why it applies (required) and any exception. When the template has this tab, a decision point can only name one of these rules. The agent sees which rules apply (ID, version, source and quotation), not your notes, unless the template says otherwise.
+
 PRIMARY AND CONDITIONAL SOPS ON A TASK. Choose the one procedure the task follows (primary) and the procedures the agent may switch to when a rule applies (conditional), from the SOPs the project has approved and published.
 
 DECISION POINT. One step of the primary SOP where the agent has a choice to make: the step, the rule that settles it, the conditional SOP it leads to, and what the agent must record. For instance: "4. Next action · rule R-UC2-SCOPE · EDD-REQ · record the H03 request, owner and due time."

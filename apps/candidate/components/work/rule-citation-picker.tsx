@@ -68,6 +68,7 @@ export function RuleCitationPicker({
   readOnly,
   initialLibrary = null,
   renderNote,
+  revisionLabel = 'rule set',
 }: {
   taskId: string;
   field: ItemField;
@@ -77,6 +78,8 @@ export function RuleCitationPicker({
   initialLibrary?: LibraryView | null;
   /** Renders one editable item field (the form's own control, with its problems). */
   renderNote: (sub: ItemField, item: Record<string, unknown>, index: number, set: (v: unknown) => void) => ReactNode;
+  /** D-171: what the published library is called next to a version ("rule set" for KYC, "library revision" for v2). */
+  revisionLabel?: string;
 }) {
   const [lib, setLib] = useState<LibraryView | null>(initialLibrary);
   const [open, setOpen] = useState(false);
@@ -144,7 +147,7 @@ export function RuleCitationPicker({
                 {locked.map((f) => (
                   <div key={f.key} className="contents">
                     <dt className="text-fg-muted">{f.label} 🔒</dt>
-                    <dd className="min-w-0 whitespace-pre-wrap break-words">{f.key === 'ruleVersion' && hit ? `${String(it[f.key] ?? '')} (rule set v${lib?.setVersion ?? '?'})` : String(it[f.key] ?? '')}</dd>
+                    <dd className="min-w-0 whitespace-pre-wrap break-words">{f.key === 'ruleVersion' && hit ? `${String(it[f.key] ?? '')} (${revisionLabel} v${lib?.setVersion ?? '?'})` : String(it[f.key] ?? '')}</dd>
                   </div>
                 ))}
               </dl>

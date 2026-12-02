@@ -1,4 +1,4 @@
-import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
@@ -33,20 +33,50 @@ export async function datasetVersions(db: Db | Tx, clientId: string, alias: stri
   });
 }
 
+type RevisionVersion = { version: number; text_sha256: string; requirement?: string; text?: string; source?: { document_id?: string; document_version?: number; locator?: unknown; quote?: string } };
+type RevisionBody = {
+  library_id?: string;
+  documents?: { document_id: string; document_version: number; title: string; jurisdiction?: string | null; sha256: string }[];
+  sops?: { sop_id: string; title: string; version: number; text?: unknown }[];
+  rules?: { rule_id: string; title?: string; versions?: RevisionVersion[] }[];
+};
+
+/**
+ * D-171: the Applicable rules picker's view of a library revision: each source document with the rules it holds, at
+ * their newest version in the revision (rules without a source document under their own heading). Pure.
+ */
+export function ruleLibraryOf(lib: RevisionBody, revision: number): RuleLibraryView {
+  const key = (id: string, v: number) => `${id}@${v}`;
+  const ref = `library revision ${revision}`;
+  type Doc = RuleLibraryView['documents'][number];
+  const docs = new Map<string, Doc>((lib.documents ?? []).map((d) => [key(d.document_id, d.document_version), { documentVersionId: key(d.document_id, d.document_version), title: d.title, jurisdiction: d.jurisdiction ?? null, category: null, effectiveFrom: null, policyId: d.document_id, version: String(d.document_version), publicationRef: ref, sha256: d.sha256, rules: [] }]));
+  const other: Doc = { documentVersionId: 'no-source', title: 'Rules without a source document', jurisdiction: null, category: null, effectiveFrom: null, policyId: 'no-source', version: '1', publicationRef: ref, sha256: '', rules: [] };
+  for (const r of lib.rules ?? []) {
+    const v = (r.versions ?? []).at(-1);
+    if (!v) continue;
+    const src = v.source;
+    const doc = src?.document_id !== undefined && src.document_version !== undefined ? docs.get(key(src.document_id, src.document_version)) : undefined;
+    (doc ?? other).rules.push({ ruleKey: r.rule_id, ruleVersionId: key(r.rule_id, v.version), contentHash: null, version: v.version, textSha256: v.text_sha256, title: r.title ?? r.rule_id, requirement: v.requirement ?? v.text ?? '', marking: null, appliesWhen: null, quote: src?.quote ?? null, locator: src?.locator ?? null });
+  }
+  return { setVersion: revision, documents: [...docs.values(), other].filter((d) => d.rules.length) };
+}
+
 /** A library revision's SOPs and rules, and its id (the library id the content API serves it under). */
 async function revisionParts(db: Db | Tx, clientId: string, projectId: string, revision: number | null) {
   const rev = await db.policyLibraryExport.findFirst({ where: { clientId, projectId, ...(revision === null ? {} : { revision }) }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } });
   if (!rev) return null;
   try {
-    const lib = JSON.parse(rev.bytes) as { library_id?: string; sops?: { sop_id: string; title: string; version: number; text?: unknown }[]; rules?: { rule_id: string; title?: string }[] };
+    const lib = JSON.parse(rev.bytes) as RevisionBody;
     return {
       rev,
       libraryId: lib.library_id ?? `project-${projectId}.library`,
       sops: (lib.sops ?? []).map((s) => ({ sopId: s.sop_id, title: s.title, version: s.version, ...(typeof s.text === 'string' && s.text ? { text: s.text } : {}) })),
-      rules: (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id })),
+      // D-171: each rule's versions in the revision, for the Applicable rules checks.
+      rules: (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id, versions: (r.versions ?? []).map((v) => ({ version: v.version, textSha256: v.text_sha256 })) })),
+      ruleLibrary: () => ruleLibraryOf(lib, rev.revision),
     };
   } catch {
-    return { rev, libraryId: `project-${projectId}.library`, sops: [], rules: [] };
+    return { rev, libraryId: `project-${projectId}.library`, sops: [], rules: [], ruleLibrary: (): RuleLibraryView => ({ setVersion: rev.revision, documents: [] }) };
   }
 }
 
@@ -121,6 +151,8 @@ export async function taskContextV2(db: Db | Tx, clientId: string, project: Proj
     libraryRevision: lib ? { revision: lib.rev.revision, exportId: lib.rev.exportId, sha256: lib.rev.bytesSha256 } : null,
     sops: lib?.sops ?? [],
     rules: lib?.rules ?? [],
+    // D-171: the Applicable rules picker reads the revision from here (no separate route or feature switch).
+    ...(lib && taskSectionsOf(form).some((s) => s.kind === 'rules') ? { ruleLibrary: lib.ruleLibrary() } : {}),
     profiles: [...latestPerKey.values()],
     environment: binding.success ? binding.data.environment : null,
     dataset: binding.success ? { alias: binding.data.dataset.alias, version: binding.data.dataset.version, versions: await datasetVersions(db, clientId, binding.data.dataset.alias) } : null,

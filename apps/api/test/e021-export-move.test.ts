@@ -16,6 +16,8 @@ import { CHECKLIST, CHECKLIST_V2 } from '../src/tasks/review-service';
 import { V2_SLOT_BRIEF } from '../src/tasks/task-service';
 import { taskLabel, v2TaskTitle } from '../src/forge/sourcing';
 import { storePack } from '../src/templates/golden-pack-store';
+import { formV2Of } from '../src/projects/setup';
+import { taskContextV2 } from '../src/projects/task-context';
 import { loadUploadedProfiles } from '../src/templates/uploaded-profiles';
 import { call, forgeKit } from './forge-helpers';
 import { AUTHORSHIP_VERSION } from '@praxis/shared';
@@ -351,6 +353,32 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       { kind: 'field_match', criterion: 'field_match-cf4' },
     ]);
     expect(rubric.body.critical_failures.map((f: { check: unknown }) => jcs(f.check))).toEqual([CF1_CHECK, CF2_CHECK, CF3_CHECK, CF4_CHECK].map((c) => jcs(c)));
+  });
+
+  it('D-171 (A2 §5): Applicable rules: published rules by identity; the agent gets id, version, locator and quote, never the author’s notes', async () => {
+    const id = 'test-aml-uc2-applicable';
+    const sections = (uc2Profile().sections as Record<string, unknown>[]).flatMap((s) => (s.key === 'decisions' ? [{ key: 'applicable', title: 'Applicable rules', kind: 'rules', level: 'task', fields: [{ key: 'rules', type: 'policy_citation', label: 'Applicable rules', help: 'The rules this task applies (TEST).', required: true, visibility: 'author_and_agent' }] }, s] : [s]));
+    const template = await qualify(await publishV2Template(app, admin, uc2Pack(uc2Profile({ profileId: id, sections }))), 1);
+    const pid = await readyProject(template.id);
+    // A revision whose rules carry their versions and source, as a published one does (the fixture's has none).
+    const r1 = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: pid }, orderBy: { revision: 'desc' } });
+    const body = JSON.parse(r1.bytes) as { rules: Record<string, unknown>[] } & Record<string, unknown>;
+    const quote = 'Scope every escalated case before routing (TEST).';
+    body.documents = [{ document_id: 'doc-aml-policy', document_version: 1, title: 'Next Bank AML policy (TEST)', jurisdiction: 'US', sha256: 'f'.repeat(64) }];
+    body.rules = body.rules.map((r) => ({ ...r, versions: [{ version: 1, text: 'Earlier wording (TEST).', text_sha256: 'b'.repeat(64), requirement: 'Earlier wording (TEST).' }, { version: 2, text: quote, text_sha256: 'c'.repeat(64), requirement: quote, source: { document_id: 'doc-aml-policy', document_version: 1, locator: { section: '4.2' }, quote } }] }));
+    await db.policyLibraryExport.create({ data: { clientId, projectId: pid, revision: 2, exportId: 'plx-test-r2', contentSha256: jcsSha256(body), bytes: jcs(body), bytesSha256: jcsSha256(body), rules: 1, versions: 2, createdById: r1.createdById } });
+    const ruleId = String(body.rules[0]!.rule_id);
+    // The task's context carries the picker's view of the revision (no separate route or switch).
+    const form = (await formV2Of(db, { workflowName: template.workflowName, profileId: template.profileId }))!;
+    const ctx = await taskContextV2(db, clientId, { id: pid, templateId: template.id }, form);
+    expect(ctx.ruleLibrary).toMatchObject({ setVersion: 2, documents: [{ title: 'Next Bank AML policy (TEST)', rules: [{ ruleKey: ruleId, version: 2, textSha256: 'c'.repeat(64), quote, locator: { section: '4.2' } }] }] });
+    const citation = { ruleId, ruleVersion: 2, textSha256: 'c'.repeat(64), locator: 'Next Bank AML policy (TEST) · section 4.2', quote, appliesTo: 'Step 1', rationale: 'Every escalated case is scoped first (TEST).', exception: '' };
+    const output = { ...i01Output(), profile: { id, version: 1, model: 'v2' } } as Record<string, any>;
+    output.sections = { ...output.sections, applicable: { rules: [citation] } };
+    const { record } = await authorAndApprove(pid, output);
+    const task = (await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType: 'task' } })).envelope as unknown as { body: { sections: Record<string, Record<string, unknown>> } };
+    expect(task.body.sections.applicable).toEqual({ rules: [{ ruleId, ruleVersion: 2, locator: 'Next Bank AML policy (TEST) · section 4.2', quote }] });
+    expect(JSON.stringify(task.body)).not.toContain('Every escalated case is scoped first');
   });
 
   it('a newer library revision the task no longer matches is a warning: the task is still sent against what it pinned', async () => {

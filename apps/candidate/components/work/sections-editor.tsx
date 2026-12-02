@@ -3,6 +3,8 @@
 import {
   agentViewV2,
   appliesV2,
+  applicableRuleIds,
+  citationFieldsOf,
   controlsAllChecked,
   declaresDecision,
   decisionsOf,
@@ -17,6 +19,7 @@ import {
   templateToolIds,
   type CriticalFailure,
   type DecisionPoint,
+  type ItemField,
   type ProfileProblem,
   type ProfileSectionV2,
   type RubricAnchor,
@@ -30,8 +33,10 @@ import {
 } from '@praxis/shared';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { TaskView } from '@/lib/work-types';
+import type { LibraryView } from './policy-picker';
 import { useAutosave } from './use-autosave';
 import { FieldControl } from './profile-editor';
+import { RuleCitationPicker } from './rule-citation-picker';
 import { SubmitPanel } from './submit-panel';
 import { SaveIndicator } from './task-page';
 
@@ -110,7 +115,7 @@ function SopSection({ s, c, ctx, set, ro }: { s: ProfileSectionV2; c: SopLinks; 
   );
 }
 
-function DecisionPoints({ items, ctx, conditional, set, ro }: { items: DecisionPoint[]; ctx: TaskContextV2; conditional: string[]; set: (v: DecisionPoint[]) => void; ro: boolean }) {
+function DecisionPoints({ items, rules, rulesHint, conditional, set, ro }: { items: DecisionPoint[]; rules: TaskContextV2['rules']; rulesHint: string; conditional: string[]; set: (v: DecisionPoint[]) => void; ro: boolean }) {
   const at = (i: number, patch: Partial<DecisionPoint>) => set(items.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   return (
     <div className="space-y-3" data-decision-points>
@@ -122,10 +127,10 @@ function DecisionPoints({ items, ctx, conditional, set, ro }: { items: DecisionP
             <input id={`dp-${i}-step`} className={input} disabled={ro} value={d.step ?? ''} onChange={(e) => at(i, { step: e.target.value })} />
           </div>
           <div>
-            <Label text="Rule" hint="From the published library revision" htmlFor={`dp-${i}-rule`} />
+            <Label text="Rule" hint={rulesHint} htmlFor={`dp-${i}-rule`} />
             <select id={`dp-${i}-rule`} className={input} disabled={ro} value={d.ruleId ?? ''} onChange={(e) => at(i, { ruleId: e.target.value || undefined })}>
               <option value="">None</option>
-              {ctx.rules.map((r) => (
+              {rules.map((r) => (
                 <option key={r.ruleId} value={r.ruleId}>
                   {r.ruleId} {r.title}
                 </option>
@@ -798,10 +803,15 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
       const values = (c.values && typeof c.values === 'object' ? c.values : {}) as Record<string, unknown>;
       const linked = taskSectionsOf(form).find((x) => x.kind === 'sop');
       const conditional = linked ? ((value.sections?.[linked.key] as SopLinks | undefined)?.conditional ?? []) : [];
+      // D-171: with an Applicable rules tab, a decision point offers only the task's applicable rules.
+      const applicable = applicableRuleIds(form, value);
+      const rulesTab = sections.find((x) => x.kind === 'rules');
+      const rules = applicable ? ctx.rules.filter((r) => applicable.has(r.ruleId)) : ctx.rules;
+      const rulesHint = applicable ? (rules.length ? `One of this task’s applicable rules (${rulesTab!.title} tab)` : `Pick the task’s rules on the ${rulesTab!.title} tab first`) : 'From the published library revision';
       return (
         <div className="space-y-4">
           {fields(s, values, (v) => setSection(s.key, { ...c, values: v }))}
-          <DecisionPoints items={(c.decisionPoints as DecisionPoint[]) ?? []} ctx={ctx} conditional={conditional} set={(v) => setSection(s.key, { ...c, decisionPoints: v })} ro={ro} />
+          <DecisionPoints items={(c.decisionPoints as DecisionPoint[]) ?? []} rules={rules} rulesHint={rulesHint} conditional={conditional} set={(v) => setSection(s.key, { ...c, decisionPoints: v })} ro={ro} />
         </div>
       );
     }
@@ -868,6 +878,31 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           {fields(s, c, (v) => setSection(s.key, { ...c, ...v }))}
         </div>
       );
+    if (kind === 'rules') {
+      // D-171 (E-027 §6): Applicable rules: published rules from the library revision (read-only id, version, source and
+      // quote); the author writes what each applies to, why, and any exception.
+      const others = s.fields.filter((f) => f.type !== 'policy_citation');
+      return (
+        <div className="space-y-4">
+          {citationFieldsOf(s).map((f) => (
+            <div key={f.key} className="space-y-1">
+              {!agentVisible(f) && <GraderOnly />}
+              <RuleCitationPicker
+                taskId={task.id}
+                field={f as ItemField}
+                value={c[f.key]}
+                onChange={(v) => setSection(s.key, { ...c, [f.key]: v })}
+                readOnly={ro}
+                initialLibrary={(ctx.ruleLibrary as LibraryView | undefined) ?? null}
+                revisionLabel="library revision"
+                renderNote={(sub, item, i, set) => <FieldControl field={sub as ProfileSectionV2['fields'][number]} value={item[sub.key]} path={`${s.key}.${f.key}[${i}].${sub.key}`} problems={asProfileProblems(s.key)} lookup={lookup} onChange={set} />}
+              />
+            </div>
+          ))}
+          {others.length > 0 && fields({ ...s, fields: others }, c, (v) => setSection(s.key, { ...c, ...v }))}
+        </div>
+      );
+    }
     if (kind === 'output')
       return (
         <div className="space-y-4">

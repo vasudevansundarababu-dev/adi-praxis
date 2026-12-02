@@ -455,3 +455,34 @@ describe('D-169 (A2 §5, R6): a citation reaches the agent with its agent-visibl
     expect(body.scenario!.rules).toEqual([{ ruleId: 'R-1', ruleVersion: 2, locator: 'Bank policy (TEST) · section 4', quote: 'Escalate within 2 days.', rationale: 'Grader-only reasoning (TEST)' }]);
   });
 });
+
+describe('D-171 (A2 §5): Applicable rules, cited from the library revision by identity', () => {
+  const ruleCtx = (over: Partial<TaskContextV2> = {}) =>
+    ctx({ rules: [{ ruleId: 'R-1', title: 'Scope', versions: [{ version: 1, textSha256: H('b') }, { version: 2, textSha256: H('c') }] }, { ruleId: 'R-2', title: 'Escalate', versions: [{ version: 1, textSha256: H('d') }] }], ...over });
+  const withTabs = (fields: unknown[] = [field('rules', 'policy_citation', 'Applicable rules', { required: true })]) =>
+    parsed(form({}, [...(form().sections as Record<string, unknown>[]).flatMap((x) => (x.key === 'cases' ? [{ key: 'applicable', title: 'Applicable rules', kind: 'rules', level: 'task', fields }, { key: 'decisions', title: 'Decision points', kind: 'procedure', level: 'task' }, x] : [x]))]));
+  const cite = (over: Record<string, unknown> = {}) => ({ ruleId: 'R-1', ruleVersion: 2, textSha256: H('c'), locator: 'Bank policy (TEST) · section 4', quote: 'Scope the case.', appliesTo: 'Step 1', rationale: 'Applies to every case (TEST).', exception: '', ...over });
+  const out = (rules: unknown[], dps: unknown[] = [{ step: '1. Scope', ruleId: 'R-1', record: ['scope'] }]) => ({ ...output(), sections: { ...output().sections, applicable: { rules }, decisions: { decisionPoints: dps } } });
+  const of = (f: TemplateProfileV2, o: unknown, c = ruleCtx()) => taskProblemsV2(f, o, c, { stage: 'author' }).filter((p) => p.section === 'applicable' || p.section === 'decisions').map((p) => p.message);
+
+  it('a rule picked from the revision, at its integer version and text, with the author’s rationale, passes', () => {
+    expect(of(withTabs(), out([cite()]))).toEqual([]);
+    // A section that declares no citation field uses the built-in one.
+    expect(of(withTabs([]), out([cite()]))).toEqual([]);
+  });
+
+  it('a rule not in the revision, at another version or with another text, or picked twice, is refused; the rationale is required', () => {
+    expect(of(withTabs(), out([cite({ ruleId: 'R-9' })], []))).toContain('Applicable rules: R-9 is not a rule of the library revision; pick it again');
+    expect(of(withTabs(), out([cite({ ruleVersion: 9 })]))).toContain('Applicable rules: R-1 version 9 is not in the library revision; pick it again');
+    expect(of(withTabs(), out([cite({ textSha256: H('e') })]))).toContain('Applicable rules: R-1’s text is not the library revision’s; pick it again');
+    expect(of(withTabs(), out([cite(), cite()]))).toContain('Applicable rules: R-1 is listed twice');
+    expect(of(withTabs(), out([cite({ rationale: '' })])).join(' | ')).toMatch(/rationale/i);
+    expect(of(withTabs(), out([], [])).join(' | ')).toMatch(/Applicable rules/);
+    expect(of(withTabs(), out([cite()]), ruleCtx({ libraryRevision: null }))).toContain('No published library revision has rules yet; ask the PM to publish one');
+  });
+
+  it('with the tab, a decision point names one of the task’s applicable rules', () => {
+    expect(of(withTabs(), out([cite()], [{ step: '1. Scope', ruleId: 'R-2', record: ['scope'] }]))).toContain('Decision point 1: rule R-2 is not one of this task’s applicable rules; add it on the Applicable rules tab first');
+    expect(of(withTabs(), out([cite(), cite({ ruleId: 'R-2', ruleVersion: 1, textSha256: H('d') })], [{ step: '1. Scope', ruleId: 'R-2', record: ['scope'] }]))).toEqual([]);
+  });
+});

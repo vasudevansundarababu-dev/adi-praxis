@@ -434,3 +434,40 @@ describe('D-170 (E-027 §2): the tabbed task screen', () => {
     expect(contentEmpty({ a: 0 })).toBe(false);
   });
 });
+
+describe('D-171 (E-027 §6): the Applicable rules tab', () => {
+  const RULES_FORM = TemplateProfileV2Schema.parse({ ...FORM, sections: FORM.sections.flatMap((x) => (x.key === 'decisions' ? [{ key: 'applicable', title: 'Applicable rules', kind: 'rules', level: 'task', fields: [f('rules', 'policy_citation', 'Applicable rules', { required: true })] }, x] : [x])) });
+  const rule = (ruleKey: string, title: string) => ({ ruleKey, ruleVersionId: `${ruleKey}@2`, contentHash: null, version: 2, textSha256: 'c'.repeat(64), title, requirement: `${title}.`, marking: null, appliesWhen: null, quote: `${title}.`, locator: { section: '3' } });
+  const ctx: TaskContextV2 = {
+    ...CTX,
+    rules: [{ ruleId: 'R-RPT-30DAY', title: 'File within 30 days (TEST)', versions: [{ version: 2, textSha256: 'c'.repeat(64) }] }, { ruleId: 'R-OTHER', title: 'Another rule (TEST)', versions: [{ version: 2, textSha256: 'c'.repeat(64) }] }],
+    ruleLibrary: { setVersion: 2, documents: [{ documentVersionId: 'doc@1', title: 'Bank policy (TEST)', jurisdiction: 'US', category: null, effectiveFrom: null, policyId: 'doc', version: '1', publicationRef: 'library revision 2', sha256: 'f'.repeat(64), rules: [rule('R-RPT-30DAY', 'File within 30 days (TEST)'), rule('R-OTHER', 'Another rule (TEST)')] }] },
+  };
+  const at = (key: string, cited: unknown[]) => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
+    out.sections.applicable = { rules: cited };
+    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: RULES_FORM, output: out, taskContext: ctx })} form={RULES_FORM} ctx={ctx} onSubmitted={() => undefined} initialSection={key} />);
+  };
+  const cited = [{ ruleId: 'R-RPT-30DAY', ruleVersion: 2, textSha256: 'c'.repeat(64), locator: 'Bank policy (TEST) · section 3', quote: 'File within 30 days (TEST).', appliesTo: '', rationale: 'The deadline decides the filing (TEST).', exception: '' }];
+
+  it('picks published rules from the library revision; id, version, source and quote are read-only; the author writes the notes', () => {
+    const m = at('applicable', cited);
+    const t = text(m);
+    expect(m).toContain('data-rule-picker');
+    expect(t).toContain('R-RPT-30DAY File within 30 days (TEST) Published');
+    expect(t).toContain('(library revision v2)');
+    expect(t).toContain('Add rule');
+    expect(m).toContain('Applicability rationale');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('Procedure’s rule dropdown offers only the applicable rules; with none picked it says where to pick them', () => {
+    const m = at('decisions', cited);
+    expect(m).toContain('<option value="R-RPT-30DAY"');
+    expect(m).not.toContain('<option value="R-OTHER"');
+    expect(text(m)).toContain('One of this task’s applicable rules (Applicable rules tab)');
+    const none = at('decisions', []);
+    expect(none).not.toContain('<option value="R-RPT-30DAY"');
+    expect(text(none)).toContain('Pick the task’s rules on the Applicable rules tab first');
+  });
+});

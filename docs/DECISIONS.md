@@ -3537,3 +3537,43 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Studio's per-case work item (A2 §6);
   - UC1's output section shape (asked of Studio).
 - **Later:** per-tab Suggest and Check this (E-027 §3), after the owner's open questions.
+
+## D-171: the Applicable rules tab: a task picks published rules by identity (E-027 §6, A2 §1 and §5; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief. A task-level Applicable rules screen picks published rules: their id, version, source and quote are read-only, and the author writes applicability, rationale and exceptions. Procedure's rule dropdown then offers only these rules. UC1's design declares one field: `rules`, a `policy_citation`, author_and_agent, required.
+- **Options (the picker):**
+  - (a) **Reuse KYC's rule picker, fed from the task's library revision.**
+    - Pros: one component; the author's experience is the same as KYC's S4.
+    - Cons: its words say "rule set", so it gains an optional label.
+  - (b) **A new picker for v2.**
+    - Pros: free design.
+    - Cons: two pickers to keep.
+- **Picked (a).**
+- **Options (where the picker reads the library):**
+  - (a) **The task's context carries the library view,** only for a form with this tab.
+    - Pros: no extra route; doesn't depend on the RUBRIC_RECOMMENDATIONS_ENABLED switch that guards KYC's picker route.
+    - Cons: a larger task payload for such forms.
+  - (b) **KYC's `/me/tasks/:id/policy-library` route.**
+    - Pros: no payload change.
+    - Cons: the route is off when that switch is off, which would leave the picker with no rules.
+- **Picked (a).**
+- **Options (version identity):**
+  - (a) **C1 identity:** the rule's integer version and its text's SHA-256, as the revision serves them (the KYC Judgment C4 pattern).
+    - Pros: checkable against the pinned revision; agreed in A2 §5.
+    - Cons: the field is read with declared item fields.
+  - (b) **The rule version's database id.**
+    - Pros: the existing default.
+    - Cons: not in the revision, so the RL Gym can't check it.
+- **Picked (a).**
+- **Now:**
+  - **The tab.** The Applicable rules tab (task-level `rules`, built in) fills each `policy_citation` field of the section, or a built-in `rules` field when it declares none. It reads the newest library revision, offered in the task's context.
+  - **The checks.**
+    - Each cited rule is in the revision, at that version, with that text, and is listed once.
+    - The built-in sub-fields apply; the rationale is required.
+    - There is no revision with rules yet: the PM publishes one.
+  - **Decision points.** With the tab, a decision point's rule is one of the task's applicable rules. The dropdown offers only those, and says where to pick them when none are picked.
+  - **The agent** gets each rule's id, version, locator and quote (D-169); the author's notes stay grader-only.
+  - **Help text:** help/3.19.
+- **Unchanged:**
+  - KYC's S4 picker ("rule set", its route and switch);
+  - forms without the tab (decision points offer every library rule as before);
+  - the stored task JSON shape of other kinds.

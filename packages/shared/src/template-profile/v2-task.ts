@@ -1,6 +1,6 @@
 import { isEmpty, itemFieldsOf, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
-import { controlsAllChecked, declaresDecision, GRADER_KINDS, taskSectionsOf, templateControlOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
+import { controlsAllChecked, declaresDecision, GRADER_KINDS, projectSectionsOf, taskSectionsOf, templateControlOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
  * E-021 §3.5 step 4: a task (one scenario) authored in the template's task-level sections, in its order, with one screen
@@ -162,6 +162,8 @@ export interface TaskContextV2 {
   rules: { ruleId: string; title: string; versions?: { version: number; textSha256: string }[] }[];
   /** D-171: the Applicable rules picker's view of the revision; only for a form with a task-level rules section. */
   ruleLibrary?: RuleLibraryView;
+  /** D-175 (A2 §4, R5 (a)): the revision's regulations and tables, which the agent reads with regulation.read and table.read. */
+  library?: { regulations: { regulationId: string; title: string; version: string }[]; tables: { tableKey: string; title: string; version: number }[] };
   /** `body` is the confirmed version's operating profile (contracts-e022 §6), for the parts the agent sees. */
   profiles: { key: string; version: number; name: string; entity: string; body: Record<string, unknown> }[];
   environment: { id: string; version: string } | null;
@@ -651,7 +653,7 @@ export interface AgentViewSection {
  * designer's template-level content, agent-visible fields, the profile, the SOP links and the decision points. Never the
  * cases, their keys, the rubric or private fields; it says what it left out.
  */
-export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections'>>): { title: string; sections: AgentViewSection[]; hidden: string[] } {
+export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections' | 'library'>>): { title: string; sections: AgentViewSection[]; hidden: string[] } {
   const sections: AgentViewSection[] = [];
   const hidden: string[] = [];
   for (const s of templateSectionsOf(form)) {
@@ -660,6 +662,13 @@ export function agentViewV2(form: TemplateProfileV2, output: unknown, ctx?: Pick
   }
   // The project's own settings the agent sees (confirmed project-level sections, agent-visible fields only).
   for (const p of ctx?.projectSections ?? []) if (Object.keys(p.values).length) sections.push({ key: p.key, title: p.title, kind: p.kind, content: p.values });
+  // D-175 (A2 §4, R5 (a)): the regulations and tables the agent can read, listed under the template's own section titles;
+  // their text and rows are read through regulation.read and table.read, never copied here.
+  for (const s of projectSectionsOf(form)) {
+    if (s.kind === 'regulations' && ctx?.library?.regulations.length) sections.push({ key: s.key, title: s.title, kind: s.kind, content: { regulations: ctx.library.regulations.map((g) => `${g.regulationId}: ${g.title} (${g.version})`) } });
+    const t = s.kind === 'table' ? ctx?.library?.tables.find((x) => x.tableKey === s.key) : undefined;
+    if (t) sections.push({ key: s.key, title: s.title, kind: s.kind, content: { table: `${t.title} (${t.tableKey}), version ${t.version}` } });
+  }
   for (const s of taskSectionsOf(form)) {
     const c = sectionValue(output, s.key);
     if (s.kind === 'cases' || s.kind === 'rubric') {

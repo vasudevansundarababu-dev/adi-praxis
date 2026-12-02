@@ -3667,3 +3667,30 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - A section with nothing for the SME gets no tab.
   - The answer panel on Cases lists the answer fields with their labels, values and help, then the rest of the output contract; a field the contract requires is marked *.
 - **Unchanged:** fields without the role; UC2–UC4; KYC.
+
+## D-175: the library revision carries regulations, tables and each rule's regulation, as format v1.3 (A2 §3 and §4, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** A2, approved by the owner on 1 Dec ("Yes, approve with (b)", via the coordinator). The agent reads the project's regulations and tables with `regulation.read` and `table.read` (banking-tools v4 on banking-canonical@3), from the library revision a task pins. The brief: "Done when a published revision holds at least one regulation."
+- **Agreed in A2, so not reopened:**
+  - the body parts;
+  - v1.3 only when used (R2 (a));
+  - listing in the agent's text and reading through the tools (R5 (a)).
+- **Options (a template section with nothing confirmed at publish):**
+  - (a) **Refuse publishing,** naming the section.
+    - Pros: a task can never pin a revision without its table or regulations; the RL Gym would block such a task anyway (R1).
+    - Cons: the PM confirms them before the first publish.
+  - (b) **Publish without it.**
+    - Pros: no ordering.
+    - Cons: every task pinning that revision is blocked at the RL Gym.
+- **Picked (a),** as for every other missing library part ("never guessed").
+- **Now:**
+  - **The library revision** (`buildPolicyLibrary`) adds:
+    - `regulations[]` from the newest confirmed regulations version (text and text SHA-256, or `by_reference`; `effective_from` for a date, otherwise `effective_note`; who confirmed and when);
+    - `tables[]` from each table section's newest confirmed version (key, title, version, columns, rows, who confirmed and when);
+    - `rules[].versions[].implements_regulation`.
+  - **Refused with the reason:** a regulation of a rule that the confirmed regulations don't hold, a table or regulations section with nothing confirmed, or a regulation text that can't be read.
+  - **The format** is v1.3 only when one of these is present. UC2–UC4 stay v1.2 and KYC v1.1, with the same bytes.
+  - **The regulations section** is done when the newest published revision carries regulations; until then it says what to confirm or publish.
+  - **"View as agent"** lists the revision's regulations and tables under the template's own section titles (the RL Gym renders the agent's text the same way). The text and rows are read through the tools, never copied.
+  - **Help text:** help/3.22.
+- **Deploy order (A2 §7):** the RL Gym's part (`74129b2`) goes first. No v1.3 revision is published on any stack before the RL Gym confirms its deploy, each deploy on the owner's go.
+- **Unchanged:** every revision already published; KYC; UC2–UC4.

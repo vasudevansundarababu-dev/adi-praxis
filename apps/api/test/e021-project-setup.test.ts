@@ -103,7 +103,14 @@ describe('E-021: project setup from the template', () => {
     expect(bad.json().details.problems).toEqual(['Row 2: Code “esc-1” is also row 1’s; each row’s Code is different', 'Row 3: nope is not a column of Escalation matrix', 'Row 3: Code is the row’s key, so it is required']);
     const ok = await post('/setup/sections/escalation_matrix', { content: { rows: [row('ESC-1'), row('ESC-2', { urgency: 'Normal' })] } });
     expect(ok.statusCode, ok.body).toBe(201);
+    // D-175 (A2 §3): a table with nothing confirmed can't be published.
+    expect((await buildPolicyLibrary(db, clientId, projectId, { loadText: (dv) => loadVersionText(storage, dv) })).problems).toContain('Escalation matrix: no confirmed version yet. Confirm it, then publish.');
     expect((await post('/setup/sections/escalation_matrix/versions/1/confirm')).statusCode).toBe(201);
+    const built = await buildPolicyLibrary(db, clientId, projectId, { loadText: (dv) => loadVersionText(storage, dv) });
+    expect(built.content.schema_version).toBe('adi.utility.policy-library.v1.3');
+    expect((built.content as unknown as { tables: unknown[] }).tables).toEqual([
+      { table_key: 'escalation_matrix', title: 'Escalation matrix', version: 1, columns: cols.map(([key, label]) => ({ key, label, type: 'text' })), rows: [row('ESC-1'), row('ESC-2', { urgency: 'Normal' })], approved_by_role: 'pm', approved_at: expect.any(String) },
+    ]);
     const setup = (await get('/setup')).json();
     expect(setup.sections.find((x: { key: string }) => x.key === 'escalation_matrix')).toMatchObject({ kind: 'table', builtIn: true, done: true, summary: 'Confirmed (version 1)' });
     // A table is a built-in screen: its rows reach the agent through the library revision (A2 §3), never as project settings.
@@ -134,7 +141,8 @@ describe('E-021: project setup from the template', () => {
     expect((await get('/setup/regulations')).json()).toEqual({ regulations: [] });
     expect((await post('/setup/sections/regulations/versions/1/confirm')).statusCode).toBe(201);
     expect((await get('/setup/regulations')).json().regulations.map((g: { regulationId: string }) => g.regulationId)).toEqual(['US-BSA-SAR', 'IN-PMLA-12']);
-    expect((await get('/setup')).json().sections.find((x: { key: string }) => x.key === 'regulations')).toMatchObject({ kind: 'regulations', builtIn: true, done: true });
+    // D-175 (A2 §3): confirmed is not yet done: the regulations count once a published library revision carries them.
+    expect((await get('/setup')).json().sections.find((x: { key: string }) => x.key === 'regulations')).toMatchObject({ kind: 'regulations', builtIn: true, done: false, summary: 'Version 1 confirmed', waitingFor: 'Publish a library revision so the regulations are in it.' });
     // A bank rule names the regulation it implements: a confirmed one only.
     const bank = 'TEST bank policy (synthetic).\nAn investigator files a suspicious activity report within 30 days of detection.';
     const quote = bank.split('\n')[1]!;
@@ -152,6 +160,23 @@ describe('E-021: project setup from the template', () => {
     const linked = await put('US-BSA-SAR');
     expect(linked.statusCode, linked.body).toBe(200);
     expect((await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: r.json().ruleId }, orderBy: { version: 'desc' } })).body).toMatchObject({ library: { implementsRegulation: 'US-BSA-SAR' } });
+
+    // D-175 (A2 §3): the revision carries the confirmed regulations and the rule's link, as format v1.3.
+    expect((await app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}/policy/rules/${r.json().ruleId}/applied`, headers: { cookie: pm, ...idem() }, payload: { applied: true, expectedContentHash: linked.json().contentHash } })).statusCode).toBe(200);
+    const built = await buildPolicyLibrary(db, clientId, projectId, { loadText: (dv) => loadVersionText(storage, dv) });
+    expect(built.content.schema_version).toBe('adi.utility.policy-library.v1.3');
+    const published = built.content as unknown as { regulations: Record<string, unknown>[]; rules: { rule_id: string; versions: { implements_regulation?: unknown }[] }[] };
+    expect(published.regulations).toEqual([
+      expect.objectContaining({ regulation_id: 'US-BSA-SAR', jurisdiction: 'US', version: 'current', effective_note: 'case-date specific', issuer: 'FinCEN', by_reference: false, text, text_sha256: expect.stringMatching(/^[0-9a-f]{64}$/), approved_by_role: 'pm' }),
+      expect.objectContaining({ regulation_id: 'IN-PMLA-12', effective_from: '2023-03-07', by_reference: true, approved_by_role: 'pm' }),
+    ]);
+    expect(published.regulations[1]).not.toHaveProperty('text');
+    expect(published.rules.find((x) => x.rule_id === 'R-AML-TEST-SAR-30')!.versions.at(-1)).toMatchObject({ implements_regulation: { regulation_id: 'US-BSA-SAR' } });
+    expect(built.problems.filter((p) => /regulation/i.test(p))).toEqual([]);
+    expect(built.counts).toMatchObject({ regulations: 2, tables: 0 });
+    // Published: the regulations section is done.
+    await db.policyLibraryExport.create({ data: { clientId, projectId, revision: 1, exportId: 'plx-test-regs-r1', contentSha256: jcsSha256(built.content), bytes: jcs(built.content), bytesSha256: jcsSha256(built.content), rules: built.counts.rules, versions: built.counts.versions, createdById: (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'PM' } } })).id } });
+    expect((await get('/setup')).json().sections.find((x: { key: string }) => x.key === 'regulations')).toMatchObject({ done: true, summary: 'Revision 1 carries 2 regulations' });
   });
 
   it('only the owning PM and Admins see it; others get 404, other roles 403', async () => {

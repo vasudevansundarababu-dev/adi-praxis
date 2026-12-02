@@ -81,6 +81,17 @@ export function sectionContentProblems(form: TemplateProfileV2, section: Profile
   return [...extra.map((k) => `${k}: not a field of ${section.title}`), ...sectionFieldProblems(section.key, section.fields, r.data.values).map((p) => p.message)];
 }
 
+/** D-175: how many regulations a published revision carries (0 when it can't be read). */
+function revisionRegulations(bytes: string | undefined): number {
+  if (!bytes) return 0;
+  try {
+    const lib = JSON.parse(bytes) as { regulations?: unknown[] };
+    return Array.isArray(lib.regulations) ? lib.regulations.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** Profile body problems (shape plus queue and calendar consistency). Pure. */
 export function profileBodyProblems(body: unknown): string[] {
   const r = BankProfileBody.safeParse(body);
@@ -150,6 +161,18 @@ export async function setupState(db: Db | Tx, clientId: string, project: { id: s
         const words = waiting.length ? `${waiting.join(', then ')}.`.replace(/^./, (c) => c.toUpperCase()) : null;
         // Tasks link the SOPs of the published revision: once it carries approved SOPs, newer ones wait without closing authoring.
         return inRevision.size ? { done: true, summary, waitingFor: null, pending: words } : { done: false, summary, waitingFor: words ?? 'Publish a library revision that includes the approved SOPs.', pending: null };
+      }
+      case 'regulations': {
+        // D-175 (A2 §3): done when the newest published revision carries the regulations (as the brief asks).
+        const carried = revisionRegulations(latestRev?.bytes);
+        const rows = contents.filter((c) => c.sectionKey === s.key && c.kind === 'regulations');
+        const latest = rows[0] ?? null;
+        const used = rows.find((r) => approved.has(`section:${r.id}`)) ?? null;
+        const confirmNext = latest && latest !== used ? `Confirm version ${latest.version}, then publish a library revision.` : null;
+        if (carried > 0) return { done: true, summary: `Revision ${latestRev!.revision} carries ${plural(carried, 'regulation')}`, waitingFor: null, pending: confirmNext };
+        if (!latest) return { done: false, summary: 'No regulations yet', waitingFor: 'Add the regulations, confirm them, then publish a library revision.', pending: null };
+        if (!used) return { done: false, summary: `Version ${latest.version} is not confirmed`, waitingFor: `Confirm version ${latest.version}, then publish a library revision.`, pending: null };
+        return { done: false, summary: `Version ${used.version} confirmed`, waitingFor: 'Publish a library revision so the regulations are in it.', pending: null };
       }
       case 'profile': {
         const latest = new Map<string, (typeof profiles)[number]>();

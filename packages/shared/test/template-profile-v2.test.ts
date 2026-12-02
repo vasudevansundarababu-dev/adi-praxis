@@ -538,3 +538,15 @@ describe('D-174 (A2): a field with role "output" is the agent’s answer form', 
     expect(taskBodySectionsV2(f, { ...output(), sections: { ...output().sections, outcome: { deliverable: 'A memo (TEST)' } } }).outcome).toEqual({ deliverable: 'A memo (TEST)' });
   });
 });
+
+describe('D-175 (A2 §4, R5 (a)): View as agent lists the regulations and tables the agent can read', () => {
+  it('under the template’s own section titles; their text and rows are never copied in', () => {
+    const f = parsed(form({ sectionKinds: 'adi.section-kinds.v2' }, [...(form().sections as Record<string, unknown>[]), { key: 'regulations', title: 'Regulations', kind: 'regulations', level: 'project' }, { key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', level: 'project', fields: [field('code', 'text', 'Code')] }]));
+    const library = { regulations: [{ regulationId: 'US-BSA-SAR', title: '31 CFR 1020.320 (TEST)', version: 'current' }], tables: [{ tableKey: 'escalation_matrix', title: 'Escalation matrix', version: 2 }] };
+    const v = agentViewV2(f, output(), { ...ctx(), library });
+    expect(v.sections.find((x) => x.key === 'regulations')).toEqual({ key: 'regulations', title: 'Regulations', kind: 'regulations', content: { regulations: ['US-BSA-SAR: 31 CFR 1020.320 (TEST) (current)'] } });
+    expect(v.sections.find((x) => x.key === 'escalation_matrix')).toEqual({ key: 'escalation_matrix', title: 'Escalation matrix', kind: 'table', content: { table: 'Escalation matrix (escalation_matrix), version 2' } });
+    // Nothing published yet: nothing listed.
+    expect(agentViewV2(f, output(), ctx()).sections.some((x) => x.kind === 'regulations' || x.kind === 'table')).toBe(false);
+  });
+});

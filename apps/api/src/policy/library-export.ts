@@ -8,6 +8,8 @@ import { textSha256 } from './text-hash';
 import { inheritedEffectiveFrom } from './rules';
 import { exportBacking, lineBacking, type Backing } from './backing';
 import { librarySops } from './library-sops';
+import { libraryRegulations, libraryTables } from './library-sections';
+import { projectFormV2 } from '../projects/setup';
 
 /**
  * KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1 policy-library.v1 at Studio 1ba841d): the project's policy library
@@ -74,6 +76,8 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
   const reviewers = [...new Set(included.flatMap(({ chain }) => chain.map((v) => v.reviewedById).filter((x): x is string => !!x && /^[0-9a-f-]{36}$/.test(x))))];
   const names = new Map((await tx.user.findMany({ where: { id: { in: reviewers } }, select: { id: true, name: true } })).map((u) => [u.id, u.name ?? 'Unknown']));
   let versionCount = 0;
+  // D-175 (A2 §3): the regulations each version says it implements, checked against the revision's regulations below.
+  const implemented: { at: string; regulationId: string }[] = [];
   const out = [];
   for (const { rule, chain } of included) {
     const latest = PolicyRuleBody.parse(chain.at(-1)!.body);
@@ -87,6 +91,7 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       const body = PolicyRuleBody.parse(v.body);
       const at = `${rule.ruleKey} v${v.version}`;
       const meta = body.library ?? {};
+      if (meta.implementsRegulation) implemented.push({ at, regulationId: meta.implementsRegulation });
       const quoted = v.citations.find((c) => c.fieldPath === 'requirement' && c.resolution === 'RESOLVED' && c.role === 'supports') ?? v.citations.find((c) => c.fieldPath.startsWith('requirement') && c.resolution === 'RESOLVED');
       // Owner, 27 Nov 2026: each line's backing travels (document quote, or the expert with the date). A rule approved
       // with no words from the document still names its document; one with no document at all can't be placed.
@@ -131,6 +136,8 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
         effective,
         // v1.1: without a document quote the source names its document only (an empty quote is refused).
         source: src ? { document_id: src.documentVersion.documentId, document_version: src.documentVersion.version, ...(quoted ? { locator: sourceLocation(quoted.documentVersion, quoted.locator), quote: quoted.quote } : {}) } : { document_id: '', document_version: 1 },
+        // D-175 (A2 §3): the regulation of the project's regulations library this version implements.
+        ...(meta.implementsRegulation ? { implements_regulation: { regulation_id: meta.implementsRegulation } } : {}),
         ...(vb ? { backing: vb } : {}),
         approval: { state: 'approved', approval_id: v.id, approved_by: v.reviewedById ?? '', approved_at: v.reviewedAt?.toISOString() ?? '' },
       });
@@ -162,14 +169,25 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
   // E-021: the project's approved SOPs ship in the same revision as the rules. Written only when there are any, so a
   // library without SOPs keeps format v1.1 and exactly the same bytes (KYC's published revisions cannot move).
   const sops = await librarySops(tx, clientId, projectId, docText, problems, isoJurisdiction);
+  // D-175 (A2 §3, R2 (a)): a v2 template's regulations and tables. The format is v1.3 only when the revision carries one of
+  // them or an implements_regulation, so UC2–UC4 stay on v1.2 and KYC on v1.1, byte for byte.
+  const project = await tx.project.findUnique({ where: { id: projectId }, select: { id: true, templateId: true } });
+  const form = project ? ((await projectFormV2(tx, project))?.form ?? null) : null;
+  const regulations = await libraryRegulations(tx, clientId, projectId, form, docText, problems);
+  const tables = await libraryTables(tx, clientId, projectId, form, problems);
+  const known = new Set(regulations.map((g) => g.regulation_id));
+  for (const x of implemented) if (!known.has(x.regulationId)) problems.push(`${x.at}: implements regulation ${x.regulationId}, which is not among the confirmed regulations.`);
+  const v13 = regulations.length > 0 || tables.length > 0 || implemented.length > 0;
   const content = {
-    schema_version: sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
+    schema_version: v13 ? 'adi.utility.policy-library.v1.3' : sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
     library_id: `project-${projectId}.library`,
     fact_catalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : '',
     documents: docs,
     derived_facts: [...defined.values()].sort((a, b) => a.fact.id.localeCompare(b.fact.id)).map((d) => ({ id: d.fact.id, type: d.fact.type, ...(d.fact.allowed_values ? { allowed_values: d.fact.allowed_values } : {}), definition: d.fact.definition, defined_by: { rule_id: d.ruleKey, version: d.version }, ...(d.fact.description ? { description: d.fact.description } : {}) })),
     rules: out,
     ...(sops.length ? { sops } : {}),
+    ...(regulations.length ? { regulations } : {}),
+    ...(tables.length ? { tables } : {}),
   };
-  return { content, problems, counts: { rules: out.length, versions: versionCount, sops: sops.length } };
+  return { content, problems, counts: { rules: out.length, versions: versionCount, sops: sops.length, regulations: regulations.length, tables: tables.length } };
 }

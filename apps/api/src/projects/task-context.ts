@@ -39,7 +39,16 @@ type RevisionBody = {
   documents?: { document_id: string; document_version: number; title: string; jurisdiction?: string | null; sha256: string }[];
   sops?: { sop_id: string; title: string; version: number; text?: unknown }[];
   rules?: { rule_id: string; title?: string; versions?: RevisionVersion[] }[];
+  regulations?: { regulation_id: string; title: string; version: string }[];
+  tables?: { table_key: string; title: string; version: number }[];
 };
+
+/** D-175 (A2 §4): the revision's regulations and tables, as View as agent lists them (undefined when it has neither). */
+function libraryOf(lib: RevisionBody): TaskContextV2['library'] {
+  const regulations = (lib.regulations ?? []).map((g) => ({ regulationId: g.regulation_id, title: g.title, version: g.version }));
+  const tables = (lib.tables ?? []).map((t) => ({ tableKey: t.table_key, title: t.title, version: t.version }));
+  return regulations.length || tables.length ? { regulations, tables } : undefined;
+}
 
 /**
  * D-171: the Applicable rules picker's view of a library revision: each source document with the rules it holds, at
@@ -82,9 +91,10 @@ async function revisionParts(db: Db | Tx, clientId: string, projectId: string, r
       // D-171: each rule's versions in the revision, for the Applicable rules checks.
       rules: (lib.rules ?? []).map((r) => ({ ruleId: r.rule_id, title: r.title ?? r.rule_id, versions: (r.versions ?? []).map((v) => ({ version: v.version, textSha256: v.text_sha256 })) })),
       ruleLibrary: () => ruleLibraryOf(lib, rev.revision),
+      library: libraryOf(lib),
     };
   } catch {
-    return { rev, libraryId: `project-${projectId}.library`, sops: [], rules: [], ruleLibrary: (): RuleLibraryView => ({ setVersion: rev.revision, documents: [] }) };
+    return { rev, libraryId: `project-${projectId}.library`, sops: [], rules: [], ruleLibrary: (): RuleLibraryView => ({ setVersion: rev.revision, documents: [] }), library: undefined };
   }
 }
 
@@ -106,9 +116,9 @@ const profileView = (p: { profileKey: string; version: number; body: unknown }) 
  * What "What the agent sees" needs on a reviewer's page (E-021): the newest library revision's SOPs and every confirmed
  * profile version (each task names the version it was written against).
  */
-export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<Pick<TaskContextV2, 'sops' | 'profiles' | 'projectSections'>> {
+export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<Pick<TaskContextV2, 'sops' | 'profiles' | 'projectSections' | 'library'>> {
   const lib = await revisionParts(db, clientId, projectId, null);
-  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView), projectSections: await projectSectionsNow(db, clientId, projectId, form) };
+  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView), projectSections: await projectSectionsNow(db, clientId, projectId, form), ...(lib?.library ? { library: lib.library } : {}) };
 }
 
 /** The newest confirmed content of a project-level section of a kind. */
@@ -161,6 +171,7 @@ export async function taskContextV2(db: Db | Tx, clientId: string, project: Proj
     rules: lib?.rules ?? [],
     // D-171: the Applicable rules picker reads the revision from here (no separate route or feature switch).
     ...(lib && taskSectionsOf(form).some((s) => s.kind === 'rules') ? { ruleLibrary: lib.ruleLibrary() } : {}),
+    ...(lib?.library ? { library: lib.library } : {}),
     profiles: [...latestPerKey.values()],
     environment: binding.success ? binding.data.environment : null,
     dataset: binding.success ? { alias: binding.data.dataset.alias, version: binding.data.dataset.version, versions: await datasetVersions(db, clientId, binding.data.dataset.alias) } : null,

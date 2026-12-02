@@ -16,8 +16,17 @@ export interface SopItem {
   effectiveFrom: string | null;
   versions: { id: string; version: number; fileName: string; sha256: string; createdAt: string; approved: { role: string; at: string } | null; inRevision: number | null }[];
 }
+/** E-030: an SOP an import from design listed by id and title, whose text the library doesn't hold yet. */
+export interface SopTextNeeded {
+  sopId: string;
+  title: string;
+  kind: string;
+  version: string;
+  steps: number | null;
+  designRun: string;
+}
 
-export function SopLibrary({ projectId, items, latestRevision }: { projectId: string; items: SopItem[]; latestRevision: number | null }) {
+export function SopLibrary({ projectId, items, latestRevision, textNeeded = [] }: { projectId: string; items: SopItem[]; latestRevision: number | null; textNeeded?: SopTextNeeded[] }) {
   const router = useRouter();
   const [mode, setMode] = useState<'file' | 'text'>('file');
   const [sopId, setSopId] = useState('');
@@ -62,7 +71,9 @@ export function SopLibrary({ projectId, items, latestRevision }: { projectId: st
   return (
     <div className="space-y-4" data-sop-library>
       <div className="card p-4 text-sm">
-        <h3 className="font-semibold">Upload an SOP</h3>
+        <h3 id="sop-upload-h" className="font-semibold">
+          Upload an SOP
+        </h3>
         <p className="text-fg-muted">PDF, Word (.docx), plain text or Markdown. A new upload with an existing SOP id is that SOP’s next version; earlier versions never change.</p>
         <div className="mt-3 grid gap-3 md:grid-cols-3">
           <label className="block">
@@ -116,10 +127,11 @@ export function SopLibrary({ projectId, items, latestRevision }: { projectId: st
         <div className="flex flex-wrap items-baseline gap-2">
           <h3 className="font-semibold">SOP library</h3>
           <span className="text-sm text-fg-muted">
-            {items.length} SOP{items.length === 1 ? '' : 's'} · {items.filter((i) => i.versions[0]?.approved).length} approved{latestRevision ? ` · newest library revision ${latestRevision}` : ''}
+            {items.length} SOP{items.length === 1 ? '' : 's'} · {items.filter((i) => i.versions[0]?.approved).length} approved{textNeeded.length ? ` · ${textNeeded.length} text needed` : ''}
+            {latestRevision ? ` · newest library revision ${latestRevision}` : ''}
           </span>
         </div>
-        {items.length === 0 ? (
+        {items.length === 0 && textNeeded.length === 0 ? (
           <p className="mt-2 text-sm text-fg-muted">No SOP yet. Upload the primary procedure and each conditional one.</p>
         ) : (
           <div className="overflow-x-auto">
@@ -173,6 +185,42 @@ export function SopLibrary({ projectId, items, latestRevision }: { projectId: st
                     </tr>
                   );
                 })}
+                {textNeeded.map((s) => (
+                  <tr key={`text-needed-${s.sopId}`} className="border-t border-line align-top" data-sop-text-needed={s.sopId}>
+                    <td className="py-2 pr-3">
+                      <span className="font-mono text-xs font-semibold">{s.sopId}</span>
+                      <span className="block">{s.title}</span>
+                      <span className="block text-xs text-fg-muted">
+                        From design run {s.designRun}
+                        {s.kind ? ` · ${s.kind}` : ''}
+                        {s.steps ? ` · ${s.steps} steps` : ''}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3 text-fg-muted">—</td>
+                    <td className="py-2 pr-3">
+                      <span className="pill pill-warning">Text needed</span>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <span className="text-fg-muted">Not yet</span>
+                    </td>
+                    <td className="py-2">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={busy}
+                        aria-label={`Add its text: ${s.sopId}`}
+                        onClick={() => {
+                          setSopId(s.sopId);
+                          setTitle(s.title);
+                          setMsg(null);
+                          document.getElementById('sop-upload-h')?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                      >
+                        Add its text
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

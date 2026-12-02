@@ -24,7 +24,7 @@ export interface ProfileBody {
 }
 export interface ProfileItem {
   key: string;
-  versions: { version: number; body: ProfileBody; bodySha256: string; createdAt: string; confirmed: { role: string; at: string } | null }[];
+  versions: { version: number; body: ProfileBody; bodySha256: string; createdAt: string; confirmed: { role: string; at: string } | null; fromDesignRun?: string | null }[];
 }
 
 const UNITS: [Unit, string][] = [
@@ -267,9 +267,15 @@ export function ProfilesPanel({ projectId, items }: { projectId: string; items: 
               <span className="text-sm text-fg-muted">
                 ({latest.body.entity}, {latest.body.jurisdiction})
               </span>{' '}
-              {latest.confirmed ? <span className="pill pill-success">Confirmed · version {latest.version}</span> : <span className="pill pill-warning">Version {latest.version} not confirmed</span>}
+              {latest.confirmed ? <span className="pill pill-success">Confirmed · version {latest.version}</span> : <span className="pill pill-warning">Version {latest.version} not confirmed</span>}{' '}
+              {latest.fromDesignRun && (
+                <span className="pill pill-info" data-from-design>
+                  From design run {latest.fromDesignRun}
+                </span>
+              )}
             </summary>
-            <ProfileForm projectId={projectId} profileKey={it.key} item={it} isNew={false} onDone={() => undefined} />
+            {/* Keyed by the newest version, so a version saved elsewhere (an import from design) opens fresh. */}
+            <ProfileForm key={`${it.key}@${latest.version}`} projectId={projectId} profileKey={it.key} item={it} isNew={false} onDone={() => undefined} />
           </details>
         );
       })}

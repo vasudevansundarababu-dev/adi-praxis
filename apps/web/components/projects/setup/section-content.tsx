@@ -24,7 +24,7 @@ export interface SectionData {
   /** The template's own environment (Studio key without version); the binding must use it. Null when it declares none. */
   environmentFamily?: string | null;
   datasets: { alias: string; version: number; sha256: string; receivedAt: string }[];
-  versions: { version: number; content: Record<string, unknown>; contentSha256: string; createdAt: string; confirmed: { role: string; at: string } | null; problems: string[] }[];
+  versions: { version: number; content: Record<string, unknown>; contentSha256: string; createdAt: string; confirmed: { role: string; at: string } | null; problems: string[]; fromDesignRun?: string | null }[];
 }
 
 type Binding = { environment: { id: string; version: string }; dataset: { alias: string; version: number } };
@@ -601,6 +601,11 @@ export function SectionContentPanel({ projectId, data }: { projectId: string; da
 
   return (
     <div className="card space-y-4 p-4" data-section-content={data.section.key}>
+      {latest?.fromDesignRun && (
+        <p className="text-sm text-fg-muted" data-from-design>
+          <span className="pill pill-info">From design run {latest.fromDesignRun}</span> Version {latest.version} was imported from the design.{latest.confirmed ? '' : ' Check it, then confirm it.'}
+        </p>
+      )}
       {form}
       {msg?.error && (
         <div role="alert" className="text-sm text-error">

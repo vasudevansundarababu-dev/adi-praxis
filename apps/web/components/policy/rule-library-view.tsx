@@ -2,6 +2,7 @@
 
 import { usePagedRows } from '@praxis/shared/ui/use-page';
 import { useRouter } from 'next/navigation';
+import { originLabel } from './origin-logic';
 import { useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
@@ -251,7 +252,7 @@ export function LibraryRuleDetail({ projectId, d }: { projectId: string; d: Rule
               <tr key={h.id} className="border-t border-line">
                 <td className="py-1">v{h.version}</td>
                 <td>{LIBRARY_STATE[h.state] ?? h.state}</td>
-                <td>{(h.origin && ORIGIN[h.origin]) ?? h.origin ?? '—'}</td>
+                <td>{originLabel(h.origin, ORIGIN)}</td>
                 <td>{day(h.createdAt)}</td>
               </tr>
             ))}

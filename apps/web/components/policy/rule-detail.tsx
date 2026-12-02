@@ -3,6 +3,7 @@
 import { ACTOR_LABEL, CLASSIFICATION_LABEL, MARKING_LABEL, annotationText, type AnnotationFlag, type PolicyRuleBody, type RuleAnnotation, type ScopeList } from '@praxis/shared';
 import { usePagedRows } from '@praxis/shared/ui/use-page';
 import { useRouter } from 'next/navigation';
+import { originLabel } from './origin-logic';
 import { useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
@@ -192,7 +193,7 @@ function LegacyRuleDetail({ projectId, d }: { projectId: string; d: RuleDetailDa
             Mandatory marking: <strong>{d.annotation ? MARKING_LABEL[d.annotation.marking] : 'Not annotated'}</strong> <span className="text-xs text-fg-muted">({sourceLabel({ ruleKey: d.ruleKey, annotation: d.annotation, annotationSource: d.annotationSource })})</span>
           </span>
           <span className="text-fg-muted">
-            Version {d.version} · {ORIGIN[d.origin] ?? d.origin}
+            Version {d.version} · {originLabel(d.origin, ORIGIN)}
             {d.reviewedAt && ` · applied ${day(d.reviewedAt)}`}
           </span>
         </div>
@@ -462,7 +463,7 @@ function LegacyRuleDetail({ projectId, d }: { projectId: string; d: RuleDetailDa
               <tr key={h.id} className="border-t border-line">
                 <td className="py-1">v{h.version}</td>
                 <td>{STATE[h.state as RuleDetailData['state']] ?? h.state}</td>
-                <td>{(h.origin && ORIGIN[h.origin]) ?? h.origin ?? '—'}</td>
+                <td>{originLabel(h.origin, ORIGIN)}</td>
                 <td>{day(h.createdAt)}</td>
               </tr>
             ))}

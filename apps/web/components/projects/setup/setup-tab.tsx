@@ -2,10 +2,12 @@ import { SECTION_KIND_HELP, type SectionKind } from '@praxis/shared';
 import Link from 'next/link';
 import { PolicyTabs } from '@/components/policy/policy-tabs';
 import { apiGet } from '@/lib/api';
+import { DesignImport } from './design-import';
+import type { DesignImportRecord } from './design-import-logic';
 import { MovePanel, type MoveState } from './move-panel';
 import { ProfilesPanel, type ProfileItem } from './profiles-panel';
 import { SectionContentPanel, type SectionData } from './section-content';
-import { SopLibrary, type SopItem } from './sop-library';
+import { SopLibrary, type SopItem, type SopTextNeeded } from './sop-library';
 
 /**
  * E-021 §3.5 (owner approved 30 Nov 2026): a project built from a template whose form declares sections by kind. The
@@ -79,11 +81,12 @@ const help = (kind: SectionKind, own: string | null) => (
 
 export async function ProjectSetupTab({ projectId, setup, section }: { projectId: string; setup: SetupData; section?: string }) {
   const kinds = new Set(setup.sections.map((s) => s.kind));
-  const [profiles, sops, contents, move] = await Promise.all([
+  const [profiles, sops, contents, move, imports] = await Promise.all([
     kinds.has('profile') ? apiGet<{ items: ProfileItem[] }>(`/projects/${projectId}/setup/profiles`) : Promise.resolve(null),
-    kinds.has('sop') ? apiGet<{ items: SopItem[]; latestRevision: number | null }>(`/projects/${projectId}/setup/sops`) : Promise.resolve(null),
+    kinds.has('sop') ? apiGet<{ items: SopItem[]; latestRevision: number | null; textNeeded?: SopTextNeeded[] }>(`/projects/${projectId}/setup/sops`) : Promise.resolve(null),
     Promise.all(setup.sections.filter((s) => !['rules', 'sop', 'profile'].includes(s.kind)).map(async (s) => [s.key, (await apiGet<SectionData>(`/projects/${projectId}/setup/sections/${s.key}`)).data] as const)),
     apiGet<MoveState>(`/projects/${projectId}/setup/move`),
+    apiGet<{ items: DesignImportRecord[] }>(`/projects/${projectId}/setup/design-imports`),
   ]);
   const content = new Map(contents);
 
@@ -104,11 +107,12 @@ export async function ProjectSetupTab({ projectId, setup, section }: { projectId
     } else if (s.kind === 'profile') {
       body = <ProfilesPanel projectId={projectId} items={profiles?.data?.items ?? []} />;
     } else if (s.kind === 'sop') {
-      body = <SopLibrary projectId={projectId} items={sops?.data?.items ?? []} latestRevision={sops?.data?.latestRevision ?? null} />;
+      body = <SopLibrary projectId={projectId} items={sops?.data?.items ?? []} latestRevision={sops?.data?.latestRevision ?? null} textNeeded={sops?.data?.textNeeded ?? []} />;
     } else {
       const d = content.get(s.key);
       body = d ? (
-        <SectionContentPanel projectId={projectId} data={d} />
+        // Keyed by the newest version, so a version saved elsewhere (an import from design) opens fresh, not over the old one.
+        <SectionContentPanel key={`${s.key}@${d.versions[0]?.version ?? 0}`} projectId={projectId} data={d} />
       ) : (
         <p role="alert" className="card p-4 text-sm text-error">
           This section could not be loaded. Reload the page to try again.
@@ -145,6 +149,7 @@ export async function ProjectSetupTab({ projectId, setup, section }: { projectId
       </p>
       {move.data?.successor && <MovePanel projectId={projectId} state={move.data} />}
       <Readiness setup={setup} />
+      <DesignImport projectId={projectId} history={imports?.data?.items ?? []} />
       {tabs.length > 0 && <PolicyTabs tabs={tabs} initial={initial} param="section" label="Project setup sections" idPrefix="setup" />}
     </div>
   );

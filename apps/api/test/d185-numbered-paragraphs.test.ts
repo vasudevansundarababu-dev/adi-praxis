@@ -5,6 +5,7 @@ import type { CandidateRule } from '@praxis/shared';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
+import { findSpan } from '../src/policy/extraction/normalise';
 import { numberedParagraphs, oneRulePerNumberedParagraph } from '../src/policy/extraction/numbered-paragraphs';
 import { processExtractionJob, type Adapters } from '../src/policy/extraction/service';
 import type { ExtractionAdapter, ProviderResult } from '../src/policy/extraction/types';
@@ -86,14 +87,17 @@ describe('D-185: one rule per numbered paragraph (pure)', () => {
       evidenceNeeds: ['payment history', 'sender verification'],
       uncertainty: ['One numbered paragraph (PIL-TRG-US-01) the extractor read as 3 rules; it is one rule here.', 'Its parts were read as different kinds of rule (definition, prohibition); choose one.', 'Which rails count as P2P?'],
     });
-    // The requirement quotes the whole paragraph: exactly as in the document here, since the resolver can't find
-    // "America/New_York" once the lines are joined. Each part's other quotes follow its items to where they landed.
+    // The requirement quotes the whole paragraph with single spaces: since D-188 the resolver finds "America/New_York"
+    // once the lines are joined. Each part's other quotes follow its items to where they landed.
     expect(trg.citations.map((c) => [c.fieldPath, c.role, c.quote])).toEqual([
-      ['requirement', 'supports', TRG_TEXT],
+      ['requirement', 'supports', `PIL-TRG-US-01. ${TRG_BODY}`],
       ['applicability.conditionText', 'qualifies', 'For scenario US-SCN-06-P2P'],
       ['applicability.entities.0', 'supports', 'incoming P2P payments'],
       ['evidenceNeeds.0', 'supports', 'Reversed or duplicated payments'],
     ]);
+    // It is found at the paragraph's three lines exactly.
+    const [start, end] = findSpan(POLICY, `PIL-TRG-US-01. ${TRG_BODY}`)!;
+    expect(POLICY.slice(start, end)).toBe(TRG_TEXT);
     // A part whose own quote isn't in the document is placed by its requirement; one part keeps its title and kind.
     // Its paragraph is one line, so its quote is the paragraph with single spaces.
     expect(rules[1]!.candidate).toMatchObject({ ruleKey: 'PIL-EVD-01', title: 'Record unable to verify', requirement: EVD_BODY, requirementType: 'obligation', uncertainty: [] });
@@ -171,7 +175,7 @@ describe('D-185: extraction saves one rule per numbered paragraph', () => {
     const trg = rules[1]!.versions[0]!;
     expect(trg).toMatchObject({ state: 'NEEDS_DEFINITION', origin: 'extraction:llamaextract' });
     expect(trg.body).toMatchObject({ requirement: TRG_BODY, requirementType: 'unknown' });
-    expect(trg.citations.find((c) => c.fieldPath === 'requirement')).toMatchObject({ quote: TRG_TEXT, resolution: 'RESOLVED' });
+    expect(trg.citations.find((c) => c.fieldPath === 'requirement')).toMatchObject({ quote: `PIL-TRG-US-01. ${TRG_BODY}`, resolution: 'RESOLVED' });
     expect(rules[0]!.versions[0]!.citations.map((c) => c.resolution)).toEqual(['RESOLVED']);
     expect(await db.extractionJob.findUniqueOrThrow({ where: { id: jobId } })).toMatchObject({ status: 'SUCCEEDED', candidateCount: 3 });
     expect(await db.auditEvent.findFirstOrThrow({ where: { action: 'policy.extraction_completed', entityId: jobId } })).toMatchObject({ after: { candidates: 3, read: 5, numberedParagraphs: 2 } });

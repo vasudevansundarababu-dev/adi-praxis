@@ -3949,3 +3949,12 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - A value that doesn't pass is left out with its reason, and the rest of the rule imports. Importing again fills it once the project has the fact or the confirmed regulation.
 - **The review** says what each new rule comes with, and, per rule, what the export still needs from the PM ("The design doesn't give PIL-EVD-01's kind, issuer, …: add them on the rule's page before you tick it").
 - **Unchanged:** rule ids (D-180), the generated rules document, and every approved version.
+
+## D-188: a quote with words joined by an underscore is found however its lines are broken (2 Dec 2026)
+- **Why:** the quote matcher read every `_`, `*` and `` ` `` in a quote as Markdown emphasis and dropped it, then asked for a space between the words on either side. A quote holding an id such as `America/New_York` was found only when its spacing matched the document exactly. Joined onto one line (as A1, D-185, quotes a numbered paragraph over several lines), it was a mismatch, and A1 fell back to the paragraph's own line breaks.
+- **Now:** marks that join two words with no space between them are part of the wording.
+  - The document must hold the same marks there, or the same marks escaped (`New\_York` in Markdown).
+  - Emphasis around separate words is still free, as before.
+  - Still strict: `New_York` doesn't match `New York`, `NewYork` or `New*York`, and `snake case` doesn't match `snake_case`.
+- **Effect:** A1 now quotes such a paragraph with single spaces, like any other. The resolver is shared by extraction (the policy worker) and by rule edits (the API): both take it when they restart.
+- **Unchanged:** quotes already saved, and their resolutions.

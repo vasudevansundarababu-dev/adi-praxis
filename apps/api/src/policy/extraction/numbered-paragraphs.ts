@@ -142,8 +142,8 @@ type ListPath = (typeof LISTS)[number];
 const LIST_PATH = new RegExp(`^(${LISTS.map(escape).join('|')})\\.(\\d+)(.*)$`);
 
 function merge(text: string, p: NumberedParagraph, members: CandidateRule[]): ExtractedRule[] {
-  // The whole paragraph with its number: with single spaces when the quote resolver finds it so, else exactly as in the
-  // document (the resolver can't match an id such as America/New_York across lines once its spacing is changed).
+  // The whole paragraph with its number: with single spaces when the quote resolver finds it so (D-188: also with an id
+  // such as America/New_York across lines), else exactly as in the document.
   const spaced = p.text.replace(/\s+/g, ' ').trim();
   const quote = findSpan(text, spaced) ? spaced : p.text;
   // A paragraph longer than a rule can hold stays as the extractor read it.

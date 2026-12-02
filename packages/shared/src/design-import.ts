@@ -1,5 +1,7 @@
 import { PROJECT_POLICY_ID_PATTERN } from './anvil-project-policy';
-import { ISO_JURISDICTION, REGULATION_ID } from './policy';
+import { ClauseCondition } from './clause-condition';
+import { isIsoJurisdiction } from './iso-jurisdiction';
+import { ISO_JURISDICTION, LIBRARY_ISSUERS, LIBRARY_PROCESSES, LIBRARY_SUBJECTS, LibraryScope, REGULATION_ID, type LIBRARY_RULE_KINDS, type RuleLibraryMeta } from './policy';
 import { BankProfileBody, bankProfileProblems, SOP_ID, type WorkDuration } from './template-profile/v2-content';
 
 /**
@@ -36,9 +38,18 @@ export interface DesignRule {
   applies: string;
   source: string;
   status: string;
-  /** The kind of rule when the design says it (a "kind" column); null leaves it for the PM. */
+  /** The requirement type (must, must not, may, definition) when the design says it; null leaves it for the PM. */
   kind: 'obligation' | 'prohibition' | 'permission' | 'definition' | null;
+  /** D-215: the policy library parts (C1) the design gives; a part it doesn't give is left out. */
+  library: DesignRuleLibrary;
+  /** D-215: null = the design gives no condition; { value: null } = always within its process; else the predicate. */
+  condition: { value: ClauseCondition } | null;
+  /** D-215: the date the rule is in force from (YYYY-MM-DD), when the design gives it. */
+  inForceFrom: string | null;
 }
+export type LibraryRuleKind = (typeof LIBRARY_RULE_KINDS)[number];
+/** D-215: the library parts a design rule may give (C1 policy-library.v1 names, camelCase as on the rule). */
+export type DesignRuleLibrary = Pick<RuleLibraryMeta, 'kind' | 'issuer' | 'jurisdiction' | 'subject' | 'scope' | 'implementsRegulation'>;
 export interface DesignSop {
   sopId: string;
   title: string;
@@ -333,6 +344,84 @@ function kindOf(text: string): DesignRule['kind'] {
   return null;
 }
 
+/** D-215: the library kind in the design's words ("business rule", "business_rule", "policy", "regulation"); null when it isn't one. */
+function libraryKindOf(text: string): LibraryRuleKind | null {
+  const t = normKey(text);
+  return t === 'businessrule' ? 'business_rule' : t === 'policy' ? 'policy' : t === 'regulation' ? 'regulation' : null;
+}
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const realDate = (s: string) => DATE.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+/** An object row's own value for a field (array rows are positional and carry only the first six columns). */
+const rawOf = (row: unknown, ...names: string[]) => (isObj(row) ? pick(row, ...names) : undefined);
+
+/**
+ * D-215 (design D-215, 2 Dec 2026): what the policy library export (C1) needs per rule, when the design gives it:
+ * kind, issuer, jurisdiction, subject, scope, the regulation it implements, the condition and the in-force date. A value
+ * that isn't valid is left out with a problem in plain words; the rest of the rule is still read.
+ */
+function readRuleLibrary(row: unknown, key: string, kindCell: string, problems: string[]) {
+  const library: DesignRuleLibrary = {};
+  let requirementType: DesignRule['kind'] = null;
+  const explicitType = cell(rawOf(row, 'requirement_type', 'requirementType', 'requirement type', 'modality'));
+  if (explicitType) {
+    requirementType = kindOf(explicitType);
+    if (!requirementType) problems.push(`Rule ${key}: “${explicitType}” is not a requirement type (obligation, prohibition, permission or definition); the PM chooses it.`);
+  }
+  const libraryKind = cell(rawOf(row, 'library_kind', 'libraryKind', 'rule_kind'));
+  for (const k of [kindCell, libraryKind].filter(Boolean)) {
+    // "kind" is the library kind (business rule, policy, regulation); the requirement type's words are read there too.
+    const lk = libraryKindOf(k);
+    if (lk) library.kind ??= lk;
+    else if (k === kindCell && kindOf(k)) requirementType ??= kindOf(k);
+    else problems.push(`Rule ${key}: “${k}” is not a kind of rule (business rule, policy or regulation) or a requirement type (obligation, prohibition, permission or definition); it is left out.`);
+  }
+  const issuer = cell(rawOf(row, 'issuer')).toLowerCase();
+  if (issuer) {
+    if ((LIBRARY_ISSUERS as readonly string[]).includes(issuer)) library.issuer = issuer as DesignRuleLibrary['issuer'];
+    else problems.push(`Rule ${key}: issuer “${issuer}” is not federal, state or bank; it is left out.`);
+  }
+  const jurisdiction = cell(rawOf(row, 'jurisdiction')).toUpperCase();
+  if (jurisdiction) {
+    if (isIsoJurisdiction(jurisdiction)) library.jurisdiction = jurisdiction;
+    else problems.push(`Rule ${key}: jurisdiction “${jurisdiction}” is not an ISO 3166 code (US, or US-NY for a state); it is left out.`);
+  }
+  const subject = cell(rawOf(row, 'subject')).toLowerCase();
+  if (subject) {
+    if ((LIBRARY_SUBJECTS as readonly string[]).includes(subject)) library.subject = subject as DesignRuleLibrary['subject'];
+    else problems.push(`Rule ${key}: subject “${subject}” is not case or party; it is left out.`);
+  }
+  const scopeRaw = rawOf(row, 'scope');
+  if (isObj(scopeRaw) || cell(scopeRaw) !== '') {
+    const scope = LibraryScope.safeParse(isObj(scopeRaw) ? scopeRaw : { process: str(scopeRaw).toLowerCase().replace(/[\s-]+/g, '_') });
+    if (scope.success) library.scope = scope.data;
+    else problems.push(`Rule ${key}: scope ${JSON.stringify(scopeRaw)} is not a library scope ({"process": one of ${LIBRARY_PROCESSES.join(', ')}}, with optional customer_types, product_lines and channels); it is left out.`);
+  }
+  const implemented = cell(rawOf(row, 'implements_regulation', 'implementsRegulation', 'implements'));
+  if (implemented) {
+    if (REGULATION_ID.test(implemented)) library.implementsRegulation = implemented;
+    else problems.push(`Rule ${key}: “${implemented}” is not a regulation id; the regulation it implements is left out.`);
+  }
+  let condition: DesignRule['condition'] = null;
+  const conditionRaw = rawOf(row, 'condition');
+  if (conditionRaw === null) condition = { value: null };
+  else if (isObj(conditionRaw)) {
+    const c = ClauseCondition.safeParse(conditionRaw);
+    if (c.success) condition = { value: c.data };
+    else problems.push(`Rule ${key}: the condition is not a clause-condition.v1 predicate (${c.error.issues[0]?.message ?? 'invalid'}); it is left out.`);
+  } else if (conditionRaw !== undefined) {
+    const s = str(conditionRaw).toLowerCase();
+    if (/^always( within its process)?$/.test(s)) condition = { value: null };
+    else if (cell(conditionRaw)) problems.push(`Rule ${key}: the condition “${str(conditionRaw)}” is not null (always within its process) or a clause-condition.v1 predicate; it is left out.`);
+  }
+  const from = cell(rawOf(row, 'in_force_from', 'inForceFrom', 'in force from', 'effective_from', 'effective from'));
+  let inForceFrom: string | null = null;
+  if (from) {
+    if (realDate(from)) inForceFrom = from;
+    else problems.push(`Rule ${key}: in_force_from “${from}” is not a date (YYYY-MM-DD); it is left out.`);
+  }
+  return { library, requirementType, condition, inForceFrom };
+}
+
 function readRules(v: unknown, problems: string[]): DesignRule[] {
   const out: DesignRule[] = [];
   const keys = new Set<string>();
@@ -353,9 +442,8 @@ function readRules(v: unknown, problems: string[]): DesignRule[] {
       continue;
     }
     keys.add(key);
-    const k = cell(kind);
-    if (k && !kindOf(k)) problems.push(`Rule ${key}: “${k}” is not a kind of rule (obligation, prohibition, permission or definition); the PM chooses it.`);
-    out.push({ ruleKey: key, text: t, applies: cell(applies), source: cell(source), status: cell(status), kind: k ? kindOf(k) : null });
+    const meta = readRuleLibrary(row, key, cell(kind), problems);
+    out.push({ ruleKey: key, text: t, applies: cell(applies), source: cell(source), status: cell(status), kind: meta.requirementType, library: meta.library, condition: meta.condition, inForceFrom: meta.inForceFrom });
   }
   return out;
 }

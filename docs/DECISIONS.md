@@ -3922,3 +3922,30 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Audit:** each SOP is audited as before (`policy.sop_created`, `policy.document_version_added`), plus one `policy.sops_added_from_file` with the file's name, hash and the SOPs added.
 - **API:** `POST /projects/:id/setup/sops/file` (multipart). `?dryRun=1` lists the headings and saves nothing. Otherwise the request carries the fields `sha256` and `sections` (the ticked headings with their ids and titles), then the file.
 - **Unchanged:** the single upload, approving an SOP, and the library revision.
+
+## D-187: a design rule may give what the policy library export needs; importing again fills only a draft's empty fields (design D-215; 2 Dec 2026)
+- **Why:** E-030 imported each rule with only its text, scope and source. The policy library export (C1) also needs each rule's kind, issuer, jurisdiction, subject and scope, and each approved version's condition and in-force date. The owner had to add all of these by hand on each rule's page.
+- **Now:** a rule given as an object may also carry these fields, named as in C1:
+  - `requirement_type`: obligation, prohibition, permission or definition (or must, must not, may);
+  - `kind`: business rule, policy or regulation. A requirement type's words in `kind` are still read as the requirement type, as in D-181's files;
+  - `issuer`: federal, state or bank;
+  - `jurisdiction`: an ISO 3166 code (US, or US-NY for a state);
+  - `subject`: case or party;
+  - `scope`: a process name, or C1's scope object (process, customer types, product lines, channels);
+  - `implements_regulation`: a regulation id;
+  - `condition`: null, or the words "always within its process", for a rule that applies across its process; or a clause-condition.v1 predicate. A rule without the key has no condition set;
+  - `in_force_from`: a date (YYYY-MM-DD).
+  - A value that isn't valid is left out, with the reason in plain words, and the rest of the rule is still read. Rows given as arrays are read as before.
+  - Example: `{ "id": "PIL-TRG-US-01", "text": "…", "applies": "…", "source": "…", "status": "Draft", "requirement_type": "obligation", "kind": "business_rule", "issuer": "bank", "jurisdiction": "US", "subject": "case", "scope": { "process": "transaction_monitoring" }, "condition": null, "in_force_from": "2026-01-01" }`.
+- **New rules** take what the design gives. A rule the design gives no jurisdiction takes the bank profile's when that is an ISO code, as its document does; the review says so.
+- **Rules already in the project:**
+  - A rule that is still a draft (draft or needs definition) is filled only in the fields it leaves empty. What the PM set is never overwritten; a null condition counts as set.
+  - The fill is the same edit a PM makes on the rule's page (a draft is edited in place). It is audited as `policy.rule_filled_from_design`, with the fields filled.
+  - An approved or excluded rule is never changed. The review says which of the design's fields it leaves out.
+  - Nothing is ticked, approved or published.
+- **What a save checks is checked here too:**
+  - a condition, against the project's fact catalog;
+  - the regulation a rule implements, against the project's confirmed regulations.
+  - A value that doesn't pass is left out with its reason, and the rest of the rule imports. Importing again fills it once the project has the fact or the confirmed regulation.
+- **The review** says what each new rule comes with, and, per rule, what the export still needs from the PM ("The design doesn't give PIL-EVD-01's kind, issuer, …: add them on the rule's page before you tick it").
+- **Unchanged:** rule ids (D-180), the generated rules document, and every approved version.

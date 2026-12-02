@@ -4,11 +4,15 @@ import { describe, expect, it } from 'vitest';
 import {
   BankProfileBody,
   bankProfileProblems,
+  PolicyRuleBody,
   designRuleCandidate,
+  designRuleFill,
+  designRuleGiven,
   designRuleQuote,
   designRulesDocument,
   designSetupBanks,
   designTableRows,
+  libraryExportGaps,
   mergeBankProfile,
   mergeRegulations,
   mergeTableRows,
@@ -88,6 +92,9 @@ describe('E-030: reading the design agent’s setup values', () => {
       source: 'App. A2 (pilot rule, illustrative)',
       status: 'Draft',
       kind: null,
+      library: {},
+      condition: null,
+      inForceFrom: null,
     });
   });
 
@@ -200,7 +207,7 @@ describe('E-030: reading the design agent’s setup values', () => {
     expect(body.queues).toEqual([{ queue_id: 'IN-L1', purpose: 'Level 1', ack_target: { amount: 2, unit: 'business_days' } }]);
     expect(body.internal_due_times).toEqual([{ item: 'Evidence request', due: { amount: 3, unit: 'business_days' } }]);
     expect(body.delegated_authority).toEqual([{ role: 'Analyst', may: ['Review', 'escalate'], may_not: [] }]);
-    expect(s.rules).toEqual([{ ruleKey: 'IN-KYC-01', text: 'Verify the customer.', applies: 'Every alert', source: '', status: '', kind: null }]);
+    expect(s.rules).toEqual([{ ruleKey: 'IN-KYC-01', text: 'Verify the customer.', applies: 'Every alert', source: '', status: '', kind: null, library: {}, condition: null, inForceFrom: null }]);
     expect(s.notes.profile).toEqual([]);
   });
 
@@ -288,6 +295,77 @@ describe('E-030: what the design adds to what the project already holds (existin
     const file = { design_run: 'TEST-1', values: { rules: [{ id: 'R1-A', text: 'Do the thing.', kind: 'must' }, { id: 'R1-B', text: 'Never do it.', kind: 'Prohibition' }, { id: 'R1-C', text: 'Maybe.', kind: 'perhaps' }] } };
     const r = read(file);
     expect(r.rules.map((x) => x.kind)).toEqual(['obligation', 'prohibition', null]);
-    expect(r.problems.rules).toEqual(['Rule R1-C: “perhaps” is not a kind of rule (obligation, prohibition, permission or definition); the PM chooses it.']);
+    expect(r.problems.rules).toEqual(['Rule R1-C: “perhaps” is not a kind of rule (business rule, policy or regulation) or a requirement type (obligation, prohibition, permission or definition); it is left out.']);
+  });
+});
+
+describe('D-215: a design rule may give what the policy library export needs', () => {
+  const FULL = {
+    id: 'PIL-TRG-US-01',
+    text: 'Escalate when the P2P pattern holds (TEST).',
+    applies: 'Every US-SCN-06 alert',
+    requirement_type: 'must',
+    kind: 'business rule',
+    issuer: 'Bank',
+    jurisdiction: 'us-ny',
+    subject: 'case',
+    scope: { process: 'transaction_monitoring', customer_types: ['individual'], channels: ['remote'] },
+    implements_regulation: 'US-FFIEC-SAR',
+    condition: { fact: 'alert_scenario', op: 'eq', value: 'US-SCN-06' },
+    in_force_from: '2026-01-01',
+  };
+  const file = (rules: unknown[]) => ({ design_run: 'TEST-215', values: { rules } });
+
+  it('reads each field, with the C1 names and values; "kind" is the library kind, the requirement type has its own field', () => {
+    const r = read(file([FULL, { id: 'PIL-CLS-01', text: 'Close when nothing remains (TEST).', kind: 'policy', scope: 'Transaction monitoring', condition: null, in_force_from: '2026-02-01' }, { id: 'PIL-EVD-01', text: 'Unable to verify (TEST).', kind: 'Definition', condition: 'always within its process' }]));
+    expect(r.problems.rules).toEqual([]);
+    expect(r.rules.map((x) => [x.ruleKey, x.kind, x.library, x.condition, x.inForceFrom])).toEqual([
+      ['PIL-TRG-US-01', 'obligation', { kind: 'business_rule', issuer: 'bank', jurisdiction: 'US-NY', subject: 'case', scope: { process: 'transaction_monitoring', customer_types: ['individual'], channels: ['remote'] }, implementsRegulation: 'US-FFIEC-SAR' }, { value: { fact: 'alert_scenario', op: 'eq', value: 'US-SCN-06' } }, '2026-01-01'],
+      ['PIL-CLS-01', null, { kind: 'policy', scope: { process: 'transaction_monitoring' } }, { value: null }, '2026-02-01'],
+      // A requirement type's words in "kind" are still read as the requirement type (the D-181 files).
+      ['PIL-EVD-01', 'definition', {}, { value: null }, null],
+    ]);
+  });
+
+  it('a value that isn’t valid is left out with the reason; the rest of the rule is read', () => {
+    const r = read(file([{ ...FULL, issuer: 'regulator', jurisdiction: 'USA', subject: 'customer', scope: { process: 'onboarding' }, implements_regulation: 'bad id!', condition: 'sometimes', in_force_from: '2026-02-30', requirement_type: 'should', kind: 'guideline' }, { id: 'PIL-X-01', text: 'TEST.', condition: { fact: 'a', op: 'approx' } }]));
+    expect(r.rules.map((x) => [x.ruleKey, x.kind, x.library, x.condition, x.inForceFrom])).toEqual([
+      ['PIL-TRG-US-01', null, {}, null, null],
+      ['PIL-X-01', null, {}, null, null],
+    ]);
+    expect(r.problems.rules).toEqual([
+      'Rule PIL-TRG-US-01: “should” is not a requirement type (obligation, prohibition, permission or definition); the PM chooses it.',
+      'Rule PIL-TRG-US-01: “guideline” is not a kind of rule (business rule, policy or regulation) or a requirement type (obligation, prohibition, permission or definition); it is left out.',
+      'Rule PIL-TRG-US-01: issuer “regulator” is not federal, state or bank; it is left out.',
+      'Rule PIL-TRG-US-01: jurisdiction “USA” is not an ISO 3166 code (US, or US-NY for a state); it is left out.',
+      'Rule PIL-TRG-US-01: subject “customer” is not case or party; it is left out.',
+      expect.stringMatching(/^Rule PIL-TRG-US-01: scope \{"process":"onboarding"\} is not a library scope/),
+      'Rule PIL-TRG-US-01: “bad id!” is not a regulation id; the regulation it implements is left out.',
+      'Rule PIL-TRG-US-01: the condition “sometimes” is not null (always within its process) or a clause-condition.v1 predicate; it is left out.',
+      'Rule PIL-TRG-US-01: in_force_from “2026-02-30” is not a date (YYYY-MM-DD); it is left out.',
+      expect.stringMatching(/^Rule PIL-X-01: the condition is not a clause-condition.v1 predicate \(.+\); it is left out\.$/),
+    ]);
+  });
+
+  it('the candidate carries the given values, and the bank profile’s jurisdiction only where the rule gives none', () => {
+    const [full, bare] = read(file([FULL, { id: 'PIL-CLS-01', text: 'Close (TEST).', subject: 'party' }])).rules;
+    const c = designRuleCandidate(full!, { jurisdiction: 'US' });
+    expect(c).toMatchObject({ requirementType: 'obligation', library: { kind: 'business_rule', issuer: 'bank', jurisdiction: 'US-NY', subject: 'case', implementsRegulation: 'US-FFIEC-SAR' }, condition: FULL.condition, effective: { from: '2026-01-01', to: null, conditionText: null } });
+    expect(designRuleCandidate(bare!, { jurisdiction: 'US' })).toMatchObject({ requirementType: 'unknown', library: { subject: 'party', jurisdiction: 'US' } });
+    // Nothing given: no library, no condition (the body is as before D-215, with the same content hash).
+    const none = designRuleCandidate(read(UC1_US).rules[0]!);
+    expect('library' in none || 'condition' in none).toBe(false);
+    expect(designRuleGiven(full!)).toEqual(['requirement type', 'kind', 'issuer', 'jurisdiction', 'subject', 'scope', 'regulation it implements', 'condition', 'in-force date']);
+    expect(libraryExportGaps(PolicyRuleBody.parse(designRuleCandidate(bare!)))).toEqual(['kind', 'issuer', 'jurisdiction', 'scope', 'condition', 'in-force date']);
+  });
+
+  it('fills only the empty fields of a rule; what it holds is never overwritten (null is a condition)', () => {
+    const [full] = read(file([FULL])).rules;
+    const owner = PolicyRuleBody.parse({ ...designRuleCandidate(read(UC1_US).rules[0]!), requirementType: 'prohibition', library: { issuer: 'federal', scope: { process: 'other' } }, condition: null, effective: { from: '2025-07-01' } });
+    const out = designRuleFill(owner, full!);
+    expect(out.filled).toEqual(['kind', 'jurisdiction', 'subject', 'regulation it implements']);
+    expect(out.body).toMatchObject({ requirementType: 'prohibition', library: { issuer: 'federal', scope: { process: 'other' }, kind: 'business_rule', jurisdiction: 'US-NY', subject: 'case', implementsRegulation: 'US-FFIEC-SAR' }, condition: null, effective: { from: '2025-07-01' } });
+    // Filling again changes nothing.
+    expect(designRuleFill(out.body, full!)).toEqual({ body: out.body, filled: [] });
   });
 });

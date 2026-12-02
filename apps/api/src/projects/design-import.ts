@@ -1,9 +1,18 @@
 import {
   BankProfileBody,
+  PolicyRuleBody,
   RegulationsContent,
   TableContent,
+  DESIGN_RULE_FIELDS,
+  conditionProblems,
   designRuleCandidate,
+  designRuleFill,
+  designRuleGiven,
   designRulesDocument,
+  isIsoJurisdiction,
+  libraryExportGaps,
+  type DesignRule,
+  type DesignRuleField,
   designTableRows,
   mergeBankProfile,
   mergeRegulations,
@@ -23,9 +32,11 @@ import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import { readPolicyDocument } from '../policy/document-reader';
-import { addDocumentVersion } from '../policy/documents';
-import { createRuleFromCandidate } from '../policy/rules';
+import { addDocumentVersion, loadVersionText } from '../policy/documents';
+import { conditionCatalog } from '../policy/fact-catalog';
+import { createRuleFromCandidate, editRule } from '../policy/rules';
 import { environmentFamilyOf, profileBodyProblems, projectFormV2, sectionContentProblems } from './setup';
+import { confirmedRegulations } from './task-context';
 import { regulationTextProblems, saveProfileVersion, saveSectionVersion } from './setup-save';
 
 /**
@@ -79,6 +90,7 @@ const TITLES: Record<DesignPart, string> = { profile: 'Bank profile', regulation
 /** The generated rules document's file name; a later import adds a version to the same document. */
 export const DESIGN_RULES_FILE = 'design-import-rules.md';
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const joinAnd = (xs: readonly string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 function part(p: DesignPart, sections: ProfileSectionV2[]): Planned {
@@ -202,37 +214,100 @@ export async function planDesignImport(tx: Db | Tx, input: { clientId: string; p
     if (!section) p.notes.push('This template has no bank rules section, so the design’s rules are not used.');
     else if (!setup.rules.length) p.notes.push('The design gives no rules.');
     else {
-      const existing = new Set((await tx.policyRule.findMany({ where: { projectId: project.id }, select: { ruleKey: true } })).map((r) => r.ruleKey));
-      const toAdd = setup.rules.filter((r) => !existing.has(r.ruleKey));
-      for (const r of setup.rules.filter((x) => existing.has(x.ruleKey))) p.keeps.push(`${r.ruleKey}: already a rule in this project; left as it is.`);
-      if (toAdd.length) {
-        const doc = designRulesDocument(setup, entity);
-        const noKind = toAdd.filter((r) => !r.kind).map((r) => r.ruleKey);
-        p.willChange = true;
-        p.suggested = true;
+      const existing = new Map(
+        (await tx.policyRule.findMany({ where: { projectId: project.id }, select: { id: true, ruleKey: true, versions: { orderBy: { version: 'desc' }, take: 1, select: { state: true, body: true, contentHash: true } } } })).map((r) => [r.ruleKey, r]),
+      );
+      // D-215: a rule's jurisdiction, when the design gives none, is the bank profile's (an ISO code), as for its document.
+      const defaults = { jurisdiction: jurisdiction && isIsoJurisdiction(jurisdiction.trim().toUpperCase()) ? jurisdiction.trim().toUpperCase() : null };
+      // What a save would check is checked here too: a condition against the project's fact catalog, and the regulation a
+      // rule implements against the project's confirmed regulations. A value that doesn't pass is left out with its
+      // reason, so the rest of the rule still imports; importing again fills it once the project has what it needs.
+      const catalog = setup.rules.some((r) => r.condition?.value) ? await conditionCatalog(tx, project.id) : null;
+      const confirmedRegs = setup.rules.some((r) => r.library.implementsRegulation) ? new Set((await confirmedRegulations(tx, clientId, project.id, form)).map((g) => g.regulationId)) : new Set<string>();
+      const leaveOut = (r: DesignRule, fields: readonly DesignRuleField[] = DESIGN_RULE_FIELDS): DesignRule => {
+        let out = r;
+        const why = fields.includes('condition') && r.condition?.value ? conditionProblems(r.condition.value, catalog) : [];
+        if (why.length) {
+          p.notes.push(`${r.ruleKey}: its condition is left out for now: ${why.join(' ')} Import again to fill it once the project’s fact catalog has these facts.`);
+          out = { ...out, condition: null };
+        }
+        const reg = r.library.implementsRegulation;
+        if (fields.includes('regulation it implements') && reg && !confirmedRegs.has(reg)) {
+          p.notes.push(`${r.ruleKey}: the regulation it implements, ${reg}, is left out for now: it isn’t a confirmed regulation of this project. Confirm it on the Regulations tab, then import again to fill it.`);
+          const { implementsRegulation: _left, ...library } = out.library;
+          out = { ...out, library };
+        }
+        return out;
+      };
+      const toAdd = setup.rules.filter((r) => !existing.has(r.ruleKey)).map((r) => leaveOut(r));
+      // D-215: a rule already here is filled only while it is a draft, and only in the fields it leaves empty.
+      const toFill: { ruleId: string; ruleKey: string; contentHash: string; body: PolicyRuleBody; fields: DesignRuleField[] }[] = [];
+      for (const r of setup.rules.filter((x) => existing.has(x.ruleKey))) {
+        const rule = existing.get(r.ruleKey)!;
+        const latest = rule.versions[0];
+        const draft = latest?.state === 'DRAFT' || latest?.state === 'NEEDS_DEFINITION';
+        // Only the values the design gives the rule itself (the profile's jurisdiction is for new rules only), and only
+        // the checks of the fields it would fill.
+        const body = latest ? PolicyRuleBody.parse(latest.body) : null;
+        const raw = body ? designRuleFill(body, r) : null;
+        const fill = body && raw?.filled.length && draft ? designRuleFill(body, leaveOut(r, raw.filled)) : raw;
+        if (latest && fill?.filled.length && draft) {
+          toFill.push({ ruleId: rule.id, ruleKey: r.ruleKey, contentHash: latest.contentHash, body: fill.body, fields: fill.filled });
+          continue;
+        }
+        p.keeps.push(`${r.ruleKey}: already a rule in this project; left as it is.`);
+        if (latest && !draft && fill?.filled.length) p.notes.push(`${r.ruleKey} is ${latest.state === 'REVIEWED' ? 'approved' : 'excluded'}, so the design’s ${joinAnd(fill.filled)} ${fill.filled.length === 1 ? 'isn’t' : 'aren’t'} filled in: only a draft rule is filled.`);
+      }
+      const doc = toAdd.length ? designRulesDocument(setup, entity) : null;
+      if (toAdd.length && doc) {
+        const noType = toAdd.filter((r) => !r.kind).map((r) => r.ruleKey);
         p.changes.push(
           `Adds ${plural(toAdd.length, 'rule')}, not ticked: ${toAdd.map((r) => r.ruleKey).join(', ')}. Each keeps its id exactly as the design gives it.`,
           `Their words go in the policy document “${doc.title}”, so each rule quotes its source.`,
-          'You review and tick them on the Policy page, then publish a library revision.',
         );
-        if (noKind.length) p.notes.push(`The design doesn’t say the kind of rule (must, must not, may) for ${noKind.join(', ')}: choose it on each rule’s page. Until then ${noKind.length === 1 ? 'it needs' : 'they need'} definition.`);
+        for (const r of toAdd) {
+          const given = designRuleGiven(r).filter((f) => f !== 'requirement type');
+          if (given.length) p.changes.push(`${r.ruleKey} comes with its ${joinAnd(given)}.`);
+        }
+        const profileJurisdiction = defaults.jurisdiction ? toAdd.filter((r) => r.library.jurisdiction === undefined).map((r) => r.ruleKey) : [];
+        if (profileJurisdiction.length) p.changes.push(`${joinAnd(profileJurisdiction)} ${profileJurisdiction.length === 1 ? 'takes' : 'take'} the bank profile’s jurisdiction, ${defaults.jurisdiction}.`);
+        p.changes.push('You review and tick them on the Policy page, then publish a library revision.');
+        if (noType.length) p.notes.push(`The design doesn’t say whether ${noType.join(', ')} ${noType.length === 1 ? 'is' : 'are'} an obligation, prohibition, permission or definition (must, must not, may): choose it on each rule’s page. Until then ${noType.length === 1 ? 'it needs' : 'they need'} definition.`);
+        const gaps = toAdd.map((r) => ({ key: r.ruleKey, gaps: libraryExportGaps(PolicyRuleBody.parse(designRuleCandidate(r, defaults))) })).filter((g) => g.gaps.length);
+        for (const g of gaps) p.notes.push(`The design doesn’t give ${g.key}’s ${joinAnd(g.gaps)}, which the policy library export needs on every approved version: add ${g.gaps.length === 1 ? 'it' : 'them'} on the rule’s page before you tick it.`);
+      }
+      if (toFill.length) p.changes.push(`Fills only what ${toFill.length === 1 ? 'a draft rule leaves' : 'draft rules leave'} empty: ${toFill.map((f) => `${f.ruleKey} (${joinAnd(f.fields)})`).join('; ')}. What ${toFill.length === 1 ? 'it already holds' : 'they already hold'} is kept, and nothing is ticked.`);
+      if (toAdd.length || toFill.length) {
+        p.willChange = true;
+        p.suggested = true;
         p.write = async (c) => {
-          const buf = Buffer.from(doc.text, 'utf8');
-          const read = await readPolicyDocument(buf, DESIGN_RULES_FILE, c.deps.maxPages);
-          const earlier = await c.tx.policyDocument.findFirst({ where: { projectId: c.projectId, title: doc.title, archivedAt: null, versions: { some: { fileName: DESIGN_RULES_FILE } } }, orderBy: { createdAt: 'desc' } });
-          const d = await addDocumentVersion(c.tx, c.deps, { clientId: c.clientId, projectId: c.projectId, actorId: c.actorId, documentId: earlier?.id ?? null, meta: { title: doc.title, jurisdiction }, fileName: DESIGN_RULES_FILE, buf, origin: 'MANUAL_TEXT', read }, c.audit);
-          if (!earlier) {
-            // The design's rules are the bank's own rules: the document is a bank policy, in the profile's jurisdiction.
-            await c.tx.policyDocument.update({ where: { id: d.document.id }, data: { libraryKind: 'bank_policy', jurisdiction } });
-            await c.audit({ entityType: 'PolicyDocument', entityId: d.document.id, action: 'policy.document_library_set', before: { kind: null, jurisdiction: null }, after: { kind: 'bank_policy', jurisdiction, from: `design run ${setup.designRun}` } });
-          }
           const created: string[] = [];
-          for (const r of toAdd) {
-            const made = await createRuleFromCandidate(c.tx, { clientId: c.clientId, projectId: c.projectId, documentVersion: d.version, doc: { text: read.text, pages: read.pages, format: d.version.format }, candidate: designRuleCandidate(r), origin: `design:${setup.designRun}`, editedById: c.actorId, ruleKey: r.ruleKey, keyAsGiven: true });
-            await c.audit({ entityType: 'PolicyRuleVersion', entityId: made.version.id, action: 'policy.rule_created', after: { ruleKey: made.rule.ruleKey, state: made.version.state, from: `design run ${setup.designRun}` } });
-            created.push(made.rule.ruleKey);
+          let made: { documentId: string; documentVersion: number } | null = null;
+          if (toAdd.length && doc) {
+            const buf = Buffer.from(doc.text, 'utf8');
+            const read = await readPolicyDocument(buf, DESIGN_RULES_FILE, c.deps.maxPages);
+            const earlier = await c.tx.policyDocument.findFirst({ where: { projectId: c.projectId, title: doc.title, archivedAt: null, versions: { some: { fileName: DESIGN_RULES_FILE } } }, orderBy: { createdAt: 'desc' } });
+            const d = await addDocumentVersion(c.tx, c.deps, { clientId: c.clientId, projectId: c.projectId, actorId: c.actorId, documentId: earlier?.id ?? null, meta: { title: doc.title, jurisdiction }, fileName: DESIGN_RULES_FILE, buf, origin: 'MANUAL_TEXT', read }, c.audit);
+            if (!earlier) {
+              // The design's rules are the bank's own rules: the document is a bank policy, in the profile's jurisdiction.
+              await c.tx.policyDocument.update({ where: { id: d.document.id }, data: { libraryKind: 'bank_policy', jurisdiction } });
+              await c.audit({ entityType: 'PolicyDocument', entityId: d.document.id, action: 'policy.document_library_set', before: { kind: null, jurisdiction: null }, after: { kind: 'bank_policy', jurisdiction, from: `design run ${setup.designRun}` } });
+            }
+            for (const r of toAdd) {
+              const m = await createRuleFromCandidate(c.tx, { clientId: c.clientId, projectId: c.projectId, documentVersion: d.version, doc: { text: read.text, pages: read.pages, format: d.version.format }, candidate: designRuleCandidate(r, defaults), origin: `design:${setup.designRun}`, editedById: c.actorId, ruleKey: r.ruleKey, keyAsGiven: true });
+              await c.audit({ entityType: 'PolicyRuleVersion', entityId: m.version.id, action: 'policy.rule_created', after: { ruleKey: m.rule.ruleKey, state: m.version.state, from: `design run ${setup.designRun}` } });
+              created.push(m.rule.ruleKey);
+            }
+            made = { documentId: d.document.id, documentVersion: d.version.version };
           }
-          return { documentId: d.document.id, documentVersion: d.version.version, added: created };
+          const filled: { ruleKey: string; version: number; fields: DesignRuleField[] }[] = [];
+          for (const f of toFill) {
+            // The same edit a PM makes on the rule's page (a draft is edited in place), with only the empty fields filled.
+            const v = await editRule(c.tx, { loadText: (dv) => loadVersionText(c.deps.storage, dv) }, { clientId: c.clientId, projectId: c.projectId, ruleId: f.ruleId, actorId: c.actorId, expectedContentHash: f.contentHash, body: f.body }, c.audit);
+            await c.audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_filled_from_design', after: { ruleKey: f.ruleKey, version: v.version, fields: f.fields, from: `design run ${setup.designRun}` } });
+            filled.push({ ruleKey: f.ruleKey, version: v.version, fields: f.fields });
+          }
+          return { ...(made ?? {}), added: created, ...(filled.length ? { filled } : {}) };
         };
       }
     }

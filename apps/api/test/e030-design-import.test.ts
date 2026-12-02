@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { PolicyRuleBody } from '@praxis/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
@@ -100,9 +101,17 @@ describe('E-030: Import from design', () => {
     expect(partOf(plan, 'rules').changes).toEqual([
       'Adds 3 rules, not ticked: PIL-TRG-US-01, PIL-CLS-01, PIL-EVD-01. Each keeps its id exactly as the design gives it.',
       'Their words go in the policy document “Design import: NB-US rules”, so each rule quotes its source.',
+      'PIL-TRG-US-01, PIL-CLS-01 and PIL-EVD-01 take the bank profile’s jurisdiction, US.',
       'You review and tick them on the Policy page, then publish a library revision.',
     ]);
-    expect(partOf(plan, 'rules').notes).toEqual(['The design doesn’t say the kind of rule (must, must not, may) for PIL-TRG-US-01, PIL-CLS-01, PIL-EVD-01: choose it on each rule’s page. Until then they need definition.']);
+    // D-215: what the policy library export needs and this file doesn't give is said per rule.
+    const gaps = 'kind, issuer, subject, scope, condition and in-force date, which the policy library export needs on every approved version: add them on the rule’s page before you tick it.';
+    expect(partOf(plan, 'rules').notes).toEqual([
+      'The design doesn’t say whether PIL-TRG-US-01, PIL-CLS-01, PIL-EVD-01 are an obligation, prohibition, permission or definition (must, must not, may): choose it on each rule’s page. Until then they need definition.',
+      `The design doesn’t give PIL-TRG-US-01’s ${gaps}`,
+      `The design doesn’t give PIL-CLS-01’s ${gaps}`,
+      `The design doesn’t give PIL-EVD-01’s ${gaps}`,
+    ]);
     expect(partOf(plan, 'sops').changes[0]).toBe('Lists 4 SOPs on the SOPs tab as “Text needed”: SOP-L1-TRIAGE (Level 1 alert triage (steps 1–7)); ESC-02 (Level 2 escalation); ESC-03 (Urgent routing with approved backup); ESC-04 (Designated reviewer / evidence request).');
     expect(partOf(plan, 'tables').changes).toEqual(['Escalation matrix: adds 4 rows (ESC-03, ESC-04, ESC-02, Closure). You confirm version 1 on its tab.']);
     expect(partOf(plan, 'data').keeps).toEqual(['Environment and data stays as it is: it is bound only to versions Studio has released.']);
@@ -140,7 +149,7 @@ describe('E-030: Import from design', () => {
     expect(versions.map((v) => v.origin)).toEqual([`design:${RUN}`, `design:${RUN}`, `design:${RUN}`]);
     expect(versions.flatMap((v) => v.citations.map((c) => c.resolution))).toEqual(Array(6).fill('RESOLVED'));
     expect(versions.every((v) => v.rule.sourceKey === v.rule.ruleKey)).toBe(true);
-    expect(versions.find((v) => v.rule.ruleKey === 'PIL-TRG-US-01')!.body).toMatchObject({ requirement: 'US-SCN-06-P2P: ≥8 qualifying incoming P2P in the 24-hour window, ≥3× the 30-day daily average, ≥5 verified senders', applicability: { conditionText: 'Every US-SCN-06 alert' } });
+    expect(versions.find((v) => v.rule.ruleKey === 'PIL-TRG-US-01')!.body).toMatchObject({ requirement: 'US-SCN-06-P2P: ≥8 qualifying incoming P2P in the 24-hour window, ≥3× the 30-day daily average, ≥5 verified senders', applicability: { conditionText: 'Every US-SCN-06 alert' }, library: { jurisdiction: 'US' } });
     // The escalation matrix: four rows under the template's columns; the design's "—" is an empty cell.
     const esc = (await get('/setup/sections/escalation')).json();
     expect(esc.versions).toEqual([expect.objectContaining({ version: 1, confirmed: null, fromDesignRun: RUN, problems: [] })]);
@@ -237,6 +246,110 @@ describe('E-030: Import from design', () => {
     expect(cls.versions.map((v) => [v.version, v.origin])).toEqual([[1, 'manual']]);
     // Tasks keep the confirmed profile until the PM confirms version 2.
     expect((await get('/setup')).json().sections.find((s: { key: string }) => s.key === 'bank')).toMatchObject({ done: true, pending: 'Confirm Next Bank US (TEST) (version 2).' });
+  });
+
+  // ───────── D-215 (2 Dec 2026): the fields the policy library export needs, per rule ─────────
+  const RULE_ROWS = UC1_US.values.rules as string[][];
+  /** UC1's three rules as object rows, with fields added per rule id (TEST values). */
+  const withRuleFields = (fields: Record<string, Record<string, unknown>>) => ({
+    ...UC1_US,
+    values: { ...UC1_US.values, rules: RULE_ROWS.map(([id, text, applies, source, status]) => ({ id, text, applies, source, status, ...(fields[id!] ?? {}) })) },
+  });
+  const ALL = { requirement_type: 'must', kind: 'business rule', issuer: 'bank', subject: 'case', scope: { process: 'transaction_monitoring' }, condition: null, in_force_from: '2026-01-01' };
+  const ruleNow = async (ruleKey: string) => {
+    const r = await db.policyRule.findFirstOrThrow({ where: { projectId, ruleKey }, include: { versions: { orderBy: { version: 'desc' } } } });
+    return { id: r.id, versions: r.versions.map((v) => [v.version, v.state]), hash: r.versions[0]!.contentHash, body: PolicyRuleBody.parse(r.versions[0]!.body) };
+  };
+  const put = (url: string, payload: unknown, cookie = pm) => app.inject({ method: 'PUT', url: `/api/v1/projects/${projectId}${url}`, headers: { cookie, ...idem() }, payload: payload as object });
+
+  it('D-215: new rules take the kind, issuer, jurisdiction, subject, scope, condition and in-force date the design gives; the bank profile’s jurisdiction where it gives none', async () => {
+    const file = withRuleFields({ 'PIL-TRG-US-01': { ...ALL, jurisdiction: 'US-NY' }, 'PIL-CLS-01': { kind: 'policy', condition: 'always within its process' } });
+    const rules = partOf((await preview(file)).json(), 'rules');
+    expect(rules.problems).toEqual([]);
+    expect(rules.changes).toEqual([
+      'Adds 3 rules, not ticked: PIL-TRG-US-01, PIL-CLS-01, PIL-EVD-01. Each keeps its id exactly as the design gives it.',
+      'Their words go in the policy document “Design import: NB-US rules”, so each rule quotes its source.',
+      'PIL-TRG-US-01 comes with its kind, issuer, jurisdiction, subject, scope, condition and in-force date.',
+      'PIL-CLS-01 comes with its kind and condition.',
+      'PIL-CLS-01 and PIL-EVD-01 take the bank profile’s jurisdiction, US.',
+      'You review and tick them on the Policy page, then publish a library revision.',
+    ]);
+    expect(rules.notes).toEqual([
+      'The design doesn’t say whether PIL-CLS-01, PIL-EVD-01 are an obligation, prohibition, permission or definition (must, must not, may): choose it on each rule’s page. Until then they need definition.',
+      'The design doesn’t give PIL-CLS-01’s issuer, subject, scope and in-force date, which the policy library export needs on every approved version: add them on the rule’s page before you tick it.',
+      'The design doesn’t give PIL-EVD-01’s kind, issuer, subject, scope, condition and in-force date, which the policy library export needs on every approved version: add them on the rule’s page before you tick it.',
+    ]);
+    expect((await importParts(file, ['rules'])).statusCode).toBe(201);
+    expect((await ruleNow('PIL-TRG-US-01')).body).toMatchObject({ requirementType: 'obligation', library: { kind: 'business_rule', issuer: 'bank', jurisdiction: 'US-NY', subject: 'case', scope: { process: 'transaction_monitoring' } }, condition: null, effective: { from: '2026-01-01', to: null } });
+    expect((await ruleNow('PIL-CLS-01')).body).toMatchObject({ requirementType: 'unknown', library: { kind: 'policy', jurisdiction: 'US' }, condition: null, effective: { from: null } });
+    const evd = (await ruleNow('PIL-EVD-01')).body;
+    expect([evd.library, evd.condition]).toEqual([{ jurisdiction: 'US' }, undefined]);
+    // Nothing is ticked or published.
+    expect(await db.policyRuleVersion.count({ where: { rule: { projectId }, state: 'REVIEWED' } })).toBe(0);
+    expect(await db.policyLibraryExport.count({ where: { projectId } })).toBe(0);
+  });
+
+  it('D-215: importing again fills only what draft rules leave empty; what the PM set stays; an approved rule is not filled', async () => {
+    expect((await importParts(UC1_US, ['rules'])).statusCode).toBe(201);
+    // The PM sets PIL-CLS-01's requirement type and issuer by hand.
+    const cls0 = await ruleNow('PIL-CLS-01');
+    const own = await put(`/policy/rules/${cls0.id}`, { expectedContentHash: cls0.hash, body: { ...cls0.body, requirementType: 'prohibition', library: { ...cls0.body.library, issuer: 'federal' } } });
+    expect(own.statusCode, own.body).toBe(200);
+    // PIL-EVD-01 is defined and approved, with no in-force date of its own.
+    const evd0 = await ruleNow('PIL-EVD-01');
+    const defined = await put(`/policy/rules/${evd0.id}`, { expectedContentHash: evd0.hash, body: { ...evd0.body, requirementType: 'definition', library: { kind: 'policy', issuer: 'bank', jurisdiction: 'US', subject: 'case', scope: { process: 'transaction_monitoring' } }, condition: null } });
+    expect(defined.statusCode, defined.body).toBe(200);
+    const ticked = await put(`/policy/rules/${evd0.id}/applied`, { applied: true, expectedContentHash: defined.json().contentHash });
+    expect(ticked.statusCode, ticked.body).toBe(200);
+    const approved = await ruleNow('PIL-EVD-01');
+
+    const file = withRuleFields({ 'PIL-TRG-US-01': ALL, 'PIL-CLS-01': ALL, 'PIL-EVD-01': ALL });
+    const rules = partOf((await preview(file)).json(), 'rules');
+    expect(rules).toMatchObject({ willChange: true, suggested: true, keeps: ['PIL-EVD-01: already a rule in this project; left as it is.'] });
+    expect(rules.changes).toEqual([
+      'Fills only what draft rules leave empty: PIL-TRG-US-01 (requirement type, kind, issuer, subject, scope, condition and in-force date); PIL-CLS-01 (kind, subject, scope, condition and in-force date). What they already hold is kept, and nothing is ticked.',
+    ]);
+    expect(rules.notes).toEqual(['PIL-EVD-01 is approved, so the design’s in-force date isn’t filled in: only a draft rule is filled.']);
+
+    const r = await importParts(file, ['rules']);
+    expect(r.statusCode, r.body).toBe(201);
+    const trg = await ruleNow('PIL-TRG-US-01');
+    expect(trg.versions).toHaveLength(1);
+    expect(trg.body).toMatchObject({ requirementType: 'obligation', library: { kind: 'business_rule', issuer: 'bank', jurisdiction: 'US', subject: 'case', scope: { process: 'transaction_monitoring' } }, condition: null, effective: { from: '2026-01-01' } });
+    const cls = await ruleNow('PIL-CLS-01');
+    expect(cls.versions).toHaveLength(1);
+    expect(cls.body).toMatchObject({ requirementType: 'prohibition', library: { kind: 'business_rule', issuer: 'federal', jurisdiction: 'US', subject: 'case', scope: { process: 'transaction_monitoring' } }, condition: null, effective: { from: '2026-01-01' } });
+    // The approved rule is exactly as it was; nothing is ticked.
+    expect(await ruleNow('PIL-EVD-01')).toEqual(approved);
+    expect(await db.policyRuleVersion.count({ where: { rule: { projectId }, state: 'REVIEWED' } })).toBe(1);
+    expect((await db.auditEvent.findMany({ where: { action: 'policy.rule_filled_from_design' } })).map((a) => (a.after as { ruleKey: string; fields: string[] }).ruleKey).sort()).toEqual(['PIL-CLS-01', 'PIL-TRG-US-01']);
+    // The same file again has nothing left to fill.
+    const again = await importParts(file, ['rules']);
+    expect(again.statusCode).toBe(422);
+    expect(again.json()).toMatchObject({ error: 'NOTHING_TO_IMPORT' });
+  });
+
+  it('D-215: a condition the fact catalog can’t check, or a regulation not yet confirmed, is left out with the reason; importing again fills it', async () => {
+    const cond = { fact: 'alert_scenario', op: 'eq', value: 'US-SCN-06' };
+    const file = withRuleFields({ 'PIL-TRG-US-01': { condition: cond, implements_regulation: 'US-FFIEC' } });
+    expect(partOf((await preview(file)).json(), 'rules').notes).toEqual(
+      expect.arrayContaining([
+        'PIL-TRG-US-01: its condition is left out for now: condition: the project has no fact catalog yet, so conditions cannot be checked (setup needed). Import again to fill it once the project’s fact catalog has these facts.',
+        'PIL-TRG-US-01: the regulation it implements, US-FFIEC, is left out for now: it isn’t a confirmed regulation of this project. Confirm it on the Regulations tab, then import again to fill it.',
+      ]),
+    );
+    expect((await importParts(file, ['regulations', 'rules'])).statusCode).toBe(201);
+    const first = (await ruleNow('PIL-TRG-US-01')).body;
+    expect([first.condition, first.library]).toEqual([undefined, { jurisdiction: 'US' }]);
+    // The PM confirms the regulations and saves a fact catalog with the fact; importing again fills both, and nothing else.
+    expect((await post('/setup/sections/regulations/versions/1/confirm')).statusCode).toBe(201);
+    const catalog = { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'test.uc1.facts', version: 1, owner: { kind: 'project_scope', id: projectId }, facts: [{ id: 'alert_scenario', label: 'Alert scenario (TEST)', type: 'string', availability: 'alert' }] };
+    expect((await put('/policy/fact-catalog', catalog)).statusCode).toBe(201);
+    const rules = partOf((await preview(file)).json(), 'rules');
+    expect(rules.changes).toEqual(['Fills only what a draft rule leaves empty: PIL-TRG-US-01 (regulation it implements and condition). What it already holds is kept, and nothing is ticked.']);
+    expect(rules.notes.filter((n) => n.startsWith('PIL-TRG-US-01:'))).toEqual([]);
+    expect((await importParts(file, ['rules'])).statusCode).toBe(201);
+    expect((await ruleNow('PIL-TRG-US-01')).body).toMatchObject({ library: { jurisdiction: 'US', implementsRegulation: 'US-FFIEC' }, condition: cond });
   });
 
   it('a bundle asks which bank first; a file that isn’t setup values is refused with the reason', async () => {

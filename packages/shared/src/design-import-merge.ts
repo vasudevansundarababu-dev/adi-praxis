@@ -1,6 +1,6 @@
-import type { CandidateRule } from './policy';
+import type { CandidateRule, PolicyRuleBody, RuleLibraryMeta } from './policy';
 import type { BankProfileBody, RegulationEntry } from './template-profile/v2-content';
-import type { DesignRegulation, DesignRule, DesignSetup, DesignTable } from './design-import';
+import type { DesignRegulation, DesignRule, DesignRuleLibrary, DesignSetup, DesignTable } from './design-import';
 
 /**
  * E-030 "Import from design": how the design's values meet what the project already holds. The rule is the same for
@@ -173,16 +173,29 @@ function titleOf(text: string) {
 
 /**
  * The candidate rule for a design row: its id exactly as given, its words as the requirement, "applies when" as the
- * condition text, and quotes from the generated document. The kind of rule is the design's when it gives one; otherwise
- * it is left for the PM (the rule then needs definition). Never ticked or approved here.
+ * condition text, and quotes from the generated document. The requirement type is the design's when it gives one;
+ * otherwise it is left for the PM (the rule then needs definition). D-215: the library parts, the condition and the
+ * in-force date the design gives come with it (a jurisdiction it doesn't give is the bank profile's, when that is an ISO
+ * code). Never ticked or approved here.
  */
-export function designRuleCandidate(r: DesignRule): CandidateRule {
+export function designRuleCandidate(r: DesignRule, opts: DesignRuleDefaults = {}): CandidateRule {
   const cite = (fieldPath: string, role: 'supports' | 'qualifies', quote: string) => ({ fieldPath, role, quote, page: null, chunkId: null, lineStart: null, lineEnd: null, confidence: null });
   return {
     ruleKey: r.ruleKey,
+    ...designRuleFill(designRuleBase(r), r, opts).body,
+    citations: [cite('requirement', 'supports', designRuleQuote(r)), ...(r.applies ? [cite('applicability.conditionText', 'qualifies', appliesQuote(r))] : [])],
+  };
+}
+
+/** D-215: the fields a design rule gives (with the import's defaults), as the review names them. */
+export const designRuleGiven = (r: DesignRule, opts: DesignRuleDefaults = {}): DesignRuleField[] => designRuleFill(designRuleBase(r), r, opts).filled;
+
+/** A design rule's body before the design's own values: its words, "applies when", nothing else. */
+function designRuleBase(r: DesignRule): PolicyRuleBody {
+  return {
     title: titleOf(r.text),
     requirement: r.text,
-    requirementType: r.kind ?? 'unknown',
+    requirementType: 'unknown',
     visibility: 'agent_visible',
     applicability: { universal: false, actors: [], actions: [], entities: [], channels: [], locales: [], jurisdictions: [], conditionText: r.applies || null },
     prerequisites: [],
@@ -192,6 +205,65 @@ export function designRuleCandidate(r: DesignRule): CandidateRule {
     evidenceNeeds: [],
     verificationHint: null,
     uncertainty: [],
-    citations: [cite('requirement', 'supports', designRuleQuote(r)), ...(r.applies ? [cite('applicability.conditionText', 'qualifies', appliesQuote(r))] : [])],
   };
+}
+
+/** D-215: what the import adds to a design rule the design leaves out: the bank profile's jurisdiction (an ISO code). */
+export interface DesignRuleDefaults {
+  jurisdiction?: string | null;
+}
+/** D-215: the fields a design rule fills, as the review names them, in this order. */
+export const DESIGN_RULE_FIELDS = ['requirement type', 'kind', 'issuer', 'jurisdiction', 'subject', 'scope', 'regulation it implements', 'condition', 'in-force date'] as const;
+export type DesignRuleField = (typeof DESIGN_RULE_FIELDS)[number];
+/** What the policy library export (C1) needs on every approved version, beyond the text and its source. */
+export const LIBRARY_EXPORT_FIELDS: readonly DesignRuleField[] = ['kind', 'issuer', 'jurisdiction', 'subject', 'scope', 'condition', 'in-force date'];
+const LIBRARY_FIELDS: [keyof DesignRuleLibrary, DesignRuleField][] = [
+  ['kind', 'kind'],
+  ['issuer', 'issuer'],
+  ['jurisdiction', 'jurisdiction'],
+  ['subject', 'subject'],
+  ['scope', 'scope'],
+  ['implementsRegulation', 'regulation it implements'],
+];
+
+/**
+ * D-215 (design D-215, 2 Dec 2026): a rule's body with the design's values in the fields it leaves empty, and those
+ * fields. Only empty fields are filled; what the rule already holds is never overwritten: a library part that is set, a
+ * condition that is set (null, "always within its process", is set), an in-force date, a requirement type other than
+ * unknown. Pure: the API decides which rules may be filled (drafts only) and saves the result.
+ */
+export function designRuleFill(body: PolicyRuleBody, r: DesignRule, opts: DesignRuleDefaults = {}): { body: PolicyRuleBody; filled: DesignRuleField[] } {
+  const filled: DesignRuleField[] = [];
+  const out: PolicyRuleBody = { ...body };
+  if (out.requirementType === 'unknown' && r.kind) {
+    out.requirementType = r.kind;
+    filled.push('requirement type');
+  }
+  const given: DesignRuleLibrary = { ...r.library, ...(r.library.jurisdiction === undefined && opts.jurisdiction ? { jurisdiction: opts.jurisdiction } : {}) };
+  const lib: RuleLibraryMeta = { ...(body.library ?? {}) };
+  for (const [k, label] of LIBRARY_FIELDS) {
+    if (lib[k] !== undefined || given[k] === undefined) continue;
+    (lib as Record<string, unknown>)[k] = given[k];
+    filled.push(label);
+  }
+  if (filled.some((f) => f !== 'requirement type')) out.library = lib;
+  if (body.condition === undefined && r.condition) {
+    out.condition = r.condition.value;
+    filled.push('condition');
+  }
+  if (!body.effective.from && r.inForceFrom) {
+    out.effective = { ...body.effective, from: r.inForceFrom };
+    filled.push('in-force date');
+  }
+  return { body: out, filled: DESIGN_RULE_FIELDS.filter((f) => filled.includes(f)) };
+}
+
+/** D-215: what the export needs that a rule (after the import) still lacks, as the review names it. */
+export function libraryExportGaps(body: PolicyRuleBody): DesignRuleField[] {
+  const lib = body.library ?? {};
+  const gaps: DesignRuleField[] = [];
+  for (const [k, label] of LIBRARY_FIELDS) if (LIBRARY_EXPORT_FIELDS.includes(label) && lib[k] === undefined) gaps.push(label);
+  if (body.condition === undefined) gaps.push('condition');
+  if (!body.effective.from) gaps.push('in-force date');
+  return gaps;
 }

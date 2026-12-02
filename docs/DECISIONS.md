@@ -3471,3 +3471,19 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **`table`:** project level only, any number, built-in. Its fields are the columns (text, long_text, number, date, pick_list), at least one.
   - **Task-level `rules`:** a built-in screen ("Applicable rules"), at most one per form, needing a project-level `rules` section.
 - **Unchanged:** v1 forms, KYC and every stored form.
+
+## D-169: a citation's grader-only sub-fields never reach the agent (A2 §5, the RL Gym's R6; 1 Dec 2026)
+- **Found by the RL Gym's A2 review (R6).** A list of policy citations reached the agent as one JSON line, text hash included.
+- **The cause.** The task body (`taskBodySectionsV2`, also the source of "View as agent") filtered an item's sub-fields only when the template declared `itemFields`. A `policy_citation` field without them, such as UC1's `rules`, went whole, so the agent got:
+  - the author's grader-only notes (applies to, rationale, exception);
+  - the version's text hash.
+- **Options:**
+  - (a) **Filter by the merged item fields** (`itemFieldsOf`: the type's built-in sub-fields with the template's declared visibility).
+    - Pros: the built-in defaults apply whatever the template declares; the KYC Judgment C4 pattern (declare a note visible) still works.
+    - Cons: an extra key inside an item that no sub-field names is dropped.
+  - (b) **Require every citation field to declare `itemFields`.**
+    - Pros: explicit.
+    - Cons: Studio's UC1 design declares none, and a template that forgot would still leak.
+- **Picked (a).**
+- **What reaches the agent by default:** rule id, version, locator and quote. The RL Gym blocks a task whose citation carries a sub-field that isn't agent-visible (its defensive rule, agreed in A2 §5).
+- **Unchanged:** UC2–UC4 have no structured fields, so their exports are the same. KYC (S1–S8) uses another path.

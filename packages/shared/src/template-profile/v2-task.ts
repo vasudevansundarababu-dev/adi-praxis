@@ -1,4 +1,4 @@
-import { isEmpty, sectionFieldProblems } from './helpers';
+import { isEmpty, itemFieldsOf, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
 import { controlsAllChecked, declaresDecision, GRADER_KINDS, taskSectionsOf, templateControlOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
@@ -505,9 +505,15 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
 
 type Field = TemplateProfileField;
 const visible = (f: { visibility?: string }) => (f.visibility ?? 'author_and_agent') === 'author_and_agent';
+/**
+ * D-169 (A2 §5, R6): a structured field's items keep only their agent-visible sub-fields: the template's `itemFields`
+ * merged with the type's built-in ones (`itemFieldsOf`). Before, a field without declared `itemFields` went whole, so a
+ * policy citation's grader-only notes (applies to, rationale, exception) and its text hash reached the agent.
+ */
 function projectValue(f: Field, v: unknown): unknown {
-  if (!Array.isArray(v) || !f.itemFields?.length) return v;
-  return v.map((item) => (isObj(item) ? Object.fromEntries((f.itemFields ?? []).filter((x) => visible(x) && x.key in item).map((x) => [x.key, projectValue(x as Field, item[x.key])])) : item));
+  const subs = itemFieldsOf(f as Parameters<typeof itemFieldsOf>[0]);
+  if (!Array.isArray(v) || !subs.length) return v;
+  return v.map((item) => (isObj(item) ? Object.fromEntries(subs.filter((x) => visible(x) && x.key in item).map((x) => [x.key, projectValue(x as Field, item[x.key])])) : item));
 }
 function visibleValues(fields: Field[], values: Record<string, unknown>) {
   const out: Record<string, unknown> = {};

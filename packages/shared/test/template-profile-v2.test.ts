@@ -439,3 +439,19 @@ describe('D-168 (A2 §1): the kinds regulations and table (adi.section-kinds.v2)
     expect(checkProfileV2(withoutRules([applicable]))).toContain('sections: a task-level "rules" section (Applicable rules) picks the project’s published rules, so the template needs a project-level "rules" section');
   });
 });
+
+describe('D-169 (A2 §5, R6): a citation reaches the agent with its agent-visible sub-fields only', () => {
+  const citation = { ruleId: 'R-1', ruleVersion: 2, textSha256: 'a'.repeat(64), locator: 'Bank policy (TEST) · section 4', quote: 'Escalate within 2 days.', appliesTo: 'Step 2', rationale: 'Grader-only reasoning (TEST)', exception: 'None', hardFailure: false };
+  const withRules = (itemFields?: unknown[]) => [...(form().sections as Record<string, unknown>[]).map((x) => (x.key === 'scenario' ? { ...x, fields: [...(x.fields as unknown[]), field('rules', 'policy_citation', 'Applicable rules', { ...(itemFields ? { itemFields } : {}) })] } : x))];
+  const out = () => ({ ...output(), sections: { ...output().sections, scenario: { ...output().sections.scenario, rules: [citation] } } });
+
+  it('by default: rule, version, locator and quote; never the notes or the text hash', () => {
+    const body = taskBodySectionsV2(parsed(form({}, withRules())), out());
+    expect(body.scenario!.rules).toEqual([{ ruleId: 'R-1', ruleVersion: 2, locator: 'Bank policy (TEST) · section 4', quote: 'Escalate within 2 days.' }]);
+  });
+
+  it('a template that declares a note agent-visible sends it too (the KYC Judgment C4 pattern)', () => {
+    const body = taskBodySectionsV2(parsed(form({}, withRules([{ key: 'rationale', type: 'long_text', label: 'Rationale', help: 'Why.', visibility: 'author_and_agent' }]))), out());
+    expect(body.scenario!.rules).toEqual([{ ruleId: 'R-1', ruleVersion: 2, locator: 'Bank policy (TEST) · section 4', quote: 'Escalate within 2 days.', rationale: 'Grader-only reasoning (TEST)' }]);
+  });
+});

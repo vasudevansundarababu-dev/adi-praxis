@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CoverageDimensions, EdgeCaseCatalog, TASK_MODES } from '../templates';
+import { CoverageDimensions, EdgeCaseCatalog, SKILL_MAX_CHARS, TASK_MODES } from '../templates';
 
 /**
  * Harbor template blueprint (PRD D-01, Harbor PDF §4.1 and §4.2). Stored on `Template.blueprint`.
@@ -191,7 +191,7 @@ export const CatalogPanel = z.object({
   primary_work: z.string().max(10_000).default(''),
   verification_criteria: z.string().max(10_000).default(''),
   human_gate: z.string().max(10_000).default(''),
-  skills: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+  skills: z.array(z.string().trim().min(1).max(SKILL_MAX_CHARS)).max(100).default([]),
   default_jd_id: z.string().uuid().nullable().default(null),
   task_modes: z.array(z.enum(TASK_MODES)).max(2).default([]),
   coverage_dimensions: CoverageDimensions.default({ dimensions: [], cells: [] }),

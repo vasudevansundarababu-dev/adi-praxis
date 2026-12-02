@@ -3735,3 +3735,25 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Unchanged:**
   - what the RL Gym receives (the task body and the library revision);
   - UC2–UC4 and KYC: no v2 form other than UC1 has a citation field (checked read-only on the serving database).
+
+## D-178: a skill may be up to 300 characters on the template page, in template edits and on job descriptions (Studio's UC1 US draft; the owner's "Yes, fix and deploy"; 1 Dec 2026)
+- **Why:**
+  - **What happened:** Studio's UC1 US release (rev 7) reached Authoring as draft `f4c65165-1d97-48c6-abe6-3e6fa41367e9`. Its first authoring skill is 105 characters.
+  - **Why it failed:** the template page's blueprint allowed 100 characters per skill. Its request failed (500), and the page showed "not found", so the Admin had no Publish button.
+  - **Why Studio couldn't fix it by sending again:** a workflow takes no new version while a draft exists, and retiring the draft needs the same page.
+- **The cause:** a Studio (joint) proposal's skills part is the RL Gym's schema. Authoring stores it as received and checks only that mandatory skills are listed; it sets no length. What Authoring read back was held to a tighter limit than what it accepted.
+- **Options:**
+  - (a) **Raise the limit where a template's skills are read back** (the template page's catalog, template edits, job descriptions) to 300 characters, the length the rubric already allows for a skill.
+    - Pros: the draft opens and publishes as Studio sent it. Nothing Studio sends is changed here.
+    - Cons: a skill over 300 characters would still stop the page.
+  - (b) **Refuse long skills at intake.**
+    - Pros: Studio learns at once.
+    - Cons: changes the contract with Studio, and doesn't open the draft already here.
+- **Picked (a),** on the owner's "Yes, fix and deploy".
+- **Now:** one constant, `SKILL_MAX_CHARS` (300), sets the limit in all three places: the template page's catalog, template edits, and job descriptions written or edited by a PM. Generated job descriptions never checked a skill's length.
+- **Unchanged:**
+  - the intake formats Authoring owns: golden packs and the v1 template spec keep 100;
+  - what the RL Gym and Studio receive.
+- **Open:**
+  - **Studio's skills:** Studio split them at commas, which cut sentences in two (for example, "the bank's escalation matrix and SAR referral routes."). These skills feed the job descriptions, so Studio should fix the split in a later revision.
+  - **Intake limit:** a length limit at intake for joint proposals would change the contract, so it isn't made here.

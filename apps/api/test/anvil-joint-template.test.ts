@@ -110,6 +110,26 @@ describe('joint template object and revocation events', () => {
     expect(pub).toMatchObject({ publication_status: 'published', template_sha256: draft.template_sha256, template_version_hash: draft.template_sha256 });
   });
 
+  it('D-178: a Studio skill over 100 characters (the UC1 US draft): the template page\'s blueprint loads and an Admin publishes', async () => {
+    const long = 'AML Level 1 alert triage or investigation experience at a US bank; knows transaction-monitoring scenarios';
+    const fragment = "the bank's escalation matrix and SAR referral routes.";
+    expect(long).toHaveLength(105);
+    const body = proposal();
+    body.skills = { ...body.skills, authoring: { mandatory: [long, fragment], languages: ['en'] } };
+    const p = await anvil('POST', '/proposals', body);
+    expect(p.statusCode, p.body).toBe(201);
+    const id = p.json().data.template_version_id as string;
+    // Stored as Studio sent it.
+    expect((await db.template.findUniqueOrThrow({ where: { id } })).skills).toEqual([long, fragment]);
+    const page = await app.inject({ method: 'GET', url: `/api/v1/templates/${id}/blueprint`, headers: { cookie: admin } });
+    expect(page.statusCode, page.body).toBe(200);
+    expect(page.json().blueprint.catalog.skills).toEqual([long, fragment]);
+    const pub = await app.inject({ method: 'POST', url: `/api/v1/templates/${id}/publish`, headers: { cookie: admin, ...idem() } });
+    expect(pub.statusCode, pub.body).toBe(200);
+    expect(pub.json().status).toBe('PUBLISHED');
+    expect((await app.inject({ method: 'GET', url: `/api/v1/templates/${id}/blueprint`, headers: { cookie: admin } })).statusCode).toBe(200);
+  });
+
   it('refuses identity Anvil may not assign, unknown fields and a wrong wrapper', async () => {
     const bad = { ...proposal(), template_id: randomUUID(), extra: 1, authoring: { form: {} } };
     const r = await anvil('POST', '/validate', bad);

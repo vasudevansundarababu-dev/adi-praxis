@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DemographicFilterInput, filterProblems, type DemographicType } from './taxonomy';
-import { CoverageDimensions, EdgeCaseCatalog, TASK_MODES, type TaskMode } from './templates';
+import { CoverageDimensions, EdgeCaseCatalog, SKILL_MAX_CHARS, TASK_MODES, type TaskMode } from './templates';
 import { JD_ROLES, JdProfileLine } from './jd-generator';
 
 export const PROJECT_STATUSES = [
@@ -28,7 +28,7 @@ export const LOCATION_TYPES = ['REMOTE', 'ONSITE', 'HYBRID'] as const;
 const JdFields = z.object({
   title: z.string().trim().min(1).max(200),
   responsibilities: z.string().trim().min(1).max(10_000),
-  skills: z.array(z.string().trim().min(1).max(100)).min(1).max(100),
+  skills: z.array(z.string().trim().min(1).max(SKILL_MAX_CHARS)).min(1).max(100),
   wagePerTask: z.number().positive().max(1_000_000).multipleOf(0.01),
   wageCurrency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a 3-letter ISO 4217 code'),
   locationType: z.enum(LOCATION_TYPES),

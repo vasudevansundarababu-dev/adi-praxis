@@ -2,6 +2,16 @@
 
 ## Active request and checkpoint
 
+### Users table scrolling (#156) — 2 December 2026
+
+User list has visible left/right scroll buttons, a named keyboard-focusable
+scroll region and instructions. Admin access and user actions remain unchanged.
+Focused local browser regression at640px verifies actual overflow, right/left
+button movement and ArrowRight scrolling after focus (1 passed). Typecheck,
+production build and diff check passed. No user records changed for the check.
+Full API not repeated for UI-only change (prior481/29 passed). Not deployed;
+GCP reauthentication remains pending.
+
 ### JD document import feedback (#148) — 2 December 2026
 
 Import now displays truthful indeterminate uploading/processing text beside the

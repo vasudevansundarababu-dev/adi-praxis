@@ -28,9 +28,15 @@ RUBRIC DEFAULTS. The project's pass mark and any extra critical failures, inside
 DECLARED SCALE. How the template scores a run: the number of criteria and their points, whether a criterion is all or nothing or anchored at three levels, the pass mark in points, and the critical failures that fail a case whatever the points. A critical failure can also say, in one plain sentence, how it is checked. Set by the template designer in Studio.`;
 
 /** E-021 §3.5 step 4: the task form built from the template's sections, for task authors (SMEs) and reviewers. */
-export const TASK_SECTIONS_HELP = `TASK SECTIONS. Some templates choose their own task sections (for instance the AML templates: Scenario, Facts, Primary and conditional SOPs, Decision points, Test cases, Rubric). Your task lists them in the template's order, one at a time, with Back and Next; the last step is where you submit. A number next to a section is how many things it still needs; a tick means it is complete. Until the project manager finishes the project's setup, your task is read-only.
+export const TASK_SECTIONS_HELP = `TASK SECTIONS. Some templates choose their own task sections (for instance the AML templates: Scenario, Facts, Primary and conditional SOPs, Decision points, Test cases, Rubric). Your task shows them as tabs, in the template's order. Each tab has a mark: an empty circle (not started), a half circle (in progress), a tick (complete) or "!" (the last Run checks found a problem there). Each tab starts with its instruction; Save keeps your work as a draft (it also saves by itself), and "Next" opens the next tab. Run checks and Submit stay at the top of every tab; Submit opens when every tab is complete. Fields and tabs the agent never sees, such as the test cases and the rubric, are marked "Grader only". Until the project manager finishes the project's setup, your task is read-only.
 
-BANK PROFILE ON A TASK. In Facts you choose the bank entity the scenario happens at (for instance Next Bank US). Its routing, due times, calendar and clock apply to the task. If the project manager confirms a newer version of that profile, choose it again.
+STARTING POINT. On the Task tab, the work item your task starts from: the bank, the case you picked on the Cases tab and, when the project's data gives them, details such as the alert, the scenario and the review window. You don't type these: they come from the project and its data. If the project has more than one bank, you choose the bank here.
+
+THE AGENT'S ANSWER. What the agent's final answer holds and the values it may use, shown read-only on the Cases tab. You give each case's expected values in the case itself.
+
+HELP (AI). The Help (AI) button opens Help on the tab you are on: it starts from that tab's instruction, explains and gives examples, and never changes your work.
+
+BANK PROFILE ON A TASK. The bank entity the scenario happens at (for instance Next Bank US). When the project has one bank, the task takes it; otherwise you choose it (in Facts, or on the Task tab's Starting point). Its routing, due times, calendar and clock apply to the task. If the project manager confirms a newer version of that profile, choose it again.
 
 PRIMARY AND CONDITIONAL SOPS ON A TASK. Choose the one procedure the task follows (primary) and the procedures the agent may switch to when a rule applies (conditional), from the SOPs the project has approved and published.
 

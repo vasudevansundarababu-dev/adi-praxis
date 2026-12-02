@@ -6,7 +6,9 @@ import { z } from 'zod';
 import type { Db } from '../db';
 import { requireForgeTerms } from '../forge/candidate';
 import { requireNewFlow, reviewerTaskView } from '../forge/review';
-import { benchmarkHelp, commentsOf, helpGuides, publishedRules, sectionStatus, taskBasics, type TaskHelpContext } from '../forge/task-help';
+import { benchmarkHelp, commentsOf, helpGuides, helpGuidesV2, openSectionV2, publishedRules, sectionStatus, sectionStatusV2, taskBasics, type TaskHelpContext } from '../forge/task-help';
+import { formV2Of } from '../projects/setup';
+import { taskContextV2 } from '../projects/task-context';
 import { AppError } from '../lib/errors';
 import { templateEnvironmentKey, type StudioCoverageClient } from '../anvil/coverage-client';
 import { SupportUnavailableError, type SupportAssistant, type SupportContext } from '../support/assistant';
@@ -58,6 +60,18 @@ export const forgeHelpRoutes: FastifyPluginAsyncZod<{ db: Db; assistant: Support
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const template = await templateRef(db, t.project.templateId);
     const form = { workflowName: template.workflowName, profileId: template.profileId };
+    // E-027 §2 (D-170): a v2 task's Help knows its tabs, the open tab's instruction and the library revision's rules.
+    const v2 = await formV2Of(db, { workflowName: form.workflowName, profileId: form.profileId ?? null });
+    if (v2) {
+      const tabs: TaskHelpContext = {
+        task: taskBasics(t),
+        template: { name: template.workflowName, sections: sectionStatusV2(v2, t.output) },
+        ...(req.body.section ? { openSection: openSectionV2(v2, req.body.section) } : {}),
+        rules: (await taskContextV2(db, t.clientId, t.project, v2)).rules.slice(0, 50).map((r) => ({ id: r.ruleId, title: r.title.slice(0, 200) })),
+        reviewComments: commentsOf(t.reviews[0]?.comments),
+      };
+      return answer(req, 'TASK_AUTHOR', tabs, helpGuidesV2(v2), req.body);
+    }
     const profile = profileFor(form) ?? (await loadUploadedProfiles(db), profileFor(form));
     const context: TaskHelpContext = {
       task: taskBasics(t),
@@ -74,12 +88,13 @@ export const forgeHelpRoutes: FastifyPluginAsyncZod<{ db: Db; assistant: Support
     await requireNewFlow(db, req.candidate!.clientId);
     await requireForgeTerms(db, req.candidate!);
     const v = await reviewerTaskView(db, req.candidate!, req.params.taskId);
+    const v2 = v.template.sectionsForm ?? null;
     const context: TaskHelpContext = {
       task: taskBasics({ status: v.taskStatus, input: v.input, coverageTags: v.coverageTags }),
-      template: { name: v.template.workflow, sections: sectionStatus(v.template.profile, v.output) },
+      template: { name: v.template.workflow, sections: v2 ? sectionStatusV2(v2, v.output) : sectionStatus(v.template.profile, v.output) },
       rules: await publishedRules(db, { id: v.taskId, projectId: v.project.id, clientId: req.candidate!.clientId }),
       reviewComments: v.myDecisions.flatMap((d) => commentsOf(d.comments)),
     };
-    return answer(req, 'TASK_REVIEWER', context, helpGuides(v.template.profile), req.body);
+    return answer(req, 'TASK_REVIEWER', context, v2 ? helpGuidesV2(v2) : helpGuides(v.template.profile), req.body);
   });
 };

@@ -8,6 +8,7 @@ import {
   decisionsOf,
   emptyTaskOutputV2,
   GRADER_KINDS,
+  HIDDEN_KINDS,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
@@ -27,7 +28,7 @@ import {
   type TaskProblemV2,
   type TemplateProfileV2,
 } from '@praxis/shared';
-import { useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { TaskView } from '@/lib/work-types';
 import { useAutosave } from './use-autosave';
 import { FieldControl } from './profile-editor';
@@ -588,14 +589,136 @@ export function AgentView({ form, output, ctx }: { form: TemplateProfileV2; outp
   );
 }
 
-export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 0, initialAgentView = false }: { task: TaskView; form: TemplateProfileV2; ctx: TaskContextV2; onSubmitted: () => void; initialSection?: number; initialAgentView?: boolean }) {
+/** E-027 §2: a tab's status mark: not started, in progress, complete, or has problems (the last Run checks failed it). */
+export type TabStatus = 'not_started' | 'in_progress' | 'complete' | 'has_problems';
+const STATUS: Record<TabStatus, { mark: string; text: string; cls: string }> = {
+  not_started: { mark: '○', text: 'Not started', cls: 'text-fg-muted' },
+  in_progress: { mark: '◐', text: 'In progress', cls: 'text-warning' },
+  complete: { mark: '✓', text: 'Complete', cls: 'text-success' },
+  has_problems: { mark: '!', text: 'Has problems', cls: 'text-error' },
+};
+
+/** Whether a section's content is still empty (nothing filled anywhere in it). Pure. */
+export const contentEmpty = (v: unknown): boolean =>
+  v === undefined || v === null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) ? v.every(contentEmpty) : typeof v === 'object' && Object.values(v as Record<string, unknown>).every(contentEmpty));
+
+/** E-027 §2: a tab's status from the live checks, the last Run checks and whether anything is filled. Pure. */
+export function tabStatus(problems: number, failures: number, empty: boolean): TabStatus {
+  if (failures > 0) return 'has_problems';
+  if (problems === 0) return 'complete';
+  return empty ? 'not_started' : 'in_progress';
+}
+
+/**
+ * E-027 §2: the task screen's tabs, one per task-level section in the template's order. When the template has a Task
+ * section and a Facts section, Facts folds into the Task tab as its read-only "Starting point".
+ */
+export interface TaskTab {
+  key: string;
+  title: string;
+  section: ProfileSectionV2;
+  folded: ProfileSectionV2 | null;
+}
+export function taskTabsOf(form: TemplateProfileV2): TaskTab[] {
+  const secs = taskSectionsOf(form);
+  const task = secs.find((s) => s.kind === 'task');
+  const facts = secs.find((s) => s.kind === 'facts');
+  return secs.filter((s) => !(task && s === facts)).map((s) => ({ key: s.key, title: s.title, section: s, folded: task && facts && s === task ? facts : null }));
+}
+
+const agentVisible = (f: { visibility?: string }) => (f.visibility ?? 'author_and_agent') === 'author_and_agent';
+/** E-027 §2: content the agent never sees (private fields, the cases and the rubric) is marked "Grader only". */
+function GraderOnly() {
+  return (
+    <span className="rounded-full border border-line px-2 py-0.5 text-xs text-fg-muted" data-grader-only>
+      Grader only
+    </span>
+  );
+}
+
+/**
+ * E-027 §2, Facts folded into the Task tab: the work item the task starts from. The bank is the task's profile (taken
+ * automatically when the project has one); the case is the first case's base fixture; the rest is the case's own work
+ * item when Studio's dataset version gives it (A2 §6). Nothing here is typed by the SME, except the facts' own fields.
+ */
+function StartingPoint({ facts, c, ctx, firstCase, set, ro, children }: { facts: ProfileSectionV2; c: Record<string, unknown>; ctx: TaskContextV2; firstCase: TaskCase['baseFixture']; set: (v: Record<string, unknown>) => void; ro: boolean; children?: React.ReactNode }) {
+  const profile = ctx.profiles.find((p) => p.key === c.profileKey);
+  const choose = ctx.profiles.length > 1;
+  const workItem = firstCase ? (ctx.dataset?.versions.find((v) => v.version === firstCase.datasetVersion)?.workItems?.[firstCase.caseId] ?? []) : [];
+  return (
+    <section aria-labelledby={`${facts.key}-start`} className="space-y-3 rounded-md border border-line bg-surface p-3" data-starting-point>
+      <h3 id={`${facts.key}-start`} className="text-sm font-semibold">
+        Starting point
+      </h3>
+      <p className="text-xs text-fg-muted">{facts.help ?? 'The work item this task starts from. It comes from the project and the case, so it is not typed here.'}</p>
+      <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
+        <dt className="text-fg-muted">Bank</dt>
+        <dd>{profile ? `${profile.name} (${profile.entity})` : ctx.profiles.length ? 'Not chosen yet' : 'No confirmed bank profile yet'}</dd>
+        <dt className="text-fg-muted">Case</dt>
+        <dd>{firstCase?.caseId ? `${firstCase.caseId} · ${firstCase.datasetAlias} v${firstCase.datasetVersion}` : 'Choose it on the Cases tab'}</dd>
+        {workItem.map((w, i) => (
+          <Fragment key={`${w.label}-${i}`}>
+            <dt className="text-fg-muted">{w.label}</dt>
+            <dd>{w.value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {choose && (
+        <div>
+          <Label text="Bank profile *" hint="Where this scenario happens: its calendar, queues, due times and who may do what apply." htmlFor={`${facts.key}-profile`} />
+          <select id={`${facts.key}-profile`} className={input} disabled={ro} value={(c.profileKey as string) ?? ''} onChange={(e) => {
+            const p = ctx.profiles.find((x) => x.key === e.target.value);
+            set({ ...c, profileKey: p?.key, profileVersion: p?.version });
+          }}>
+            <option value="">Choose…</option>
+            {ctx.profiles.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.name} ({p.entity}, version {p.version})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+/** E-027 §2: the agent's answer contract, read-only: on the Cases tab as a reference, and on an Output tab. */
+function AnswerContract({ form }: { form: TemplateProfileV2 }) {
+  const props = (form.outputContract as { properties?: Record<string, { enum?: unknown[]; type?: string; description?: string }> } | undefined)?.properties;
+  if (!props || !Object.keys(props).length) return null;
+  return (
+    <details className="rounded-md border border-line p-3 text-sm" data-answer-contract open>
+      <summary className="cursor-pointer font-medium">The agent’s answer (read-only)</summary>
+      <p className="mt-1 text-xs text-fg-muted">What the agent’s final answer holds and the values it may use. Each case gives its own expected values.</p>
+      <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[12rem_1fr]">
+        {Object.entries(props).map(([k, p]) => (
+          <Fragment key={k}>
+            <dt className="font-mono text-xs">{k}</dt>
+            <dd>
+              {p.enum ? p.enum.map(String).join(' · ') : (p.type ?? 'any value')}
+              {p.description ? ` (${p.description})` : ''}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 0, initialAgentView = false }: { task: TaskView; form: TemplateProfileV2; ctx: TaskContextV2; onSubmitted: () => void; initialSection?: number | string; initialAgentView?: boolean }) {
   const sections = taskSectionsOf(form);
+  const tabs = useMemo(() => taskTabsOf(form), [form]);
   const initial = useMemo<Output>(() => (appliesV2(form, task.output) ? (task.output as Output) : (emptyTaskOutputV2(form) as unknown as Output)), [form, task.output]);
   // E-021 §3.5 step 3: task authoring opens when the project's setup is finished; until then the form is read-only.
   const locked = task.readOnly || !ctx.ready;
   const { value, update, currentRevision, state, flush } = useAutosave<Output>(task.id, initial, task.revision, locked);
-  const [active, setActive] = useState(initialSection);
+  const tabIndexOf = (key: string) => tabs.findIndex((t) => t.key === key || t.folded?.key === key);
+  const [active, setActive] = useState(() => Math.min(Math.max(0, typeof initialSection === 'string' ? tabIndexOf(initialSection) : initialSection), Math.max(0, tabs.length - 1)));
   const [agent, setAgent] = useState(initialAgentView);
+  // E-027 §2: the last Run checks' failures per section; a tab shows "Has problems" until its content changes.
+  const [failures, setFailures] = useState<Record<string, number>>({});
   const ro = locked;
   const problems = useMemo(() => taskProblemsV2(form, value, ctx), [form, value, ctx]);
   const withDecision = declaresDecision(form);
@@ -603,8 +726,9 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const tools = templateToolIds(form);
   // The task's bank entity (its chosen profile's) and whether a case clock has a time zone (the template has profiles).
   const withProfiles = form.sections.some((x) => x.kind === 'profile' && x.level === 'project');
-  const factsKey = sections.find((x) => x.kind === 'facts')?.key;
-  const chosen = factsKey ? (value.sections?.[factsKey]?.profileKey as string | undefined) : undefined;
+  const factsSec = sections.find((x) => x.kind === 'facts');
+  const factsNow = ((factsSec ? value.sections?.[factsSec.key] : undefined) ?? {}) as Record<string, unknown>;
+  const chosen = factsNow.profileKey as string | undefined;
   const entity = (chosen && ctx.profiles.find((p) => p.key === chosen)?.entity) || null;
   // D-160: a case's critical controls are the rubric's own (the template's, then the author's); when the rubric scores the
   // rules the agent cites, every case says which rules and SOPs apply.
@@ -613,16 +737,30 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const templateControls = form.declaredScale?.criticalFailures ?? [];
   const caseControls = [...templateControls.map((x) => ({ id: x.id, text: x.text })), ...(rubricNow.criticalFailures ?? []).flatMap((x) => (x.id && !templateControls.some((t) => t.id === x.id) ? [{ id: x.id, text: x.text ?? '' }] : []))];
   const rulesCited = [...(rubricNow.criteria ?? []), ...(rubricNow.criticalFailures ?? [])].some((x) => x?.grader?.kind === 'rules_cited');
-  const steps = [...sections.map((s) => ({ key: s.key, title: s.title })), { key: 'submit', title: 'Check and submit' }];
-  const s = sections[active];
-  const c = s ? (value.sections?.[s.key] ?? {}) : {};
-  const setSection = (key: string, next: Record<string, unknown>) =>
+  const casesKey = sections.find((x) => x.kind === 'cases')?.key;
+  const firstCase = ((casesKey ? (value.sections?.[casesKey]?.cases as TaskCase[] | undefined) : undefined) ?? [])[0]?.baseFixture ?? null;
+  const tab = tabs[active];
+  const instruction = tab ? (tab.section.help ?? SECTION_KIND_HELP[tab.section.kind as SectionKind]) : '';
+  const setSection = (key: string, next: Record<string, unknown>) => {
+    setFailures((m) => (m[key] ? { ...m, [key]: 0 } : m));
     update((prev) => {
       const out = { ...prev, sections: { ...(prev.sections ?? {}), [key]: next } } as Output;
       const [tk, tf] = form.titleField.split('.');
       if (key === tk) out.header = { ...(prev.header ?? {}), title: typeof next[tf!] === 'string' ? (next[tf!] as string) : undefined };
       return out;
     });
+  };
+  // E-027 §2: one confirmed bank profile is the task's, with nothing to pick; the SME picks only among several.
+  const onlyProfile = ctx.profiles.length === 1 ? ctx.profiles[0]! : null;
+  useEffect(() => {
+    if (ro || !factsSec || !onlyProfile || factsNow.profileKey) return;
+    setSection(factsSec.key, { ...factsNow, profileKey: onlyProfile.key, profileVersion: onlyProfile.version });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ro, factsSec?.key, onlyProfile?.key, factsNow.profileKey]);
+  // E-027 §2: Help (AI) is primed with the open tab's instruction (the task page's Help listens).
+  useEffect(() => {
+    if (tab) window.dispatchEvent(new CustomEvent('praxis:task-tab', { detail: { key: tab.key, title: tab.title, instruction } }));
+  }, [tab, instruction]);
   const asProfileProblems = (key: string): ProfileProblem[] => problems.filter((p) => p.section === key).map((p) => ({ section: key as never, path: p.path, field: p.path.split('.')[1] ?? '', kind: 'invalid', message: p.message }));
   const lookup = (ref: string) => {
     const [sk, k] = ref.split('.');
@@ -632,30 +770,47 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   };
   const go = (i: number) => {
     void flush();
-    setActive(i);
+    setActive(Math.min(Math.max(0, i), tabs.length - 1));
   };
   const fields = (sec: ProfileSectionV2, values: Record<string, unknown>, onChange: (v: Record<string, unknown>) => void) =>
-    sec.fields.map((f) => <FieldControl key={f.key} field={f} value={values[f.key]} path={`${sec.key}.${f.key}`} problems={asProfileProblems(sec.key)} lookup={lookup} onChange={(v) => onChange({ ...values, [f.key]: v })} />);
+    sec.fields.map((f) => {
+      const control = <FieldControl key={f.key} field={f} value={values[f.key]} path={`${sec.key}.${f.key}`} problems={asProfileProblems(sec.key)} lookup={lookup} onChange={(v) => onChange({ ...values, [f.key]: v })} />;
+      return agentVisible(f) ? (
+        control
+      ) : (
+        <div key={f.key} className="space-y-1" data-grader-only-field={f.key}>
+          <GraderOnly />
+          {control}
+        </div>
+      );
+    });
+  const tabKeys = (t: TaskTab) => [t.key, ...(t.folded ? [t.folded.key] : [])];
+  const tabProblems = (t: TaskTab) => problems.filter((p) => tabKeys(t).includes(p.section));
+  const statuses = tabs.map((t) => tabStatus(tabProblems(t).length, tabKeys(t).reduce((n, k) => n + (failures[k] ?? 0), 0), tabKeys(t).every((k) => contentEmpty(value.sections?.[k]))));
+  // E-027 §2: Submit opens when every tab is complete (the server still runs every check at Submit).
+  const allComplete = problems.length === 0 && statuses.every((x) => x === 'complete');
 
-  let body: React.ReactNode = null;
-  if (s) {
+  const bodyOf = (s: ProfileSectionV2): React.ReactNode => {
+    const c = value.sections?.[s.key] ?? {};
     const kind = s.kind as SectionKind;
-    if (kind === 'sop') body = <SopSection s={s} c={c as SopLinks} ctx={ctx} set={(v) => setSection(s.key, v as Record<string, unknown>)} ro={ro} />;
-    else if (kind === 'procedure') {
+    if (kind === 'sop') return <SopSection s={s} c={c as SopLinks} ctx={ctx} set={(v) => setSection(s.key, v as Record<string, unknown>)} ro={ro} />;
+    if (kind === 'procedure') {
       const values = (c.values && typeof c.values === 'object' ? c.values : {}) as Record<string, unknown>;
       const linked = taskSectionsOf(form).find((x) => x.kind === 'sop');
       const conditional = linked ? ((value.sections?.[linked.key] as SopLinks | undefined)?.conditional ?? []) : [];
-      body = (
+      return (
         <div className="space-y-4">
           {fields(s, values, (v) => setSection(s.key, { ...c, values: v }))}
           <DecisionPoints items={(c.decisionPoints as DecisionPoint[]) ?? []} ctx={ctx} conditional={conditional} set={(v) => setSection(s.key, { ...c, decisionPoints: v })} ro={ro} />
         </div>
       );
-    } else if (kind === 'cases') {
+    }
+    if (kind === 'cases') {
       const cases = (c.cases as TaskCase[]) ?? [];
-      body = (
+      return (
         <div className="space-y-3">
           <p className="text-sm text-fg-muted">Each case is a base fixture with one change, and a hidden expected outcome the grader checks. The agent never sees this section.</p>
+          <AnswerContract form={form} />
           {tools && (
             <datalist id={TOOLS_LIST}>
               {tools.map((t) => (
@@ -675,7 +830,8 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           {!ro && <EdgeCaseRequestBox taskId={task.id} dataset={ctx.dataset} />}
         </div>
       );
-    } else if (kind === 'rubric') {
+    }
+    if (kind === 'rubric') {
       const r = c as RubricDraft;
       // A new rubric starts from the project's defaults: its pass mark, the template's critical failures (CF1…), then the
       // project's own (numbered after them). The author says how each is detected, unless the template's check says it
@@ -683,14 +839,15 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
       const own = form.declaredScale?.criticalFailures ?? [];
       const projectOwn = controlsAllChecked(form.declaredScale) ? [] : (ctx.rubricDefaults?.criticalFailures ?? []);
       const start: RubricDraft = r.passMark === undefined && !r.criteria?.length && !r.criticalFailures?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...projectOwn.map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))] } : r;
-      body = (
+      return (
         <div className="space-y-4">
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...start, values: v }))}
           <RubricSection form={form} r={start} ctx={ctx} set={(v) => setSection(s.key, { ...v, ...(c.values ? { values: c.values } : {}) })} ro={ro} />
         </div>
       );
-    } else if (kind === 'facts') {
-      body = (
+    }
+    if (kind === 'facts')
+      return (
         <div className="space-y-4">
           {ctx.profiles.length > 0 || form.sections.some((x) => x.kind === 'profile' && x.level === 'project') ? (
             <div>
@@ -711,15 +868,46 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           {fields(s, c, (v) => setSection(s.key, { ...c, ...v }))}
         </div>
       );
-    } else body = <div className="space-y-4">{fields(s, c, (v) => setSection(s.key, v))}</div>;
+    if (kind === 'output')
+      return (
+        <div className="space-y-4">
+          <AnswerContract form={form} />
+          {fields(s, c, (v) => setSection(s.key, v))}
+        </div>
+      );
+    return <div className="space-y-4">{fields(s, c, (v) => setSection(s.key, v))}</div>;
+  };
+
+  let body: React.ReactNode = null;
+  if (tab) {
+    const main = bodyOf(tab.section);
+    const f = tab.folded;
+    body = f ? (
+      <div className="space-y-4">
+        <StartingPoint facts={f} c={factsNow} ctx={ctx} firstCase={firstCase} ro={ro} set={(v) => setSection(f.key, v)}>
+          {f.fields.length > 0 && fields(f, factsNow, (v) => setSection(f.key, { ...factsNow, ...v }))}
+        </StartingPoint>
+        {main}
+      </div>
+    ) : (
+      main
+    );
   }
+  const graderOnlyTab = (t: TaskTab) => HIDDEN_KINDS.has(t.section.kind);
+  const onTabKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowRight') go(active + 1);
+    else if (e.key === 'ArrowLeft') go(active - 1);
+  };
 
   return (
     <div className="max-w-4xl min-w-0 space-y-4" data-sections-editor={form.profileId}>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="min-w-0 break-words text-xl font-semibold">{taskTitleV2(form, value) || 'New task'}</h1>
         <SaveIndicator state={state} readOnly={ro} />
-        <button type="button" className={`${button} ml-auto`} aria-pressed={agent} onClick={() => setAgent((x) => !x)} data-view-as-agent>
+        <button type="button" className={`${button} ml-auto`} onClick={() => window.dispatchEvent(new CustomEvent('praxis:open-help'))} data-help-ai>
+          Help (AI)
+        </button>
+        <button type="button" className={button} aria-pressed={agent} onClick={() => setAgent((x) => !x)} data-view-as-agent>
           {agent ? 'Back to the form' : 'View as agent'}
         </button>
       </div>
@@ -732,51 +920,68 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           The project’s setup is not finished yet. You can read the form now and write the task as soon as the PM finishes the setup.
         </p>
       )}
+      {/* E-027 §2: Run checks and Submit stay at the top on every tab. */}
+      {!ro && (
+        <SubmitPanel
+          layout="bar"
+          taskId={task.id}
+          flush={flush}
+          revision={currentRevision}
+          onSubmitted={onSubmitted}
+          blocked={allComplete ? undefined : 'Complete every tab to submit.'}
+          onResult={(r) => setFailures(r.checks.filter((x) => !x.ok && x.severity !== 'warning').reduce<Record<string, number>>((m, x) => ({ ...m, [x.section]: (m[x.section] ?? 0) + 1 }), {}))}
+          sectionTitles={Object.fromEntries(sections.map((x) => [x.key, x.title]))}
+          onGoTo={(key) => go(Math.max(0, tabIndexOf(key)))}
+        />
+      )}
       {agent ? (
         <AgentView form={form} output={value} ctx={ctx} />
       ) : (
         <>
-          <nav aria-label="Task sections">
-            <ol className="flex flex-wrap gap-2 text-sm">
-              {steps.map((x, i) => {
-                const open = x.key === 'submit' ? problems.length : problems.filter((p) => p.section === x.key).length;
-                return (
-                  <li key={x.key}>
-                    <button type="button" className={`${small} ${i === active ? 'border-2 border-primary font-semibold' : ''}`} aria-current={i === active ? 'step' : undefined} onClick={() => go(i)}>
-                      {i + 1}. {x.title}
-                      {x.key !== 'submit' && <span className="ml-1">{open ? `(${open})` : '✓'}</span>}
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
-          {s ? (
-            <section aria-labelledby={`sec-${s.key}`} className="space-y-4 rounded-md border border-line p-4" data-section-kind={s.kind}>
-              <h2 id={`sec-${s.key}`} className="text-lg font-semibold">
-                {s.title}
-              </h2>
-              <p className="text-xs text-fg-muted">{s.help ?? SECTION_KIND_HELP[s.kind as SectionKind]}</p>
-              <Problems items={problems.filter((p) => p.section === s.key)} />
-              {/* Read-only (an approved task, or the project's setup not finished): every control in the section. */}
+          <div role="tablist" aria-label="Task sections" className="flex flex-wrap gap-1 border-b border-line" onKeyDown={onTabKey}>
+            {tabs.map((t, i) => {
+              const st = STATUS[statuses[i]!];
+              return (
+                <button key={t.key} type="button" role="tab" id={`tab-${t.key}`} aria-selected={i === active} aria-controls={i === active ? `panel-${t.key}` : undefined} tabIndex={i === active ? 0 : -1} onClick={() => go(i)} className={`rounded-t-md border border-b-0 px-3 py-1.5 text-sm ${i === active ? 'border-line bg-surface font-semibold' : 'border-transparent text-fg-muted'}`} data-tab-status={statuses[i]}>
+                  {t.title}{' '}
+                  <span aria-hidden="true" className={`text-xs ${st.cls}`}>
+                    {st.mark}
+                  </span>
+                  <span className="sr-only">
+                    {' '}
+                    ({st.text}
+                    {graderOnlyTab(t) ? ', grader only' : ''})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {tab && (
+            <section role="tabpanel" id={`panel-${tab.key}`} aria-labelledby={`tab-${tab.key}`} className="space-y-4 rounded-md border border-line p-4" data-section-kind={tab.section.kind}>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">{tab.title}</h2>
+                {graderOnlyTab(tab) && <GraderOnly />}
+              </div>
+              <p className="text-sm" data-instruction>
+                {instruction}
+              </p>
+              <Problems items={tabProblems(tab)} />
+              {/* Read-only (an approved task, or the project's setup not finished): every control in the tab. */}
               <fieldset disabled={ro} className="min-w-0 space-y-4">
                 {body}
               </fieldset>
-              <div className="flex gap-2">
-                {active > 0 && (
-                  <button type="button" className={button} onClick={() => go(active - 1)}>
-                    Back
+              <div className="flex flex-wrap gap-2">
+                {!ro && (
+                  <button type="button" className={button} onClick={() => void flush()} data-save>
+                    Save
                   </button>
                 )}
-                <button type="button" className={button} onClick={() => go(active + 1)}>
-                  Next
-                </button>
+                {active < tabs.length - 1 && (
+                  <button type="button" className={button} onClick={() => go(active + 1)} data-next>
+                    Next: {tabs[active + 1]!.title} →
+                  </button>
+                )}
               </div>
-            </section>
-          ) : (
-            <section aria-label="Check and submit" className="space-y-3">
-              <Problems items={problems} />
-              {!ro && <SubmitPanel taskId={task.id} flush={flush} revision={currentRevision} onSubmitted={onSubmitted} sectionTitles={Object.fromEntries(sections.map((x) => [x.key, x.title]))} onGoTo={(key) => go(Math.max(0, sections.findIndex((x) => x.key === key)))} />}
             </section>
           )}
         </>

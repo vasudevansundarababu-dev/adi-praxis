@@ -116,6 +116,8 @@ export interface DatasetVersionView {
   caseHashes: Record<string, string>;
   /** Per case, its bank entity code when Studio's manifest gives it (`cases[].entity`); it must be the task profile's. */
   caseEntities: Record<string, string>;
+  /** A2 §6: per case, its work item as Studio's display pairs (`cases[].work_item`), shown verbatim on the Starting point. */
+  workItems?: Record<string, { label: string; value: string }[]>;
 }
 
 /**

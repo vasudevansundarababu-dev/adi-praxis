@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { agentViewV2, AUTHORSHIP_VERSION, profileV2ById, taskProblemsV2, type TaskContextV2 } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
+import { MockSupportAssistant } from '../src/support/assistant';
 import { MockGoogleVerifier } from '../src/candidate/google';
 import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
@@ -11,13 +12,14 @@ import { MemoryEmailSender } from '../src/lib/email';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, login, resetDb, testConfig } from './helpers';
-import { NEXT_BANK_US, UC2_CASE_HASHES, UC2_PROFILE_ID, i01Output, makeReady, publishV2Template } from './e021-fixtures';
+import { NEXT_BANK_US, UC2_CASE_HASHES, UC2_PROFILE_ID, UC2_WORKFLOW, i01Output, makeReady, publishV2Template } from './e021-fixtures';
 
 /**
  * E-021 §3.5 step 4 (owner approved 30 Nov 2026): a task (one scenario) authored in the template's task-level sections,
  * in its order, with one check set per kind; the agent view leaves out the cases, their keys and the rubric. TEST only.
  */
 const SECRET = 'test-identity-secret-32-bytes-long!!';
+const bot = new MockSupportAssistant();
 
 describe('E-021: task forms built from the template', () => {
   let app: FastifyInstance;
@@ -30,7 +32,7 @@ describe('E-021: task forms built from the template', () => {
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
 
   beforeAll(async () => {
-    app = await buildApp({ config: testConfig(), db, pingRedis: async () => true, google, identity: new MockIdentityProvider(SECRET, 'http://candidate.test'), resolveClientId: async () => clientId, storage: new MemoryStorage(), email, embeddings: new HashingEmbeddingProvider() });
+    app = await buildApp({ config: testConfig(), db, pingRedis: async () => true, google, identity: new MockIdentityProvider(SECRET, 'http://candidate.test'), resolveClientId: async () => clientId, storage: new MemoryStorage(), email, embeddings: new HashingEmbeddingProvider(), support: bot });
   });
   beforeEach(async () => {
     await resetDb();
@@ -156,6 +158,26 @@ describe('E-021: task forms built from the template', () => {
     expect((await get(sme, `/me/tasks/${taskId}`)).json().taskContext.ready).toBe(false);
     await makeReady(app, pm, pid);
     expect((await save(sme, taskId, i01Output())).statusCode).toBe(200);
+  });
+
+  it('D-170 (E-027 §2): Help (AI) on a v2 task knows its tabs, the open tab’s instruction and the library revision’s rules; never the author’s answers', async () => {
+    const { taskId, sme } = await assignedTask();
+    expect((await save(sme, taskId, i01Output())).statusCode).toBe(200);
+    const res = await post(sme, `/me/tasks/${taskId}/help`, { question: 'What goes on this tab?', section: 'decisions' });
+    expect(res.statusCode, res.body).toBe(200);
+    const c = bot.calls.at(-1)!;
+    expect(c.ctx.scope).toBe('TASK_AUTHOR');
+    for (const title of ['Scenario', 'Facts', 'Primary and conditional SOPs', 'Decision points', 'Test cases', 'Rubric']) expect(c.context).toContain(title);
+    expect(c.context).toContain('"openSection":{"section":"decisions","title":"Decision points"');
+    expect(c.context).toContain('The steps the agent follows');
+    expect(c.context).toContain('"rules":[{"id":');
+    expect(c.ctx.templates?.[0]).toContain(`Template "${UC2_WORKFLOW}"`);
+    // Never the author's answers.
+    expect(c.context).not.toContain('Review the escalated pattern using verified posted transactions');
+    // A malformed tab key is refused; without one, no open tab is sent.
+    expect((await post(sme, `/me/tasks/${taskId}/help`, { question: 'Hi', section: 'Not a key' })).statusCode).toBe(400);
+    expect((await post(sme, `/me/tasks/${taskId}/help`, { question: 'Hi' })).statusCode).toBe(200);
+    expect(bot.calls.at(-1)!.context).not.toContain('"openSection"');
   });
 });
 

@@ -1,4 +1,4 @@
-import { archetypePlain, businessNotes, complexityPlain, edgeCaseOptionLabel, getFieldValue, orderedTools, toolOptionLabel, type BusinessNote, type TemplateProfile } from '@praxis/shared';
+import { archetypePlain, businessNotes, complexityPlain, edgeCaseOptionLabel, getFieldValue, orderedTools, SECTION_KIND_HELP, sectionValue, taskSectionsOf, toolOptionLabel, type BusinessNote, type TemplateProfile, type TemplateProfileV2 } from '@praxis/shared';
 import type { Template } from '@prisma/client';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
 import { jointTemplateSpec } from '../anvil/joint-template';
@@ -15,6 +15,8 @@ import { templateGuide } from '../support/authoring-help';
 export interface TaskHelpContext {
   task: { status: string; brief: string | null; openSlot: boolean; coverage: Record<string, string> | null };
   template: { name: string; sections: { section: string; title: string; filled: boolean }[] };
+  /** E-027 §2 (D-170): the tab the author has open on the tabbed task screen, with its instruction. */
+  openSection?: { section: string; title: string; instruction: string };
   rules: { id: string; title: string }[];
   reviewComments: { section: string | null; text: string }[];
   /**
@@ -113,3 +115,18 @@ export function taskBasics(t: { status: string; input: unknown; coverageTags: un
 
 /** The template guide Help reads (sections, fields and their help, generated from the template profile). */
 export const helpGuides = (profile: TemplateProfile | null) => (profile ? [templateGuide(profile)] : []);
+
+const filledV2 = (v: unknown): boolean => (v === null || v === undefined ? false : typeof v === 'object' ? Object.values(v as Record<string, unknown>).some(filledV2) : String(v).trim() !== '');
+/** E-027 §2 (D-170): a v2 task's sections (the tabs) and whether each holds anything; never the author's answers. */
+export function sectionStatusV2(form: TemplateProfileV2, output: unknown): TaskHelpContext['template']['sections'] {
+  return taskSectionsOf(form).map((s) => ({ section: s.key, title: s.title, filled: filledV2(sectionValue(output, s.key)) }));
+}
+/** The open tab's title and instruction (the template's help text, else the kind's). */
+export function openSectionV2(form: TemplateProfileV2, key: string | undefined): TaskHelpContext['openSection'] {
+  const s = key ? taskSectionsOf(form).find((x) => x.key === key) : undefined;
+  return s ? { section: s.key, title: s.title, instruction: s.help ?? SECTION_KIND_HELP[s.kind] } : undefined;
+}
+/** A v2 template's guide for Help: its tabs in order, each with its instruction. */
+export const helpGuidesV2 = (form: TemplateProfileV2) => [
+  `Template "${form.catalogWorkflowName}": the task is written in these tabs, in order. ${taskSectionsOf(form).map((s) => `${s.title}: ${s.help ?? SECTION_KIND_HELP[s.kind]}`).join(' ')}`,
+];

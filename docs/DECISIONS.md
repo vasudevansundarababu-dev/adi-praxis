@@ -3487,3 +3487,53 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Picked (a).**
 - **What reaches the agent by default:** rule id, version, locator and quote. The RL Gym blocks a task whose citation carries a sub-field that isn't agent-visible (its defensive rule, agreed in A2 §5).
 - **Unchanged:** UC2–UC4 have no structured fields, so their exports are the same. KYC (S1–S8) uses another path.
+
+## D-170: the tabbed SME task screen for v2 forms (E-027 §2; UC1; 1 Dec 2026)
+- **Why:** the owner's direction (E-027): "arrange each section as a tab… he has a Save button", "a help icon (AI help)… instructions for each section". The coordinator's brief adds:
+  - Facts fold into the Task tab as a read-only "Starting point";
+  - Output is a read-only reference on Cases;
+  - private fields are marked "Grader only";
+  - Submit opens when every tab is complete.
+- **Options (the layout):**
+  - (a) **Tabs over the same sections.** The stored task JSON is unchanged; KYC keeps its workbench.
+    - Pros: no data change; UC2–UC4's tasks open as before, only laid out as tabs.
+    - Cons: the old stepper tests change.
+  - (b) **A new page per section.**
+    - Pros: deep links.
+    - Cons: more routes, and autosave across pages.
+- **Picked (a).**
+- **Options (where the Starting point's values come from):**
+  - (a) **Data:**
+    - the bank is the task's profile, taken automatically when the project has one;
+    - the case is the first case's base fixture;
+    - the rest is Studio's per-case work item (A2 §6) once it sends it.
+    - Pros: nothing typed, and it matches the data.
+    - Cons: the work item waits for Studio.
+  - (b) **The SME types the work item.**
+    - Pros: available now.
+    - Cons: it contradicts "read-only", and it can disagree with the data.
+- **Picked (a).**
+- **Options (Output):**
+  - (a) **The answer contract is always read-only on Cases;** an output section keeps its tab while it has fields the SME writes.
+    - Pros: UC2–UC4's `outcome` (a required `deliverable` the SME writes) keeps working.
+    - Cons: a form whose output fields are the answer itself must declare no SME fields there (asked of Studio for UC1).
+  - (b) **Output always read-only, no tab.**
+    - Pros: matches the brief literally.
+    - Cons: breaks UC2–UC4's tasks.
+- **Picked (a).**
+- **Now:**
+  - **The tabs.** One tab per task-level section, in the template's order. Each has a status mark: not started, in progress, complete, or has problems (from the last Run checks, cleared when its content changes). The template's instruction sits at the top of each tab.
+  - **Save and Next.** Save sits on every tab, with autosave as before, and "Next: <tab> →" moves on.
+  - **Run checks and Submit** are in one row at the top of every tab. Submit is enabled when every tab is complete; the server still runs every check at Submit.
+  - **"Grader only"** marks private fields and the Cases and Rubric tabs.
+  - **The Starting point** is on the Task tab.
+  - **Help (AI)** is in the screen's header and opens the task's Help on the open tab: the drawer names the tab and its instruction, and sends its key. The API's task help now knows a v2 form's tabs, the open tab's instruction and the library revision's rules; before, it read the S1–S8 registry and found none.
+  - **Help text:** help/3.18.
+- **Unchanged:**
+  - the stored task JSON, the checks and the export;
+  - KYC (S1–S8: its workbench, editor and Submit panel layout);
+  - UC2–UC4's tasks.
+- **Waiting on others:**
+  - Studio's per-case work item (A2 §6);
+  - UC1's output section shape (asked of Studio).
+- **Later:** per-tab Suggest and Check this (E-027 §3), after the owner's open questions.

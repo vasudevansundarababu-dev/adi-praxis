@@ -1,7 +1,8 @@
-import { TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
+import { SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { SectionsEditor } from '@/components/work/sections-editor';
+import { contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
+import { HelpDrawer } from '@/components/forge/task-aids';
 import { checkSectionLabel } from '@/components/work/submit-panel';
 import { TaskPage } from '@/components/work/task-page';
 import { ReviewPage, type ReviewView } from '@/components/forge/review-page';
@@ -88,13 +89,15 @@ const task = (over: Partial<TaskView> = {}): TaskView => ({
   taskContext: CTX,
   ...over,
 });
-const render = (section: number, over: Partial<TaskView> = {}, agent = false) => renderToStaticMarkup(<SectionsEditor task={task(over)} form={FORM} ctx={over.taskContext ?? CTX} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
+const render = (section: number | string, over: Partial<TaskView> = {}, agent = false) => renderToStaticMarkup(<SectionsEditor task={task(over)} form={FORM} ctx={over.taskContext ?? CTX} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
 
 describe('E-021: the sections editor', () => {
-  it('lists the task-level sections in the template’s order, then Check and submit', () => {
+  it('D-170 (E-027 §2): one tab per task-level section in the template’s order, Facts folded into the Task tab; Run checks and Submit at the top', () => {
     const m = render(0);
     const t = text(m);
-    const order = ['1. Scenario', '2. Facts', '3. Primary and conditional SOPs', '4. Decision points', '5. Test cases', '6. Rubric', '7. Check and submit'].map((x) => t.indexOf(x));
+    expect([...m.matchAll(/role="tab" id="tab-([a-z_]+)"/g)].map((x) => x[1])).toEqual(['scenario', 'sop_links', 'decisions', 'cases', 'rubric']);
+    expect(m).toContain('data-task-actions');
+    const order = ['Run checks', 'Scenario', 'Primary and conditional SOPs', 'Decision points', 'Test cases', 'Rubric'].map((x) => t.indexOf(x));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(text(m)).toContain('R01 File a SAR on the deadline (TEST)');
@@ -103,17 +106,23 @@ describe('E-021: the sections editor', () => {
   });
 
   it('each kind has its own screen', () => {
-    const facts = render(1);
-    expect(facts).toContain('Next Bank US (TEST) (NB-US, version 2)');
-    const sop = render(2);
+    // Facts are the Task tab's Starting point: the project's only bank, read-only (nothing to pick).
+    const facts = render('facts');
+    expect(text(facts)).toContain('Starting point');
+    expect(text(facts)).toContain('Bank Next Bank US (TEST) (NB-US)');
+    const sop = render('sop_links');
     expect(text(sop)).toContain('Primary SOP *');
     expect(sop).toMatch(/<option value="RPT-01" selected="">RPT-01 SAR\/STR reporting \(TEST\) \(v1\)<\/option>/);
     expect(sop).toContain('checked=""');
-    const dp = render(3);
+    const dp = render('decisions');
     expect(dp).toContain('data-decision-points');
     expect(dp).toMatch(/<option value="R-RPT-30DAY" selected="">/);
-    const cases = render(4);
+    const cases = render('cases');
     expect(text(cases)).toContain('Hidden expected outcome');
+    // E-027 §2: the agent's answer contract as a read-only reference on the Cases tab.
+    expect(cases).toContain('data-answer-contract');
+    expect(text(cases)).toContain('The agent’s answer (read-only)');
+    expect(text(cases)).toContain('file · no_file · pending_approval');
     expect(cases).toMatch(/<option value="pending_approval" selected="">pending approval<\/option>/);
     expect(cases).toMatch(/<option value="RPT-301" selected="">/);
     expect(cases).toContain('data-event-row');
@@ -138,7 +147,7 @@ describe('E-021: the sections editor', () => {
     expect(cases).toContain('data-case-rules');
     expect(text(cases)).toContain('Optional: which rules and SOPs of the library revision apply to this case.');
     for (const id of ['R-RPT-30DAY', 'RPT-01', 'RPT-CLOCK']) expect(cases).toContain(`<input type="checkbox"/><span class="font-mono text-xs">${id}</span>`);
-    const rubric = render(5);
+    const rubric = render('rubric');
     expect(text(rubric)).toMatch(/Scale from the template: 4 criteria × 25 points ?, all or zero\. Total 0 of 100\./);
     expect(text(rubric)).toContain('Rubric: add the criteria');
     for (const m of [facts, sop, dp, cases, rubric]) expect(a11yProblems(m)).toEqual([]);
@@ -158,14 +167,16 @@ describe('E-021: the sections editor', () => {
   it('until the project’s setup is finished the form is read only, and says so (E-021 §3.5 step 3)', () => {
     const m = render(0, { taskContext: { ...CTX, ready: false } });
     expect(text(m)).toContain('The project’s setup is not finished yet. You can read the form now and write the task as soon as the PM finishes the setup.');
-    expect(m).toMatch(/<fieldset disabled="" class="min-w-0 space-y-4"><div class="space-y-4"><div class="min-w-0"><label for="pf-scenario-title"/);
+    expect(m).toMatch(/<fieldset disabled="" class="min-w-0 space-y-4">[\s\S]*<label for="pf-scenario-title"/);
+    // Read-only: no Run checks or Submit.
+    expect(m).not.toContain('data-task-actions');
     expect(render(0)).toContain('<fieldset class="min-w-0 space-y-4">');
     expect(text(render(0))).not.toContain('The project’s setup is not finished yet');
   });
 
   it('the expected decision only when the template’s output declares one; no tool events when it declares no tools', () => {
     const bare = TemplateProfileV2Schema.parse({ ...FORM, outputContract: { properties: { summary: { type: 'string' } } }, sections: FORM.sections.filter((x) => x.key !== 'tools') });
-    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: bare })} form={bare} ctx={CTX} onSubmitted={() => undefined} initialSection={4} />);
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: bare })} form={bare} ctx={CTX} onSubmitted={() => undefined} initialSection="cases" />);
     expect(text(m)).not.toContain('Expected decision');
     expect(m).not.toContain('data-event-row');
     expect(text(m)).toContain('This template declares no tools, so a case has no tool events or scripted outcomes.');
@@ -176,7 +187,7 @@ describe('E-021: the sections editor', () => {
     const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, Record<string, unknown>> } & Record<string, unknown>;
     out.sections.rubric = { ...out.sections.rubric, criteria: [{ criterionId: 'C1', text: 'Cites the filing rule (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'rules_cited' } }] };
     (out.sections.cases!.cases as { expected: Record<string, unknown> }[])[0]!.expected.rules = [];
-    const m = renderToStaticMarkup(<SectionsEditor task={task({ output: out })} form={FORM} ctx={CTX} onSubmitted={() => undefined} initialSection={4} />);
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ output: out })} form={FORM} ctx={CTX} onSubmitted={() => undefined} initialSection="cases" />);
     expect(text(m)).toContain('Rules and SOPs that apply *');
     expect(text(m)).toContain('The rubric scores the rules the agent cites, so say which apply to this case, or that none does.');
     expect(m).toMatch(/<input type="checkbox" checked=""\/>No rule or SOP applies to this case/);
@@ -187,7 +198,7 @@ describe('E-021: the sections editor', () => {
     const anchored = TemplateProfileV2Schema.parse({ ...FORM, declaredScale: { kind: 'anchored', criteria: 1, pointsEach: 10, total: 10, passMark: 5, criticalFailures: ['Unauthorized filing'] } });
     const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
     out.sections.rubric = { criteria: [{ criterionId: 'C1', text: 'Files on time (TEST).', points: 10, award: 'anchored', grader: { kind: 'trace' }, anchors: [{ points: 10, description: 'On time' }, { points: 5, description: 'Late' }, { points: 0, description: 'Not filed' }] }], passMark: 5, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing', grader: { kind: 'trace' } }, { id: 'CF2', text: 'Filed twice (TEST)' }] };
-    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: anchored, output: out })} form={anchored} ctx={CTX} onSubmitted={() => undefined} initialSection={5} />);
+    const m = renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: anchored, output: out })} form={anchored} ctx={CTX} onSubmitted={() => undefined} initialSection="rubric" />);
     expect(m).toContain('data-anchors');
     expect(m.match(/level \d points/g)).toHaveLength(3);
     expect(text(m)).toContain('three levels per criterion');
@@ -230,21 +241,20 @@ describe('E-021: the sections editor', () => {
       projectSections: [{ key: 'review_scope', title: 'Review scope', kind: 'constraints', version: 1, values: { scope: 'Ownership and the approval route of a high-risk customer (TEST).' } }],
     };
     const out = { profile: { id: 'test-aml-uc4-high-risk', version: 1, model: 'v2' }, header: {}, sections: { scenario: { title: 'E01 Effective ownership (TEST)', brief: 'Compute effective ownership through each layer (TEST).', reviewerNote: 'Private reviewer note (TEST)' }, deliverable: { format: 'memo', parts: ['ownership'] }, sop_links: { primary: 'EDD-01', conditional: [] }, cases: { cases: [] }, rubric: {} } };
-    const at = (section: number, agent = false) => renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: uc4, output: out, taskContext: ctx })} form={uc4} ctx={ctx} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
+    const at = (section: number | string, agent = false) => renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: uc4, output: out, taskContext: ctx })} form={uc4} ctx={ctx} onSubmitted={() => undefined} initialSection={section} initialAgentView={agent} />);
     const first = text(at(0));
     // The template's task-level sections in its order, each by its own title (no Facts: the template has none).
-    const order = ['1. Scenario', '2. What the agent produces', '3. SOP', '4. Test cases', '5. Rubric', '6. Check and submit'].map((x) => first.indexOf(x));
-    expect(order.every((x) => x >= 0)).toBe(true);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect([...at(0).matchAll(/role="tab" id="tab-([a-z_]+)"/g)].map((x) => x[1])).toEqual(['scenario', 'deliverable', 'sop_links', 'cases', 'rubric']);
     expect(first).not.toContain('Facts');
+    expect(first).not.toContain('Starting point');
     // The output section's own fields: a pick list and a multi-select, as declared.
-    const deliverable = at(1);
+    const deliverable = at('deliverable');
     expect(deliverable).toMatch(/<option value="memo" selected="">/);
     expect(deliverable).toMatch(/<input type="checkbox" checked=""\/>Ownership/);
     expect(deliverable).toMatch(/<input type="checkbox"\/>Source of wealth/);
     expect(a11yProblems(deliverable)).toEqual([]);
     // The anchored scale is the template's (no profile changes nothing here).
-    expect(text(at(4))).toContain('three levels per criterion');
+    expect(text(at('rubric'))).toContain('three levels per criterion');
     // View as agent: the project's review scope and the output section; never the private note, the cases or the rubric.
     const agent = text(at(0, true));
     expect(agent).toContain('Ownership and the approval route of a high-risk customer (TEST).');
@@ -318,7 +328,7 @@ describe('D-167 (contracts-e022 addendum A1): a template control’s check, read
   const rubricScreen = (form: TemplateProfileV2, rubric: Record<string, unknown>, ctx: TaskContextV2 = CTX) => {
     const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
     out.sections.rubric = rubric;
-    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: form, output: out, taskContext: ctx })} form={form} ctx={ctx} onSubmitted={() => undefined} initialSection={5} />);
+    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: form, output: out, taskContext: ctx })} form={form} ctx={ctx} onSubmitted={() => undefined} initialSection="rubric" />);
   };
 
   it('every control checked: each shows how it is checked instead of a pick; no "Add a critical failure"; a new rubric takes none of the project’s own', () => {
@@ -351,5 +361,76 @@ describe('D-167 (contracts-e022 addendum A1): a template control’s check, read
     expect(t).toContain('CF2: choose how it is detected');
     expect(t).not.toContain('CF1: choose how it is detected');
     expect(a11yProblems(m)).toEqual([]);
+  });
+});
+
+describe('D-170 (E-027 §2): the tabbed task screen', () => {
+  it('a status mark on each tab, the instruction at the top, Save and "Next: <tab> →" (none after the last tab)', () => {
+    const m = render('sop_links');
+    expect(m).toMatch(/id="tab-scenario" aria-selected="false"[^>]*data-tab-status="complete"/);
+    expect(m).toMatch(/id="tab-rubric" aria-selected="false"[^>]*data-tab-status="in_progress"/);
+    expect(text(m)).toContain('Rubric ◐ (In progress, grader only)');
+    expect(m).toContain('data-instruction');
+    expect(text(m)).toContain(SECTION_KIND_HELP.sop);
+    expect(m).toContain('data-save');
+    expect(text(m)).toContain('Next: Decision points →');
+    expect(text(render('rubric'))).not.toContain('Next:');
+    // Only the open tab names its panel.
+    expect(m).toContain('aria-controls="panel-sop_links"');
+    expect(m).not.toContain('aria-controls="panel-rubric"');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('Run checks and Submit at the top of every tab; Submit waits until every tab is complete', () => {
+    for (const key of ['scenario', 'cases', 'rubric']) {
+      const m = render(key);
+      expect(m).toContain('data-task-actions');
+      expect(m).toMatch(/<button type="button" class="btn btn-secondary disabled:opacity-60">Run checks<\/button>/);
+      expect(m).toMatch(/<button type="button" disabled="" class="btn btn-primary disabled:opacity-50">Submit for review<\/button>/);
+      expect(text(m)).toContain('Complete every tab to submit.');
+    }
+  });
+
+  it('Facts fold into the Task tab as a read-only Starting point: the only bank, the first case, and its work item when Studio gives it', () => {
+    const versions = CTX.dataset!.versions.map((v) => (v.version === 1 ? { ...v, workItems: { 'RPT-301': [{ label: 'Alert', value: 'ALT-77 (TEST)' }, { label: 'Review window', value: '2026-10-01 to 2026-10-31' }] } } : v));
+    const ctx: TaskContextV2 = { ...CTX, dataset: { ...CTX.dataset!, versions } };
+    const m = render('scenario', { taskContext: ctx });
+    const t = text(m);
+    expect(m).toContain('data-starting-point');
+    expect(t).toContain('Bank Next Bank US (TEST) (NB-US)');
+    expect(t).toContain('Case RPT-301 · uc3-cases v1');
+    expect(t).toContain('Alert ALT-77 (TEST)');
+    expect(t).toContain('Review window 2026-10-01 to 2026-10-31');
+    // One bank: nothing to pick. Two: the SME picks.
+    expect(m).not.toContain('id="facts-profile"');
+    const two: TaskContextV2 = { ...ctx, profiles: [...ctx.profiles, { ...ctx.profiles[0]!, key: 'next-bank-india', name: 'Next Bank India (TEST)', entity: 'NB-IN' }] };
+    expect(render('scenario', { taskContext: two })).toContain('id="facts-profile"');
+    // The facts' own declared field stays on the Task tab, editable.
+    expect(m).toContain('pf-facts-caseDate');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('private fields and the hidden tabs are marked "Grader only"; Help (AI) is on the screen', () => {
+    const m = render('scenario');
+    expect(m).toContain('data-grader-only-field="authorNote"');
+    expect(m).toContain('data-help-ai');
+    expect(text(m)).toContain('Help (AI)');
+    expect(render('cases')).toContain('data-grader-only');
+  });
+
+  it('Help (AI) starts from the open tab: the drawer says which tab and gives its instruction', () => {
+    const m = renderToStaticMarkup(<HelpDrawer endpoint="/me/tasks/x/help" kind="author" onClose={() => undefined} tab={{ key: 'decisions', title: 'Decision points', instruction: 'Steps and decision points (TEST).' }} />);
+    expect(m).toContain('data-help-tab="decisions"');
+    expect(text(m)).toContain('On this tab: Decision points. Steps and decision points (TEST).');
+  });
+
+  it('the pure parts: the tabs, a tab’s status and empty content', () => {
+    expect(taskTabsOf(FORM).map((x) => [x.key, x.folded?.key ?? null])).toEqual([['scenario', 'facts'], ['sop_links', null], ['decisions', null], ['cases', null], ['rubric', null]]);
+    expect(tabStatus(0, 0, true)).toBe('complete');
+    expect(tabStatus(2, 0, true)).toBe('not_started');
+    expect(tabStatus(2, 0, false)).toBe('in_progress');
+    expect(tabStatus(0, 1, false)).toBe('has_problems');
+    expect(contentEmpty({ a: '', b: [], c: { d: ' ' } })).toBe(true);
+    expect(contentEmpty({ a: 0 })).toBe(false);
   });
 });

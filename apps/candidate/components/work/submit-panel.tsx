@@ -31,7 +31,11 @@ export function SimilarityUnavailable({ message }: { message: string }) {
  * W06 — runs every automated check, shows the closest existing tasks (briefs only) and any likely-real data, and
  * submits after the synthetic-data declaration. Submission is blocked by any failing check or unexplained flag.
  */
-export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolean>; revision: () => number; onSubmitted: () => void; onGoTo?: (section: string) => void; sectionTitles?: Record<string, string>; declaration?: string; submitLabel?: string; authorship?: string }) {
+/**
+ * E-027 §2 (D-170): `layout: 'bar'` puts Run checks and Submit in one row at the top of the tabbed task screen;
+ * `blocked` keeps Submit off with its reason (a tab not complete); `onResult` gives each Run checks' result to the tabs.
+ */
+export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolean>; revision: () => number; onSubmitted: () => void; onGoTo?: (section: string) => void; sectionTitles?: Record<string, string>; declaration?: string; submitLabel?: string; authorship?: string; layout?: 'panel' | 'bar'; blocked?: string; onResult?: (r: CheckResult) => void }) {
   const [humanOnly,setHumanOnly]=useState(false),[questions,setQuestions]=useState<string[]>([]),[resolutions,setResolutions]=useState<Record<string,string>>({});
   useEffect(()=>{void fetch(`/api/v1/me/tasks/${props.taskId}/conversation`).then(r=>r.ok?r.json():null).then(v=>{setHumanOnly(!!v?.state?.humanOnly);setQuestions(v?.state?.unresolved??[]);}).catch(()=>{});},[props.taskId]);
   const [result, setResult] = useState<CheckResult | null>(null);
@@ -49,7 +53,9 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
     const res = await fetch(`/api/v1/me/tasks/${props.taskId}/check`, { method: 'POST' });
     setPending(false);
     if (!res.ok) return setError(checkErrorMessage(await res.json().catch(() => null)));
-    setResult(await res.json());
+    const r = (await res.json()) as CheckResult;
+    setResult(r);
+    props.onResult?.(r);
   }
   async function submit() {
     setPending(true);
@@ -70,7 +76,11 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
     const body = await res.json().catch(() => null);
     setPending(false);
     if (res.ok) return props.onSubmitted();
-    if (body?.error === 'CHECKS_FAILED') setResult((r) => ({ checks: body.details.checks, flags: body.details.flags, similar: r?.similar ?? [] }));
+    if (body?.error === 'CHECKS_FAILED') {
+      const r: CheckResult = { checks: body.details.checks, flags: body.details.flags, similar: result?.similar ?? [] };
+      setResult(r);
+      props.onResult?.(r);
+    }
     setError(body?.message ?? 'Could not submit.');
   }
 
@@ -79,15 +89,39 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
   const unexplained = (result?.flags ?? []).filter((f) => !explanations[f.id]?.trim());
   const bySection = failing.reduce<Record<string, TaskCheck[]>>((m, c) => ({ ...m, [c.section]: [...(m[c.section] ?? []), c] }), {});
 
+  const bar = props.layout === 'bar';
+  const runButton = (
+    <button type="button" disabled={pending} onClick={check} className="btn btn-secondary disabled:opacity-60">
+      {pending ? 'Checking…' : 'Run checks'}
+    </button>
+  );
+  const submitButton = (
+    <button type="button" disabled={pending || !signed || !result || failing.length > 0 || unexplained.length > 0 || !!props.blocked} onClick={submit} className="btn btn-primary disabled:opacity-50">
+      {props.submitLabel ?? 'Submit for review'}
+    </button>
+  );
+  const hint = props.blocked ? (
+    <p className="text-sm text-fg-muted" data-submit-blocked>
+      {props.blocked}
+    </p>
+  ) : !result ? (
+    <p className="text-sm text-fg-muted">Run the checks first.</p>
+  ) : null;
+
   return (
-    <section aria-labelledby="w06-h" className="space-y-4">
-      <h2 id="w06-h" className="text-lg font-semibold">Check and submit</h2>
-      <RequiredNote />
+    <section aria-labelledby="w06-h" className={bar ? 'space-y-2 rounded-md border border-line p-3' : 'space-y-4'} data-task-actions={bar ? '' : undefined}>
+      <h2 id="w06-h" className={bar ? 'sr-only' : 'text-lg font-semibold'}>Check and submit</h2>
+      {!bar && <RequiredNote />}
+      {bar && (
+        <div className="flex flex-wrap items-center gap-2">
+          {runButton}
+          {submitButton}
+          {hint}
+        </div>
+      )}
       {humanOnly&&<p className="text-sm">By submitting, I confirm this revision is my work: I wrote it, or I read, changed where needed and accepted every suggested text in it; I didn’t paste answers from outside tools; and all sources are authorised. Similarity signals require human review and do not prove authorship.</p>}
       {humanOnly&&<div className="space-y-3">{questions.map(q=><label key={q} className="block text-sm">{q}<textarea value={resolutions[q]??''} onChange={e=>setResolutions(r=>({...r,[q]:e.target.value}))} className="mt-1 w-full rounded border border-line bg-surface p-2" placeholder="Explain how the saved task resolves this question…"/></label>)}<button type="button" disabled={pending||!signed} className="rounded border border-line p-2 disabled:opacity-50" onClick={async()=>{setPending(true);setError(null);if(!await props.flush()){setPending(false);setError('Save changes first.');return;}const r=await fetch(`/api/v1/me/tasks/${props.taskId}/conversation/review`,{method:'POST',headers:{'content-type':'application/json','idempotency-key':crypto.randomUUID()},body:JSON.stringify({expectedRevision:props.revision(),ownWork:true,noExternalLlm:true,authorisedSources:true,resolutions:questions.map(question=>({question,answer:resolutions[question]??''}))})});setPending(false);if(!r.ok){const b=await r.json().catch(()=>null);setError(b?.message??'Resolve questions first.');}else{setQuestions([]);setResult(null);}}}>Confirm authorship and reconciliation</button></div>}
-      <button type="button" disabled={pending} onClick={check} className="btn btn-secondary disabled:opacity-60">
-        {pending ? 'Checking…' : 'Run checks'}
-      </button>
+      {!bar && runButton}
       {result && (
         <div aria-live="polite" className="space-y-4">
           {failing.length === 0 ? (
@@ -170,10 +204,8 @@ export function SubmitPanel(props: { taskId: string; flush: () => Promise<boolea
           </span>
         </label>
       )}
-      <button type="button" disabled={pending || !signed || !result || failing.length > 0 || unexplained.length > 0} onClick={submit} className="btn btn-primary disabled:opacity-50">
-        {props.submitLabel ?? 'Submit for review'}
-      </button>
-      {!result && <p className="text-sm text-fg-muted">Run the checks first.</p>}
+      {!bar && submitButton}
+      {!bar && hint}
       {error && <p role="alert" className="text-sm text-error">{error}</p>}
     </section>
   );

@@ -49,3 +49,5 @@ export * from './benchmark-plain';
 export * from './edge-families';
 export * from './policy-help';
 export * from './project-setup-help';
+export * from './design-import';
+export * from './design-import-merge';

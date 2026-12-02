@@ -3094,6 +3094,7 @@ rolling out is final".
   - Projects that don't use the review queue keep their page unchanged.
 - **The full SHA-256.** Each export row shows the file's full SHA-256, wrapping, with a Copy button, labelled "File SHA-256 (for Studio)" and explained as bytes_sha256, the value Studio's Rule imports asks for (`components/hash.tsx` `FullHash`).
   - Other short hashes (document versions, rule set digests, source quotes, task review sources, receipts, bundles) use `ShortHash`: the short form, the full value on hover, and Copy for the full value.
+  - 2 Dec 2026 (overnight list): the template pipeline's "Output SHA-256" was the last hash cut short with no Copy (cut by the column width). It now uses `ShortHash` too.
 - **Tables in the tabs (§3a, from the D-197 audit):**
   - the export list is now a paged table;
   - the document details list is paged;

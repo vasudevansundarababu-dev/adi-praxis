@@ -186,7 +186,7 @@ export function Pipeline({ templateId, models, targets, deployments: initialDepl
               <dt className="text-fg-muted">Actual cost</dt>
               <dd>{usd(gen.actualCostUsd)}</dd>
               <dt className="text-fg-muted">Output SHA-256</dt>
-              <dd className="truncate font-mono">{gen.outputSha256 ?? '—'}</dd>
+              <dd>{gen.outputSha256 ? <ShortHash value={gen.outputSha256} label="output SHA-256" /> : '—'}</dd>
             </dl>
             {gen.error && <p className="text-sm text-error">{gen.error}</p>}
           </div>

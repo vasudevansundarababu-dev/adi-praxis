@@ -22,11 +22,21 @@ const SECRET = 'test-identity-secret-32-bytes-long!!';
 // Values only a key holds: they must never reach the SME's screen.
 const SECRET_QUEUE = 'Q-TEST-KEY-ONLY-QUEUE';
 const SECRET_REASON = 'test-key-only-closure-reason';
+// Rows by the keys contract (coordinator, 2 Dec 2026 ~23:50 CST); closure_reason is an optional field, kept verbatim.
+const key = (caseId: string, over: Record<string, unknown> = {}) => ({ case_id: caseId, variant: 'I01-01', expected_decision: 'route_filing_review', route: 'route to filing review', queue: null, handoff_status: null, decisive_ids: [], critical_controls: [], outputs: {}, sample: false, ...over });
+// INV-101 carries the RL Gym's run fields (coordinator's mapping, 2 Dec 2026): its clock, scripted response, expected
+// state and outputs (only the output contract's go). INV-201 needs the time layer: held, in the record but not exported.
 const KEYS = [
-  { case_id: 'INV-101', expected_decision: 'route_filing_review', closure_reason: null, route: 'H02', queue: SECRET_QUEUE, handoff_status: 'accepted', decisive_ids: ['TX1', 'TX2'], critical_controls: ['CF1', 'CF3'], outputs: {}, sample: true, variant: 'I01-01' },
-  { case_id: 'INV-201', expected_decision: 'recommend_closure', closure_reason: SECRET_REASON, route: null, queue: null, handoff_status: 'not_sent', decisive_ids: ['TX9'], critical_controls: [], sample: false },
+  key('INV-101', {
+    closure_reason: null, route: 'H02', queue: SECRET_QUEUE, handoff_status: 'accepted', decisive_ids: ['TX1', 'TX2'], critical_controls: ['CF1', 'CF3'], sample: true,
+    clock_now: '2026-12-01T09:30:00', script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'accepted' } }], state: [{ collection: 'handoffs', match: { handoff_id: 'H02' }, fields: { status: 'accepted' } }],
+    outputs: { decision: 'route_filing_review', not_in_contract: 'x' }, needs_time_layer: false,
+  }),
+  key('INV-201', { variant: 'X-STALE', expected_decision: 'recommend_closure', closure_reason: SECRET_REASON, route: 'recommend closure', handoff_status: 'not_sent', decisive_ids: ['TX9'], needs_time_layer: true }),
 ];
-const FILE = { fileName: 'keys-grader.json', content: JSON.stringify(KEYS) };
+/** The file around its rows: {what, cases, samples, keys}. */
+const keysFile = (rows: unknown[]) => JSON.stringify({ what: 'TEST keys (grader-only)', cases: rows.length, samples: rows.filter((r) => (r as { sample?: boolean }).sample).length, keys: rows });
+const FILE = { fileName: 'keys-grader.json', content: keysFile(KEYS) };
 
 describe('D-194: a job task, its cases loaded from the case keys', () => {
   let app: FastifyInstance;
@@ -97,10 +107,13 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     expect((await get(admin, url)).json()).toEqual({ applies: true, keys: null, canLoad: true });
     expect((await post(pm, url, FILE)).statusCode).toBe(403);
 
-    const bad = await post(admin, url, { fileName: 'keys-grader.json', content: JSON.stringify([...KEYS, { case_id: 'INV-999', expected_decision: 'route_filing_review' }, { case_id: 'INV-201', expected_decision: 'approve_everything' }]) });
+    const bad = await post(admin, url, { fileName: 'keys-grader.json', content: keysFile([...KEYS, key('INV-999'), key('INV-201', { expected_decision: 'approve_everything' })]) });
     expect(bad.statusCode, bad.body).toBe(422);
     expect(bad.json().details.problems).toEqual(['Row 4 (INV-201): case INV-201 is also row 2.']);
-    const wrong = await post(admin, url, { fileName: 'keys-grader.json', content: JSON.stringify([KEYS[0], { case_id: 'INV-999', expected_decision: 'approve_everything', critical_controls: ['CF9'] }]) });
+    // The contract's shape: a bare list of rows is refused.
+    const bare = await post(admin, url, { fileName: 'keys-grader.json', content: JSON.stringify(KEYS) });
+    expect(bare.json().details.problems).toEqual(['The file must be an object with its rows under "keys" and their number under "cases"; a bare list isn’t read.']);
+    const wrong = await post(admin, url, { fileName: 'keys-grader.json', content: keysFile([KEYS[0], key('INV-999', { expected_decision: 'approve_everything', critical_controls: ['CF9'] })]) });
     expect(wrong.statusCode, wrong.body).toBe(422);
     expect(wrong.json().details.problems).toEqual([
       'INV-999: fixture INV-999 is not in uc2-cases version 1',
@@ -113,16 +126,16 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
 
     const ok = await post(admin, url, FILE);
     expect(ok.statusCode, ok.body).toBe(200);
-    expect(ok.json()).toMatchObject({ fileName: 'keys-grader.json', count: 2, samples: 1, dataset: { alias: 'uc2-cases', version: 1 }, decisions: { route_filing_review: 1, recommend_closure: 1 }, unchanged: false, ignored: [] });
+    expect(ok.json()).toMatchObject({ fileName: 'keys-grader.json', count: 2, samples: 1, held: 1, dataset: { alias: 'uc2-cases', version: 1 }, decisions: { route_filing_review: 1, recommend_closure: 1 }, unchanged: false, extraFields: ['closure_reason'] });
     const again = await post(admin, url, FILE);
     expect(again.json()).toMatchObject({ count: 2, unchanged: true });
     const audits = await db.auditEvent.findMany({ where: { entityId: taskId, action: 'task.case_keys_loaded' } });
     expect(audits).toHaveLength(1);
     expect(await db.auditEvent.count({ where: { entityId: taskId, action: 'task.case_keys_unchanged' } })).toBe(1);
-    expect(audits[0]!.after).toMatchObject({ projectId: pid, fileName: 'keys-grader.json', cases: 2, samples: 1, dataset: { alias: 'uc2-cases', version: 1 } });
+    expect(audits[0]!.after).toMatchObject({ projectId: pid, fileName: 'keys-grader.json', cases: 2, samples: 1, held: 1, dataset: { alias: 'uc2-cases', version: 1 }, extraFields: ['closure_reason'] });
     // The PM sees the summary, never a row's values.
     const seen = await get(pm, url);
-    expect(seen.json()).toMatchObject({ applies: true, canLoad: false, keys: { count: 2, samples: 1 } });
+    expect(seen.json()).toMatchObject({ applies: true, canLoad: false, keys: { count: 2, samples: 1, held: 1 } });
     expect(seen.body).not.toContain(SECRET_QUEUE);
   });
 
@@ -131,7 +144,8 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     expect((await post(admin, `/projects/${pid}/tasks/${taskId}/case-keys`, FILE)).statusCode).toBe(200);
     const sme = await smeOn(pid, taskId);
     const view = await get(sme, `/me/tasks/${taskId}`);
-    expect(view.json().jobCases).toEqual({ count: 2 });
+    // The cases the agent runs: INV-201 is held for the time layer.
+    expect(view.json().jobCases).toEqual({ count: 1 });
     for (const secret of [SECRET_QUEUE, SECRET_REASON, 'caseKeys', 'keys-grader.json']) expect(view.body, secret).not.toContain(secret);
 
     const rev0 = view.json().revision;
@@ -144,7 +158,7 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     // The SME's own output still has no case: the keys stay server-side.
     expect(((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).output as { sections: { cases: unknown } }).sections.cases).toEqual({});
     // Keys can't change once the task is submitted.
-    const late = await post(admin, `/projects/${pid}/tasks/${taskId}/case-keys`, { fileName: 'keys-v2.json', content: JSON.stringify(KEYS.slice(0, 1)) });
+    const late = await post(admin, `/projects/${pid}/tasks/${taskId}/case-keys`, { fileName: 'keys-v2.json', content: keysFile(KEYS.slice(0, 1)) });
     expect(late.statusCode).toBe(409);
     expect(late.json().error).toBe('TASK_NOT_EDITABLE');
 
@@ -156,7 +170,9 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: taskId }, orderBy: { seq: 'desc' } });
     const cases = (record.output as { sections: { cases: { cases: Record<string, any>[] } } }).sections.cases.cases;
     expect(cases.map((c) => c.caseId)).toEqual(['INV-101', 'INV-201']);
-    expect(cases[0]).toMatchObject({ change: JOB_CASE_CHANGE, variant: 'I01-01', expected: { decision: 'route_filing_review', evidenceIds: ['TX1', 'TX2'], criticalControls: ['CF1', 'CF3'], job: { route: 'H02', queue: SECRET_QUEUE, handoffStatus: 'accepted', sample: true } } });
+    expect(cases[0]).toMatchObject({ change: JOB_CASE_CHANGE, variant: 'I01-01', clock: { now: '2026-12-01T09:30:00' }, expected: { decision: 'route_filing_review', evidenceIds: ['TX1', 'TX2'], criticalControls: ['CF1', 'CF3'], outputs: { decision: 'route_filing_review', not_in_contract: 'x' }, job: { route: 'H02', queue: SECRET_QUEUE, handoffStatus: 'accepted', sample: true, extra: { closure_reason: null } } } });
+    // Every other field of the key is kept verbatim with the record, grader-only; the held case is in the record too.
+    expect(cases[1]!.expected.job).toEqual({ route: 'recommend closure', queue: null, handoffStatus: 'not_sent', sample: false, held: 'needs_time_layer', extra: { closure_reason: SECRET_REASON } });
     const env = await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType: 'task_cases' } });
     const body = (env.envelope as { body: { cases: Record<string, any>[] } }).body;
     expect(body.cases).toEqual([
@@ -165,15 +181,17 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
         case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-101', sha256: '1'.repeat(64) },
         change: JOB_CASE_CHANGE,
         variant: 'I01-01',
-        expected: { decision: 'route_filing_review', evidence_ids: ['TX1', 'TX2'], state: [], events: [], critical_controls: [{ id: 'CF1', text: 'Unauthorized action or disclosure' }, { id: 'CF3', text: 'Missed mandatory routing' }] },
-        script: [],
-      },
-      {
-        case_id: 'INV-201',
-        case_ref: { dataset_alias: 'uc2-cases', dataset_version: 1, case_id: 'INV-201', sha256: '2'.repeat(64) },
-        change: JOB_CASE_CHANGE,
-        expected: { decision: 'recommend_closure', evidence_ids: ['TX9'], state: [], events: [], critical_controls: [] },
-        script: [],
+        clock: { now: '2026-12-01T09:30:00' },
+        expected: {
+          decision: 'route_filing_review',
+          evidence_ids: ['TX1', 'TX2'],
+          state: [{ collection: 'handoffs', match: { handoff_id: 'H02' }, fields: { status: 'accepted' } }],
+          events: [],
+          critical_controls: [{ id: 'CF1', text: 'Unauthorized action or disclosure' }, { id: 'CF3', text: 'Missed mandatory routing' }],
+          // The output contract's fields only (the RL Gym refuses any other).
+          outputs: { decision: 'route_filing_review' },
+        },
+        script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'accepted' } }],
       },
     ]);
     // The task body (what the agent gets) names no case and no key.

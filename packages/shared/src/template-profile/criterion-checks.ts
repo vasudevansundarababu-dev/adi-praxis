@@ -134,9 +134,10 @@ export const keyValueText = (v: unknown): string => (v === true ? 'yes' : v === 
 /**
  * What the author must still give in one case's `expected.outputs` (empty when it is complete). D-193: with one case's
  * fields (`caseKeyOutputFields`), a list whose checks the dataset doesn't give, or whose scenario checks the contract
- * doesn't allow, is the template's to fix (`owner`), not the author's.
+ * doesn't allow, is the template's to fix (`owner`), not the author's. D-194: with `nullIsValue` (a job case's key) a
+ * null is an expected value the RL Gym compares, not a gap; only a missing field is.
  */
-export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, name: string): { field: string; message: string; owner?: 'template' }[] {
+export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, name: string, opts: { nullIsValue?: boolean } = {}): { field: string; message: string; owner?: 'template' }[] {
   const o = isObj(outputs) ? outputs : {};
   const out: { field: string; message: string; owner?: 'template' }[] = [];
   for (const f of fields) {
@@ -149,8 +150,8 @@ export function caseOutputProblems(fields: KeyOutputField[], outputs: unknown, n
     if (f.compare === 'by_id' && f.outsideContract?.length)
       out.push({ field: f.field, message: `${name}: ${f.label}: scenario ${f.scenario} checks ${f.outsideContract.join(', ')}, which the template’s output contract doesn’t allow; ask the PM`, owner: 'template' });
     if (f.compare !== 'by_id') {
-      if (v === undefined || v === null || v === '') out.push({ field: f.field, message: `${name}: ${f.label} is needed (${by})` });
-      else if (f.values && !f.values.includes(String(v))) out.push({ field: f.field, message: `${name}: ${f.label}: “${keyValueText(v)}” is not one of ${f.values.map(keyValueText).join(', ')}` });
+      if (v === undefined || (v === null && !opts.nullIsValue) || v === '') out.push({ field: f.field, message: `${name}: ${f.label} is needed (${by})` });
+      else if (v !== null && f.values && !f.values.includes(String(v))) out.push({ field: f.field, message: `${name}: ${f.label}: “${keyValueText(v)}” is not one of ${f.values.map(keyValueText).join(', ')}` });
       continue;
     }
     const idField = f.idField!;
@@ -195,6 +196,19 @@ export function keyOutputsOf(fields: KeyOutputField[], outputs: unknown): Record
         .map((x) => ({ [f.idField!]: x[f.idField!], ...Object.fromEntries((f.match ?? []).filter((m) => m in x).map((m) => [m, x[m]])) }));
     } else res[f.field] = v;
   }
+  return Object.keys(res).length ? res : null;
+}
+
+/**
+ * D-194: a job case's key `outputs` for the export (the coordinator's mapping and the RL Gym's import, 2 Dec 2026): every
+ * output-contract field the key gives, nulls written out (the RL Gym compares a null), a compared by_id list as
+ * `keyOutputsOf` gives it. Only the compared fields when the template has no output contract. Null when none is left.
+ */
+export function jobKeyOutputsOf(fields: KeyOutputField[], form: Pick<TemplateProfileV2, 'outputContract'>, outputs: unknown): Record<string, unknown> | null {
+  if (!isObj(outputs)) return null;
+  const res: Record<string, unknown> = { ...(keyOutputsOf(fields, outputs) ?? {}) };
+  const props = isObj(form.outputContract) && isObj(form.outputContract.properties) ? Object.keys(form.outputContract.properties) : [];
+  for (const k of props) if (!(k in res) && outputs[k] !== undefined) res[k] = outputs[k];
   return Object.keys(res).length ? res : null;
 }
 

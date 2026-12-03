@@ -12,6 +12,8 @@ export interface CaseKeysSummary {
   dataset: { alias: string; version: number };
   count: number;
   samples: number;
+  /** Cases held back for the time layer (needs_time_layer): in the approved record, not sent to the RL Gym this run. */
+  held?: number;
   decisions: Record<string, number>;
 }
 export interface CaseKeysState {
@@ -19,10 +21,15 @@ export interface CaseKeysState {
   keys: CaseKeysSummary | null;
   canLoad: boolean;
 }
-type LoadResult = CaseKeysSummary & { unchanged: boolean; ignored: string[] };
+type LoadResult = CaseKeysSummary & { unchanged: boolean; extraFields: string[] };
 
-/** "240 cases (24 samples)". */
-export const casesLine = (k: Pick<CaseKeysSummary, 'count' | 'samples'>) => `${k.count} case${k.count === 1 ? '' : 's'}${k.samples ? ` (${k.samples} sample${k.samples === 1 ? '' : 's'} for the SME to judge)` : ''}`;
+/** After a load: the count, and the fields kept beyond the contract's (grader-only, never sent to the RL Gym). */
+export const loadedMessage = (k: Pick<CaseKeysSummary, 'count' | 'samples' | 'held'>, extraFields: string[]) =>
+  `Loaded ${casesLine(k)}.${extraFields.length ? ` Also kept with the keys (grader-only, not sent to the RL Gym): ${extraFields.join(', ')}.` : ''}`;
+
+/** "240 cases (24 samples for the SME to judge); 10 held back (…)". */
+export const casesLine = (k: Pick<CaseKeysSummary, 'count' | 'samples' | 'held'>) =>
+  `${k.count} case${k.count === 1 ? '' : 's'}${k.samples ? ` (${k.samples} sample${k.samples === 1 ? '' : 's'} for the SME to judge)` : ''}${k.held ? `; ${k.held} held back (they need the time layer, so the RL Gym doesn’t run them yet)` : ''}`;
 
 /**
  * D-194 (owner, 2 Dec 2026: "a task is the job and the cases are the queue"). An Admin loads the job's case keys
@@ -51,10 +58,10 @@ export function CaseKeysPanel({ projectId, taskId, initial }: { projectId: strin
       setProblems(r.problems ?? []);
       return;
     }
-    const { unchanged, ignored, ...keys } = r.data;
+    const { unchanged, extraFields, ...keys } = r.data;
     setState({ ...state, keys });
     setFile(null);
-    setMessage(unchanged ? 'This file is already loaded; nothing changed.' : `Loaded ${casesLine(keys)}.${ignored.length ? ` Fields not read: ${ignored.join(', ')}.` : ''}`);
+    setMessage(unchanged ? 'This file is already loaded; nothing changed.' : loadedMessage(keys, extraFields));
   };
   return (
     <section aria-labelledby="case-keys-h" className="card mb-4 p-5 text-sm" data-case-keys>
@@ -90,7 +97,7 @@ export function CaseKeysPanel({ projectId, taskId, initial }: { projectId: strin
         <div className="mt-4 space-y-2">
           <label className="block" htmlFor="case-keys-file">
             <span className="font-medium">{k ? 'Replace the keys' : 'Load the keys'}</span>
-            <span className="block text-xs text-fg-muted">The keys file (JSON), one row per case. Every row is checked against the project’s dataset and the template; any problem loads nothing.</span>
+            <span className="block text-xs text-fg-muted">The keys file (keys-grader.json): its rows under “keys”, one per case, and their number under “cases”. Every row is checked against the project’s dataset and the template; any problem loads nothing.</span>
           </label>
           <input id="case-keys-file" type="file" accept=".json,application/json" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           <button type="button" className="btn btn-primary disabled:opacity-50" disabled={!file || busy} onClick={() => void load()} data-case-keys-load>

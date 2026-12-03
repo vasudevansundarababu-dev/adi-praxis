@@ -1,4 +1,4 @@
-import { caseKeyOutputFields, controlCriterion, keyOutputFields, keyOutputsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CaseScenario, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { caseKeyOutputFields, controlCriterion, jobKeyOutputsOf, keyOutputFields, keyOutputsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CaseScenario, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
@@ -99,11 +99,15 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
   };
   // D-191 (C1 trigger checks, a contracts-e022 §8 addition): the output values the template's criterion checks compare.
   const keyFields = keyOutputFields(form);
+  // D-194: a job case held for the time layer (needs_time_layer) stays in the approved record; this run doesn't get it.
+  const sent = ((casesSec.cases as TaskCase[] | undefined) ?? []).filter((c) => !c.expected.job?.held);
   const task_cases = {
-    cases: ((casesSec.cases as TaskCase[] | undefined) ?? []).map((c) => {
+    cases: sent.map((c) => {
       const f = c.baseFixture;
       // D-193: a by_id list in the order of the case's scenario checks.
-      const outputs = keyOutputsOf(f && keyFields.length ? caseKeyOutputFields(keyFields, caseScenario(f.datasetAlias, f.datasetVersion, f.caseId)) : keyFields, c.expected.outputs);
+      const fields = f && keyFields.length ? caseKeyOutputFields(keyFields, caseScenario(f.datasetAlias, f.datasetVersion, f.caseId)) : keyFields;
+      // D-194: a job case's key sends every output-contract field it gives, nulls included; an authored case the compared ones.
+      const outputs = c.expected.job ? jobKeyOutputsOf(fields, form, c.expected.outputs) : keyOutputsOf(fields, c.expected.outputs);
       const sha = f ? caseHash(f.datasetAlias, f.datasetVersion, f.caseId) : null;
       return {
         case_id: c.caseId,
@@ -119,7 +123,7 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
           critical_controls: (c.expected.criticalControls ?? []).map((id) => ({ id, text: controlText(id) })),
           // The rules and SOPs that apply (the rules_cited grader); [] means none does, and is sent as such.
           ...(Array.isArray(c.expected.rules) ? { rules: c.expected.rules } : {}),
-          // Only the fields a check compares, by output-contract field name; the RL Gym refuses any other key.
+          // Output-contract fields only, by name (the RL Gym refuses any other key): the compared ones, and a job key's others.
           ...(outputs ? { outputs } : {}),
         },
         script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),

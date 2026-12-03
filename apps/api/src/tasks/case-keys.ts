@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appliesV2, emptyTaskOutputV2, parseCaseKeys, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, withJobCases, type JobCasesView, type StoredCaseKeys, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { appliesV2, emptyTaskOutputV2, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, withJobCases, type JobCasesView, type StoredCaseKeys, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Prisma } from '@prisma/client';
 import type { Actor } from '../auth/actor';
 import type { Db, Tx } from '../db';
@@ -33,19 +33,18 @@ export function jobView<T>(form: TemplateProfileV2, output: T, keys: StoredCaseK
   return keys ? { output: withJobCases(form, output, keys), opts: { job: { count: keys.rows.length } } } : { output, opts: {} };
 }
 
-/** What the SME's screen learns of a job: how many cases, never a value. Null for a task with a fixed case. */
-export const jobCasesView = (keys: StoredCaseKeys | null): JobCasesView | null => (keys ? { count: keys.rows.length } : null);
+/** What the SME's screen learns of a job: how many cases the agent runs, never a value. Null for a task with a fixed case. */
+export const jobCasesView = (keys: StoredCaseKeys | null): JobCasesView | null => (keys ? { count: runCaseCount(keys) } : null);
 
 /** The PM's and Admin's summary of a task's keys (no row values): the file, the dataset, the counts. */
 export function caseKeysSummary(keys: StoredCaseKeys | null) {
   if (!keys) return null;
   const decisions: Record<string, number> = {};
   for (const r of keys.rows) decisions[r.decision] = (decisions[r.decision] ?? 0) + 1;
-  return { fileName: keys.fileName, sha256: keys.sha256, loadedAt: keys.loadedAt, loadedById: keys.loadedById, dataset: keys.dataset, count: keys.rows.length, samples: keys.rows.filter((r) => r.sample).length, decisions };
+  return { fileName: keys.fileName, sha256: keys.sha256, loadedAt: keys.loadedAt, loadedById: keys.loadedById, dataset: keys.dataset, count: keys.rows.length, samples: keys.rows.filter((r) => r.sample).length, held: keys.rows.length - runCaseCount(keys), decisions };
 }
 
-const refuse = (message: string, problems: string[], extra: Record<string, unknown> = {}) =>
-  new AppError(422, 'CASE_KEYS_INVALID', message, { problems: problems.slice(0, MAX_LISTED), more: Math.max(0, problems.length - MAX_LISTED), ...extra });
+const refuse = (message: string, problems: string[]) => new AppError(422, 'CASE_KEYS_INVALID', message, { problems: problems.slice(0, MAX_LISTED), more: Math.max(0, problems.length - MAX_LISTED) });
 
 /**
  * Loads a keys file onto a job task (Admin only; the route says so). Nothing is half-loaded: every row must be a case of
@@ -65,7 +64,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   const prev = storedCaseKeysOf(t.caseKeys);
   if (prev?.sha256 === sha) {
     await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.case_keys_unchanged', after: { projectId, fileName: body.fileName, sha256: sha, cases: prev.rows.length } });
-    return { ...caseKeysSummary(prev)!, unchanged: true, ignored: [] as string[] };
+    return { ...caseKeysSummary(prev)!, unchanged: true, extraFields: [] as string[] };
   }
   let raw: unknown;
   try {
@@ -74,7 +73,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
     throw refuse('The file is not JSON; nothing was loaded.', ['The file is not JSON.']);
   }
   const parsed = parseCaseKeys(raw);
-  if (parsed.problems.length) throw refuse(`The keys file has ${parsed.problems.length} problem${parsed.problems.length === 1 ? '' : 's'}; nothing was loaded.`, parsed.problems, { ignored: parsed.ignored });
+  if (parsed.problems.length) throw refuse(`The keys file has ${parsed.problems.length} problem${parsed.problems.length === 1 ? '' : 's'}; nothing was loaded.`, parsed.problems);
   const ctx = await taskContextV2(tx, t.clientId, t.project, form);
   if (!ctx.dataset) throw new AppError(409, 'NO_DATASET', 'The project has no dataset bound yet. Bind it in Setup, then load the case keys.');
   const keys: StoredCaseKeys = { version: 1, fileName: body.fileName, sha256: sha, loadedAt: new Date().toISOString(), loadedById: actor.userId, dataset: { alias: ctx.dataset.alias, version: ctx.dataset.version }, rows: parsed.rows };
@@ -86,7 +85,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   // The checks the task's approval runs on its cases (fixture in the dataset, fingerprint, decision, controls, outputs).
   const base = appliesV2(form, t.output) ? t.output : emptyTaskOutputV2(form);
   for (const p of taskProblemsV2(form, withJobCases(form, base, keys), ctx, { stage: 'approval' })) if (p.section === casesKey) problems.push(p.message);
-  if (problems.length) throw refuse(`${problems.length} case key problem${problems.length === 1 ? '' : 's'}; nothing was loaded.`, problems, { ignored: parsed.ignored });
+  if (problems.length) throw refuse(`${problems.length} case key problem${problems.length === 1 ? '' : 's'}; nothing was loaded.`, problems);
   await tx.taskInstance.update({ where: { id: t.id }, data: { caseKeys: keys as unknown as Prisma.InputJsonValue } });
   const summary = caseKeysSummary(keys)!;
   await audit({
@@ -94,7 +93,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
     entityId: t.id,
     action: 'task.case_keys_loaded',
     ...(prev ? { before: { fileName: prev.fileName, sha256: prev.sha256, cases: prev.rows.length } } : {}),
-    after: { projectId, fileName: keys.fileName, sha256: sha, cases: summary.count, samples: summary.samples, dataset: keys.dataset, ignoredFields: parsed.ignored },
+    after: { projectId, fileName: keys.fileName, sha256: sha, cases: summary.count, samples: summary.samples, held: summary.held, dataset: keys.dataset, extraFields: parsed.extraFields },
   });
-  return { ...summary, unchanged: false, ignored: parsed.ignored };
+  return { ...summary, unchanged: false, extraFields: parsed.extraFields };
 }

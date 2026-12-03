@@ -421,10 +421,8 @@ describe('E-027 §7: Author with AI from my document', () => {
   it('D-194: a job task (its cases are the queue) needs no case: a picked case is ignored, the AI gets the job and no dataset cases, and proposes no case', async () => {
     const t = await assignedTask();
     // The Admin loads the job's case keys (grader-only) onto the task.
-    const content = JSON.stringify([
-      { case_id: 'INV-101', expected_decision: 'route_filing_review', decisive_ids: ['TX1'], critical_controls: ['CF1'], sample: true },
-      { case_id: 'INV-201', expected_decision: 'recommend_closure', decisive_ids: ['TX9'], critical_controls: [] },
-    ]);
+    const keyRow = (caseId: string, decision: string, ids: string[], controls: string[], sample: boolean) => ({ case_id: caseId, variant: 'I01-01', expected_decision: decision, route: 'TEST route', queue: null, handoff_status: null, decisive_ids: ids, critical_controls: controls, outputs: {}, sample });
+    const content = JSON.stringify({ what: 'TEST keys', cases: 2, samples: 1, keys: [keyRow('INV-101', 'route_filing_review', ['TX1'], ['CF1'], true), keyRow('INV-201', 'recommend_closure', ['TX9'], [], false)] });
     const keys = await post(admin, `/projects/${t.pid}/tasks/${t.taskId}/case-keys`, { fileName: 'keys-grader.json', content });
     expect(keys.statusCode, keys.body).toBe(200);
     // A document that names no case: a task with a fixed case would get "Name the case" (D-192); a job does not.

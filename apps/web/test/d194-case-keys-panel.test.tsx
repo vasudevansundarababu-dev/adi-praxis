@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { CaseKeysPanel, casesLine, type CaseKeysState } from '@/components/forge/case-keys-panel';
+import { CaseKeysPanel, casesLine, loadedMessage, type CaseKeysState } from '@/components/forge/case-keys-panel';
 import { a11yProblems } from './a11y';
 
 /**
@@ -45,5 +45,16 @@ describe('D-194: the case keys panel', () => {
   it('a task whose template has no Cases section shows nothing', () => {
     expect(panel({ applies: false, canLoad: false, keys: null })).toBe('');
     expect(casesLine({ count: 1, samples: 0 })).toBe('1 case');
+  });
+
+  it('after a load: the count, and the fields kept beyond the contract’s, grader-only', () => {
+    expect(loadedMessage({ count: 240, samples: 24 }, ['closure_reason', 'scenario'])).toBe('Loaded 240 cases (24 samples for the SME to judge). Also kept with the keys (grader-only, not sent to the RL Gym): closure_reason, scenario.');
+    expect(loadedMessage({ count: 2, samples: 0 }, [])).toBe('Loaded 2 cases.');
+  });
+
+  it('cases held back for the time layer are counted apart: in the record, not in this run', () => {
+    expect(casesLine({ count: 240, samples: 24, held: 10 })).toBe('240 cases (24 samples for the SME to judge); 10 held back (they need the time layer, so the RL Gym doesn’t run them yet)');
+    expect(text(panel({ ...LOADED, keys: { ...LOADED.keys!, held: 10 } }))).toContain('Cases 240 cases (24 samples for the SME to judge); 10 held back (they need the time layer, so the RL Gym doesn’t run them yet)');
+    expect(casesLine({ count: 3, samples: 0, held: 0 })).toBe('3 cases');
   });
 });

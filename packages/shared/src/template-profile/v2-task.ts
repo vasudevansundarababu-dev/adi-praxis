@@ -78,11 +78,12 @@ export interface TaskCase {
      */
     outputs?: Record<string, unknown>;
     /**
-     * D-194: a job case's grader-only values from the task's case keys that the task_cases export doesn't carry yet
-     * (closure reason, route, queue, handoff status) and whether the SME judges it (`sample`). Kept with the approved
-     * record; never shown to the SME or the agent.
+     * D-194: a job case's grader-only values from the task's case keys that the RL Gym's task_cases contract doesn't
+     * read: the route, queue and handoff status, whether the SME judges it (`sample`), and every other field of the key
+     * row verbatim (`extra`: closure_reason, scenario, …). Kept with the approved record, not exported; never shown to
+     * the SME or the agent.
      */
-    job?: { closureReason?: string | null; route?: string | null; queue?: string | null; handoffStatus?: string | null; sample?: boolean };
+    job?: { route?: string; queue?: string | null; handoffStatus?: string | null; sample?: boolean; held?: 'needs_time_layer'; extra?: Record<string, unknown> };
   };
   script: ScriptStep[];
 }
@@ -589,7 +590,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
           });
           // D-193: a by_id list's ids are the checks of this case's scenario, from the project's dataset.
           const caseFields = keyFields.length && hasDataset ? caseKeyOutputFields(keyFields, caseScenarioFor(ctx, k.baseFixture)) : keyFields;
-          for (const p of caseOutputProblems(caseFields, e.outputs, name)) push(s.key, `${at}.expected.outputs.${p.field}`, p.message, p.owner ?? 'author');
+          // D-194: a job case's key may expect null (the RL Gym compares it); an authored case's null is a gap.
+          for (const p of caseOutputProblems(caseFields, e.outputs, name, { nullIsValue: !!e.job })) push(s.key, `${at}.expected.outputs.${p.field}`, p.message, p.owner ?? 'author');
           // A rules list (even [], "no rule applies") is an expectation the rules_cited grader scores.
           if (!decision && !events.length && !(Array.isArray(e.state) && e.state.length) && !strs(e.evidenceIds).length && !Array.isArray(e.rules) && !(isObj(e.outputs) && Object.keys(e.outputs).length)) push(s.key, `${at}.expected`, `${name}: the hidden expected outcome is empty`);
         });

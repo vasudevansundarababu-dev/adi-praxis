@@ -1,5 +1,6 @@
+import { keyOutputFields } from './criterion-checks';
 import { taskSectionsOf, type TemplateProfileV2 } from './v2';
-import { CASE_ID, sectionValue, type TaskCase } from './v2-task';
+import { CASE_ID, isLocalDateTime, sectionValue, type ScriptStep, type StateExpectation, type TaskCase } from './v2-task';
 
 /**
  * D-194 (owner, 2 Dec 2026: "a task is the job and the cases are the queue"). A job task has no fixed case: the agent
@@ -7,10 +8,19 @@ import { CASE_ID, sectionValue, type TaskCase } from './v2-task';
  * are the rule-computed answers (keys-grader.json, one row per case), loaded by an Admin, stored server-side on the
  * task (`TaskInstance.caseKeys`), and never shown to the SME or the agent and never sent to Studio. They become the
  * task's Cases list on the server only: at submission, in the integrity checks and in the approved record, whose
- * task_cases envelope carries every case with its expected values. Pure.
+ * task_cases envelope carries every case with the expected parts the RL Gym reads. Pure.
+ *
+ * The file's contract (coordinator, 2 Dec 2026 ~23:50 CST): `{"what", "cases": <rows>, "samples", "keys": [row, …]}`
+ * (`use_case` optional). A row's required fields are case_id, variant, expected_decision, route, queue, handoff_status,
+ * decisive_ids, critical_controls, outputs and sample; every other field (closure_reason, scenario, trigger_checks,
+ * source, …) is kept verbatim with the key, grader-only. The export sends only what the RL Gym's import reads.
+ *
+ * The RL Gym's run fields (coordinator's mapping, 2 Dec 2026): `clock_now` (local, no offset) is the case's clock,
+ * `script` its scripted responses ({operation_id, call_n, returns: {status}}), `state` the records its outcome leaves;
+ * a row with `needs_time_layer: true` is held: kept with the approved record, not sent to the RL Gym for this run.
  */
 
-/** The most rows a keys file may hold (UC1 has 240). A sanity bound only: there is no per-screen case limit. */
+/** The most rows a keys file may hold (UC1 has 240). A guard against a wrong file only: there is no case limit. */
 export const CASE_KEYS_MAX_ROWS = 10_000;
 
 /** A job case's fixture change: none, the case is the dataset's own. */
@@ -19,18 +29,30 @@ export const JOB_CASE_CHANGE = 'None: the case as the dataset gives it (the task
 /** One row of a keys file, as Authoring stores it (grader-only). */
 export interface CaseKeyRow {
   caseId: string;
+  variant: string;
   decision: string;
-  closureReason?: string | null;
-  route?: string | null;
-  queue?: string | null;
-  handoffStatus?: string | null;
+  /** The route in words (e.g. "closure recommendation for authorized review"). */
+  route: string;
+  queue: string | null;
+  handoffStatus: string | null;
   decisiveIds: string[];
   criticalControls: string[];
-  outputs?: Record<string, unknown>;
-  rules?: string[];
-  variant?: string;
+  /** The graded output fields, as the file gives them; the export sends the ones the template's checks compare. */
+  outputs: Record<string, unknown>;
   /** A case the SME judges (the judging sheet's sample); every case is graded either way. */
   sample: boolean;
+  /** Rule and SOP ids that apply (the rules_cited grader), when the file gives them. */
+  rules?: string[];
+  /** The case's clock (`clock_now`): a local date and time without an offset; the time zone is the profile's. */
+  clock?: string;
+  /** The scripted tool responses (`script`), in the file's order. */
+  script?: ScriptStep[];
+  /** The records the case's outcome must leave (`state`), e.g. UC1's routing record. */
+  state?: StateExpectation[];
+  /** Held back from the RL Gym's run (`needs_time_layer: true`): in the approved record, not exported. */
+  held?: 'needs_time_layer';
+  /** Every other field of the row, verbatim (closure_reason, scenario, trigger_checks, source, …): kept, not exported. */
+  extra?: Record<string, unknown>;
 }
 
 /** The keys stored on a task. `sha256` is the uploaded file's (the same file loads once). */
@@ -52,32 +74,44 @@ export interface JobCasesView {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The fields a row may carry; any other field is named back to the Admin and left out. */
-const ROW_FIELDS = ['case_id', 'expected_decision', 'decision', 'closure_reason', 'route', 'queue', 'handoff_status', 'decisive_ids', 'critical_controls', 'outputs', 'rules', 'variant', 'sample'] as const;
+/** The fields a row's contract names (and `rules`, read when given); any other field is kept verbatim in `extra`. */
+const ROW_FIELDS = ['case_id', 'variant', 'expected_decision', 'route', 'queue', 'handoff_status', 'decisive_ids', 'critical_controls', 'outputs', 'sample', 'rules', 'clock_now', 'script', 'state', 'needs_time_layer'] as const;
+/** What a scripted response never carries (the RL Gym refuses it: the engine must not see a key). */
+const NOT_IN_SCRIPT = ['expected', 'key', 'critical_controls'];
+const ID_MAX = 128;
+const TEXT_MAX = 300;
+const ROUTE_MAX = 1000;
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
- * Reads a keys file: a list of rows, or an object holding the list under `cases`, `rows` or `keys`. Each row:
- * `case_id` (required), `expected_decision` (required; `decision` is read the same), `closure_reason`, `route`, `queue`,
- * `handoff_status` (text or null), `decisive_ids` and `critical_controls` (lists of ids; a control may be `{id, …}`),
- * `outputs` (the values the template's criterion checks compare, e.g. C1's trigger checks), `rules` (rule and SOP ids),
- * `variant` (text) and `sample` (true or false). Nothing is half-read: any problem refuses the whole file.
+ * Reads a keys file by its contract. Nothing is half-read: any problem refuses the whole file, each named by row.
+ * `extraFields` names the fields kept verbatim beyond the contract's (for the Admin's message and the audit).
  */
-export function parseCaseKeys(raw: unknown): { rows: CaseKeyRow[]; problems: string[]; ignored: string[] } {
+export function parseCaseKeys(raw: unknown): { rows: CaseKeyRow[]; problems: string[]; extraFields: string[] } {
+  const fail = (p: string) => ({ rows: [] as CaseKeyRow[], problems: [p], extraFields: [] as string[] });
+  if (!isObj(raw)) return fail('The file must be an object with its rows under "keys" and their number under "cases"; a bare list isn’t read.');
+  const list = raw.keys;
+  if (!Array.isArray(list)) return fail('The file has no "keys" list (its case rows).');
+  if (!Number.isInteger(raw.cases) || raw.cases !== list.length) return fail(`The file’s "cases" ${raw.cases === undefined ? 'is missing' : `is ${JSON.stringify(raw.cases)}`}, but "keys" has ${plural(list.length, 'row')}.`);
+  if (!list.length) return fail('The file has no case rows.');
+  if (list.length > CASE_KEYS_MAX_ROWS) return fail(`The file has ${list.length} rows; at most ${CASE_KEYS_MAX_ROWS} are read.`);
   const problems: string[] = [];
-  const ignored = new Set<string>();
-  const list = Array.isArray(raw) ? raw : isObj(raw) ? [raw.cases, raw.rows, raw.keys].find(Array.isArray) : undefined;
-  if (!list) return { rows: [], problems: ['The file must be a list of case rows, or an object with its rows under "cases".'], ignored: [] };
-  if (!list.length) return { rows: [], problems: ['The file has no case rows.'], ignored: [] };
-  if (list.length > CASE_KEYS_MAX_ROWS) return { rows: [], problems: [`The file has ${list.length} rows; at most ${CASE_KEYS_MAX_ROWS} are read.`], ignored: [] };
+  const extraNames = new Set<string>();
   const seen = new Map<string, number>();
   const rows: CaseKeyRow[] = [];
   list.forEach((r, i) => {
     const at = `Row ${i + 1}`;
     if (!isObj(r)) {
-      problems.push(`${at}: not a case row (an object with case_id and expected_decision).`);
+      problems.push(`${at}: not a case row (an object with case_id, variant, expected_decision, …).`);
       return;
     }
-    for (const k of Object.keys(r)) if (!(ROW_FIELDS as readonly string[]).includes(k)) ignored.add(k);
+    const extra: Record<string, unknown> = {};
+    for (const k of Object.keys(r)) {
+      if ((ROW_FIELDS as readonly string[]).includes(k)) continue;
+      extra[k] = r[k];
+      extraNames.add(k);
+    }
     const caseId = typeof r.case_id === 'string' ? r.case_id.trim() : '';
     const name = caseId ? `${at} (${caseId})` : at;
     const before = problems.length;
@@ -87,60 +121,81 @@ export function parseCaseKeys(raw: unknown): { rows: CaseKeyRow[]; problems: str
       if (prev !== undefined) problems.push(`${name}: case ${caseId} is also row ${prev + 1}.`);
       seen.set(caseId.toLowerCase(), i);
     }
-    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-    if (r.expected_decision !== undefined && r.decision !== undefined && text(r.expected_decision) !== text(r.decision)) problems.push(`${name}: expected_decision and decision differ.`);
-    const decision = text(r.expected_decision ?? r.decision);
-    if (!decision) problems.push(`${name}: expected_decision is required.`);
-    const optText = (k: 'closure_reason' | 'route' | 'queue' | 'handoff_status' | 'variant', nullable = true): string | null | undefined => {
+    /** A required text field: non-empty, or (`nullable`) any text or null; the field must be there either way. */
+    const text = (k: 'variant' | 'expected_decision' | 'route' | 'queue' | 'handoff_status', max: number, nullable = false): string | null => {
       const v = r[k];
-      if (v === undefined || (nullable && v === null)) return v as null | undefined;
-      if (typeof v !== 'string' || v.length > 300) {
-        problems.push(`${name}: ${k} must be text (at most 300 characters)${nullable ? ' or null' : ''}.`);
-        return undefined;
+      if (nullable && v === null) return null;
+      if (typeof v !== 'string' || (!nullable && !v.trim()) || v.length > max) {
+        problems.push(`${name}: ${k} is required (text of at most ${max} characters${nullable ? ', or null' : ''}).`);
+        return '';
       }
       return v.trim();
     };
-    const ids = (k: 'decisive_ids' | 'critical_controls' | 'rules', required: boolean): string[] | undefined => {
+    const ids = (k: 'decisive_ids' | 'critical_controls' | 'rules'): string[] => {
       const v = r[k];
-      if (v === undefined || v === null) {
-        if (required) return [];
-        return undefined;
+      // A control may come as {id, …}; the key keeps its id.
+      const vals = Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x.trim() : k === 'critical_controls' && isObj(x) && typeof x.id === 'string' ? x.id.trim() : '')) : null;
+      if (!vals || vals.some((x) => !x || x.length > ID_MAX)) {
+        problems.push(`${name}: ${k} ${v === undefined ? 'is required (a list of ids)' : 'must be a list of ids'}.`);
+        return [];
       }
-      const vals = Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x.trim() : isObj(x) && typeof x.id === 'string' && k === 'critical_controls' ? x.id.trim() : '')) : null;
-      if (!vals || vals.some((x) => !x || x.length > 128)) {
-        problems.push(`${name}: ${k} must be a list of ids.`);
-        return undefined;
-      }
-      if (new Set(vals).size !== vals.length) problems.push(`${name}: ${k} lists an id twice.`);
-      return vals;
+      // An id given twice means nothing more: it is kept once, in its first place.
+      return [...new Set(vals)];
     };
-    const closureReason = optText('closure_reason');
-    const route = optText('route');
-    const queue = optText('queue');
-    const handoffStatus = optText('handoff_status');
-    const variant = optText('variant');
-    const decisiveIds = ids('decisive_ids', true);
-    const criticalControls = ids('critical_controls', true);
-    const rules = ids('rules', false);
-    if (r.outputs !== undefined && r.outputs !== null && !isObj(r.outputs)) problems.push(`${name}: outputs must be an object of output fields.`);
-    if (r.sample !== undefined && typeof r.sample !== 'boolean') problems.push(`${name}: sample must be true or false.`);
+    const variant = text('variant', TEXT_MAX);
+    const decision = text('expected_decision', TEXT_MAX);
+    const route = text('route', ROUTE_MAX);
+    const queue = text('queue', TEXT_MAX, true);
+    const handoffStatus = text('handoff_status', TEXT_MAX, true);
+    const decisiveIds = ids('decisive_ids');
+    const criticalControls = ids('critical_controls');
+    const rules = r.rules === undefined ? undefined : ids('rules');
+    if (!isObj(r.outputs)) problems.push(`${name}: outputs is required (an object of the graded output fields).`);
+    if (typeof r.sample !== 'boolean') problems.push(`${name}: sample is required (true or false).`);
+    // The RL Gym's run fields, each optional (null = not given).
+    const given = (k: string) => r[k] !== undefined && r[k] !== null;
+    if (given('clock_now') && !(typeof r.clock_now === 'string' && isLocalDateTime(r.clock_now))) problems.push(`${name}: clock_now is a local date and time without an offset (2026-12-03T10:30:00).`);
+    const script: ScriptStep[] = [];
+    if (given('script')) {
+      if (!Array.isArray(r.script)) problems.push(`${name}: script must be a list of scripted responses.`);
+      else
+        r.script.forEach((x, j) => {
+          const s = isObj(x) ? x : {};
+          const returns = isObj(s.returns) ? s.returns : null;
+          const opId = typeof s.operation_id === 'string' ? s.operation_id.trim() : '';
+          if (!opId || !Number.isInteger(s.call_n) || (s.call_n as number) < 1 || !returns || typeof returns.status !== 'string' || !returns.status.trim()) problems.push(`${name}: script ${j + 1} needs operation_id, call_n (1, 2…) and returns with its status.`);
+          else if (NOT_IN_SCRIPT.some((k) => k in s || k in returns)) problems.push(`${name}: script ${j + 1} carries ${NOT_IN_SCRIPT.filter((k) => k in s || k in returns).join(', ')}, which a scripted response never does (the agent’s environment would see it).`);
+          else script.push({ operationId: opId, callN: s.call_n as number, returns });
+        });
+    }
+    const state: StateExpectation[] = [];
+    if (given('state')) {
+      const ok = (x: unknown): x is { collection: string; match: Record<string, unknown>; fields: Record<string, unknown> } => isObj(x) && typeof x.collection === 'string' && !!x.collection.trim() && isObj(x.match) && !!Object.keys(x.match).length && isObj(x.fields) && !!Object.keys(x.fields).length;
+      if (!Array.isArray(r.state) || !r.state.every(ok)) problems.push(`${name}: state must be a list of {collection, match, fields}, each match and fields naming at least one field.`);
+      else for (const x of r.state) state.push({ collection: x.collection.trim(), match: x.match, fields: x.fields });
+    }
+    if (given('needs_time_layer') && typeof r.needs_time_layer !== 'boolean') problems.push(`${name}: needs_time_layer is true or false.`);
     if (problems.length > before) return;
     rows.push({
       caseId,
-      decision,
-      ...(closureReason !== undefined ? { closureReason } : {}),
-      ...(route !== undefined ? { route } : {}),
-      ...(queue !== undefined ? { queue } : {}),
-      ...(handoffStatus !== undefined ? { handoffStatus } : {}),
-      decisiveIds: decisiveIds ?? [],
-      criticalControls: criticalControls ?? [],
-      ...(isObj(r.outputs) && Object.keys(r.outputs).length ? { outputs: r.outputs } : {}),
+      variant: variant!,
+      decision: decision!,
+      route: route!,
+      queue,
+      handoffStatus,
+      decisiveIds,
+      criticalControls,
+      outputs: r.outputs as Record<string, unknown>,
+      sample: r.sample as boolean,
       ...(rules ? { rules } : {}),
-      ...(variant ? { variant } : {}),
-      sample: r.sample === true,
+      ...(given('clock_now') ? { clock: r.clock_now as string } : {}),
+      ...(script.length ? { script } : {}),
+      ...(state.length ? { state } : {}),
+      ...(r.needs_time_layer === true ? { held: 'needs_time_layer' as const } : {}),
+      ...(Object.keys(extra).length ? { extra } : {}),
     });
   });
-  return problems.length ? { rows: [], problems, ignored: [...ignored] } : { rows, problems, ignored: [...ignored] };
+  return problems.length ? { rows: [], problems, extraFields: [] } : { rows, problems, extraFields: [...extraNames].sort() };
 }
 
 /** The stored keys of a task, or null when it has none (or what is stored isn't keys). */
@@ -151,32 +206,42 @@ export function storedCaseKeysOf(v: unknown): StoredCaseKeys | null {
   return v as unknown as StoredCaseKeys;
 }
 
-/** The job's cases, one per key row, in the file's order: the dataset's own case, its key as the expected outcome. */
-export function jobCasesOf(keys: StoredCaseKeys): TaskCase[] {
-  return keys.rows.map((r) => ({
-    caseId: r.caseId,
-    baseFixture: { datasetAlias: keys.dataset.alias, datasetVersion: keys.dataset.version, caseId: r.caseId },
-    change: JOB_CASE_CHANGE,
-    ...(r.variant ? { variant: r.variant } : {}),
-    expected: {
-      decision: r.decision,
-      evidenceIds: [...r.decisiveIds],
-      state: [],
-      events: [],
-      criticalControls: [...r.criticalControls],
-      ...(r.rules ? { rules: [...r.rules] } : {}),
-      ...(r.outputs ? { outputs: r.outputs } : {}),
-      // Grader-only values the export's task_cases contract doesn't carry yet (D-194: kept with the approved record).
-      job: {
-        ...(r.closureReason !== undefined ? { closureReason: r.closureReason } : {}),
-        ...(r.route !== undefined ? { route: r.route } : {}),
-        ...(r.queue !== undefined ? { queue: r.queue } : {}),
-        ...(r.handoffStatus !== undefined ? { handoffStatus: r.handoffStatus } : {}),
-        sample: r.sample,
+/** The cases of a job the RL Gym runs now (the held ones wait for the time layer). */
+export const runCaseCount = (keys: StoredCaseKeys) => keys.rows.filter((r) => !r.held).length;
+
+/**
+ * The job's cases, one per key row, in the file's order: the dataset's own case, its key as the expected outcome. With
+ * the template (the coordinator's mapping, 2 Dec 2026): the decision is also an output where a check compares it (UC2,
+ * UC4), and a closure reason given beside the outputs is one where the output contract has it and it isn't null (UC1).
+ */
+export function jobCasesOf(keys: StoredCaseKeys, form?: Pick<TemplateProfileV2, 'declaredScale' | 'outputContract'>): TaskCase[] {
+  const compared = new Set(form ? keyOutputFields(form).map((f) => f.field) : []);
+  const props = form && isObj(form.outputContract) && isObj(form.outputContract.properties) ? form.outputContract.properties : {};
+  return keys.rows.map((r) => {
+    const outputs: Record<string, unknown> = { ...r.outputs };
+    if (compared.has('decision') && outputs.decision === undefined) outputs.decision = r.decision;
+    const reason = r.extra?.closure_reason;
+    if ('closure_reason' in props && outputs.closure_reason === undefined && typeof reason === 'string' && reason.trim()) outputs.closure_reason = reason;
+    return {
+      caseId: r.caseId,
+      baseFixture: { datasetAlias: keys.dataset.alias, datasetVersion: keys.dataset.version, caseId: r.caseId },
+      change: JOB_CASE_CHANGE,
+      variant: r.variant,
+      ...(r.clock ? { clock: { now: r.clock } } : {}),
+      expected: {
+        decision: r.decision,
+        evidenceIds: [...r.decisiveIds],
+        state: (r.state ?? []).map((s) => ({ ...s })),
+        events: [],
+        criticalControls: [...r.criticalControls],
+        ...(r.rules ? { rules: [...r.rules] } : {}),
+        ...(Object.keys(outputs).length ? { outputs } : {}),
+        // Grader-only values the RL Gym's task_cases contract doesn't read (kept with the approved record, not exported).
+        job: { route: r.route, queue: r.queue, handoffStatus: r.handoffStatus, sample: r.sample, ...(r.held ? { held: r.held } : {}), ...(r.extra ? { extra: r.extra } : {}) },
       },
-    },
-    script: [],
-  }));
+      script: (r.script ?? []).map((s) => ({ ...s })),
+    };
+  });
 }
 
 /** The task's output with its Cases list replaced by the job's cases (the server side only; the SME never gets it). */
@@ -184,5 +249,5 @@ export function withJobCases<T>(form: TemplateProfileV2, output: T, keys: Stored
   const sec = taskSectionsOf(form).find((s) => s.kind === 'cases');
   if (!sec || !isObj(output)) return output;
   const sections = isObj(output.sections) ? output.sections : {};
-  return { ...output, sections: { ...sections, [sec.key]: { ...sectionValue(output, sec.key), cases: jobCasesOf(keys) } } } as T;
+  return { ...output, sections: { ...sections, [sec.key]: { ...sectionValue(output, sec.key), cases: jobCasesOf(keys, form) } } } as T;
 }

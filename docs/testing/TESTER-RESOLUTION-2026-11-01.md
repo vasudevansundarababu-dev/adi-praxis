@@ -2,6 +2,14 @@
 
 ## Active request and checkpoint
 
+### Tutorials/Admin navigation race (#157) — 3 December 2026
+
+Not reproduced on current local UI. Focused browser regression delays the actual
+Tutorials request, navigates to Admin before releasing it, then checks /users,
+Users heading and selected Admin tab both before and after the older request is
+released. One test passed. No navigation code or permissions changed. This is
+local regression evidence, not a deployed retest or a fixed-issue claim.
+
 ### Users table scrolling (#156) — 2 December 2026
 
 User list has visible left/right scroll buttons, a named keyboard-focusable

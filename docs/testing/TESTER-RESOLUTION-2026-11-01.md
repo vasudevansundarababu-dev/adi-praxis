@@ -2,6 +2,19 @@
 
 ## Active request and checkpoint
 
+### Empty staffing board guidance (#149) — 3 December 2026
+
+The empty board now explains that required filters, such as country, can exclude
+an otherwise selected and onboarded expert, and asks the PM to review project
+requirements and re-run match after changes. This is general guidance, not an
+assertion about a particular expert. Eligibility and private excluded-expert
+data remain unchanged. Extended the existing local browser regression to verify
+empty-board guidance before adding synthetic matches, then verify populated
+decline history (1 passed,14.3s). Typecheck, production build and diff check
+passed. Full API suite not repeated for copy-only change. Exact GB/IN excluded
+expert scenario and deployed retest not run. Not deployed; GCP reauthentication
+remains pending. No issue closed.
+
 ### Users permission feedback (#145) — 3 December 2026
 
 Authenticated non-Admin users now receive the existing No access component on

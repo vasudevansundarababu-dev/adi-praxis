@@ -18,7 +18,6 @@ test('staffing board displays prior decline separately from current availability
   const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
   const p = await post('/projects', { templateId: t.id, name: 'Duplicate ' + randomUUID(), distinctTarget: 8, maxPerExpert: 4, tptMinutes: 60, startDate: date(1), endDate: date(30), jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['IN'], required: false }] });
   for (const step of ['submit', 'match', 'opportunity/publish']) await post(`/projects/${p.id}/${step}`);
-  execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-decline.ts', p.id], { stdio: 'pipe' });
   await page.goto('http://localhost:3300/login');
   await page.waitForLoadState('networkidle');
   await page.getByLabel('Email').fill('pagination@e2e.local');
@@ -26,6 +25,10 @@ test('staffing board displays prior decline separately from current availability
   await page.getByRole('button', { name: /sign in/i }).click();
   await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
   await page.goto(`http://localhost:3300/projects/${p.id}/staffing`);
+  await expect(page.getByText('No eligible experts yet.', { exact: false })).toContainText('Required filters, such as country, can exclude an otherwise selected and onboarded expert.');
+  await expect(page.getByText('No eligible experts yet.', { exact: false })).toContainText('Review the project requirements and re-run match');
+  execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-decline.ts', p.id], { stdio: 'pipe' });
+  await page.reload();
   const declined = page.getByRole('row').filter({ hasText: 'Synthetic declined expert' });
   await expect(declined).toContainText('Previously declined: Synthetic: not available this month');
   await expect(declined).toContainText('Available');

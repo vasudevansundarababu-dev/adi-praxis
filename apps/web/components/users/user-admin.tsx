@@ -1,7 +1,7 @@
 'use client';
 
 import { roleLabel, type InternalRole, type InternalUserDto } from '@praxis/shared';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Req, RequiredNote } from '@/components/required';
 import { ActionMessages, input, useAction } from '@/components/supply/action';
 import { TemporaryPassword } from './temporary-password';
@@ -24,6 +24,7 @@ function RoleBoxes({ value, onChange, idPrefix }: { value: InternalRole[]; onCha
 
 /** Admin → Users: add console users with a temporary password, change roles, disable, and reset passwords. */
 export function UserAdmin({ users, meId, signInAt }: { users: InternalUserDto[]; meId: string; signInAt: string }) {
+  const userList = useRef<HTMLDivElement>(null);
   const a = useAction();
   const [issued, setIssued] = useState<Issued | null>(null);
   const [name, setName] = useState('');
@@ -55,7 +56,14 @@ export function UserAdmin({ users, meId, signInAt }: { users: InternalUserDto[];
       {issued && <TemporaryPassword email={issued.email} password={issued.password} signInAt={signInAt} onDone={() => setIssued(null)} />}
       <ActionMessages error={a.error} problems={a.problems} notice={a.notice} />
 
-      <div className="overflow-x-auto card">
+      <div>
+        <p id="users-scroll-help" className="mb-2 text-sm text-fg-muted">More columns may be off-screen. Use the scroll buttons or focus the user list and use the arrow keys.</p>
+        <div className="mb-2 flex gap-2">
+          <button type="button" className="btn btn-secondary" onClick={() => userList.current?.scrollBy({ left: -320 })} aria-controls="users-scroll">Scroll users left</button>
+          <button type="button" className="btn btn-secondary" onClick={() => userList.current?.scrollBy({ left: 320 })} aria-controls="users-scroll">Scroll users right</button>
+        </div>
+      </div>
+      <div id="users-scroll" ref={userList} role="region" aria-label="User list" aria-describedby="users-scroll-help" tabIndex={0} className="max-w-full overflow-x-auto card focus-visible:outline focus-visible:outline-2 focus-visible:outline-link">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface">
             <tr>

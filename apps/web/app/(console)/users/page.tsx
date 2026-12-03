@@ -3,11 +3,14 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { UserAdmin } from '@/components/users/user-admin';
+import { NoAccess } from '@/components/no-access';
 import { apiGet, getCurrentUser } from '@/lib/api';
 
 export const metadata: Metadata = { title: 'Users' };
 
 export default async function UsersPage() {
+  const user = await getCurrentUser();
+  if (user && !user.roles.includes('ADMIN')) return <NoAccess need="Admins" />;
   const [{ status, data }, me] = await Promise.all([apiGet<{ items: InternalUserDto[] }>('/users'), getCurrentUser()]);
   if (status === 403 || !data || !me) notFound();
   const h = await headers();

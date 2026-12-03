@@ -249,6 +249,9 @@ describe('M10a SME supply: partners, Partner API, requisitions and submissions (
       const who = person();
       const id = (await api(la.token, 'POST', `/requisitions/${r1}/candidates`, who)).json().candidateId;
       expect((await api(la.token, 'POST', `/candidates/${id}/withdraw`)).json().states.submission).toBe('WITHDRAWN');
+      const samePartner = await api(la.token, 'POST', `/requisitions/${r1}/candidates`, person({ email: who.email }));
+      expect(samePartner.json().message).toMatch(/can be submitted again from \d{4}-\d{2}-\d{2}/);
+      expect(samePartner.json().message).not.toContain('already submitted for this requisition');
       const cool = await api(lb.token, 'POST', `/requisitions/${r1}/candidates`, person({ email: who.email }));
       expect(cool.json().message).toMatch(/can be submitted again from \d{4}-\d{2}-\d{2}/);
       await db.$executeRaw`UPDATE "PartnerSubmission" SET ended_at = now() - interval '91 days' WHERE id = ${id}::uuid`;
@@ -353,6 +356,11 @@ describe('M10a SME supply: partners, Partner API, requisitions and submissions (
       const audit = await db.auditEvent.findMany({ where: { entityId: ids[0]!, action: 'supply.screen.confirmed_not_met' } });
       expect(audit).toHaveLength(1);
       expect(audit[0]!.actorType).toBe('USER');
+      const reverse = await post(validator, '/partner-submissions/screen-decisions', { submissionIds: ids, decision: 'MEETS', note: 'Try changing a final row' });
+      expect(reverse.statusCode).toBe(409);
+      expect(reverse.json().error).toBe('SCREEN_DECISION_FINAL');
+      expect((await db.partnerSubmission.findMany({ where: { id: { in: ids } } })).every((s) => s.screen === 'CONFIRMED_NOT_MET')).toBe(true);
+      expect(await db.auditEvent.count({ where: { entityId: ids[0]!, action: 'supply.screen.confirmed_not_met' } })).toBe(1);
     });
 
     it('invites: a reminder on day 3, expiry on day 7 (then the link no longer works)', async () => {
@@ -383,6 +391,24 @@ describe('M10a SME supply: partners, Partner API, requisitions and submissions (
       expect(res.statusCode, res.body).toBe(200);
       const s = await db.partnerSubmission.findFirstOrThrow({ where: { requisitionId: r } });
       expect(s).toMatchObject({ channel: 'DIRECT', state: 'INVITED', partnerId: null, enrollmentId: res.json().enrollmentId });
+      const beforeDuplicate = await db.partnerSubmission.count({ where: { requisitionId: r } });
+      const duplicate = await post(c.cookie, `/me/requisitions/${r}/apply`, { experienceSummary: 'Five years of retail KYC and periodic reviews.', experienceYears: 5, country: 'IN', languages: ['en'], consent: true });
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json().error).toBe('ALREADY_SUBMITTED');
+      expect(await db.partnerSubmission.count({ where: { requisitionId: r } })).toBe(beforeDuplicate);
+      expect((await db.partnerSubmission.findUniqueOrThrow({ where: { id: s.id } })).enrollmentId).toBe(res.json().enrollmentId);
+      const confirmed = await post(validator, '/partner-submissions/screen-decisions', { submissionIds: [s.id], decision: 'CONFIRM_NOT_MET', note: 'Below minimum requirements' });
+      expect(confirmed.statusCode, confirmed.body).toBe(200);
+      const frozen = await db.partnerSubmission.findUniqueOrThrow({ where: { id: s.id } });
+      const auditCount = await db.auditEvent.count({ where: { entityId: s.id } });
+      const repeated = await post(validator, '/partner-submissions/screen-decisions', { submissionIds: [s.id], decision: 'CONFIRM_NOT_MET', note: 'Below minimum requirements' });
+      expect(repeated.statusCode, repeated.body).toBe(409);
+      expect(repeated.json().error).toBe('SCREEN_DECISION_FINAL');
+      const reverse = await post(validator, '/partner-submissions/screen-decisions', { submissionIds: [s.id], decision: 'MEETS', note: 'Try changing final Careers row' });
+      expect(reverse.statusCode, reverse.body).toBe(409);
+      expect(reverse.json().error).toBe('SCREEN_DECISION_FINAL');
+      expect(await db.partnerSubmission.findUniqueOrThrow({ where: { id: s.id } })).toEqual(frozen);
+      expect(await db.auditEvent.count({ where: { entityId: s.id } })).toBe(auditCount);
     });
   });
 

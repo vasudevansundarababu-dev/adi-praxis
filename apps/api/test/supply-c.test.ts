@@ -55,12 +55,67 @@ describe('M10c payments: earnings, pay runs, payouts, reconciliation and partner
   });
 
   const post = (cookie: string, url: string, payload: unknown = {}) => app.inject({ method: 'POST', url: `/api/v1${url}`, headers: { cookie, ...idem() }, payload: payload as object });
+  it('preserves cancelled period ranges across repeated rebuilds (#99 #147)', async () => {
+    const periodStart = '2026-02-02';
+    const runs: { id: string; periodStart: string; periodEnd: string }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const built = await post(finance, '/pay-runs', { periodStart });
+      expect(built.statusCode, built.body).toBe(201);
+      runs.push(built.json());
+      expect((await post(finance, `/pay-runs/${built.json().id}/cancel`, { reason: 'Synthetic repeated cancellation' })).statusCode).toBe(200);
+    }
+    for (const original of runs) {
+      const stored = await db.payRun.findUniqueOrThrow({ where: { id: original.id } });
+      expect(stored.status).toBe('CANCELLED');
+      expect(stored.periodStart.toISOString()).toBe(original.periodStart);
+      expect(stored.periodEnd.toISOString()).toBe(original.periodEnd);
+    }
+    expect(payouts.batches.size).toBe(0);
+    const seen: string[] = [];
+    let pageUrl = '/pay-runs?limit=1';
+    for (;;) {
+      const response = await get(finance, pageUrl);
+      expect(response.statusCode).toBe(200);
+      const page = response.json();
+      seen.push(...page.items.map((r: { id: string }) => r.id));
+      if (!page.nextCursor) break;
+      pageUrl = `/pay-runs?limit=1&before=${encodeURIComponent(page.nextCursor)}&beforeId=${page.nextId}`;
+      expect(seen.length).toBeLessThan(4);
+    }
+    expect(new Set(seen)).toEqual(new Set(runs.map((r) => r.id)));
+    const concurrent = await Promise.all([post(finance, '/pay-runs', { periodStart }), post(finance, '/pay-runs', { periodStart })]);
+    expect(concurrent.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+    expect(await db.payRun.count({ where: { clientId, periodStart: new Date(periodStart), status: { not: 'CANCELLED' } } })).toBe(1);
+  });
   const put = (cookie: string, url: string, payload: unknown) => app.inject({ method: 'PUT', url: `/api/v1${url}`, headers: { cookie, ...idem() }, payload: payload as object });
   const get = (cookie: string, url: string) => app.inject({ method: 'GET', url: `/api/v1${url}`, headers: { cookie } });
   const webhook = (event: Parameters<MockPayoutProvider['signed']>[0], secret?: string) => {
     const { body, headers } = payouts.signed(event, secret);
     return app.inject({ method: 'POST', url: '/api/v1/integrations/trolley/webhook', headers, payload: body });
   };
+
+  it('pages beyond 60 pay runs, retains cancelled runs and never includes another tenant', async () => {
+    const other = await db.client.create({ data: { name: 'Pagination other tenant' } });
+    const start = Date.UTC(2026, 0, 5);
+    const rows = Array.from({ length: 66 }, (_, i) => ({ clientId, periodStart: new Date(start - i * 7 * 86_400_000), periodEnd: new Date(start - (i - 1) * 7 * 86_400_000), status: i === 65 ? 'CANCELLED' as const : 'DRAFT' as const }));
+    await db.payRun.createMany({ data: rows });
+    await db.payRun.create({ data: { ...rows[0]!, clientId: other.id } });
+    const firstResponse = await get(finance, '/pay-runs');
+    expect(firstResponse.statusCode).toBe(200);
+    const first = firstResponse.json();
+    expect(first.items).toHaveLength(60);
+    expect(first.nextCursor).toBe(rows[59]!.periodStart.toISOString());
+    const secondResponse = await get(finance, `/pay-runs?before=${encodeURIComponent(first.nextCursor)}`);
+    expect(secondResponse.statusCode).toBe(200);
+    const second = secondResponse.json();
+    expect(second.items).toHaveLength(6);
+    expect(second.nextCursor).toBeNull();
+    expect(second.items[5].status).toBe('CANCELLED');
+    expect(new Set([...first.items, ...second.items].map((r: { id: string }) => r.id)).size).toBe(66);
+    expect([...first.items, ...second.items].map((r: { periodStart: string }) => r.periodStart)).toEqual(rows.map((r) => r.periodStart.toISOString()));
+    for (const query of ['limit=0', 'limit=101', 'limit=1.5', 'before=invalid']) expect((await get(finance, `/pay-runs?${query}`)).statusCode).toBe(400);
+    expect((await get(finance, '/pay-runs?limit=1')).json().items).toHaveLength(1);
+  });
   const drain = async (name: string) => {
     for (const ev of await db.outboxEvent.findMany({ where: { name: name as never }, orderBy: { createdAt: 'asc' } })) await processDomainEvent(db, handlers, ev.id);
   };

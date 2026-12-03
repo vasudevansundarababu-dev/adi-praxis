@@ -33,6 +33,7 @@ export const MatchItemDto = z.object({
   /** PROPOSED: waiting for the candidate to accept (FLOW2 C08). ASSIGNED: accepted. */
   status: z.enum(['AVAILABLE', 'PROPOSED', 'ASSIGNED']),
   assignmentId: z.string().uuid().nullable(),
+  lastDecline: z.object({ reason: z.string().nullable(), at: z.string().nullable() }).nullable().optional(),
 });
 export type MatchItemDto = z.infer<typeof MatchItemDto>;
 

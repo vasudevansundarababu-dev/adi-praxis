@@ -131,6 +131,10 @@ export async function listMatches(db: Db | Tx, projectId: string, warnings: stri
     db.projectAssignment.findMany({ where: { projectId, releasedAt: null }, include: { smeAssignment: true } }),
   ]);
   const byCandidate = new Map(assignments.map((a) => [a.candidateId, a]));
+  // History is scoped to this authorized project/client, independent of active headcount.
+  const declines = await db.smeAssignment.findMany({ where: { projectId, clientId: p.clientId, status: 'DECLINED', smeUserId: { in: rows.map((r) => r.candidate.smeUserId) } }, orderBy: [{ respondedAt: 'desc' }, { id: 'desc' }], select: { smeUserId: true, declineReason: true, respondedAt: true } });
+  const latestDecline = new Map<string, typeof declines[number]>();
+  for (const d of declines) if (!latestDecline.has(d.smeUserId)) latestDecline.set(d.smeUserId, d);
   const accepted = assignments.filter((a) => !a.smeAssignment || ['ACCEPTED', 'HANDED_OFF'].includes(a.smeAssignment.status)).length;
   const proposed = assignments.filter((a) => a.smeAssignment?.status === 'PROPOSED').length;
   const items: MatchItemDto[] = rows.map((r) => ({
@@ -148,6 +152,7 @@ export async function listMatches(db: Db | Tx, projectId: string, warnings: stri
     lastValidatedAt: r.candidate.lastValidatedAt?.toISOString() ?? null,
     status: !byCandidate.has(r.candidateId) ? 'AVAILABLE' : byCandidate.get(r.candidateId)!.smeAssignment?.status === 'PROPOSED' ? 'PROPOSED' : 'ASSIGNED',
     assignmentId: byCandidate.get(r.candidateId)?.id ?? null,
+    lastDecline: latestDecline.has(r.candidate.smeUserId) ? { reason: latestDecline.get(r.candidate.smeUserId)!.declineReason, at: latestDecline.get(r.candidate.smeUserId)!.respondedAt?.toISOString() ?? null } : null,
   }));
   const required = p.requiredWorkers ?? 0;
   return {

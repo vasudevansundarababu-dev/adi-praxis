@@ -2459,7 +2459,8 @@ model PayRun {
 
   items PayoutItem[]
 
-  @@unique([clientId, periodStart])
+  // Active-week uniqueness is enforced by a partial unique index in SQL.
+  @@index([clientId, periodStart])
 }
 
 enum PayoutItemStatus {

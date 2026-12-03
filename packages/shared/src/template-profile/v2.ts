@@ -74,6 +74,18 @@ export const GRADER_KINDS = ['field_match', 'rule_engine', 'trace', 'state', 'ev
 export type GraderKind = (typeof GRADER_KINDS)[number];
 
 /**
+ * D-197 (E-032, the coordinator for the owner, 3 Dec 2026): what a grader kind checks, in the expert's words, shown beside
+ * a criterion the author grades with it (the SME's Rubric tab, the reviewer's read view). A criterion the template checks
+ * itself shows the template's own summary instead. Only kinds whose meaning has been settled are listed.
+ */
+export const GRADER_KIND_HELP: Partial<Record<GraderKind, string>> = {
+  evidence: 'Found the data: the decisive records were returned by a query or screen before the answer, and before declaring a gap the agent searched where the missing record would be.',
+};
+/** The help for a grader kind, or null (an unknown or unchosen kind has none). */
+export const graderKindHelp = (kind: unknown): string | null =>
+  typeof kind === 'string' && Object.prototype.hasOwnProperty.call(GRADER_KIND_HELP, kind) ? (GRADER_KIND_HELP[kind as GraderKind] ?? null) : null;
+
+/**
  * contracts-e022 addendum A1 (agreed 1 Dec 2026 by Studio, the RL Gym and Authoring, on the owner's R-19 decision "Both:
  * (b) now, build (a)"): a template's critical failure may carry the check that grades it. Studio writes it at release,
  * summary included; the RL Gym's grader-kinds framework owns the params vocabulary. Authoring stores it as given, carries

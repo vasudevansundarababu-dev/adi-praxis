@@ -1,4 +1,4 @@
-import { TemplateProfileV2Schema } from '@praxis/shared';
+import { GRADER_KIND_HELP, TemplateProfileV2Schema } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SectionsReadView } from '@/components/forge/sections-read-view';
@@ -95,5 +95,20 @@ describe('D-191: the PM reads C1’s trigger values and the template’s check',
     expect(a11yProblems(m)).toEqual([]);
     const without = renderToStaticMarkup(<SectionContentPanel projectId="p" data={{ ...data, declaredScale: { ...data.declaredScale!, criterionChecks: undefined } }} />);
     expect(without).not.toContain('data-criterion-checks');
+  });
+});
+
+describe('D-197 (E-032): the reviewer reads what the evidence criterion checks', () => {
+  it('a criterion the author grades by evidence carries “found the data”; the template’s C1 and other kinds don’t', () => {
+    const out = structuredClone(OUTPUT);
+    out.sections.rubric.criteria[1] = { criterionId: 'C2', text: 'Evidence and SOP (TEST).', points: 50, award: 'all_or_zero', grader: { kind: 'evidence' } };
+    const m = renderToStaticMarkup(<SectionsReadView form={FORM} output={out} ctx={{ sops: [], profiles: [] }} />);
+    // One help, on C2's row; C1 (an earlier pick of evidence) is graded by the template's check, in its words.
+    expect([...m.matchAll(/data-grader-help="([a-z_]+)"/g)].map((x) => x[1])).toEqual(['evidence']);
+    expect(text(m)).toContain(`Evidence and SOP (TEST). 50 evidence ${GRADER_KIND_HELP.evidence}`);
+    expect(text(m)).toContain(`field match Checked by the template: ${C1_CHECK.summary}`);
+    expect(a11yProblems(m)).toEqual([]);
+    // judge has no help yet.
+    expect(renderToStaticMarkup(<SectionsReadView form={FORM} output={OUTPUT} ctx={{ sops: [], profiles: [] }} />)).not.toContain('data-grader-help');
   });
 });

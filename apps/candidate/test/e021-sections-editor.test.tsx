@@ -1,4 +1,4 @@
-import { keyOutputFields, SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
+import { GRADER_KIND_HELP, keyOutputFields, SECTION_KIND_HELP, TemplateProfileV2Schema, type TaskContextV2, type TemplateProfileV2 } from '@praxis/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentView, caseWithFixture, contentEmpty, SectionsEditor, tabStatus, taskTabsOf } from '@/components/work/sections-editor';
@@ -404,6 +404,26 @@ describe('D-196: a new rubric starts from the template, and only the template se
     expect(grader(m, 1)).toContain('<option value="evidence" selected="">evidence</option>');
     expect(m).toMatch(/id="rubric-pass" type="number" class="[^"]*" value="70"/);
     expect(text(m)).toContain('Add a criterion');
+  });
+
+  it('D-197 (E-032): a criterion graded by evidence says what evidence checks (“found the data”); other kinds, an unchosen kind and the template’s C1 say nothing more', () => {
+    const own = {
+      criteria: [
+        // C1 is the template's: its check's own words, even with an earlier pick of evidence.
+        { criterionId: 'C1', text: 'Scenario verification (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } },
+        { criterionId: 'C2', text: 'Evidence and SOP (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } },
+        { criterionId: 'C3', text: 'Priority and disposition (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'field_match' } },
+        { criterionId: 'C4', text: 'Handoff or case state (TEST).', points: 25, award: 'all_or_zero' },
+      ],
+      passMark: 75,
+      criticalFailures: [],
+    };
+    const m = screen(own);
+    expect([...m.matchAll(/data-grader-help="([a-z_]+)"/g)].map((x) => x[1])).toEqual(['evidence']);
+    const row = m.match(/data-criterion="C2"[\s\S]*?(?=data-criterion="C3")/)![0];
+    expect(text(row)).toContain(`How it is graded: ${GRADER_KIND_HELP.evidence}`);
+    expect(text(m)).toContain('How it is checked: The decision equals the key (TEST).');
+    expect(a11yProblems(m)).toEqual([]);
   });
 });
 

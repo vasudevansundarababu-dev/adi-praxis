@@ -4278,3 +4278,61 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **Not exercised:**
     - Saving on open, in a browser. The SME app's tests have no DOM, so the effect doesn't run in them; the effect's logic is the tested `rubricFillV2`.
     - A live model run with the new prompt.
+
+## D-197: C2's help text ("found the data", E-032), and what UC2–UC4 need from Authoring before the code freeze (owner, 3 Dec 2026)
+- **Why:** the owner's decision of 3 Dec, relayed by the coordinator: one build round covers UC1–UC4, then the code freezes. The owner then authors UC1, UC2, UC3 and UC4 through the document route, with no code changes in between. Authoring was asked to make sure the one deploy holds:
+  1. 2df85e49 (D-195, D-196);
+  2. C2's help text for E-032;
+  3. anything UC2–UC4's templates need that the UC1 path didn't exercise.
+- **What changed: C2's help text.**
+  - `GRADER_KIND_HELP` and `graderKindHelp` (shared) say what a grader kind checks, in the expert's words. Only evidence has one, in E-032's terms: "Found the data: the decisive records were returned by a query or screen before the answer, and before declaring a gap the agent searched where the missing record would be."
+  - It follows the kind, not the id. It shows beside any criterion the author grades by evidence: C2 in UC1, UC2 and UC4. UC3's C2 is the amounts (field_match), so it has none.
+  - **SME Rubric tab:** "How it is graded: …" under "Graded by".
+  - **Reviewer's read view** (the PM in the console, the expert reviewer): under the kind in the "Graded by" column.
+  - A criterion the template checks itself shows the template's own summary instead, as before (D-191).
+  - Nothing new goes to the RL Gym: it grades by kind, and the export is unchanged.
+- **The UC2–UC4 check (read-only).**
+  - **What could be read:**
+    - the released templates in Authoring, with their worked examples: UC1 v3, UC2 I01-US v1 (released 3 Dec 10:57 CST), TEST UC2/UC3/UC4;
+    - the four keys files the design runs copied to Authoring's keys-in: UC1 e8756fd6, UC2 1f1965e5, UC3 e4c53d9f (v3), UC4 c4c326f5 (v3);
+    - the design runs' v3 and v4 notes.
+  - **Not readable:** the UC3 and UC4 v4 bundles. Studio's API answers 401 to reads, and the design runs' folder is off-limits to this session.
+  - **The card, dry run** (each worked example given as the model's answer, through the card's post-processing, applied to an empty task):
+    - UC1 v3: 30 items, 0 differences.
+    - UC2 I01-US v1: 29 items, 0 dropped, 0 differences. That covers 11 decision points over 6 conditional SOPs, steps with several SOPs, points with a rule only, and records naming H02 and H03.
+    - UC2 in job mode: the proposed cases are left out, as D-194 says.
+    - TEST UC2, UC3 and UC4: 8 items each, 0 differences.
+  - **Keys:** all four files load with 0 problems (240, 170, 150 and 200 rows).
+    - The scripts include approval.request, report.submit, submission.lookup, evidence.request, and handoff.send at call 2. Answers with members beyond status go whole.
+    - UC3's 15 report fields, 8 of them nullable, go with the nulls written out.
+  - **The v4 shapes** (from the notes, with TEST values): E-032's `expected_search`, UC4's provisional `time_layer`, and answers as objects with error and case ids.
+    - All of them load.
+    - `expected_search` and `time_layer` are kept with each case in the approved record, grader-only. The export doesn't send them: they aren't in the RL Gym's task_cases contract.
+    - The Admin's load message lists them as "not sent to the RL Gym".
+  - **More than one conditional SOP:** covered by D-196 (one point per SOP). UC3's five are now pinned by a test.
+  - **UC3's worked example** gives the primary SOP (RPT-01) to a step with no conditional SOP.
+    - A decision point leads to a conditional SOP (contracts-e022 §7). So the card keeps the point without an SOP and says so, and the check says the same for a typed one.
+    - The primary reaches the agent in full anyway. Not changed.
+  - **Time-layer fields on the task form:** none in any released template. The notes put the time layer in the keys (`clock_now`, `time_layer`) and in Studio's environment (`available_at`).
+    - If Studio adds a form field for it, the field must use one of Authoring's 12 field types, or Authoring refuses the release ("unsupported field type").
+    - A date field holds YYYY-MM-DD. A date and time would be text.
+- **Open: the coordinator's call, before the freeze.**
+  - **E-032's `expected_search` and UC4's `time_layer`:** if the RL Gym grades them from Authoring's export, the task_cases contract needs their field names.
+    - The RL Gym's import checks each case's key parts and refuses output fields outside the contract.
+    - Whether it takes these two is its contract's call, so Authoring doesn't send them.
+  - **The UC3 and UC4 v4 bundles:** a copy without keys in the shared notes folder, or a release to Authoring, would let the card's dry run cover them.
+- **Not changed:** the card, the prompt (`v2-document-draft/6`), the export, the keys contract and the checks. No migration.
+- **Tested:**
+  - **Shared (`d197-grader-help`, 2 tests):** the evidence help in E-032's terms, the only kind with one; `graderKindHelp` gives nothing for other kinds, an unchosen kind, or inherited names.
+  - **API (`d197-uc2-uc4-shapes`, 2 tests):** the v4 key shapes load; answers and nulls are exported; the search and time layer stay with the record; a held row waits.
+  - **API (`e027-document-draft`, 1 test):** five conditional SOPs are each reached, and the primary on a step is left out and said.
+  - **SME app (`e021-sections-editor`, 1 test):** the evidence help sits on C2's row only, not on the template's C1 or on other kinds.
+  - **Console (`d191-criterion-checks`, 1 test):** the read view shows the help beside an evidence criterion only.
+  - **Mutation check:** undoing any of the three changes fails a new test. The three are the SME tab's help, the read view's help, and the own-name guard in `graderKindHelp`.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 164 files, 1,711 passed, 6 skipped.
+    - Shared: 45 files, 588 passed.
+    - SME app: 27 files, 192 passed.
+    - Console: 77 files, 386 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:** the help on a live screen in a browser (the apps' tests render without a DOM); the real UC3 and UC4 v4 bundles.

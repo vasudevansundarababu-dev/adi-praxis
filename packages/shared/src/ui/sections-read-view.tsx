@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { ItemField } from '../template-profile';
-import { agentViewV2, keyOutputFields, keyOutputsText, sectionValue, taskSectionsOf, templateControlOf, templateCriterionCheckOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
+import { agentViewV2, graderKindHelp, keyOutputFields, keyOutputsText, sectionValue, taskSectionsOf, templateControlOf, templateCriterionCheckOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
 
 /**
  * E-021: a task written in a template's own sections (v2 form), as a reviewer reads it (the PM in the console, the
@@ -161,6 +161,11 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                             {checked ? (
                               <span className="block text-xs text-fg-muted" data-criterion-check={checked.id}>
                                 Checked by the template: {checked.check.summary}
+                              </span>
+                            ) : graderKindHelp(x.grader?.kind) ? (
+                              // D-197 (E-032): what the author's chosen kind checks.
+                              <span className="block text-xs text-fg-muted" data-grader-help={x.grader?.kind}>
+                                {graderKindHelp(x.grader?.kind)}
                               </span>
                             ) : null}
                           </td>

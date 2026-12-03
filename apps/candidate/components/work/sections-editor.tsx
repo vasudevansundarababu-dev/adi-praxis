@@ -14,6 +14,7 @@ import {
   decisionsOf,
   emptyTaskOutputV2,
   GRADER_KINDS,
+  graderKindHelp,
   hasBuiltInScreen,
   HIDDEN_KINDS,
   isAgentAnswerField,
@@ -569,10 +570,18 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
                 <span className="font-medium text-fg">How it is checked:</span> {t.check.summary}
               </p>
             ) : (
-              <div>
-                <Label text="Graded by *" htmlFor={`cr-${i}-grader`} />
-                {graderSelect(`cr-${i}-grader`, c.grader?.kind ?? '', (k) => at(i, { grader: { kind: k as RubricCriterion['grader']['kind'] } }))}
-              </div>
+              <>
+                <div>
+                  <Label text="Graded by *" htmlFor={`cr-${i}-grader`} />
+                  {graderSelect(`cr-${i}-grader`, c.grader?.kind ?? '', (k) => at(i, { grader: { kind: k as RubricCriterion['grader']['kind'] } }))}
+                </div>
+                {/* D-197 (E-032): what the chosen kind checks, e.g. evidence's "found the data". */}
+                {graderKindHelp(c.grader?.kind) && (
+                  <p className="text-xs text-fg-muted md:col-span-4" data-grader-help={c.grader?.kind}>
+                    <span className="font-medium text-fg">How it is graded:</span> {graderKindHelp(c.grader?.kind)}
+                  </p>
+                )}
+              </>
             );
           })()}
           {award === 'anchored' && (

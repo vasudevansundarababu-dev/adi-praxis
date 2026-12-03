@@ -862,6 +862,36 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
       expect(PROPOSE_SYSTEM).toContain('"sopId": "<one conditional SOP id, or empty>"');
     });
 
+    it('D-197 (UC3): five conditional SOPs, each reached; a step a document leads to the primary SOP keeps its point without an SOP, and says so', async () => {
+      const { uc2Profile } = await import('./e021-fixtures');
+      registerProfileV2(uc2Profile());
+      const f = profileV2ById(UC2_PROFILE_ID)!;
+      const FIVE = ['RPT-CLOCK', 'RPT-RETURN', 'SUBMIT-VERIFY', 'ACK-RECONCILE', 'CORRECT-REPORT'];
+      const c5: TaskContextV2 = { ...ctx, sops: [...ctx.sops, ...['RPT-01', ...FIVE].map((sopId) => ({ sopId, title: `${sopId} (TEST)`, version: 1 }))] };
+      const r = itemsFromProposal(f, c5, {
+        sop: { tab: 'sop_links', primary: 'RPT-01', conditional: FIVE, source: { kind: 'sop', ref: 'RPT-01' } },
+        decisionPoints: [
+          // UC3's worked example gives a step with no conditional SOP the primary.
+          { tab: 'decisions', step: 'Step 1: open the report (TEST)', sopId: 'RPT-01', record: ['the report'] },
+          { tab: 'decisions', step: 'Step 2: set the clock (TEST)', sopId: 'RPT-CLOCK', record: [] },
+          { tab: 'decisions', step: 'Step 3: a returned payment (TEST)', sopId: 'RPT-RETURN', record: [] },
+          { tab: 'decisions', step: 'Step 4: submit and reconcile (TEST)', sopIds: ['SUBMIT-VERIFY', 'ACK-RECONCILE'], record: ['the receipt'] },
+          { tab: 'decisions', step: 'Step 5: correct (TEST)', sopId: 'CORRECT-REPORT', record: [] },
+        ],
+      });
+      expect(points(r).map((i) => [(i.value as { step: string }).step.slice(0, 7), (i.value as { sopId?: string }).sopId ?? null])).toEqual([
+        ['Step 1:', null],
+        ['Step 2:', 'RPT-CLOCK'],
+        ['Step 3:', 'RPT-RETURN'],
+        ['Step 4:', 'SUBMIT-VERIFY'],
+        ['Step 4:', 'ACK-RECONCILE'],
+        ['Step 5:', 'CORRECT-REPORT'],
+      ]);
+      expect(r.dropped).toContain('Decision point “Step 1: open the report (TEST)”: RPT-01 isn’t one of the proposed conditional SOPs, so it was left out.');
+      const out = applyDocItems(f, null, r.items, c5.rubricDefaults);
+      expect(taskProblemsV2(f, out, c5).filter((p) => /no decision point leads to|is not one of this task’s conditional SOPs/.test(p.message))).toEqual([]);
+    });
+
     it('a criterion the template checks takes the check’s kind; any other only a kind the template allows, never a default; the model is told which the template checks', async () => {
       const { uc2Profile } = await import('./e021-fixtures');
       const C1 = { kind: 'field_match', params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }] }, summary: 'Trigger result equals the key (TEST).' };

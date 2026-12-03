@@ -1,5 +1,5 @@
 import { evaluatorMap, JOINT_TEMPLATE_SPEC, jointTemplateSpec, jointToolIds } from '../anvil/joint-template';
-import { caseKeysOf, jobView } from './case-keys';
+import { caseKeysOf, caseScriptOverridesFor, jobView } from './case-keys';
 import { stepToolChecks } from '../anvil/tool-binding';
 import { agentViewV2 } from '@praxis/shared';
 import { formV2Of } from '../projects/setup';
@@ -60,9 +60,11 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
   // do not apply to it.
   const formV2 = task.taskType === 'AUTHORING' ? await formV2Of(tx, project.template) : null;
   // D-194: a job task is checked with its cases, built from its case keys (server-side; the SME's output has none).
-  const job = formV2 && !opts.skipV2Checks ? jobView(formV2, output, await caseKeysOf(tx, task.id)) : null;
+  // D-198: and each case with its dataset version's clock and v2 script (or the PM's override), as approval records it.
+  const ctxV2 = formV2 && !opts.skipV2Checks ? await taskContextV2(tx, project.clientId, project, formV2) : null;
+  const job = formV2 && ctxV2 ? jobView(formV2, output, await caseKeysOf(tx, task.id), { ctx: ctxV2, overrides: await caseScriptOverridesFor(tx, task.id) }) : null;
   const checks: TaskCheck[] = formV2
-    ? [...(!job ? [] : taskChecksV2(formV2, job.output, await taskContextV2(tx, project.clientId, project, formV2), job.opts)), ...draftingChecks(task)]
+    ? [...(!job || !ctxV2 ? [] : taskChecksV2(formV2, job.output, ctxV2, job.opts)), ...draftingChecks(task)]
     : [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
   const chat = chatOf(task);
   if (task.taskType === 'AUTHORING' && project.authoringExperience) checks.push({id:'authoring.consent',section:'W06',ok:!!chat.consent && !!chat.humanOnly,message:'Accept human-authorship terms and review this revision before submission'});

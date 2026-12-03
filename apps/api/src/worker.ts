@@ -28,6 +28,8 @@ import { processPartnerWebhooks } from './supply/webhooks';
 import { remindAndExpireInvites } from './supply/submissions';
 import { defaultTutorialPipeline, tutorialVideoHandler } from './forge/tutorial-video';
 import { loadUploadedProfiles } from './templates/uploaded-profiles';
+import { loadWaitingCaseScripts } from './anvil/case-scripts';
+import { StudioClient, studioConnected } from './anvil/studio-client';
 
 /** praxis-worker: publishes the outbox and runs domain-event handlers. */
 const config = loadConfig();
@@ -92,7 +94,17 @@ async function sweepJob() {
   const r = await sweepBundles(db, defaultBundleObjectStore(config));
   log('info', 'bundle sweep', { scanned: r.scanned, deleted: r.deleted.length });
 }
-const maintenance = createMaintenanceWorker(db, connection, log, undefined, { ...supplyJobs, [BUNDLE_SWEEP_JOB]: sweepJob });
+// D-198 (Studio v6, the time layer): every minute, fetch and verify the case scripts of dataset versions that wait for them
+// (a version waits from 1 minute up to an hour between tries while Studio is down).
+const CASE_SCRIPTS_JOB = 'case-scripts-load';
+const studioSettings = { apiUrl: config.STUDIO_API_URL, key: config.STUDIO_INBOX_KEY, tenantId: config.STUDIO_TENANT_ID, actorId: config.STUDIO_ACTOR_ID, actorRoles: config.STUDIO_ACTOR_ROLES };
+const caseScriptsStudio = studioConnected(studioSettings) ? new StudioClient(studioSettings) : null;
+const caseScriptsQueue = await scheduleRecurring(connection, [{ name: CASE_SCRIPTS_JOB, everyMs: 60_000 }]);
+async function caseScriptsJob() {
+  const tried = await loadWaitingCaseScripts(db, caseScriptsStudio);
+  if (tried) log('info', 'case scripts load', { tried });
+}
+const maintenance = createMaintenanceWorker(db, connection, log, undefined, { ...supplyJobs, [BUNDLE_SWEEP_JOB]: sweepJob, [CASE_SCRIPTS_JOB]: caseScriptsJob });
 maintenance.on('failed', (job, err) => log('error', 'maintenance job failed', { job: job?.name, err: String(err), alert: true }));
 // Queue depth every minute: the backlog alert (M8) is a log-based metric on these entries.
 const depthTimer = setInterval(async () => {
@@ -113,6 +125,7 @@ async function shutdown() {
   await maintenanceQueue?.close();
   await supplyQueue?.close();
   await sweepQueue.close();
+  await caseScriptsQueue.close();
   clearInterval(depthTimer);
   clearInterval(formsTimer);
   health?.close();

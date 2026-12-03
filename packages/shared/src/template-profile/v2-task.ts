@@ -1,6 +1,7 @@
 import { isEmpty, itemFieldsOf, sectionFieldProblems } from './helpers';
 import type { TemplateProfileField } from './schema';
 import { caseKeyOutputFields, caseOutputProblems, keyOutputFields, type CaseScenario } from './criterion-checks';
+import { caseClockLocal, caseScriptV2Problems, profileTimeZone, type CaseScriptsView, type CaseScriptV2 } from './case-script-v2';
 import { controlsAllChecked, declaresDecision, GRADER_KINDS, projectSectionsOf, taskSectionsOf, templateControlOf, templateCriterionCheckOf, templateSectionsOf, templateToolIds, type GraderKind, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
@@ -86,6 +87,13 @@ export interface TaskCase {
     job?: { route?: string; queue?: string | null; handoffStatus?: string | null; sample?: boolean; held?: 'needs_time_layer'; extra?: Record<string, unknown> };
   };
   script: ScriptStep[];
+  /**
+   * D-198 (Studio v6, the time layer): the case's v2 script when its fixture's dataset version has case scripts: Studio's
+   * (pinned by the manifest's script_sha256) or a PM's override for this task. The server sets it, with the case's clock,
+   * wherever it checks, approves or exports a task (one source: the SME never types either); the RL Gym gets `script`
+   * exactly as here, and `script` above stays empty.
+   */
+  caseScript?: { source: 'dataset' | 'override'; sha256: string; script: CaseScriptV2 };
 }
 export interface RubricAnchor {
   points: number;
@@ -215,6 +223,13 @@ export interface DatasetVersionView {
   workItems?: Record<string, { label: string; value: string }[]>;
   /** D-193 (the C1 contract's §9): per case, its alert scenario and that scenario's checks (`cases[].scenario`). */
   caseScenarios?: Record<string, CaseScenario>;
+  /** D-198: per case, its variant when Studio's manifest gives it (`cases[].variant`). */
+  caseVariants?: Record<string, string>;
+  /**
+   * D-198 (Studio v6, the time layer): the version's case scripts, when its manifest pins them (`cases[].script_sha256`,
+   * `cases[].clock_now`): each case's clock, v2 script and Studio's timeline, as Authoring fetched and verified them.
+   */
+  caseScripts?: CaseScriptsView;
 }
 
 /**
@@ -226,6 +241,18 @@ export function caseScenarioFor(ctx: Pick<TaskContextV2, 'dataset'> | null | und
   const v = ctx.dataset.versions.find((x) => x.version === fixture.datasetVersion);
   if (!v) return undefined;
   return v.caseScenarios?.[fixture.caseId] ?? null;
+}
+
+/**
+ * D-198: the time zone of the task's profile (the one its facts name, else the project's only confirmed profile), in
+ * which a dataset clock with an offset must be a time; null when there is none to read.
+ */
+export function taskTimeZoneOf(form: TemplateProfileV2, output: unknown, ctx: Pick<TaskContextV2, 'profiles'> | null | undefined): string | null {
+  if (!ctx) return null;
+  const facts = taskSectionsOf(form).find((s) => s.kind === 'facts');
+  const key = facts ? str(sectionValue(output, facts.key).profileKey) : '';
+  const p = key ? ctx.profiles.find((x) => x.key === key) : ctx.profiles.length === 1 ? ctx.profiles[0] : undefined;
+  return profileTimeZone(p?.body);
 }
 
 /**
@@ -483,6 +510,8 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
   const factsSec = taskSectionsOf(form).find((s) => s.kind === 'facts');
   const profileKey = factsSec ? str(sectionValue(output, factsSec.key).profileKey) : '';
   const profileEntity = profileKey ? (ctx?.profiles.find((x) => x.key === profileKey)?.entity ?? null) : null;
+  // D-198: the time zone a dataset clock (with its offset) must be a time in: the task's profile's.
+  const timeZone = taskTimeZoneOf(form, output, ctx);
   // D-160 (contracts-e022 §8, agreed with Studio and the RL Gym): a case's critical controls name the task's rubric
   // critical failures (the template's own and the author's); the rules that apply to a case are rule or SOP ids of the
   // library revision. When the rubric scores the rules the agent cites (rules_cited), every case says which apply ([] for
@@ -606,6 +635,17 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
               else if (!v.caseIds.includes(f.caseId)) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} is not in ${f.datasetAlias} version ${f.datasetVersion}`);
               else if (profileEntity && v.caseEntities[f.caseId] && v.caseEntities[f.caseId] !== profileEntity) push(s.key, `${at}.baseFixture`, `${name}: fixture ${f.caseId} belongs to ${v.caseEntities[f.caseId]}, but this task’s profile is ${profileEntity}; choose one of ${profileEntity}’s fixtures`);
               else if (stage === 'approval' && !/^[0-9a-f]{64}$/.test(v.caseHashes[f.caseId] ?? '')) push(s.key, `${at}.baseFixture`, `${name}: Studio’s ${f.datasetAlias} version ${f.datasetVersion} gives no fingerprint for fixture ${f.caseId}, which the benchmark needs`, 'template');
+              // D-198 (Studio v6, the time layer): the version's case scripts give the case its clock and script (one source).
+              const tl = ds && v && f.datasetAlias === ds.alias ? v.caseScripts : undefined;
+              if (tl) {
+                const where = `${f.datasetAlias} version ${f.datasetVersion}`;
+                if (tl.state === 'waiting') push(s.key, `${at}.baseFixture`, `${name}: the case scripts of ${where} haven’t loaded from Studio yet${tl.note ? ` (${tl.note})` : ''}; the PM can load them again`, 'pm');
+                else if (tl.state === 'refused') push(s.key, `${at}.baseFixture`, `${name}: Studio’s case scripts of ${where} were refused${tl.note ? ` (${tl.note})` : ''}; Studio must serve them as its manifest pins them`, 'template');
+                else {
+                  const clockNow = tl.cases?.[f.caseId]?.clockNow;
+                  if (clockNow && timeZone && !caseClockLocal(clockNow, timeZone)) push(s.key, `${at}.clock`, `${name}: the dataset gives fixture ${f.caseId} the clock ${clockNow}, which isn’t a time in the profile’s time zone (${timeZone}); Studio must correct it`, 'template');
+                }
+              }
             }
           }
           if (!str(k.change)) push(s.key, `${at}.change`, `${name}: describe the fixture change`);
@@ -659,6 +699,13 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
             else if (tools && !tools.includes(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1} names ${str(sc.operationId)}, which is not one of the template’s tools`);
             else if (refused.has(str(sc.operationId))) push(s.key, `${at}.script[${j}]`, `${name}: scripted response ${j + 1}: the agent may not perform ${str(sc.operationId)}; the environment refuses it before any script, so it has no scripted response`);
           });
+          // D-198: the case's v2 script (the dataset's, or the PM's override for this task): its tools are the template's.
+          if (k.caseScript !== undefined) {
+            const cs = isObj(k.caseScript) ? k.caseScript : null;
+            const override = cs?.source === 'override';
+            if (!cs || !isObj(cs.script)) push(s.key, `${at}.caseScript`, `${name}: the case script is not a script`, 'template');
+            else for (const p of caseScriptV2Problems(cs.script, { strict: override, tools, refused })) push(s.key, `${at}.caseScript`, `${name}: ${override ? 'the PM’s script for this task' : 'the dataset’s script'}: ${p}`, override ? 'pm' : 'template');
+          }
           const calls = new Set<string>();
           script.forEach((sc) => {
             if (!isObj(sc)) return;

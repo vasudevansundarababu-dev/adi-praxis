@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { InputsBinding, sectionOf, taskTitleV2 } from '@praxis/shared';
+import { InputsBinding, isOffsetDateTime, sectionOf, taskTitleV2 } from '@praxis/shared';
 import type { Prisma } from '@prisma/client';
+import { caseScriptPinsOf, prepareCaseScripts, recordCaseScripts, type CaseScriptsPrepared } from '../anvil/case-scripts';
 import { jcsSha256 } from '../anvil/jcs';
 import { rlgymTemplateRef } from '../anvil/rlgym-export';
 import type { InboxItemBody, StudioClient, StudioResult } from '../anvil/studio-client';
@@ -23,6 +24,7 @@ import { ownTask } from './work';
  * Every attempt is kept (append-only); the PM sees each one and can send again one that didn't reach Studio.
  */
 const SERVICE = { roles: [] as const, apiClient: 'ANVIL' as const };
+const ContentIdParam = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/);
 const Raise = z.object({ wanted: z.string().trim().min(10).max(4000), example: z.string().trim().max(4000).optional(), caseHint: z.string().trim().max(200).optional() }).strict();
 
 /** The request body (contracts-e022 §13 with Authoring's review: project and case hint). */
@@ -109,6 +111,30 @@ export const edgeCaseRequestRoutes: FastifyPluginAsyncZod<{ db: Db; studio: Stud
     };
   });
 
+  // D-198 (Studio v6, the time layer): a PM or Admin loads a dataset version's case scripts from Studio again, now (the
+  // worker retries a waiting version on its own). A loaded version stays as it is.
+  app.post('/projects/:projectId/case-scripts/load', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: z.object({ projectId: z.string().uuid() }), body: z.object({ alias: ContentIdParam, version: z.number().int().min(1) }).strict() } }, async (req, reply) => {
+    // Studio is asked after the idempotency check and outside the transaction (a replay never asks it again).
+    await runCommandPrepared<CaseScriptsPrepared, unknown>(
+      db,
+      req,
+      reply,
+      async (actor) => {
+        const p = await policyProject(db, actor, req.params.projectId);
+        const dv = await db.studioDatasetVersion.findUnique({ where: { clientId_alias_version: { clientId: p.clientId, alias: req.body.alias, version: req.body.version } }, select: { id: true } });
+        if (!dv) throw notFound('Dataset version not found');
+        const prep = await prepareCaseScripts(db, studio, dv.id);
+        if (!prep) throw new AppError(409, 'NO_CASE_SCRIPTS', `${req.body.alias} version ${req.body.version} has no case scripts: its manifest pins none.`);
+        return prep;
+      },
+      async ({ tx, audit }, prep) => {
+        const r = await recordCaseScripts(tx, prep, audit, true);
+        return { status: 200, body: { alias: req.body.alias, version: req.body.version, state: r.state, note: r.note ?? null, attempts: r.attempts, checkedAt: r.checkedAt ?? null, cases: r.cases ? Object.keys(r.cases).length : 0 } };
+      },
+    );
+    return reply;
+  });
+
   type ResendPrep = { row: { id: string; requestId: string; projectId: string; taskInstanceId: string | null; body: unknown }; attempt: string; result: StudioResult };
   app.post('/projects/:projectId/edge-case-requests/:rowId/resend', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: z.object({ projectId: z.string().uuid(), rowId: z.string().uuid() }), body: z.object({}).strict() } }, async (req, reply) => {
     await runCommandPrepared<ResendPrep, unknown>(
@@ -155,7 +181,23 @@ export const edgeCaseRequestRoutes: FastifyPluginAsyncZod<{ db: Db; studio: Stud
       body: z
         .object({
           case_ids: z.array(ContentId).max(100_000),
-          cases: z.array(z.object({ case_id: ContentId, sha256: z.string().regex(/^[0-9a-f]{64}$/), entity: z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/).optional(), variant: z.string().min(1).max(200).optional() }).passthrough()).max(100_000).optional(),
+          // D-198 (Studio v6, the time layer; contracts proposal §5): a case may pin its v2 script (JCS sha256 of the object
+          // sent at reset) and its clock (a date and time with its offset).
+          cases: z
+            .array(
+              z
+                .object({
+                  case_id: ContentId,
+                  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+                  entity: z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,31}$/).optional(),
+                  variant: z.string().min(1).max(200).optional(),
+                  script_sha256: z.string().regex(/^[0-9a-f]{64}$/, '64 lower-case hex digits').optional(),
+                  clock_now: z.string().refine(isOffsetDateTime, 'a date and time with its offset (2026-06-10T10:00:00-04:00)').optional(),
+                })
+                .passthrough(),
+            )
+            .max(100_000)
+            .optional(),
         })
         .passthrough()
         .superRefine((b, ctx) => {
@@ -186,7 +228,11 @@ export const edgeCaseRequestRoutes: FastifyPluginAsyncZod<{ db: Db; studio: Stud
     }
     await runStaffOrServiceCommand(db, req, reply, async ({ tx, audit }) => {
       const row = await tx.studioDatasetVersion.create({ data: { clientId: client.clientId, alias: e.id, version, sha256: e.sha256, envelope: req.body as Prisma.InputJsonValue } });
-      await audit({ entityType: 'StudioDatasetVersion', entityId: row.id, action: 'studio.dataset_version_received', after: { alias: e.id, version, sha256: e.sha256, cases: e.body.case_ids.length } });
+      // D-198: a version that pins case scripts waits for them; the worker fetches and verifies them (never this request,
+      // which is Studio's own call).
+      const pins = caseScriptPinsOf(req.body);
+      if (pins) await tx.studioCaseScripts.create({ data: { clientId: client.clientId, datasetVersionId: row.id, state: 'waiting' } });
+      await audit({ entityType: 'StudioDatasetVersion', entityId: row.id, action: 'studio.dataset_version_received', after: { alias: e.id, version, sha256: e.sha256, cases: e.body.case_ids.length, ...(pins ? { caseScripts: 'waiting', pinned: pins.cases.size } : {}) } });
       return { status: 201, body: { alias: e.id, version, sha256: e.sha256, received: 'new' } };
     });
     return reply;

@@ -4336,3 +4336,151 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - Console: 77 files, 386 passed.
     - `pnpm -r typecheck`: clean.
   - **Not exercised:** the help on a live screen in a browser (the apps' tests render without a DOM); the real UC3 and UC4 v4 bundles.
+
+## D-198: Each case's clock and script come from its dataset version (Studio v6, the time layer); a PM may override one case's script for one task (owner answer 5(a); Studio's route agreed 3 Dec 2026)
+- **Why:**
+  - Studio v6 adds a time layer to a dataset. Each case has a clock (`clock_now`) and a v2 script: what each tool answers, call by call, and what changes later.
+  - The owner's answer 5(a): scripts have one source, the dataset. A PM may override one task's case.
+  - Studio's proposal (studio-v6-contracts-proposal, draft 2 §5) was agreed on 3 Dec, with five asks. The plan is authoring-v6-scripts-plan.md, rev 3.
+  - The coordinator gave the go under the owner's one-build approval (3 Dec), with one additive migration, in the same deployable set as 2df85e49 (D-195, D-196) and de7838c7 (D-197).
+- **Manifest pins.**
+  - The dataset_version receiver takes two optional members per case: `script_sha256` (64 hex) and `clock_now` (a date and time with its offset).
+  - A version that pins either gets a `StudioCaseScripts` row, `waiting`. Receiving never calls Studio back.
+- **Fetch, check, keep.**
+  - **The worker** (`case-scripts-load`, every minute) asks Studio for each waiting version: `GET /api/v1/content/dataset_version/{alias}/versions/{version}/case-scripts`. It backs off 1, 2, 4 … minutes, at most an hour.
+  - **The check.** Studio's answer is checked against the manifest:
+    - the alias and version;
+    - each case once, and in case_ids;
+    - each pinned script served, hashing (JCS SHA-256) to its pin;
+    - a served clock_now equal to the pin;
+    - no script the manifest doesn't pin;
+    - no member named answer, expected, key or keys.
+  - **The outcomes:**
+    - **`loaded`** when all of it holds. That is final: the pins never change, so Studio isn't asked again.
+    - **`refused`** on any mismatch. Nothing of the answer is kept.
+    - **`waiting`**, with the reason, while Studio is down.
+  - **By hand:** a PM or Admin can load a version again from the task page. It's an audited, idempotent command, and Studio is called outside the transaction. A load never sets back a version loaded meanwhile.
+- **One source.**
+  - **Where it applies:** wherever a task is checked (submission, the approval re-check), recorded (the approved record) and exported. It covers each case whose fixture's version is loaded.
+  - **Its clock** is Studio's clock_now as a local time of the task profile's time zone. The offset is dropped only when it is that zone's offset at that moment. Otherwise the case gets no clock, and the task's checks name it as Studio's to correct.
+  - **Its script** is the PM's override for this task, else Studio's, exactly as served.
+  - **A typed clock or v1 script** on such a case is dropped.
+  - **A case on a version without the time layer** is unchanged.
+- **Export.**
+  - task_cases sends the v2 script verbatim as `script`. Its JCS hash is the manifest's pin.
+  - The clock goes as `clock: {now}`, local. The RL Gym sends the zone at reset.
+- **The PM's override.**
+  - **Who and when:** a PM or Admin sets or clears one case's script for one task, before the task is submitted (`PUT` / `DELETE /projects/:id/tasks/:taskId/case-scripts/:caseId`).
+  - **It's checked whole:**
+    - only the members the v2 shape names;
+    - the template's tools, and none the template refuses;
+    - no answer-key members;
+    - at most 100,000 characters.
+  - **Every request is audited:** `task.case_script_overridden`, `task.case_script_override_cleared`, and `task.case_script_override_unchanged` for a no-op.
+  - **Where it's stored:** on the task, in `TaskInstance.case_script_overrides`.
+- **Keys (D-194) with the time layer.**
+  - A key's `script` is set aside: the dataset's is used.
+  - A key's `clock_now`, when given, must be the dataset's clock (local).
+  - The scripts must have loaded before the keys load.
+  - The Admin's message says which fields are sent and that clocks and scripts come from the dataset.
+- **E-032's expected_search.**
+  - It is sent with each case's expected values, as `expected.expected_search`. That is the default path of the RL Gym's searched_before_gap check (rlgym-e032-build §1).
+  - Its shape is checked when the keys load: `[{table, where: {column: text or number}, why?}]`, or one such object.
+  - Any other shape is refused, naming the entry, because the RL Gym would block such a case.
+  - This supersedes D-197's "not sent" for expected_search. UC4's provisional time_layer still isn't sent.
+- **The task's checks add:**
+  - scripts not loaded (the PM's to fix: load them again);
+  - scripts refused (Studio's);
+  - a clock that isn't a time in the profile's zone (Studio's);
+  - every case script's tools (the dataset's: the template's to fix; an override: the PM's).
+- **Screens.**
+  - **SME, Cases tab:** a time-layer case shows its timeline, read only:
+    - now, in the profile's zone, and the horizon;
+    - what arrives later, and what is restricted;
+    - the scripted outcomes, in plain words, with an override marked.
+
+    Its clock and scripted responses aren't typed. A job lists its cases with their variants, and each opens its timeline.
+  - **Console task page: a "Case scripts" panel** (PMs and Admins):
+    - each version's state, with "Load the scripts again";
+    - each case's clock and the dataset's script;
+    - the override editor (JSON), before submission.
+  - **Reviewer's read view:** each case's timeline (compact) in the Scripted outcomes column. A typed clock isn't shown for such a case.
+- **Migration (additive): `20261217000000_studio_case_scripts`.**
+  - A new table, `StudioCaseScripts`: one row per dataset version that pins scripts.
+  - A nullable column, `TaskInstance.case_script_overrides`.
+  - The table owner gets UPDATE on `StudioDatasetVersion`'s id column only. The new foreign key's check locks the referenced row as the owner, and a non-superuser owner (Cloud SQL) has had UPDATE on that append-only table revoked. This is the same fix as 20260927200000_append_only_fk_check. The append-only trigger still rejects every UPDATE and DELETE.
+  - No existing row changes.
+- **Decided here:**
+  - **The route's path** follows Studio's other content reads. Studio's build session is to confirm it.
+  - **`expected.expected_search`, not `expected.search`:** the RL Gym's default path.
+  - **A key's `script`** is ignored, not refused, in a time-layer version. A key's `clock_now` must match the dataset's.
+  - **`loaded` is final.** A `refused` version is tried again only at a PM's or Admin's request.
+  - **The override's check** follows the documented v2 shape until Studio shares case-script.v2.schema.json.
+  - **The SME's task context** carries each version's scripts and timelines (they hold no answers). The agent's view gets the dataset only when some version has the time layer.
+- **Open:**
+  - **Studio's five asks:**
+    1. clock_now on every case of a time-layer version;
+    2. a case without a script still gets its clock and timeline;
+    3. the inbox's service identity may read the route;
+    4. 404 for an unknown alias, version or case; 5xx or 409 when Studio's own pin check fails;
+    5. times in the profile's zone, and business days by its calendar.
+
+    Also a copy of case-script.v2.schema.json.
+  - **The RL Gym:** its import must take `expected.expected_search` and a v2 `script` object in task_cases.
+  - **Design and Studio:** the UC3 and UC4 v4 keys must give expected_search in E-032's shape. The notes' `{table, condition, finds}` and where-as-SQL-text are refused at load.
+  - **Until Studio serves the route,** a version that pins scripts stays `waiting`. Its tasks can't be submitted and say why; the PM can load them again.
+- **Not changed:**
+  - Existing templates, versions, approvals, records and exports.
+  - A dataset version without pins behaves exactly as before.
+  - The keys contract, apart from expected_search's shape check.
+- **Tested:**
+  - **Shared (`d198-case-scripts`, 14 tests):**
+    - the v2 shape, strict and lenient: refused members, delays, tools, operations the template refuses, a template with no tools;
+    - overrides;
+    - `caseClockLocal`: winter, the DST gap, Kolkata, Z and UTC, an unknown zone;
+    - one source (`withDatasetCaseScripts`): the dataset's script, an override, and no change without the time layer, while waiting or on another version;
+    - the checks' owners and messages;
+    - E-032's shape;
+    - the keys' time-layer rules;
+    - the timeline in words, and its view.
+  - **API (`d198-case-scripts`, 4 tests):**
+    - The receiver, the worker's backoff, a refused version, the PM's load (idempotent, final once loaded), 404 and 409.
+    - An authored task from waiting to export:
+      - submission blocked while waiting;
+      - an override checked, audited, cleared, and a no-op audited;
+      - 409 after submission;
+      - the record and task_cases carry Studio's script verbatim, the clock local, and the override.
+    - A job's keys: too early, an off clock, a v4 search shape, then loaded with the scripts set aside; the job's cases with variants; expected_search exported.
+    - A version without the time layer: as before.
+  - **API (`d197-uc2-uc4-shapes`, updated):** expected_search is sent as `expected.expected_search`, and the design notes' v4 shapes fail E-032's check.
+  - **SME app (`d198-case-timeline`, 6 tests):**
+    - the timeline, with no clock input or script editor;
+    - version 1 typed as before;
+    - an override marked;
+    - still loading;
+    - moving a case to a time-layer fixture;
+    - a job's case list.
+  - **Console (`d198-case-scripts-panel`, 5 tests):**
+    - the panel loaded, waiting, refused, locked and not applying;
+    - an off-zone clock;
+    - the keys' load message;
+    - the read view's timeline and its hidden typed clock.
+  - **The append-only test (M6)** caught the new foreign key into StudioDatasetVersion. The migration now grants the id column (see Migration), and the test lists the table.
+  - **Mutation check:** 9 of 9 breaks fail a test:
+    - the pin's hash check;
+    - a typed clock kept;
+    - the v1 script exported;
+    - an override after submission;
+    - the keys' clock compare;
+    - the override's strict shape;
+    - the SME's clock input;
+    - the waiting problem;
+    - expected_search's export.
+  - **Migration:** applied on the private test database. The id grant was added afterwards and run there by itself, with the checksum brought in line. `prisma migrate status` is up to date. Prisma's diff shows nothing of D-198's; the only diffs are five older names.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 165 files, 1,715 passed, 6 skipped.
+    - Shared: 46 files, 602 passed.
+    - SME app: 28 files, 198 passed.
+    - Console: 78 files, 391 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:** Studio's real route (mocked); the screens live in a browser.

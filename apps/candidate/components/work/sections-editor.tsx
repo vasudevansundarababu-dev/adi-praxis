@@ -1,5 +1,6 @@
 'use client';
 
+import { CaseTimelineView } from '@praxis/shared/ui/case-timeline';
 import {
   agentViewV2,
   appliesV2,
@@ -8,6 +9,7 @@ import {
   authorFieldsOf,
   caseKeyOutputFields,
   caseScenarioFor,
+  taskTimeZoneOf,
   citationFieldsOf,
   controlsAllChecked,
   declaresDecision,
@@ -291,7 +293,11 @@ function KeyOutputs({ id, name, fields, outputs, set, ro, fixtureChosen = true }
  * D-193: a case moved to another base fixture. Its key keeps only the values the new case's own scenario checks take:
  * another scenario's checks don't apply to it. Pure.
  */
-export function caseWithFixture(c: TaskCase, baseFixture: TaskCase['baseFixture'], keyFields: KeyOutputField[], ctx: TaskContextV2): TaskCase {
+export function caseWithFixture(c0: TaskCase, baseFixture: TaskCase['baseFixture'], keyFields: KeyOutputField[], ctx: TaskContextV2): TaskCase {
+  // D-198 (Studio v6, the time layer): the dataset gives such a case its clock and script; none is typed here.
+  const timeLayer = !!(baseFixture && ctx.dataset?.versions.find((v) => v.version === baseFixture.datasetVersion)?.caseScripts);
+  const { clock: _clock, ...noClock } = c0;
+  const c: TaskCase = timeLayer ? { ...noClock, script: [] } : c0;
   const e = c.expected ?? NEW_CASE.expected;
   if (!keyFields.length || !e.outputs) return { ...c, baseFixture };
   const outputs = outputsForCase(caseKeyOutputFields(keyFields, caseScenarioFor(ctx, baseFixture)), e.outputs);
@@ -299,7 +305,35 @@ export function caseWithFixture(c: TaskCase, baseFixture: TaskCase['baseFixture'
   return { ...c, baseFixture, expected: outputs ? { ...rest, outputs } : rest };
 }
 
-function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, keyFields = [], set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; keyFields?: KeyOutputField[]; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
+/**
+ * D-198 (Studio v6, the time layer): a job's cases, each opening its timeline from the dataset (its clock, what arrives
+ * later, what is restricted and the scripted outcomes). Case data only: the answers stay in the keys.
+ */
+function JobCaseTimelines({ cases, ctx, overrides, timeZone }: { cases: { caseId: string; variant?: string }[]; ctx: TaskContextV2; overrides: Record<string, { script: unknown }> | null; timeZone: string | null }) {
+  const ds = ctx.dataset;
+  const view = ds?.versions.find((v) => v.version === ds.version)?.caseScripts;
+  if (!view) return null;
+  return (
+    <div className="space-y-1" data-job-case-list={cases.length}>
+      <p className="text-sm font-medium">The job’s cases and their timelines</p>
+      <p className="text-xs text-fg-muted">Each case’s clock, what arrives later, what is restricted and how the tools answer, as the dataset gives them. Open a case to see its timeline.</p>
+      {cases.map((k) => (
+        <details key={k.caseId} className="rounded-md border border-line px-3 py-2" data-job-case={k.caseId}>
+          <summary className="cursor-pointer text-sm">
+            <span className="font-mono">{k.caseId}</span>
+            {k.variant ? <span className="text-fg-muted"> · {k.variant}</span> : null}
+            {overrides?.[k.caseId] ? <span className="text-fg-muted"> · script overridden for this task</span> : null}
+          </summary>
+          <div className="mt-2">
+            <CaseTimelineView view={view} caseId={k.caseId} override={overrides?.[k.caseId] ?? null} timeZone={timeZone} />
+          </div>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools, controls, rulesCited, keyFields = [], overrides = null, timeZone = null, set, remove, ro }: { c: TaskCase; i: number; ctx: TaskContextV2; entity: string | null; withClock: boolean; withDecision: boolean; decisions: string[] | null; tools: string[] | null; controls: { id: string; text: string }[]; rulesCited: boolean; keyFields?: KeyOutputField[]; overrides?: Record<string, { script: unknown }> | null; timeZone?: string | null; set: (v: TaskCase) => void; remove: () => void; ro: boolean }) {
   const e = c.expected ?? NEW_CASE.expected;
   const setE = (patch: Partial<TaskCase['expected']>) => set({ ...c, expected: { ...e, ...patch } });
   const id = `case-${i}`;
@@ -309,6 +343,8 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
   const version = c.baseFixture?.datasetVersion ?? ds?.version;
   // Only the task's bank entity's fixtures, when Studio's manifest says whose each fixture is (contracts-e022 §6, P1).
   const shown = ds?.versions.find((v) => v.version === version);
+  // D-198 (Studio v6, the time layer): the dataset gives this case its clock and scripted outcomes (shown, not typed).
+  const timeLayer = c.baseFixture?.caseId ? shown?.caseScripts : undefined;
   const fixtures = (shown?.caseIds ?? []).filter((x) => !entity || !shown?.caseEntities[x] || shown.caseEntities[x] === entity);
   // D-193: the key's checks are this case's scenario's.
   const caseFields = keyFields.length ? caseKeyOutputFields(keyFields, caseScenarioFor(ctx, c.baseFixture)) : keyFields;
@@ -354,7 +390,7 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
           <Label text="Fixture change *" hint="What is different from the base fixture in this case" htmlFor={`${id}-change`} />
           <textarea id={`${id}-change`} className={`${input} min-h-16`} disabled={ro} value={c.change} onChange={(ev) => set({ ...c, change: ev.target.value })} />
         </div>
-        {withClock && (
+        {withClock && !timeLayer && (
           <div>
             <Label text="Case clock" hint="The fixed “now” of this case, in the profile’s time zone (optional)" htmlFor={`${id}-clock`} />
             <input id={`${id}-clock`} type="datetime-local" className={input} disabled={ro} value={c.clock?.now?.slice(0, 16) ?? ''} onChange={(ev) => set({ ...c, clock: ev.target.value ? { now: `${ev.target.value}:00` } : undefined })} />
@@ -482,7 +518,12 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
           </fieldset>
         )}
       </fieldset>
-      {tools && (
+      {timeLayer && c.baseFixture ? (
+        <div className="mt-3">
+          <CaseTimelineView view={timeLayer} caseId={c.baseFixture.caseId} override={overrides?.[c.caseId] ?? null} timeZone={timeZone} />
+        </div>
+      ) : null}
+      {tools && !timeLayer && (
         <div className="mt-3">
           <p className="text-sm font-medium">Scripted tool outcomes</p>
           <p className="text-xs text-fg-muted">What the environment returns in this case, call by call. For example route_handoff call 1 returns rejected, call 2 accepted.</p>
@@ -897,6 +938,9 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const ro = locked;
   // D-194: a job's cases come from its case keys on the server; the screen checks the rest.
   const job = task.jobCases ?? null;
+  // D-198 (Studio v6, the time layer): the PM's scripts for this task's cases, and the zone a dataset clock is shown in.
+  const overrides = task.caseScriptOverrides ?? null;
+  const timeZone = useMemo(() => taskTimeZoneOf(form, value, ctx), [form, value, ctx]);
   const problems = useMemo(() => taskProblemsV2(form, value, ctx, job ? { job } : {}), [form, value, ctx, job]);
   const withDecision = declaresDecision(form);
   const decisions = decisionsOf(form);
@@ -1012,6 +1056,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
             This task is the job: the agent works the case assigned to it from the queue, one per run. Its <strong>{job.count}</strong> case{job.count === 1 ? '' : 's'} and their expected answers come from the case keys the Admin loaded.
           </p>
           <p className="text-sm text-fg-muted">The grader checks every case against its own key. The keys are grader-only: they aren’t shown here, and the agent never sees them.</p>
+          {job.cases?.length ? <JobCaseTimelines cases={job.cases} ctx={ctx} overrides={overrides} timeZone={timeZone} /> : null}
           <AnswerContract form={form} />
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
         </div>
@@ -1032,7 +1077,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           )}
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
           {cases.map((k, i) => (
-            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} controls={caseControls} rulesCited={rulesCited} keyFields={keyFields} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
+            <CaseCard key={i} c={k} i={i} ctx={ctx} entity={entity} withClock={withProfiles} withDecision={withDecision} decisions={decisions} tools={tools} controls={caseControls} rulesCited={rulesCited} keyFields={keyFields} overrides={overrides} timeZone={timeZone} ro={ro} set={(v) => setSection(s.key, { ...c, cases: cases.map((x, j) => (j === i ? v : x)) })} remove={() => setSection(s.key, { ...c, cases: cases.filter((_, j) => j !== i) })} />
           ))}
           {!ro && (
             <button type="button" className={button} onClick={() => setSection(s.key, { ...c, cases: [...cases, structuredClone(NEW_CASE)] })}>

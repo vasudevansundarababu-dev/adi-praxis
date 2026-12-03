@@ -7,10 +7,10 @@ import { sha256, stableStringify } from '../lib/crypto';
 import { provenanceFor } from '../tasks/drafting/service';
 import type { StoredChecks } from '../tasks/submission';
 import { storeTaskPackageOnApproval } from '../anvil/task-package-store';
-import { appliesV2, storedCaseKeysOf, withJobCases } from '@praxis/shared';
+import { appliesV2, caseScriptOverridesOf, storedCaseKeysOf, withDatasetCaseScripts, withJobCases } from '@praxis/shared';
 import { issueTaskEnvelopes } from '../content/envelopes';
 import { formV2Of } from '../projects/setup';
-import { pinsNow } from '../projects/task-context';
+import { pinsNow, taskContextV2 } from '../projects/task-context';
 
 export const APPROVED_RECORD_SCHEMA_VERSION = 1;
 /** One writer at a time extends the hash chain (transaction-scoped advisory lock). */
@@ -55,7 +55,10 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
   const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
   // D-194: a job task's record holds every case of its case keys, with its expected values (the task_cases envelope).
   const keys = formV2 ? storedCaseKeysOf(t.caseKeys) : null;
-  const withCases = formV2 && keys && appliesV2(formV2, t.output) ? withJobCases(formV2, t.output, keys) : t.output;
+  const withJob = formV2 && keys && appliesV2(formV2, t.output) ? withJobCases(formV2, t.output, keys) : t.output;
+  // D-198 (Studio v6, the time layer): each case's clock and v2 script from its dataset version's case scripts, or the PM's
+  // override for this task, exactly as the approval's checks saw them; the export sends them from this record.
+  const withCases = formV2 && appliesV2(formV2, t.output) ? withDatasetCaseScripts(formV2, withJob, await taskContextV2(tx, t.clientId, { id: t.projectId, templateId: t.project.templateId }, formV2), caseScriptOverridesOf(t.caseScriptOverrides)) : withJob;
   const approvedOutput = formV2 && appliesV2(formV2, t.output) ? { ...(withCases as Record<string, unknown>), pins: await pinsNow(tx, t.clientId, { id: t.projectId, templateId: t.project.templateId }, formV2, withCases, args.decidedAt) } : t.output;
 
   const base = {

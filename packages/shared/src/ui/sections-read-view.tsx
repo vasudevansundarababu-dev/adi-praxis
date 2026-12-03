@@ -1,6 +1,7 @@
 import type { ComponentType, ReactNode } from 'react';
 import type { ItemField } from '../template-profile';
-import { agentViewV2, graderKindHelp, keyOutputFields, keyOutputsText, sectionValue, taskSectionsOf, templateControlOf, templateCriterionCheckOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
+import { agentViewV2, caseScriptLines, graderKindHelp, keyOutputFields, keyOutputsText, sectionValue, taskSectionsOf, taskTimeZoneOf, templateControlOf, templateCriterionCheckOf, type DecisionPoint, type RubricContent, type SopLinks, type TaskCase, type TaskContextV2, type TemplateProfileV2 } from '../template-profile';
+import { CaseTimelineView } from './case-timeline';
 
 /**
  * E-021: a task written in a template's own sections (v2 form), as a reviewer reads it (the PM in the console, the
@@ -10,7 +11,8 @@ import { agentViewV2, graderKindHelp, keyOutputFields, keyOutputsText, sectionVa
  */
 export type FieldValueRenderer = ComponentType<{ field: ItemField; value: unknown }>;
 /** What "What the agent sees" needs from the project: its SOPs and its confirmed profiles (every confirmed version). */
-export type AgentViewContext = Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections'>>;
+/** D-198: with `dataset` (the time layer), each case's timeline shows in the Cases table. */
+export type AgentViewContext = Pick<TaskContextV2, 'sops' | 'profiles'> & Partial<Pick<TaskContextV2, 'projectSections' | 'dataset'>>;
 const TH = 'py-1 pr-3 text-left text-xs font-semibold text-fg-muted';
 const TD = 'py-2 pr-3 align-top';
 /** A subset of a record or of a call's output (D-160), as one line; a non-empty object only. */
@@ -87,6 +89,13 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
           // D-191: the output values the template's criterion checks compare (C1: the trigger result and checks).
           const keyFields = keyOutputFields(form);
           const keyText = (o: unknown) => keyOutputsText(keyFields, o);
+          // D-198 (Studio v6, the time layer): a case's timeline and scripted outcomes come from its dataset version.
+          const timeLayer = (f: TaskCase['baseFixture']) => (ctx?.dataset && f && f.datasetAlias === ctx.dataset.alias ? ctx.dataset.versions.find((v) => v.version === f.datasetVersion)?.caseScripts : undefined);
+          const timeZone = ctx ? taskTimeZoneOf(form, output, ctx) : null;
+          const scriptText = (script: unknown) =>
+            caseScriptLines(script)
+              .map((x) => `${x.operation}${x.match ? ` (${x.match})` : ''}: ${x.calls.join('; ')}`)
+              .join(' · ');
           body = (
             <div className="overflow-x-auto">
               <Fields fields={s.fields as ItemField[]} values={(c.values as Record<string, unknown>) ?? {}} FieldValue={FieldValue} />
@@ -107,7 +116,8 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                       <td className={TD}>
                         {k.baseFixture ? <span className="block font-mono text-xs">{`${k.baseFixture.datasetAlias} ${k.baseFixture.datasetVersion} · ${k.baseFixture.caseId}`}</span> : null}
                         {k.change}
-                        {k.clock?.now ? <span className="block text-xs text-fg-muted">Now: {k.clock.now}</span> : null}
+                        {/* A time-layer case's clock is the dataset's (in its timeline); a typed one isn't used. */}
+                        {k.clock?.now && !timeLayer(k.baseFixture) ? <span className="block text-xs text-fg-muted">Now: {k.clock.now}</span> : null}
                       </td>
                       <td className={TD}>
                         <span aria-hidden="true">🔒 </span>
@@ -121,7 +131,18 @@ export function SectionsReadView({ form, output, ctx, FieldValue }: { form: Temp
                         {keyFields.length && keyText(k.expected?.outputs) ? <span className="block text-xs" data-key-outputs>{keyText(k.expected?.outputs)}</span> : null}
                       </td>
                       <td className={TD}>{(k.expected?.events ?? []).map((e) => `${e.operationId}${fieldsText(e.result) ? ` ${fieldsText(e.result)}` : ''}`).join(' → ') || '—'}</td>
-                      <td className={`${TD} text-xs`}>{(k.script ?? []).map((x) => `${x.operationId} #${x.callN}: ${JSON.stringify(x.returns)}`).join('; ') || '—'}</td>
+                      <td className={`${TD} text-xs`}>
+                        {timeLayer(k.baseFixture) && k.baseFixture ? (
+                          <CaseTimelineView view={timeLayer(k.baseFixture)} caseId={k.baseFixture.caseId} override={k.caseScript?.source === 'override' ? k.caseScript : null} timeZone={timeZone} compact />
+                        ) : k.caseScript ? (
+                          <span data-case-script={k.caseScript.source}>
+                            {scriptText(k.caseScript.script) || '—'}
+                            {k.caseScript.source === 'override' ? <span className="block text-fg-muted">Overridden for this task</span> : null}
+                          </span>
+                        ) : (
+                          (k.script ?? []).map((x) => `${x.operationId} #${x.callN}: ${JSON.stringify(x.returns)}`).join('; ') || '—'
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

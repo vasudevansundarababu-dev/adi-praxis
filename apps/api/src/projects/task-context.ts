@@ -1,4 +1,5 @@
 import { caseScenarioOf, type CaseScenario, FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, RegulationsContent, type RegulationEntry, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { caseScriptsByVersion } from '../anvil/case-scripts';
 import type { Db, Tx } from '../db';
 import { setupState } from './setup';
 
@@ -34,7 +35,9 @@ export function workItemOf(v: unknown): { label: string; value: string }[] | nul
 }
 
 export async function datasetVersions(db: Db | Tx, clientId: string, alias: string): Promise<DatasetVersionView[]> {
-  const rows = await db.studioDatasetVersion.findMany({ where: { clientId, alias }, orderBy: { version: 'asc' }, select: { version: true, envelope: true } });
+  const rows = await db.studioDatasetVersion.findMany({ where: { clientId, alias }, orderBy: { version: 'asc' }, select: { id: true, version: true, envelope: true } });
+  // D-198 (Studio v6, the time layer): each version's case scripts, when its manifest pins them.
+  const scripts = await caseScriptsByVersion(db, rows.map((r) => r.id));
   return rows.map((r) => {
     const body = ((r.envelope as { body?: Record<string, unknown> } | null)?.body ?? {}) as { case_ids?: unknown; cases?: unknown };
     const ids = new Set<string>(Array.isArray(body.case_ids) ? body.case_ids.filter((x): x is string => typeof x === 'string') : []);
@@ -42,8 +45,9 @@ export async function datasetVersions(db: Db | Tx, clientId: string, alias: stri
     const caseEntities: Record<string, string> = {};
     const workItems: Record<string, { label: string; value: string }[]> = {};
     const caseScenarios: Record<string, CaseScenario> = {};
+    const caseVariants: Record<string, string> = {};
     if (Array.isArray(body.cases))
-      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown; work_item?: unknown; scenario?: unknown }[]) {
+      for (const c of body.cases as { case_id?: unknown; sha256?: unknown; entity?: unknown; work_item?: unknown; scenario?: unknown; variant?: unknown }[]) {
         if (typeof c?.case_id !== 'string') continue;
         ids.add(c.case_id);
         if (typeof c.sha256 === 'string' && /^[0-9a-f]{64}$/.test(c.sha256)) caseHashes[c.case_id] = c.sha256;
@@ -53,8 +57,11 @@ export async function datasetVersions(db: Db | Tx, clientId: string, alias: stri
         // D-193 (the C1 contract's §9): the case's alert scenario and its checks, the ids of its trigger checks.
         const sc = caseScenarioOf(c.scenario);
         if (sc) caseScenarios[c.case_id] = sc;
+        if (typeof c.variant === 'string' && c.variant.trim()) caseVariants[c.case_id] = c.variant.trim();
       }
-    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities, ...(Object.keys(workItems).length ? { workItems } : {}), ...(Object.keys(caseScenarios).length ? { caseScenarios } : {}) };
+    const caseScripts = scripts.get(r.id);
+    // D-198: the variants and case scripts only with the time layer (a version without it reads as before).
+    return { version: r.version, caseIds: [...ids], caseHashes, caseEntities, ...(Object.keys(workItems).length ? { workItems } : {}), ...(Object.keys(caseScenarios).length ? { caseScenarios } : {}), ...(caseScripts ? { caseScripts, ...(Object.keys(caseVariants).length ? { caseVariants } : {}) } : {}) };
   });
 }
 
@@ -141,9 +148,14 @@ const profileView = (p: { profileKey: string; version: number; body: unknown }) 
  * What "What the agent sees" needs on a reviewer's page (E-021): the newest library revision's SOPs and every confirmed
  * profile version (each task names the version it was written against).
  */
-export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<Pick<TaskContextV2, 'sops' | 'profiles' | 'projectSections' | 'library'>> {
+export async function agentViewContextV2(db: Db | Tx, clientId: string, projectId: string, form: TemplateProfileV2): Promise<Pick<TaskContextV2, 'sops' | 'profiles' | 'projectSections' | 'library'> & Partial<Pick<TaskContextV2, 'dataset'>>> {
   const lib = await revisionParts(db, clientId, projectId, null);
-  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView), projectSections: await projectSectionsNow(db, clientId, projectId, form), ...(lib?.library ? { library: lib.library } : {}) };
+  // D-198: with the time layer, the dataset's versions too, so the read view shows each case's timeline (case data and
+  // scripts, never a key). A project whose dataset has no case scripts reads as before.
+  const binding = InputsBinding.safeParse((await confirmedSection(db, clientId, projectId, sectionOf(form, 'inputs', 'project')?.key, 'inputs'))?.content);
+  const versions = binding.success ? await datasetVersions(db, clientId, binding.data.dataset.alias) : [];
+  const dataset = binding.success && versions.some((v) => v.caseScripts) ? { alias: binding.data.dataset.alias, version: binding.data.dataset.version, versions } : null;
+  return { sops: lib?.sops ?? [], profiles: (await confirmedProfiles(db, clientId, projectId)).map(profileView), projectSections: await projectSectionsNow(db, clientId, projectId, form), ...(lib?.library ? { library: lib.library } : {}), ...(dataset ? { dataset } : {}) };
 }
 
 /** The newest confirmed content of a project-level section of a kind. */

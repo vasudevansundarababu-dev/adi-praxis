@@ -20,7 +20,8 @@
     "./ui/task-checks": "./src/ui/task-checks.tsx",
     "./ui/brand-lockup": "./src/ui/brand-lockup.tsx",
     "./ui/public-help": "./src/ui/public-help.tsx",
-    "./ui/sections-read-view": "./src/ui/sections-read-view.tsx"
+    "./ui/sections-read-view": "./src/ui/sections-read-view.tsx",
+    "./ui/case-timeline": "./src/ui/case-timeline.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

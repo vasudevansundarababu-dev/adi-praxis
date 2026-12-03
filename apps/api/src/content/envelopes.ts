@@ -125,8 +125,13 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
           ...(Array.isArray(c.expected.rules) ? { rules: c.expected.rules } : {}),
           // Output-contract fields only, by name (the RL Gym refuses any other key): the compared ones, and a job key's others.
           ...(outputs ? { outputs } : {}),
+          // D-198 (E-032): where the agent must have searched before declaring a gap, as the keys give it; the RL Gym's
+          // searched_before_gap reads `expected_search` in the case key by default (rlgym-e032-build §1).
+          ...(c.expected.job?.extra?.expected_search !== undefined ? { expected_search: c.expected.job.extra.expected_search } : {}),
         },
-        script: (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
+        // D-198 (Studio v6, the time layer): a case's v2 script (Studio's, or the PM's override) exactly as recorded, every
+        // member as given; else the v1 list.
+        script: c.caseScript ? c.caseScript.script : (c.script ?? []).map((s) => ({ operation_id: s.operationId, call_n: s.callN, returns: s.returns })),
       };
     }),
   };

@@ -1,5 +1,5 @@
 import type { ApprovedTaskRecord, Template } from '@prisma/client';
-import { caseKeysOf, jobView } from './case-keys';
+import { caseKeysOf, caseScriptOverridesFor, jobView } from './case-keys';
 import { agentProjection, followUpsOf, typeSpecificWording, type TaskCheck, type TemplateProfile } from '@praxis/shared';
 import { appliesV2, taskProblemsV2, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import { formV2Of } from '../projects/setup';
@@ -424,7 +424,8 @@ async function v2Report(
     if (record && !pins) problems.push({ code: 'V2_NO_PINS', section: 'submit', field: null, severity: 'blocking', owner: 'pm', retryHelps: false, message: 'This approved record carries no pinned versions; approve the task again.' });
     // D-194: a job task is checked with its cases from its case keys; an approved record already holds them.
     const keys = await caseKeysOf(tx, t.id);
-    const job = record ? { output, opts: keys ? { job: { count: keys.rows.length } } : {} } : jobView(form, output, keys);
+    // D-198: a task being approved, with each case's dataset clock and v2 script (or the PM's override); a record holds them.
+    const job = record ? { output, opts: keys ? { job: { count: keys.rows.length } } : {} } : jobView(form, output, keys, { ctx, overrides: await caseScriptOverridesFor(tx, t.id) });
     for (const p of taskProblemsV2(form, job.output, ctx, { stage: 'approval', ...job.opts })) problems.push({ code: `V2_${p.section.toUpperCase()}`, section: p.section, field: p.path, severity: 'blocking', owner: p.owner, retryHelps: false, message: p.message });
   }
   return {

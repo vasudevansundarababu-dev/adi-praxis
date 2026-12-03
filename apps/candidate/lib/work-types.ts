@@ -74,7 +74,9 @@ export interface TaskView extends TaskSummary {
   exportStatus?: ExportStatusView | null;
   readOnly: boolean;
   /** D-194: a job task (its cases are the queue): how many cases the Admin's case keys hold. Null: a task with a fixed case. */
-  jobCases?: { count: number } | null;
+  jobCases?: { count: number; cases?: { caseId: string; variant?: string }[] } | null;
+  /** D-198: a PM's script for a case of this task (by task case id), which the agent gets in place of the dataset's. */
+  caseScriptOverrides?: Record<string, { script: unknown; at: string }> | null;
   /** Rubric editor, S4 policy picker and SME form wording (RUBRIC_RECOMMENDATIONS_ENABLED; off by default). */
   formV2?: boolean;
   /** FIELD_SUGGESTIONS_ENABLED: suggested text, field origin and section confirmation. */

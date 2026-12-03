@@ -1,5 +1,5 @@
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
-import { storedCaseKeysOf } from '@praxis/shared';
+import { caseScriptOverridesOf, storedCaseKeysOf } from '@praxis/shared';
 import { jobCasesView } from '../tasks/case-keys';
 import { Prisma } from '@prisma/client';
 import { taskShapeProblemsV2 } from '@praxis/shared';
@@ -178,6 +178,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const checks = t.checks as StoredChecks | null;
     // E-021: a template whose form declares sections by kind: the form itself and what the project offers to link to.
     const sectionsForm = t.taskType === 'AUTHORING' ? await formV2Of(db, t.project.template) : null;
+    const taskContext = sectionsForm ? await taskContextV2(db, t.clientId, t.project, sectionsForm) : null;
     const review = t.reviews[0];
     return {
       ...taskSummary(t),
@@ -214,9 +215,12 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         stepTools: stepToolsOf(t.project.template),
       },
       sectionsForm,
-      taskContext: sectionsForm ? await taskContextV2(db, t.clientId, t.project, sectionsForm) : null,
-      // D-194: a job task (its cases are the queue): how many cases its case keys hold, never a key's value.
-      jobCases: sectionsForm ? jobCasesView(storedCaseKeysOf(t.caseKeys)) : null,
+      taskContext,
+      // D-194: a job task (its cases are the queue): how many cases its case keys hold, never a key's value. D-198: with the
+      // time layer, which cases too (ids and the dataset's variants), so the SME can open each case's timeline.
+      jobCases: sectionsForm ? jobCasesView(storedCaseKeysOf(t.caseKeys), taskContext) : null,
+      // D-198: a PM's script for a case of this task, which the agent gets in place of the dataset's (a script, never a key).
+      caseScriptOverrides: sectionsForm ? Object.fromEntries(Object.entries(caseScriptOverridesOf(t.caseScriptOverrides)).map(([id, o]) => [id, { script: o.script, at: o.at }])) : null,
       input: t.input,
       output: t.quarantinedAt ? null : t.output,
       coverageTags: t.coverageTags,

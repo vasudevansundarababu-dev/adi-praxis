@@ -58,6 +58,15 @@ export class StudioClient {
     return this.call('GET', `/api/v1/templates/${encodeURIComponent(templateId)}/versions/${version}/edge-case-catalog`);
   }
 
+  /**
+   * D-198 (Studio v6, contracts proposal §5): a dataset version's case scripts, each with its clock, script_sha256 and
+   * timeline; `caseId` for one case. A read, with the same identity as the inbox. The path follows Studio's other content
+   * reads (`/api/v1/content/{type}/{id}/versions/{version}`).
+   */
+  getCaseScripts(alias: string, version: number | string, caseId?: string) {
+    return this.call('GET', `/api/v1/content/dataset_version/${encodeURIComponent(alias)}/versions/${encodeURIComponent(String(version))}/case-scripts${caseId ? `?case_id=${encodeURIComponent(caseId)}` : ''}`);
+  }
+
   /** E-001 §6b: a batch of SME (or Admin) outcomes, outcome-request.v1; stored whole or not at all. */
   writeOutcomes(body: Record<string, unknown>, idempotencyKey: string) {
     return this.call('POST', '/api/v1/outcome-requests', body, idempotencyKey);

@@ -979,6 +979,10 @@ model TaskInstance {
   /// case: { version, fileName, sha256, loadedAt, loadedById, dataset, rows }. Server-side and grader-only: never sent to
   /// the SME, the agent or Studio; the server builds the task's Cases list from it.
   caseKeys            Json?                       @map("case_keys")
+  /// D-198 (owner answer 5(a): one source, a PM may override one task): a PM's or Admin's v2 case script for a case of this
+  /// task, in place of the dataset's: { <task case id>: { script, sha256, byId, at } }. Server-side, so the SME's autosave
+  /// never changes it; audited; sent to the RL Gym in place of the dataset's script.
+  caseScriptOverrides Json?                       @map("case_script_overrides")
   createdAt           DateTime                    @default(now()) @map("created_at")
   updatedAt           DateTime                    @updatedAt @map("updated_at")
 
@@ -4095,7 +4099,33 @@ model StudioDatasetVersion {
   envelope   Json
   receivedAt DateTime @default(now()) @map("received_at")
 
+  caseScripts StudioCaseScripts?
+
   @@unique([clientId, alias, version])
+}
+
+/// D-198 (Studio v6, the time layer; studio-v6-contracts-proposal §5, agreed 3 Dec 2026): a dataset version's case scripts
+/// as Authoring fetched them from Studio (GET /content/dataset_version/{alias}/versions/{version}/case-scripts) and
+/// verified against the manifest's pins (each case's script_sha256 and clock_now). One row per version whose manifest
+/// pins them, made `waiting` when the manifest arrives; the worker loads it, and a PM or Admin can load it again. Once
+/// loaded, `cases` holds { <case id>: { clockNow, scriptSha256?, script?, timeline? } }: pre-fill, the SME's timeline and
+/// the export read it and never call Studio.
+model StudioCaseScripts {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId         String               @map("client_id") @db.Uuid
+  datasetVersionId String               @unique @map("dataset_version_id") @db.Uuid
+  /// waiting | loaded | refused
+  state            String               @default("waiting")
+  /// Why it is waiting or refused, in plain words (Studio's answer, or which pin didn't match).
+  note             String?
+  attempts         Int                  @default(0)
+  cases            Json?
+  checkedAt        DateTime?            @map("checked_at")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  datasetVersion   StudioDatasetVersion @relation(fields: [datasetVersionId], references: [id])
+
+  @@index([state])
 }
 
 /// E-022 §3: an SME's edge-case request to Studio (contracts-e022 §13), with Studio's answer. One row per attempt. Append-only.

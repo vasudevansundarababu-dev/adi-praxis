@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkProfileV2, emptyTaskOutputV2, normaliseProfileV2, parseCaseKeys, TemplateProfileV2Schema, withJobCases, type StoredCaseKeys, type TaskCase } from '@praxis/shared';
+import { checkProfileV2, emptyTaskOutputV2, expectedSearchProblem, normaliseProfileV2, parseCaseKeys, TemplateProfileV2Schema, withJobCases, type StoredCaseKeys, type TaskCase } from '@praxis/shared';
 import { taskBodies } from '../src/content/envelopes';
 
 /**
@@ -68,12 +68,12 @@ const KEYS = {
 };
 
 describe('D-197: the keys shapes UC2–UC4 bring, read and exported as the UC1 path reads them', () => {
-  it('E-032’s search, the provisional time layer, object answers and nullable report fields load; the answers and nulls go to the RL Gym; the search and time layer stay with the approved record', () => {
+  it('E-032’s search, the provisional time layer, object answers and nullable report fields load; the answers, nulls and (D-198) the search go to the RL Gym; the time layer stays with the approved record', () => {
     expect(checkProfileV2(raw)).toEqual([]);
     const form = TemplateProfileV2Schema.parse(normaliseProfileV2(raw));
     const p = parseCaseKeys(KEYS);
     expect(p.problems).toEqual([]);
-    // Kept verbatim beyond the contract: the Admin's load message lists them as "not sent to the RL Gym".
+    // Kept verbatim beyond the contract (D-198: the Admin's load message says expected_search is sent, time_layer isn't).
     expect(p.extraFields).toEqual(['expected_search', 'time_layer']);
     expect(p.rows.map((r) => r.held ?? null)).toEqual([null, null]);
     const keys: StoredCaseKeys = { version: 1, fileName: 'keys-grader.json', sha256: 'a'.repeat(64), loadedAt: '2026-12-03T19:00:00.000Z', loadedById: 'test-admin', dataset: { alias: 'uc3-cases', version: 1 }, rows: p.rows };
@@ -88,10 +88,16 @@ describe('D-197: the keys shapes UC2–UC4 bring, read and exported as the UC1 p
     expect(a!.expected.outputs).toEqual({ decision: 'raise_ack_exception', due_date: null, tracking_id: null, net_outflow_usd: 0 });
     expect(b!.expected.outputs).toEqual({ decision: 'submit_report', due_date: '2026-06-12', tracking_id: 'TRK-T-2', net_outflow_usd: 125 });
     expect(a!.expected.evidence_ids).toEqual(['SUB-T-1']);
-    // Not in the RL Gym's task_cases contract yet: not sent (named for the coordinator's answer).
-    const sent = JSON.stringify(task_cases);
-    expect(sent).not.toContain('expected_search');
-    expect(sent).not.toContain('time_layer');
+    // D-198: E-032's expected_search goes with each case's expected values, verbatim, at the RL Gym's default path
+    // (searched_before_gap reads `expected_search`). The provisional time layer isn't sent: Studio's v6 time layer
+    // (each case's clock and script from the dataset) replaces it.
+    expect(a!.expected.expected_search).toEqual(SEARCH_UC3);
+    expect(b!.expected.expected_search).toEqual(SEARCH_UC4);
+    expect(JSON.stringify(task_cases)).not.toContain('time_layer');
+    // These are the design notes' v4 shapes, not E-032's {table, where: {column: value}}: since D-198 the keys load
+    // refuses them (the RL Gym would block such a case), so a real file must carry E-032's shape.
+    expect(expectedSearchProblem(SEARCH_UC3)).not.toBeNull();
+    expect(expectedSearchProblem(SEARCH_UC4)).not.toBeNull();
     // Kept with each case, grader-only, in the approved record.
     const cases = (output as unknown as { sections: { cases: { cases: TaskCase[] } } }).sections.cases.cases;
     expect(cases[0]!.expected.job?.extra).toEqual({ expected_search: SEARCH_UC3 });

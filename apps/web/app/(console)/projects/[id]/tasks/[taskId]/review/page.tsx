@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ForgeTaskPage, type ForgeTaskView } from '@/components/forge/task-page';
 import { CaseKeysPanel, type CaseKeysState } from '@/components/forge/case-keys-panel';
+import { CaseScriptsPanel, type CaseScriptsState } from '@/components/forge/case-scripts-panel';
 import type { ExportState } from '@/components/projects/export-panel';
 import { NoAccess } from '@/components/no-access';
 import { apiGet, newFlowOn } from '@/lib/api';
@@ -24,7 +25,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
         </Link>
       </div>
     );
-  const [v, list, people, exp, rubric, checks, keys] = await Promise.all([
+  const [v, list, people, exp, rubric, checks, keys, scripts] = await Promise.all([
     apiGet<ForgeTaskView>(`/projects/${id}/forge-tasks/${taskId}`),
     apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: ProjectPersonDto[] }>(`/projects/${id}/people`),
@@ -34,6 +35,8 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
     apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
     // D-194: a job task's case keys (grader-only; the summary, and the Admin's upload).
     apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
+    // D-198: the case scripts of a task whose dataset has the time layer (the clock and scripted outcomes; a PM may override one case).
+    apiGet<CaseScriptsState>(`/projects/${id}/tasks/${taskId}/case-scripts`),
   ]);
   if (v.status === 403) return <NoAccess need="PMs and Admins" />;
   if (!v.data) notFound();
@@ -42,6 +45,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
     <>
       {checks.data && <TaskChecks data={checks.data} />}
       {keys.data?.applies && <CaseKeysPanel projectId={id} taskId={taskId} initial={keys.data} />}
+      {scripts.data?.applies && <CaseScriptsPanel projectId={id} taskId={taskId} initial={scripts.data} />}
       <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp.data} rubric={rubric.data} />
     </>
   );

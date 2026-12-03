@@ -11,12 +11,15 @@ import { runCandidateCommand, runCommand } from '../platform/command';
 import { decisionReply } from '../tasks/revalidation';
 import { ensureSlotTasks } from '../tasks/task-service';
 import { caseKeysSummary, KEYS_EDITABLE, loadCaseKeys } from '../tasks/case-keys';
+import { caseScriptsPanel, clearCaseScriptOverride, setCaseScriptOverride } from '../tasks/case-scripts';
 import { notFound } from '../lib/errors';
 import { formV2Of } from '../projects/setup';
 
 const ACCESS = ['ADMIN', 'PM'] as const;
 const IdParams = z.object({ id: z.string().uuid() });
 const TaskParams = IdParams.extend({ taskId: z.string().uuid() });
+/** D-198: a task case's id (the shared content id rule). */
+const CaseParams = TaskParams.extend({ caseId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/) });
 /** D-194: a keys file as the console reads it (its name and its text, JSON). */
 const CaseKeysUpload = z.object({ fileName: z.string().trim().min(1).max(200), content: z.string().min(2).max(15_000_000) });
 
@@ -75,6 +78,25 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
   app.post('/projects/:id/tasks/:taskId/case-keys', { config: { access: ['ADMIN'] }, bodyLimit: 20_000_000, schema: { tags: ['tasks'], params: TaskParams, body: CaseKeysUpload } }, async (req, reply) => {
     await sourcingProject(db, req.actor!, req.params.id);
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await loadCaseKeys(tx, actor, req.params.id, req.params.taskId, req.body, audit) }));
+    return reply;
+  });
+
+  // D-198 (owner answer 5(a): one source, a PM may override one task): a task's case scripts (Studio's v6 time layer), and
+  // a PM's or Admin's script for one of its cases, set or cleared before the task is submitted (audited).
+  app.get('/projects/:id/tasks/:taskId/case-scripts', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams } }, async (req) => {
+    await sourcingProject(db, req.actor!, req.params.id);
+    return caseScriptsPanel(db, req.actor!, req.params.id, req.params.taskId);
+  });
+
+  app.put('/projects/:id/tasks/:taskId/case-scripts/:caseId', { config: { access: ACCESS }, bodyLimit: 1_000_000, schema: { tags: ['tasks'], params: CaseParams, body: z.object({ script: z.record(z.string(), z.unknown()) }).strict() } }, async (req, reply) => {
+    await sourcingProject(db, req.actor!, req.params.id);
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await setCaseScriptOverride(tx, actor, req.params.id, req.params.taskId, req.params.caseId, req.body.script, audit) }));
+    return reply;
+  });
+
+  app.delete('/projects/:id/tasks/:taskId/case-scripts/:caseId', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: CaseParams } }, async (req, reply) => {
+    await sourcingProject(db, req.actor!, req.params.id);
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await clearCaseScriptOverride(tx, actor, req.params.id, req.params.taskId, req.params.caseId, audit) }));
     return reply;
   });
 

@@ -21,11 +21,26 @@ export interface CaseKeysState {
   keys: CaseKeysSummary | null;
   canLoad: boolean;
 }
-type LoadResult = CaseKeysSummary & { unchanged: boolean; extraFields: string[] };
+type LoadResult = CaseKeysSummary & { unchanged: boolean; extraFields: string[]; scriptsFromDataset?: boolean; scriptsSetAside?: number };
 
-/** After a load: the count, and the fields kept beyond the contract's (grader-only, never sent to the RL Gym). */
-export const loadedMessage = (k: Pick<CaseKeysSummary, 'count' | 'samples' | 'held'>, extraFields: string[]) =>
-  `Loaded ${casesLine(k)}.${extraFields.length ? ` Also kept with the keys (grader-only, not sent to the RL Gym): ${extraFields.join(', ')}.` : ''}`;
+/** D-198: the fields beyond the contract's that the export sends on (the RL Gym's searched_before_gap reads expected_search). */
+export const SENT_EXTRA_FIELDS = ['expected_search'];
+
+/**
+ * After a load: the count; the fields beyond the contract's, those sent with each case's expected values apart from those
+ * kept grader-only; and, for a dataset with the time layer, that each case's clock and scripts come from the dataset.
+ */
+export const loadedMessage = (k: Pick<CaseKeysSummary, 'count' | 'samples' | 'held'>, extraFields: string[], scripts?: { fromDataset?: boolean; setAside?: number }) => {
+  const sent = extraFields.filter((f) => SENT_EXTRA_FIELDS.includes(f));
+  const kept = extraFields.filter((f) => !SENT_EXTRA_FIELDS.includes(f));
+  const aside = scripts?.setAside ?? 0;
+  return (
+    `Loaded ${casesLine(k)}.` +
+    (sent.length ? ` Sent to the RL Gym with each case’s expected values: ${sent.join(', ')}.` : '') +
+    (kept.length ? ` Also kept with the keys (grader-only, not sent to the RL Gym): ${kept.join(', ')}.` : '') +
+    (scripts?.fromDataset ? ` Each case’s clock and scripted outcomes come from the dataset${aside ? `; the scripts of ${aside} row${aside === 1 ? '' : 's'} in the file were set aside` : ''}.` : '')
+  );
+};
 
 /** "240 cases (24 samples for the SME to judge); 10 held back (…)". */
 export const casesLine = (k: Pick<CaseKeysSummary, 'count' | 'samples' | 'held'>) =>
@@ -58,10 +73,10 @@ export function CaseKeysPanel({ projectId, taskId, initial }: { projectId: strin
       setProblems(r.problems ?? []);
       return;
     }
-    const { unchanged, extraFields, ...keys } = r.data;
+    const { unchanged, extraFields, scriptsFromDataset, scriptsSetAside, ...keys } = r.data;
     setState({ ...state, keys });
     setFile(null);
-    setMessage(unchanged ? 'This file is already loaded; nothing changed.' : loadedMessage(keys, extraFields));
+    setMessage(unchanged ? 'This file is already loaded; nothing changed.' : loadedMessage(keys, extraFields, { fromDataset: scriptsFromDataset, setAside: scriptsSetAside }));
   };
   return (
     <section aria-labelledby="case-keys-h" className="card mb-4 p-5 text-sm" data-case-keys>

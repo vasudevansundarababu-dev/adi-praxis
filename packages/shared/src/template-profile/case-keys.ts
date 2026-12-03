@@ -1,6 +1,7 @@
 import { keyOutputFields } from './criterion-checks';
 import { taskSectionsOf, type TemplateProfileV2 } from './v2';
-import { CASE_ID, isLocalDateTime, sectionValue, type ScriptStep, type StateExpectation, type TaskCase } from './v2-task';
+import { caseClockLocal, type CaseScriptOverrides, type CaseScriptsView } from './case-script-v2';
+import { CASE_ID, isLocalDateTime, sectionValue, taskTimeZoneOf, type ScriptStep, type StateExpectation, type TaskCase, type TaskContextV2 } from './v2-task';
 
 /**
  * D-194 (owner, 2 Dec 2026: "a task is the job and the cases are the queue"). A job task has no fixed case: the agent
@@ -70,6 +71,11 @@ export interface StoredCaseKeys {
 /** What a job task tells the SME about its cases: how many, never their values. */
 export interface JobCasesView {
   count: number;
+  /**
+   * D-198: with the time layer (the job's dataset version has case scripts), which cases the agent runs, by id and the
+   * dataset's variant, so the SME can open each one's timeline. Never a key's value.
+   */
+  cases?: { caseId: string; variant?: string }[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -250,4 +256,77 @@ export function withJobCases<T>(form: TemplateProfileV2, output: T, keys: Stored
   if (!sec || !isObj(output)) return output;
   const sections = isObj(output.sections) ? output.sections : {};
   return { ...output, sections: { ...sections, [sec.key]: { ...sectionValue(output, sec.key), cases: jobCasesOf(keys, form) } } } as T;
+}
+
+/**
+ * D-198 (Studio v6, the time layer; owner, 3 Dec 2026: one source): a task's cases with each one's clock and v2 script
+ * from its fixture's dataset version, when that version's case scripts are loaded. The clock is Studio's `clock_now` as a
+ * local time of the task profile's zone (none when the offset isn't that zone's: the task's checks say why); the script
+ * is the PM's override for this task, else Studio's. A typed clock or v1 script doesn't apply there and is dropped (a job
+ * key's too: the keys load checked its clock against the dataset's). Other cases are unchanged. Pure: the server applies
+ * it wherever it checks, approves or exports a task.
+ */
+export function withDatasetCaseScripts<T>(form: TemplateProfileV2, output: T, ctx: Pick<TaskContextV2, 'dataset' | 'profiles'> | null | undefined, overrides?: CaseScriptOverrides | null): T {
+  const sec = taskSectionsOf(form).find((s) => s.kind === 'cases');
+  if (!sec || !isObj(output) || !ctx?.dataset) return output;
+  const value = sectionValue(output, sec.key);
+  if (!Array.isArray(value.cases)) return output;
+  const ds = ctx.dataset;
+  const timeZone = taskTimeZoneOf(form, output, ctx);
+  let changed = false;
+  const cases = value.cases.map((raw) => {
+    if (!isObj(raw)) return raw;
+    const c = raw as unknown as TaskCase;
+    const f = c.baseFixture;
+    const tl = f && f.datasetAlias === ds.alias ? ds.versions.find((v) => v.version === f.datasetVersion)?.caseScripts : undefined;
+    if (!f || tl?.state !== 'loaded') return raw;
+    const entry = tl.cases?.[f.caseId];
+    const o = overrides?.[c.caseId];
+    const local = entry?.clockNow && timeZone ? caseClockLocal(entry.clockNow, timeZone) : null;
+    const { clock: _clock, caseScript: _script, ...rest } = c;
+    changed = true;
+    const next: TaskCase = {
+      ...rest,
+      ...(local ? { clock: { now: local } } : {}),
+      script: [],
+      ...(o ? { caseScript: { source: 'override' as const, sha256: o.sha256, script: o.script } } : entry?.script && entry.scriptSha256 ? { caseScript: { source: 'dataset' as const, sha256: entry.scriptSha256, script: entry.script } } : {}),
+    };
+    return next;
+  });
+  return changed ? ({ ...output, sections: { ...(isObj(output.sections) ? output.sections : {}), [sec.key]: { ...value, cases } } } as T) : output;
+}
+
+/** E-032's `expected_search` as the RL Gym reads it: [{table, where: {column: text or number}, why?}], or one such object. */
+export function expectedSearchProblem(v: unknown): string | null {
+  const entries = Array.isArray(v) ? v : [v];
+  if (!entries.length) return 'expected_search is an empty list (leave it out instead)';
+  const bad = entries.findIndex((e) => !isObj(e) || typeof e.table !== 'string' || !e.table.trim() || !isObj(e.where) || !Object.keys(e.where).length || Object.values(e.where).some((x) => !(typeof x === 'string' || (typeof x === 'number' && Number.isFinite(x)))) || (e.why !== undefined && typeof e.why !== 'string') || Object.keys(e).some((k) => !['table', 'where', 'why'].includes(k)));
+  return bad < 0 ? null : `expected_search entry ${bad + 1} must be {"table": …, "where": {column: text or number}, "why": …}`;
+}
+
+/**
+ * D-198: a keys file against its dataset version's case scripts (one source). With the time layer a row's `script` isn't
+ * used (the dataset gives every case's) and its `clock_now`, when given, must be the dataset's clock as a local time of
+ * the profile's zone; the scripts must have loaded to check that. Every row's `expected_search` (E-032) must be the RL
+ * Gym's shape. Returns the problems and how many rows' scripts were set aside (for the Admin's message).
+ */
+export function caseKeysTimeLayer(rows: CaseKeyRow[], view: CaseScriptsView | undefined, timeZone: string | null, where: string): { problems: string[]; scriptsSetAside: number } {
+  const problems: string[] = [];
+  for (const r of rows) {
+    const search = r.extra?.expected_search;
+    const p = search === undefined ? null : expectedSearchProblem(search);
+    if (p) problems.push(`${r.caseId}: ${p}.`);
+  }
+  if (!view) return { problems, scriptsSetAside: 0 };
+  if (view.state !== 'loaded') return { problems: [...problems, `The case scripts of ${where} haven’t loaded from Studio yet${view.state === 'refused' ? ' (they were refused)' : ''}${view.note ? `: ${view.note}` : ''}. Load them again, then load the keys.`], scriptsSetAside: 0 };
+  for (const r of rows) {
+    if (!r.clock) continue;
+    const clockNow = view.cases?.[r.caseId]?.clockNow;
+    const local = clockNow && timeZone ? caseClockLocal(clockNow, timeZone) : null;
+    const given = r.clock.length === 16 ? `${r.clock}:00` : r.clock;
+    if (!clockNow) problems.push(`${r.caseId}: clock_now is ${r.clock}, but ${where} gives this case no clock; leave clock_now out (the dataset is the clock’s one source).`);
+    else if (!local) problems.push(`${r.caseId}: ${where} gives this case the clock ${clockNow}, which isn’t a time in the profile’s time zone${timeZone ? ` (${timeZone})` : ''}.`);
+    else if (local !== given) problems.push(`${r.caseId}: clock_now is ${r.clock}, but ${where} gives this case ${local} (${clockNow}); leave clock_now out, or give the dataset’s.`);
+  }
+  return { problems, scriptsSetAside: rows.filter((r) => r.script?.length).length };
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appliesV2, emptyTaskOutputV2, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, withJobCases, type JobCasesView, type StoredCaseKeys, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { appliesV2, caseKeysTimeLayer, caseScriptOverridesOf, emptyTaskOutputV2, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, taskTimeZoneOf, withDatasetCaseScripts, withJobCases, type CaseScriptOverrides, type JobCasesView, type StoredCaseKeys, type TaskContextV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Prisma } from '@prisma/client';
 import type { Actor } from '../auth/actor';
 import type { Db, Tx } from '../db';
@@ -28,13 +28,32 @@ export async function caseKeysOf(db: Db | Tx, taskId: string): Promise<StoredCas
   return storedCaseKeysOf(row?.caseKeys);
 }
 
-/** How the server checks a task: a job's output with its cases in it, and the job's check options. */
-export function jobView<T>(form: TemplateProfileV2, output: T, keys: StoredCaseKeys | null): { output: T; opts: V2CheckOptions } {
-  return keys ? { output: withJobCases(form, output, keys), opts: { job: { count: keys.rows.length } } } : { output, opts: {} };
+/** D-198: a task's case script overrides (a PM's or Admin's v2 script for one of its cases), read by id. */
+export async function caseScriptOverridesFor(db: Db | Tx, taskId: string): Promise<CaseScriptOverrides> {
+  const row = await db.taskInstance.findUnique({ where: { id: taskId }, select: { caseScriptOverrides: true } });
+  return caseScriptOverridesOf(row?.caseScriptOverrides);
 }
 
-/** What the SME's screen learns of a job: how many cases the agent runs, never a value. Null for a task with a fixed case. */
-export const jobCasesView = (keys: StoredCaseKeys | null): JobCasesView | null => (keys ? { count: runCaseCount(keys) } : null);
+/**
+ * How the server checks a task: a job's output with its cases in it, and the job's check options. D-198: with `scripts`,
+ * each case's clock and v2 script from its dataset version's case scripts (or the PM's override), as approval records it.
+ */
+export function jobView<T>(form: TemplateProfileV2, output: T, keys: StoredCaseKeys | null, scripts?: { ctx: TaskContextV2; overrides: CaseScriptOverrides }): { output: T; opts: V2CheckOptions } {
+  const withCases = keys ? withJobCases(form, output, keys) : output;
+  return { output: scripts ? withDatasetCaseScripts(form, withCases, scripts.ctx, scripts.overrides) : withCases, opts: keys ? { job: { count: keys.rows.length } } : {} };
+}
+
+/**
+ * What the SME's screen learns of a job: how many cases the agent runs, never a value. Null for a task with a fixed case.
+ * D-198: with the time layer (the keys' dataset version has case scripts), which cases, so the SME can open each timeline.
+ */
+export function jobCasesView(keys: StoredCaseKeys | null, ctx?: Pick<TaskContextV2, 'dataset'> | null): JobCasesView | null {
+  if (!keys) return null;
+  const v = ctx?.dataset?.alias === keys.dataset.alias ? ctx.dataset.versions.find((x) => x.version === keys.dataset.version) : undefined;
+  if (!v?.caseScripts) return { count: runCaseCount(keys) };
+  const cases = keys.rows.filter((r) => !r.held).map((r) => ({ caseId: r.caseId, ...(v.caseVariants?.[r.caseId] ? { variant: v.caseVariants[r.caseId] } : {}) }));
+  return { count: runCaseCount(keys), cases };
+}
 
 /** The PM's and Admin's summary of a task's keys (no row values): the file, the dataset, the counts. */
 export function caseKeysSummary(keys: StoredCaseKeys | null) {
@@ -64,7 +83,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   const prev = storedCaseKeysOf(t.caseKeys);
   if (prev?.sha256 === sha) {
     await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.case_keys_unchanged', after: { projectId, fileName: body.fileName, sha256: sha, cases: prev.rows.length } });
-    return { ...caseKeysSummary(prev)!, unchanged: true, extraFields: [] as string[] };
+    return { ...caseKeysSummary(prev)!, unchanged: true, extraFields: [] as string[], scriptsFromDataset: false, scriptsSetAside: 0 };
   }
   let raw: unknown;
   try {
@@ -84,7 +103,11 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   if (bound && entity) for (const r of keys.rows) if (bound.caseEntities[r.caseId] && bound.caseEntities[r.caseId] !== entity) problems.push(`${r.caseId}: the case belongs to ${bound.caseEntities[r.caseId]}, but the project’s bank is ${entity}.`);
   // The checks the task's approval runs on its cases (fixture in the dataset, fingerprint, decision, controls, outputs).
   const base = appliesV2(form, t.output) ? t.output : emptyTaskOutputV2(form);
-  for (const p of taskProblemsV2(form, withJobCases(form, base, keys), ctx, { stage: 'approval' })) if (p.section === casesKey) problems.push(p.message);
+  // D-198 (one source): with the time layer the dataset gives each case its clock and script; a key's clock must agree.
+  const timeLayer = caseKeysTimeLayer(keys.rows, bound?.caseScripts, taskTimeZoneOf(form, base, ctx), `${ctx.dataset.alias} version ${ctx.dataset.version}`);
+  problems.push(...timeLayer.problems);
+  if (!timeLayer.problems.length)
+    for (const p of taskProblemsV2(form, withDatasetCaseScripts(form, withJobCases(form, base, keys), ctx, caseScriptOverridesOf(t.caseScriptOverrides)), ctx, { stage: 'approval' })) if (p.section === casesKey) problems.push(p.message);
   if (problems.length) throw refuse(`${problems.length} case key problem${problems.length === 1 ? '' : 's'}; nothing was loaded.`, problems);
   await tx.taskInstance.update({ where: { id: t.id }, data: { caseKeys: keys as unknown as Prisma.InputJsonValue } });
   const summary = caseKeysSummary(keys)!;
@@ -93,7 +116,7 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
     entityId: t.id,
     action: 'task.case_keys_loaded',
     ...(prev ? { before: { fileName: prev.fileName, sha256: prev.sha256, cases: prev.rows.length } } : {}),
-    after: { projectId, fileName: keys.fileName, sha256: sha, cases: summary.count, samples: summary.samples, held: summary.held, dataset: keys.dataset, extraFields: parsed.extraFields },
+    after: { projectId, fileName: keys.fileName, sha256: sha, cases: summary.count, samples: summary.samples, held: summary.held, dataset: keys.dataset, extraFields: parsed.extraFields, ...(bound?.caseScripts ? { scriptsFromDataset: true, scriptsSetAside: timeLayer.scriptsSetAside } : {}) },
   });
-  return { ...summary, unchanged: false, extraFields: parsed.extraFields };
+  return { ...summary, unchanged: false, extraFields: parsed.extraFields, scriptsFromDataset: !!bound?.caseScripts, scriptsSetAside: timeLayer.scriptsSetAside };
 }

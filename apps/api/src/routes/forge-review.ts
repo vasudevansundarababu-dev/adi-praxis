@@ -1,4 +1,4 @@
-import { ForgeCorrectRequest, ForgeDecisionRequest, ForgeSendBackRequest, ReviewerDecisionRequest } from '@praxis/shared';
+import { ForgeCorrectRequest, ForgeDecisionRequest, ForgeSendBackRequest, ReviewerDecisionRequest, storedCaseKeysOf, taskSectionsOf } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db';
@@ -10,10 +10,15 @@ import { writeAudit, type AuditInput } from '../platform/audit';
 import { runCandidateCommand, runCommand } from '../platform/command';
 import { decisionReply } from '../tasks/revalidation';
 import { ensureSlotTasks } from '../tasks/task-service';
+import { caseKeysSummary, KEYS_EDITABLE, loadCaseKeys } from '../tasks/case-keys';
+import { notFound } from '../lib/errors';
+import { formV2Of } from '../projects/setup';
 
 const ACCESS = ['ADMIN', 'PM'] as const;
 const IdParams = z.object({ id: z.string().uuid() });
 const TaskParams = IdParams.extend({ taskId: z.string().uuid() });
+/** D-194: a keys file as the console reads it (its name and its text, JSON). */
+const CaseKeysUpload = z.object({ fileName: z.string().trim().min(1).max(200), content: z.string().min(2).max(15_000_000) });
 
 /** MVP1 step 2: the project's Tasks tab (review page and decision box) and the external Reviewer in the candidate app. */
 export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
@@ -51,6 +56,25 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
   // Owner, 24 Nov 2026: PM/Admin correct a small mistake in an approved task themselves (no SME); the record is kept.
   app.post('/projects/:id/tasks/:taskId/correct', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams, body: ForgeCorrectRequest } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await forgeCorrect(tx, actor, req.params.id, req.params.taskId, req.body, audit) }));
+    return reply;
+  });
+
+  // D-194 (a task is the job, its cases the queue): a job task's case keys (keys-grader.json, grader-only). PMs and
+  // Admins see the summary, never a row's values; only an Admin loads a file.
+  app.get('/projects/:id/tasks/:taskId/case-keys', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams } }, async (req) => {
+    const actor = req.actor!;
+    await sourcingProject(db, actor, req.params.id);
+    const t = await db.taskInstance.findFirst({ where: { id: req.params.taskId, projectId: req.params.id, clientId: actor.clientId }, select: { caseKeys: true, status: true, taskType: true, project: { select: { template: { select: { workflowName: true, profileId: true } } } } } });
+    if (!t) throw notFound('Task not found');
+    // Keys apply to a task whose template has a Cases section (sections by kind).
+    const form = t.taskType === 'AUTHORING' ? await formV2Of(db, t.project.template) : null;
+    const applies = !!form && taskSectionsOf(form).some((x) => x.kind === 'cases');
+    return { applies, keys: caseKeysSummary(storedCaseKeysOf(t.caseKeys)), canLoad: applies && actor.roles.includes('ADMIN') && KEYS_EDITABLE.includes(t.status) };
+  });
+
+  app.post('/projects/:id/tasks/:taskId/case-keys', { config: { access: ['ADMIN'] }, bodyLimit: 20_000_000, schema: { tags: ['tasks'], params: TaskParams, body: CaseKeysUpload } }, async (req, reply) => {
+    await sourcingProject(db, req.actor!, req.params.id);
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await loadCaseKeys(tx, actor, req.params.id, req.params.taskId, req.body, audit) }));
     return reply;
   });
 

@@ -435,6 +435,34 @@ describe('D-170 (E-027 §2): the tabbed task screen', () => {
   });
 });
 
+describe('D-194: a job task (its cases are the queue), its cases from the Admin’s case keys', () => {
+  const NO_CASES = { ...OUTPUT, sections: { ...(OUTPUT as { sections: Record<string, unknown> }).sections, cases: {} } };
+  it('the Cases tab says the cases come from the case keys and shows no case or key; nothing to add', () => {
+    const m = render('cases', { jobCases: { count: 240 }, output: NO_CASES });
+    const t = text(m);
+    expect(m).toContain('data-job-cases="240"');
+    expect(t).toContain('This task is the job: the agent works the case assigned to it from the queue, one per run. Its 240 cases and their expected answers come from the case keys the Admin loaded.');
+    expect(t).toContain('The keys are grader-only: they aren’t shown here, and the agent never sees them.');
+    expect(t).not.toContain('Add a case');
+    expect(m).not.toContain('data-case=');
+    expect(a11yProblems(m)).toEqual([]);
+    // A task with a fixed case keeps its case editor.
+    expect(text(render('cases'))).toContain('Add a case');
+  });
+  it('the Starting point names no case: the agent’s case is assigned from the queue each run', () => {
+    const versions = CTX.dataset!.versions.map((v) => (v.version === 1 ? { ...v, workItems: { 'RPT-301': [{ label: 'Alert', value: 'ALT-77 (TEST)' }] } } : v));
+    const ctx: TaskContextV2 = { ...CTX, dataset: { ...CTX.dataset!, versions } };
+    const t = text(render('scenario', { jobCases: { count: 240 }, taskContext: ctx }));
+    expect(t).toContain('Case The case assigned to the agent from the queue, one per run (240 cases)');
+    expect(t).not.toContain('ALT-77');
+    expect(t).not.toContain('RPT-301');
+  });
+  it('the Cases tab needs nothing from the SME: it is complete with no case typed (a fixed-case task’s empty tab is not)', () => {
+    expect(render('scenario', { jobCases: { count: 2 }, output: NO_CASES })).toMatch(/id="tab-cases"[^>]*data-tab-status="complete"/);
+    expect(render('scenario', { output: NO_CASES })).toMatch(/id="tab-cases"[^>]*data-tab-status="(not_started|in_progress)"/);
+  });
+});
+
 describe('D-171 (E-027 §6): the Applicable rules tab', () => {
   const RULES_FORM = TemplateProfileV2Schema.parse({ ...FORM, sections: FORM.sections.flatMap((x) => (x.key === 'decisions' ? [{ key: 'applicable', title: 'Applicable rules', kind: 'rules', level: 'task', fields: [f('rules', 'policy_citation', 'Applicable rules', { required: true })] }, x] : [x])) });
   const rule = (ruleKey: string, title: string) => ({ ruleKey, ruleVersionId: `${ruleKey}@2`, contentHash: null, version: 2, textSha256: 'c'.repeat(64), title, requirement: `${title}.`, marking: null, appliesWhen: null, quote: `${title}.`, locator: { section: '3' } });

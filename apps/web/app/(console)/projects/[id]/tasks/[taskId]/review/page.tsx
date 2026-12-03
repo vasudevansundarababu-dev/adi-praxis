@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ForgeTaskPage, type ForgeTaskView } from '@/components/forge/task-page';
+import { CaseKeysPanel, type CaseKeysState } from '@/components/forge/case-keys-panel';
 import type { ExportState } from '@/components/projects/export-panel';
 import { NoAccess } from '@/components/no-access';
 import { apiGet, newFlowOn } from '@/lib/api';
@@ -23,7 +24,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
         </Link>
       </div>
     );
-  const [v, list, people, exp, rubric, checks] = await Promise.all([
+  const [v, list, people, exp, rubric, checks, keys] = await Promise.all([
     apiGet<ForgeTaskView>(`/projects/${id}/forge-tasks/${taskId}`),
     apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: ProjectPersonDto[] }>(`/projects/${id}/people`),
@@ -31,6 +32,8 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
     // The rubric's internal details (RUBRIC_RECOMMENDATIONS_ENABLED); a 404 when the flag is off shows nothing extra.
     apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
     apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
+    // D-194: a job task's case keys (grader-only; the summary, and the Admin's upload).
+    apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
   ]);
   if (v.status === 403) return <NoAccess need="PMs and Admins" />;
   if (!v.data) notFound();
@@ -38,6 +41,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
   return (
     <>
       {checks.data && <TaskChecks data={checks.data} />}
+      {keys.data?.applies && <CaseKeysPanel projectId={id} taskId={taskId} initial={keys.data} />}
       <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp.data} rubric={rubric.data} />
     </>
   );

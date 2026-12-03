@@ -1,4 +1,6 @@
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
+import { storedCaseKeysOf } from '@praxis/shared';
+import { jobCasesView } from '../tasks/case-keys';
 import { Prisma } from '@prisma/client';
 import { taskShapeProblemsV2 } from '@praxis/shared';
 import { formV2Of, setupState } from '../projects/setup';
@@ -213,6 +215,8 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       },
       sectionsForm,
       taskContext: sectionsForm ? await taskContextV2(db, t.clientId, t.project, sectionsForm) : null,
+      // D-194: a job task (its cases are the queue): how many cases its case keys hold, never a key's value.
+      jobCases: sectionsForm ? jobCasesView(storedCaseKeysOf(t.caseKeys)) : null,
       input: t.input,
       output: t.quarantinedAt ? null : t.output,
       coverageTags: t.coverageTags,

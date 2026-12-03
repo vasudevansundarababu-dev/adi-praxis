@@ -91,6 +91,18 @@ const SOURCES = [
 const card = (latest: DocDraftLatest | undefined, open = true, defaultCaseId: string | null = 'TRG-US-1022') =>
   renderToStaticMarkup(<DocumentDraftCard taskId="00000000-0000-4000-8000-000000000021" form={FORM} ctx={CTX} apply={async () => true} defaultCaseId={defaultCaseId} initial={latest} initialOpen={open} />);
 
+describe('D-194: the card on a job task (its cases are the queue)', () => {
+  it('asks for no case: the AI reads the document’s job-level content', () => {
+    const m = renderToStaticMarkup(<DocumentDraftCard taskId="00000000-0000-4000-8000-000000000021" form={FORM} ctx={CTX} apply={async () => true} defaultCaseId={null} job={{ count: 240 }} initial={{ run: null, sources: [] }} initialOpen />);
+    const t = text(m);
+    expect(m).toContain('data-doc-upload');
+    expect(t).not.toContain('Which case is this task about?');
+    expect(m).not.toContain('id="doc-draft-case"');
+    expect(t).toContain('This task is the job, not one case: the AI uses what your documents say about the work itself.');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+});
+
 describe('E-027 §7: Author with AI from my document (SME screen)', () => {
   it('starts closed with what it does; never says "skill"', () => {
     const m = card({ run: null, sources: [] }, false);

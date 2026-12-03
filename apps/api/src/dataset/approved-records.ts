@@ -7,7 +7,7 @@ import { sha256, stableStringify } from '../lib/crypto';
 import { provenanceFor } from '../tasks/drafting/service';
 import type { StoredChecks } from '../tasks/submission';
 import { storeTaskPackageOnApproval } from '../anvil/task-package-store';
-import { appliesV2 } from '@praxis/shared';
+import { appliesV2, storedCaseKeysOf, withJobCases } from '@praxis/shared';
 import { issueTaskEnvelopes } from '../content/envelopes';
 import { formV2Of } from '../projects/setup';
 import { pinsNow } from '../projects/task-context';
@@ -53,7 +53,10 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
   // E-021 (D11): a template-driven task is approved with the exact versions it was just checked against (the D18
   // revalidation runs in this transaction before this point): its library revision, profile, environment and dataset.
   const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
-  const approvedOutput = formV2 && appliesV2(formV2, t.output) ? { ...(t.output as Record<string, unknown>), pins: await pinsNow(tx, t.clientId, { id: t.projectId, templateId: t.project.templateId }, formV2, t.output, args.decidedAt) } : t.output;
+  // D-194: a job task's record holds every case of its case keys, with its expected values (the task_cases envelope).
+  const keys = formV2 ? storedCaseKeysOf(t.caseKeys) : null;
+  const withCases = formV2 && keys && appliesV2(formV2, t.output) ? withJobCases(formV2, t.output, keys) : t.output;
+  const approvedOutput = formV2 && appliesV2(formV2, t.output) ? { ...(withCases as Record<string, unknown>), pins: await pinsNow(tx, t.clientId, { id: t.projectId, templateId: t.project.templateId }, formV2, withCases, args.decidedAt) } : t.output;
 
   const base = {
     schemaVersion: APPROVED_RECORD_SCHEMA_VERSION,

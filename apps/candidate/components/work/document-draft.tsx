@@ -293,7 +293,7 @@ export async function applyAndRecord(taskId: string, runId: string, kept: DocIte
 }
 
 /** `initial` and `initialOpen` are for a screen that already holds the latest run (and for tests); otherwise it loads. */
-export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = null, initial, initialOpen }: { taskId: string; form: TemplateProfileV2; ctx: TaskContextV2; apply: (kept: DocItem[]) => Promise<boolean>; defaultCaseId?: string | null; initial?: DocDraftLatest; initialOpen?: boolean }) {
+export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = null, job = null, initial, initialOpen }: { taskId: string; form: TemplateProfileV2; ctx: TaskContextV2; apply: (kept: DocItem[]) => Promise<boolean>; defaultCaseId?: string | null; job?: { count: number } | null; initial?: DocDraftLatest; initialOpen?: boolean }) {
   const [latest, setLatest] = useState<DocDraftLatest | null>(initial ?? null);
   const [open, setOpen] = useState(initialOpen ?? (!!initial?.run && ['RUNNING', 'READY'].includes(initial.run.status)));
   const [files, setFiles] = useState<File[]>([]);
@@ -308,7 +308,8 @@ export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = nu
   const [another, setAnother] = useState(false);
   const shown = useRef<string | null>(null);
   const run = latest?.run ?? null;
-  const cases = docCaseChoices(ctx);
+  // D-194: a job has no one case (its cases are the queue), so there is no case to pick.
+  const cases = job ? [] : docCaseChoices(ctx);
 
   useEffect(() => {
     if (initial) return;
@@ -345,7 +346,7 @@ export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = nu
 
   async function start(sourceIds: string[], uploaded: DocDraftSource[] = []) {
     setBusy('Starting…');
-    const r = await call<DocDraftRun>('POST', `/me/tasks/${taskId}/document-drafts`, { sourceIds, caseId: caseId || null });
+    const r = await call<DocDraftRun>('POST', `/me/tasks/${taskId}/document-drafts`, { sourceIds, caseId: job ? null : caseId || null });
     setBusy(null);
     if (!r.ok || !r.data) return setError(r.error);
     setChoices({});
@@ -565,11 +566,12 @@ export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = nu
               <label className="block" htmlFor="doc-draft-files">
                 <span className="font-medium">Your documents</span>
                 <span className="block text-xs text-fg-muted">
-                  Word (.docx) or PDF, up to {DOC_MAX_FILES} files of {DOC_MAX_MB} MB each. One document may cover several tasks: the AI uses the part about this task’s case.
+                  Word (.docx) or PDF, up to {DOC_MAX_FILES} files of {DOC_MAX_MB} MB each. {job ? 'This task is the job, not one case: the AI uses what your documents say about the work itself.' : 'One document may cover several tasks: the AI uses the part about this task’s case.'}
                 </span>
               </label>
               <input id="doc-draft-files" type="file" multiple accept=".docx,.pdf" onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, DOC_MAX_FILES))} className="block w-full text-sm" />
               {files.length > 0 && <p className="text-xs text-fg-muted">{files.map((f) => f.name).join(', ')}</p>}
+              {!job && (
               <label className="block" htmlFor="doc-draft-case">
                 <span className="font-medium">Which case is this task about?</span>
                 <select id="doc-draft-case" className={input} value={caseId} onChange={(e) => setCaseId(e.target.value)}>
@@ -582,6 +584,7 @@ export function DocumentDraftCard({ taskId, form, ctx, apply, defaultCaseId = nu
                   ))}
                 </select>
               </label>
+              )}
               <label className="flex items-start gap-2">
                 <input type="checkbox" checked={declared} onChange={(e) => setDeclared(e.target.checked)} className="mt-1" />
                 <span>These files contain no customer data, and I am allowed to share them. Task content must be invented (synthetic).</span>

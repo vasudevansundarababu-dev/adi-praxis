@@ -77,6 +77,12 @@ export interface TaskCase {
      * tell). Exported as `expected.outputs`, holding only the compared fields.
      */
     outputs?: Record<string, unknown>;
+    /**
+     * D-194: a job case's grader-only values from the task's case keys that the task_cases export doesn't carry yet
+     * (closure reason, route, queue, handoff status) and whether the SME judges it (`sample`). Kept with the approved
+     * record; never shown to the SME or the agent.
+     */
+    job?: { closureReason?: string | null; route?: string | null; queue?: string | null; handoffStatus?: string | null; sample?: boolean };
   };
   script: ScriptStep[];
 }
@@ -226,6 +232,12 @@ export interface TaskProblemV2 {
  */
 export interface V2CheckOptions {
   stage?: 'author' | 'approval';
+  /**
+   * D-194: the task is a job (its cases are the queue), with `count` cases loaded from its case keys. The SME's screen
+   * checks without the cases (it never has them); the server checks the output with the job's cases in it, and their
+   * problems are the case keys', so the PM's.
+   */
+  job?: { count: number };
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -357,6 +369,19 @@ const ID = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
  * Every reason the task is not complete, section by section, in plain words, each with who can fix it. Pure.
  * With `ctx` null only the checks that need nothing from a project run (the template's own examples).
  */
+/**
+ * D-194: a job task's Cases problems as the owner sees them. The cases come from the case keys an Admin loaded, so the
+ * PM's to fix (the template's stay the template's), and at most `max` are listed.
+ */
+export function jobCaseProblems(problems: TaskProblemV2[], casesKey: string, max = 10): TaskProblemV2[] {
+  const mine = problems.filter((p) => p.section === casesKey);
+  if (!mine.length) return problems;
+  const rest = problems.filter((p) => p.section !== casesKey);
+  const shown = mine.slice(0, max).map((p) => ({ ...p, owner: p.owner === 'template' ? p.owner : ('pm' as const), message: p.message.startsWith('Test cases:') ? p.message : `Case keys: ${p.message}` }));
+  if (mine.length > max) shown.push({ section: casesKey, path: `${casesKey}.cases`, owner: 'pm', message: `Case keys: ${mine.length - max} more problems; the Admin loads a corrected keys file` });
+  return [...rest, ...shown];
+}
+
 export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: TaskContextV2 | null, opts: V2CheckOptions = {}): TaskProblemV2[] {
   const stage = opts.stage ?? 'author';
   const out: TaskProblemV2[] = [];
@@ -474,6 +499,11 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
       }
       case 'cases': {
         const cases = Array.isArray(c.cases) ? (c.cases as unknown[]) : [];
+        // D-194: a job's cases come from its case keys (the server adds them); the SME's screen never has them.
+        if (opts.job && !cases.length) {
+          if (!opts.job.count) push(s.key, `${s.key}.cases`, 'Test cases: this task is the job, and its cases come from the case keys, which the Admin hasn’t loaded yet; ask the PM', 'pm');
+          break;
+        }
         // D-191: the output values the template's criterion checks compare with each case's key.
         const keyFields = keyOutputFields(form);
         if (!cases.length) push(s.key, `${s.key}.cases`, 'Test cases: add at least one case with its hidden expected outcome');
@@ -632,7 +662,9 @@ export function taskProblemsV2(form: TemplateProfileV2, output: unknown, ctx: Ta
     }
   }
   if (ctx && stage === 'author' && !ctx.ready) push('project', 'project.ready', 'The project’s setup is not finished yet (Setup tab); the PM finishes it before tasks are written', 'pm');
-  return out;
+  // D-194: a job's case problems are its case keys' (the PM's), listed briefly.
+  const casesKey = taskSectionsOf(form).find((x) => x.kind === 'cases')?.key;
+  return opts.job && casesKey ? jobCaseProblems(out, casesKey) : out;
 }
 
 // ───────────────────────── what the agent sees ─────────────────────────

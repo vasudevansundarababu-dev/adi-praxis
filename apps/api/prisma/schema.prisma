@@ -975,6 +975,10 @@ model TaskInstance {
   /// Benchmark input (AUTHORING-SPEC 1.4, 2.3): { edgeCase, slots, extraStateChecks, version }. Server-side, so the
   /// workbench autosave never changes it; copied into the approved revision's package (private part).
   benchmark           Json?
+  /// D-194 (a task is the job, its cases the queue): the case keys an Admin loaded, the rule-computed answers, one row per
+  /// case: { version, fileName, sha256, loadedAt, loadedById, dataset, rows }. Server-side and grader-only: never sent to
+  /// the SME, the agent or Studio; the server builds the task's Cases list from it.
+  caseKeys            Json?                       @map("case_keys")
   createdAt           DateTime                    @default(now()) @map("created_at")
   updatedAt           DateTime                    @updatedAt @map("updated_at")
 

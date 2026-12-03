@@ -26,6 +26,7 @@ import {
   type TaskContextV2,
   type TemplateProfileField,
   type TemplateProfileV2,
+  storedCaseKeysOf,
 } from '@praxis/shared';
 import { createHash } from 'node:crypto';
 import type { ObjectStorage } from '../../candidate/storage';
@@ -95,7 +96,7 @@ function datasetCases(ctx: TaskContextV2, entity: string | null) {
   const ds = ctx.dataset;
   const v = ds?.versions.length ? ds.versions.reduce((a, b) => (b.version > a.version ? b : a)) : null;
   if (!ds || !v) return { alias: null as string | null, version: null as number | null, cases: [] as { caseId: string; summary: string; checks?: string[] }[], records: new Set<string>(), scenarios: {} as Record<string, CaseScenario> };
-  const ids = v.caseIds.filter((id) => !entity || !v.caseEntities[id] || v.caseEntities[id] === entity).slice(0, 120);
+  const ids = v.caseIds.filter((id) => !entity || !v.caseEntities[id] || v.caseEntities[id] === entity); // D-194: every case, no cap
   // The record ids Authoring knows: the values of each case's work item (its alert id, for example).
   const records = new Set(ids.flatMap((id) => (v.workItems?.[id] ?? []).map((w) => String(w.value))));
   const scenarios = v.caseScenarios ?? {};
@@ -139,7 +140,7 @@ export function caseFromDocument(fit: DocFit, ctx: TaskContextV2): DocFit {
   return { ...fit, fits: false, reasons: [reason, ...fit.reasons] };
 }
 
-export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: AuthorBrief['slot'] = { caseId: null, title: null }): AuthorBrief {
+export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: AuthorBrief['slot'] = { caseId: null, title: null }, job: AuthorBrief['job'] = null): AuthorBrief {
   const tabs = taskSectionsOf(form).filter((s) => s.kind !== 'output');
   const bank = ctx.profiles.length === 1 ? { key: ctx.profiles[0]!.key, name: ctx.profiles[0]!.name, entity: ctx.profiles[0]!.entity } : null;
   const sc = form.declaredScale;
@@ -164,11 +165,13 @@ export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: Auth
     scale: sc ? { kind: sc.kind, criteria: sc.criteria, pointsEach: sc.pointsEach, total: sc.total, passMark: sc.passMark, criticalFailures: sc.criticalFailures.map((c) => ({ id: c.id, text: c.text, checkedByTemplate: !!c.check })) } : null,
     rules: ctx.rules.map((r) => ({ ruleId: r.ruleId, title: r.title })),
     sops: ctx.sops.map((x) => ({ sopId: x.sopId, title: x.title, ...(x.text ? { text: x.text } : {}) })),
-    cases: datasetCases(ctx, bank?.entity ?? null).cases,
+    // D-194: a job's cases come from its case keys, so its brief lists none (and its slot has no case).
+    cases: job ? [] : datasetCases(ctx, bank?.entity ?? null).cases,
     queues,
     handoffs,
-    slot,
+    slot: job ? { caseId: null, title: slot.title } : slot,
     keyOutputs: keyOutputFields(form),
+    ...(job ? { job } : {}),
   };
 }
 
@@ -195,7 +198,7 @@ export interface ProposalResult {
  * fields of the tab, SOP and rule ids of the library revision, case ids of the dataset (of the task's bank), decision
  * values and grader kinds of the template, the template's critical failure ids. Each item keeps its source.
  */
-export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, raw: unknown, forbidden: string[] = [], opts: { slotCaseId?: string | null } = {}): ProposalResult {
+export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, raw: unknown, forbidden: string[] = [], opts: { slotCaseId?: string | null; job?: boolean } = {}): ProposalResult {
   const r = (isObj(raw) ? scrub(raw, forbidden) : {}) as Record<string, unknown>;
   const items: DocItem[] = [];
   const dropped: string[] = [];
@@ -318,7 +321,9 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
   }
 
   // Cases: fixtures of the project's dataset (the task's bank), with the hidden expected outcome as a proposal.
-  const casesTab = [...tabs.values()].find((s) => s.kind === 'cases');
+  // D-194: a job's cases come from its case keys: any case the AI proposes is left out.
+  const casesTab = opts.job ? undefined : [...tabs.values()].find((s) => s.kind === 'cases');
+  if (opts.job && Array.isArray(r.cases) && r.cases.length) dropped.push('Cases: this task is the job, and its cases come from the case keys the Admin loads, so the proposed cases were left out.');
   const decisions = decisionsOf(form);
   const controls = new Set((form.declaredScale?.criticalFailures ?? []).map((c) => c.id));
   const libraryIds = new Set([...ruleIds, ...sopIds]);
@@ -413,9 +418,10 @@ export interface ProposalProblem {
  * The task's own checks on the draft with every item applied (what would still be missing or wrong), and a warning on
  * each field the agent sees that names an allowed decision (a give-away; the objective may name them).
  */
-export function proposalProblems(form: TemplateProfileV2, ctx: TaskContextV2, current: unknown, items: DocItem[]): ProposalProblem[] {
+export function proposalProblems(form: TemplateProfileV2, ctx: TaskContextV2, current: unknown, items: DocItem[], opts: { job?: { count: number } | null } = {}): ProposalProblem[] {
   const applied = applyDocItems(form, current, items, ctx.rubricDefaults);
-  const out: ProposalProblem[] = taskProblemsV2(form, applied, ctx)
+  // D-194: a job is checked without its cases here (the server adds them from the case keys at submission).
+  const out: ProposalProblem[] = taskProblemsV2(form, applied, ctx, opts.job ? { job: opts.job } : {})
     .filter((p) => p.section !== 'project')
     .map((p) => ({ section: p.section, path: p.path, message: p.message, level: 'problem' as const }));
   const decisions = decisionsOf(form) ?? [];
@@ -478,7 +484,8 @@ export async function startDocumentDraft(tx: Tx, args: { task: TaskWithProject; 
   if (!ids.length || found.length !== ids.length) throw new AppError(404, 'NOT_FOUND', 'A document is not on this task any more. Upload it again.');
   const sources = ids.map((id) => found.find((x) => x.id === id)!);
   let caseId: string | null = null;
-  if (args.caseId) {
+  // D-194: a job has no one case (its cases are the queue), so a picked case is ignored.
+  if (args.caseId && !storedCaseKeysOf(args.task.caseKeys)) {
     const form = await docDraftForm(tx, args.task);
     const ctx = await taskContextV2(tx, args.task.clientId, args.task.project as never, form);
     if (!bankCaseIds(ctx).includes(args.caseId)) throw new AppError(422, 'UNKNOWN_CASE', `Case ${args.caseId} is not in the project’s dataset for this bank. Pick one from the list.`);
@@ -539,7 +546,10 @@ export async function executeDocumentDraft(db: Db, deps: { author: DocumentAutho
     }
     const scans = parts.map((x) => ({ name: x.name, scan: scanSource(x.text) }));
     const forbidden = [...new Set(scans.flatMap((x) => x.scan.forbidden))];
-    const brief = briefFor(form, ctx, { caseId: run.caseId, title: taskTitleV2(form, task.output) || null });
+    // D-194: a job task (its cases are the queue) has no one case: the fit check reads the document's job-level content.
+    const keys = storedCaseKeysOf(task.caseKeys);
+    const job = keys ? { count: keys.rows.length } : null;
+    const brief = briefFor(form, ctx, { caseId: job ? null : run.caseId, title: taskTitleV2(form, task.output) || null }, job);
     const flagged = scans.filter((x) => x.scan.flags.length);
     if (flagged.length) {
       const reasons = flagged.map((x) => `${parts.length > 1 ? `${x.name}: lines` : 'Lines'} ${[...new Set(x.scan.flags.map((f) => f.line))].slice(0, 8).join(', ')} look like real ${[...new Set(x.scan.flags.map((f) => f.kind))].join(', ').toLowerCase()} values.`);
@@ -554,20 +564,21 @@ export async function executeDocumentDraft(db: Db, deps: { author: DocumentAutho
     output += f.use.outputTokens;
     let fit = f.fit;
     // E-027 §7.1 step 2: the part read must be about the task's case, and any gap means nothing is filled.
-    if (fit.fits && run.caseId && fit.part?.caseId && fit.part.caseId.trim().toLowerCase() !== run.caseId.toLowerCase()) fit = { ...fit, fits: false, reasons: [`No part of the document matches this task’s case (${run.caseId}): the part read is about ${fit.part.caseId}.`, ...fit.reasons] };
+    if (job) fit = fit.part ? { ...fit, part: { ...fit.part, caseId: null } } : fit;
+    else if (fit.fits && run.caseId && fit.part?.caseId && fit.part.caseId.trim().toLowerCase() !== run.caseId.toLowerCase()) fit = { ...fit, fits: false, reasons: [`No part of the document matches this task’s case (${run.caseId}): the part read is about ${fit.part.caseId}.`, ...fit.reasons] };
     else if (fit.fits && run.caseId && fit.part?.caseId) fit = { ...fit, part: { ...fit.part, caseId: run.caseId } };
     if (fit.fits && fit.gaps?.length) fit = { ...fit, fits: false };
-    // D-192: with no case picked, the document must name a case of the project's dataset for the task's bank.
-    if (!run.caseId) fit = caseFromDocument(fit, ctx);
+    // D-192: with no case picked, the document must name a case of the project's dataset for the task's bank (not a job's).
+    if (!run.caseId && !job) fit = caseFromDocument(fit, ctx);
     await db.taskDocumentDraft.update({ where: { id: run.id }, data: { fit: json(fit), stage: 'proposal', model: f.use.model, inputTokens: input, outputTokens: output } });
     if (!fit.fits)
       return finish(db, run, { status: 'NOT_A_FIT' }, 'task.document_draft.not_a_fit', { model: f.use.model, reasons: fit.reasons, gaps: (fit.gaps ?? []).map((g) => ({ need: g.need, change: g.change, detail: g.detail })), part: fit.part ?? null, caseId: run.caseId });
     const p = await deps.author.propose(brief, doc, fit);
     input += p.use.inputTokens;
     output += p.use.outputTokens;
-    const result = itemsFromProposal(form, ctx, p.raw, forbidden, { slotCaseId: run.caseId ?? fit.part?.caseId ?? null });
+    const result = itemsFromProposal(form, ctx, p.raw, forbidden, job ? { job: true } : { slotCaseId: run.caseId ?? fit.part?.caseId ?? null });
     if (!result.items.length) return finish(db, run, { status: 'FAILED', inputTokens: input, outputTokens: output, notes: result.notes || null, error: json({ kind: 'other', message: `${AI_NAME} proposed nothing usable from this document${result.dropped.length ? `: ${result.dropped.slice(0, 3).join(' ')}` : '.'} Your draft is unchanged.` }) }, 'task.document_draft.failed', { reason: 'empty', dropped: result.dropped.length });
-    const problems = proposalProblems(form, ctx, task.output, result.items);
+    const problems = proposalProblems(form, ctx, task.output, result.items, { job });
     const cut = text.length > MAX_DOCUMENT_CHARS ? [`The document is long: the AI read its first ${MAX_DOCUMENT_CHARS.toLocaleString('en-US')} characters.`] : [];
     const notes = [...cut, result.notes, ...result.dropped.map((d) => `Left out: ${d}`)].filter(Boolean).join('\n');
     await finish(db, run, { status: 'READY', items: json(result.items), problems: json(problems), notes: notes || null, inputTokens: input, outputTokens: output, model: p.use.model }, 'task.document_draft.proposed', { model: p.use.model, items: result.items.length, dropped: result.dropped.length, problems: problems.length, part: fit.part ?? null, inputTokens: input, outputTokens: output });

@@ -1,4 +1,5 @@
 import { evaluatorMap, JOINT_TEMPLATE_SPEC, jointTemplateSpec, jointToolIds } from '../anvil/joint-template';
+import { caseKeysOf, jobView } from './case-keys';
 import { stepToolChecks } from '../anvil/tool-binding';
 import { agentViewV2 } from '@praxis/shared';
 import { formV2Of } from '../projects/setup';
@@ -58,8 +59,10 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
   // E-021: a template whose form declares sections by kind has its own checks, one set per kind; the S1–S8 families below
   // do not apply to it.
   const formV2 = task.taskType === 'AUTHORING' ? await formV2Of(tx, project.template) : null;
+  // D-194: a job task is checked with its cases, built from its case keys (server-side; the SME's output has none).
+  const job = formV2 && !opts.skipV2Checks ? jobView(formV2, output, await caseKeysOf(tx, task.id)) : null;
   const checks: TaskCheck[] = formV2
-    ? [...(opts.skipV2Checks ? [] : taskChecksV2(formV2, output, await taskContextV2(tx, project.clientId, project, formV2))), ...draftingChecks(task)]
+    ? [...(!job ? [] : taskChecksV2(formV2, job.output, await taskContextV2(tx, project.clientId, project, formV2), job.opts)), ...draftingChecks(task)]
     : [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
   const chat = chatOf(task);
   if (task.taskType === 'AUTHORING' && project.authoringExperience) checks.push({id:'authoring.consent',section:'W06',ok:!!chat.consent && !!chat.humanOnly,message:'Accept human-authorship terms and review this revision before submission'});

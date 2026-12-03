@@ -4099,3 +4099,35 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Studio builds `cases[].scenario` (its third commit) and publishes the UC1 US v2 dataset, deployed on the owner's go.
   - The uc1_us_a2 v1 dataset (live, 60 cases, all P2P) carries no scenarios, and Studio keeps it as published. Under a template with the §9 contract, its cases show "ask the PM" until a version that carries them is used.
   - The keys for the v2 cases (`keys.json`, 230 cases) live outside this repository and were not read. Whether they enter Authoring is the owner's decision (D-192).
+
+## D-194: A task is the job and its cases are the queue; the Admin loads the cases from the case keys; no 120-case limit (owner, 2 Dec 2026 ~21:00–23:00 CST)
+- **The owner's decision** (task-is-the-job-standard.md, checked with the bank SME):
+  - one task per use case, with no fixed case: the agent works the case assigned to it from the queue, one per run;
+  - the rule-computed answer keys go into Authoring as grader-only answers, never agent-visible and never in Studio;
+  - every case is graded against its own key (10 per variation, 3 runs each for 3 Dec).
+- **The case keys** (`keys-grader.json`, one row per case):
+  - An Admin loads the file on the console's task page ("Case keys", `POST /projects/:id/tasks/:taskId/case-keys`, Admin only; PMs and Admins read the summary with `GET`).
+  - Each row: `case_id`, `expected_decision` (`decision` reads the same), `closure_reason`, `route`, `queue`, `handoff_status` (text or null), `decisive_ids`, `critical_controls` (ids; `{id, …}` reads as its id), `outputs`, and optional `rules`, `variant`, `sample` (true or false). The rows may be a bare list or sit under `cases`, `rows` or `keys`. Any other field is named back to the Admin and not read.
+  - **Nothing is half-loaded.** The file is refused whole, with every problem by row or case, when a row is malformed, a case id appears twice, a case isn't in the project's bound dataset version (or isn't the bank's when the project has one confirmed profile), or a key fails the checks the task's approval runs: fingerprint, decision allowed by the template's output contract, critical controls of the rubric, the outputs its criterion checks compare (D-191/D-193), rules when the rubric scores cited rules.
+  - Stored server-side on the task (`TaskInstance.case_keys`, additive nullable column, migration `20261216000000_task_case_keys`), with the file's name and SHA-256, who loaded it and when, and the dataset alias and version. The same file again changes nothing (audited `task.case_keys_unchanged`); a new file replaces the keys (audited `task.case_keys_loaded`, with the previous file's hash). Keys load only before the task is submitted (send it back first).
+- **The task's cases** are built from the keys on the server only:
+  - one case per row, in the file's order: the dataset's own case as the base fixture, no change (`JOB_CASE_CHANGE`), no clock or script, and the key as the expected outcome (decision, evidence ids from `decisive_ids`, critical controls, outputs, rules);
+  - they are merged in at Submit (the task checks), in the integrity check and revalidation, and into the approved record at approval. So the record and its `task_cases` envelope carry every case with its expected values;
+  - a job's case problems are the PM's (the keys are the Admin's), listed briefly: ten and a count.
+- **What the SME and the agent see:**
+  - The SME's task view gets only `jobCases: {count}`; no key value is ever sent to the SME app (tested).
+  - The Cases tab says the cases come from the case keys and shows none; it is complete with no case typed.
+  - The Starting point reads "The case assigned to the agent from the queue, one per run (N cases)" with no work item.
+  - The agent's task body is unchanged: it names no case and no key (tested).
+- **AI from my document on a job task** (prompt `v2-document-draft/5`):
+  - no case picker; a picked case is ignored; the brief carries `job: {count}` and no dataset cases;
+  - the fit check reads the document's job-level content: it never refuses for naming no case, several cases, or a case the project doesn't list (D-192's "name the case" doesn't apply);
+  - the AI proposes no cases, and any it proposes are left out with a note.
+- **No 120-case limit anywhere.** The card's case list (`docCaseChoices`), the AI's case list (`datasetCases`) and the cases a run may pick now hold every case of the bank (UC1: 240). The Cases tab never had one.
+  - The keys file's only bound is 10,000 rows, a guard against a wrong file, not a product limit. The console's proxy limits JSON bodies to 1 MB; the keys file's route alone now takes up to 20 MB (the API's own limit for that route), and every other route keeps 1 MB.
+- **The export to the RL Gym.** `task_cases` carries every case as today's contract gives it (contracts-e022 §8): `case_ref` with its SHA-256, `change`, `variant`, `expected.decision`, `evidence_ids`, `critical_controls` as `{id, text}`, `rules`, `outputs`. The RL Gym refuses keys it doesn't know (the note on `expected.outputs`), so `closure_reason`, `route`, `queue`, `handoff_status` and `sample` are not sent yet: they are kept with the approved record (`expected.job`, grader-only) until the RL Gym says where they go (asked 2 Dec).
+- **Not changed:** a task without keys works as before (fixed case, D-192). KYC and Marketing are unaffected (no Cases section, no keys).
+- **Open:**
+  - The RL Gym's answer on where `closure_reason`, `route`, `queue`, `handoff_status` and `sample` go in `task_cases`, and how the assigned case reaches the agent at run time.
+  - "Move to the newer version" checks a job's cases as its approved record holds them (keys included); a key the newer template refuses sends the task back, and the Admin loads corrected keys. Not adapted further tonight.
+  - The SME's judging screen for the sample cases (Correct / Change / Exclude) is not built (owner: not needed for 3 Dec).

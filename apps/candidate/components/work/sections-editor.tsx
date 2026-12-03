@@ -792,10 +792,11 @@ function GraderOnly() {
  * automatically when the project has one); the case is the first case's base fixture; the rest is the case's own work
  * item when Studio's dataset version gives it (A2 §6). Nothing here is typed by the SME, except the facts' own fields.
  */
-function StartingPoint({ facts, c, ctx, firstCase, set, ro, children }: { facts: ProfileSectionV2; c: Record<string, unknown>; ctx: TaskContextV2; firstCase: TaskCase['baseFixture']; set: (v: Record<string, unknown>) => void; ro: boolean; children?: React.ReactNode }) {
+function StartingPoint({ facts, c, ctx, firstCase, job = null, set, ro, children }: { facts: ProfileSectionV2; c: Record<string, unknown>; ctx: TaskContextV2; firstCase: TaskCase['baseFixture']; job?: { count: number } | null; set: (v: Record<string, unknown>) => void; ro: boolean; children?: React.ReactNode }) {
   const profile = ctx.profiles.find((p) => p.key === c.profileKey);
   const choose = ctx.profiles.length > 1;
-  const workItem = firstCase ? (ctx.dataset?.versions.find((v) => v.version === firstCase.datasetVersion)?.workItems?.[firstCase.caseId] ?? []) : [];
+  // D-194: a job has no fixed case: each run starts from the case assigned from the queue, so no work item is shown.
+  const workItem = firstCase && !job ? (ctx.dataset?.versions.find((v) => v.version === firstCase.datasetVersion)?.workItems?.[firstCase.caseId] ?? []) : [];
   return (
     <section aria-labelledby={`${facts.key}-start`} className="space-y-3 rounded-md border border-line bg-surface p-3" data-starting-point>
       <h3 id={`${facts.key}-start`} className="text-sm font-semibold">
@@ -806,7 +807,7 @@ function StartingPoint({ facts, c, ctx, firstCase, set, ro, children }: { facts:
         <dt className="text-fg-muted">Bank</dt>
         <dd>{profile ? `${profile.name} (${profile.entity})` : ctx.profiles.length ? 'Not chosen yet' : 'No confirmed bank profile yet'}</dd>
         <dt className="text-fg-muted">Case</dt>
-        <dd>{firstCase?.caseId ? `${firstCase.caseId} · ${firstCase.datasetAlias} v${firstCase.datasetVersion}` : 'Choose it on the Cases tab'}</dd>
+        <dd data-case-line>{job ? `The case assigned to the agent from the queue, one per run (${job.count} case${job.count === 1 ? '' : 's'})` : firstCase?.caseId ? `${firstCase.caseId} · ${firstCase.datasetAlias} v${firstCase.datasetVersion}` : 'Choose it on the Cases tab'}</dd>
         {workItem.map((w, i) => (
           <Fragment key={`${w.label}-${i}`}>
             <dt className="text-fg-muted">{w.label}</dt>
@@ -886,7 +887,9 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   // E-027 §2: the last Run checks' failures per section; a tab shows "Has problems" until its content changes.
   const [failures, setFailures] = useState<Record<string, number>>({});
   const ro = locked;
-  const problems = useMemo(() => taskProblemsV2(form, value, ctx), [form, value, ctx]);
+  // D-194: a job's cases come from its case keys on the server; the screen checks the rest.
+  const job = task.jobCases ?? null;
+  const problems = useMemo(() => taskProblemsV2(form, value, ctx, job ? { job } : {}), [form, value, ctx, job]);
   const withDecision = declaresDecision(form);
   const decisions = decisionsOf(form);
   const tools = templateToolIds(form);
@@ -982,6 +985,19 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
         <div className="space-y-4">
           {fields(s, values, (v) => setSection(s.key, { ...c, values: v }))}
           <DecisionPoints items={(c.decisionPoints as DecisionPoint[]) ?? []} rules={rules} rulesHint={rulesHint} conditional={conditional} set={(v) => setSection(s.key, { ...c, decisionPoints: v })} ro={ro} />
+        </div>
+      );
+    }
+    if (kind === 'cases' && job) {
+      // D-194: the job's cases and their expected answers are grader-only: neither the SME nor the agent sees them.
+      return (
+        <div className="space-y-3" data-job-cases={job.count}>
+          <p className="text-sm">
+            This task is the job: the agent works the case assigned to it from the queue, one per run. Its <strong>{job.count}</strong> case{job.count === 1 ? '' : 's'} and their expected answers come from the case keys the Admin loaded.
+          </p>
+          <p className="text-sm text-fg-muted">The grader checks every case against its own key. The keys are grader-only: they aren’t shown here, and the agent never sees them.</p>
+          <AnswerContract form={form} />
+          {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...c, values: v }))}
         </div>
       );
     }
@@ -1089,7 +1105,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
     const f = tab.folded;
     body = f ? (
       <div className="space-y-4">
-        <StartingPoint facts={f} c={factsNow} ctx={ctx} firstCase={firstCase} ro={ro} set={(v) => setSection(f.key, v)}>
+        <StartingPoint facts={f} c={factsNow} ctx={ctx} firstCase={firstCase} job={job} ro={ro} set={(v) => setSection(f.key, v)}>
           {f.fields.length > 0 && fields(f, factsNow, (v) => setSection(f.key, { ...factsNow, ...v }))}
         </StartingPoint>
         {main}
@@ -1139,7 +1155,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
           onGoTo={(key) => go(Math.max(0, tabIndexOf(key)))}
         />
       )}
-      {!ro && !agent && <DocumentDraftCard taskId={task.id} form={form} ctx={ctx} apply={applyDocument} defaultCaseId={firstCase?.caseId ?? null} />}
+      {!ro && !agent && <DocumentDraftCard taskId={task.id} form={form} ctx={ctx} apply={applyDocument} defaultCaseId={job ? null : (firstCase?.caseId ?? null)} job={job} />}
       {agent ? (
         <AgentView form={form} output={value} ctx={ctx} />
       ) : (

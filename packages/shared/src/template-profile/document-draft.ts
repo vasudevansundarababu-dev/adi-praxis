@@ -220,7 +220,8 @@ export function answerWords(text: string, decisions: string[]): string[] {
 
 /**
  * The cases a task may be about (E-027 §7.1: the task's case slot): the newest dataset version's cases of the task's
- * bank (its one confirmed profile), each with its work item as Studio gives it.
+ * bank (its one confirmed profile), each with its work item as Studio gives it. D-194: every case, with no cap (the
+ * first 120 were the limit before; UC1 has 240).
  */
 export function docCaseChoices(ctx: TaskContextV2): { caseId: string; summary: string }[] {
   const ds = ctx.dataset;
@@ -229,6 +230,5 @@ export function docCaseChoices(ctx: TaskContextV2): { caseId: string; summary: s
   const entity = ctx.profiles.length === 1 ? ctx.profiles[0]!.entity : null;
   return v.caseIds
     .filter((id) => !entity || !v.caseEntities[id] || v.caseEntities[id] === entity)
-    .slice(0, 120)
     .map((caseId) => ({ caseId, summary: (v.workItems?.[caseId] ?? []).map((w) => `${w.label}: ${w.value}`).join('; ') }));
 }

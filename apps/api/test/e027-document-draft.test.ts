@@ -9,8 +9,8 @@ import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { MockSupportAssistant } from '../src/support/assistant';
-import { MockDocumentAuthor, DocumentAuthorUnavailableError, fitUser, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
-import { briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
+import { DOCUMENT_DRAFT_PROMPT_VERSION, FIT_SYSTEM, MockDocumentAuthor, DocumentAuthorUnavailableError, fitUser, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
+import { bankCaseIds, briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { docxWithText } from './documents';
 import { call, forgeKit } from './forge-helpers';
@@ -40,9 +40,12 @@ class TestAuthor implements DocumentAuthor {
   busy = false;
   /** D-192: the case id the fit check says the document names, as a model may write it. */
   partCase: string | null = null;
+  /** D-194: the last brief the model got (the job, and the dataset cases it listed). */
+  lastBrief: AuthorBrief | null = null;
   private readonly inner = new MockDocumentAuthor();
   async fit(brief: AuthorBrief, doc: DocumentInput) {
     this.calls++;
+    this.lastBrief = brief;
     if (this.busy) throw new DocumentAuthorUnavailableError('Gemini call failed (429) RESOURCE_EXHAUSTED');
     const r = await this.inner.fit(brief, doc);
     return this.partCase ? { ...r, fit: { ...r.fit, part: { label: `The part about ${this.partCase}`, caseId: this.partCase, where: 'line 1' } } } : r;
@@ -415,6 +418,38 @@ describe('E-027 §7: Author with AI from my document', () => {
     expect(h2[1]).toMatchObject({ caseId: 'INV-201', caseFrom: 'picked' });
   });
 
+  it('D-194: a job task (its cases are the queue) needs no case: a picked case is ignored, the AI gets the job and no dataset cases, and proposes no case', async () => {
+    const t = await assignedTask();
+    // The Admin loads the job's case keys (grader-only) onto the task.
+    const content = JSON.stringify([
+      { case_id: 'INV-101', expected_decision: 'route_filing_review', decisive_ids: ['TX1'], critical_controls: ['CF1'], sample: true },
+      { case_id: 'INV-201', expected_decision: 'recommend_closure', decisive_ids: ['TX9'], critical_controls: [] },
+    ]);
+    const keys = await post(admin, `/projects/${t.pid}/tasks/${t.taskId}/case-keys`, { fileName: 'keys-grader.json', content });
+    expect(keys.statusCode, keys.body).toBe(200);
+    // A document that names no case: a task with a fixed case would get "Name the case" (D-192); a job does not.
+    author.partCase = 'INV-201';
+    const up = await upload(t.sme, t.taskId, await docxWithText(DOC));
+    expect(up.statusCode, up.body).toBe(201);
+    const start = await post(t.sme, `/me/tasks/${t.taskId}/document-drafts`, { sourceIds: [up.json().id], caseId: 'INV-201' });
+    expect(start.statusCode, start.body).toBe(202);
+    await settle();
+    const run = (await get(t.sme, `/me/tasks/${t.taskId}/document-drafts/${start.json().id}`)).json();
+    expect(run.status, JSON.stringify(run.fit)).toBe('READY');
+    expect(run.caseId).toBeNull();
+    expect(run.fit.part).toMatchObject({ caseId: null });
+    expect((run.items as DocItem[]).some((i) => i.target.kind === 'case')).toBe(false);
+    expect((run.problems as { section: string }[]).filter((p) => p.section === 'cases')).toEqual([]);
+    expect(author.lastBrief).toMatchObject({ job: { count: 2 }, cases: [], slot: { caseId: null } });
+  });
+
+  it('D-194: without keys the same document is a fixed-case task’s, as before (D-192): the brief lists the bank’s cases and no job', async () => {
+    const { run } = await proposal(DOC);
+    expect(run.status).toBe('NOT_A_FIT');
+    expect(author.lastBrief?.job).toBeUndefined();
+    expect(author.lastBrief?.cases.map((c) => c.caseId)).toEqual(['INV-101', 'INV-201']);
+  });
+
   it('the latest run and the task’s documents are listed for the screen', async () => {
     const { taskId, sme, run, sourceId } = await proposal();
     const latest = (await get(sme, `/me/tasks/${taskId}/document-drafts/latest`)).json();
@@ -591,5 +626,29 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     expect(PROPOSE_SYSTEM).toContain('a "by_id" field is a list with one item per id: the case\'s own "checks" (dataset.cases) when it has them, else the field\'s "ids"');
     // Without scenarios, a case carries no checks in the request.
     expect(briefFor(f, ctx).cases.some((c) => 'checks' in c)).toBe(false);
+  });
+
+  it('D-194: no 120-case limit: the AI’s case list and the cases a task may pick hold every case of the bank; a job’s brief holds none', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const { registerProfileV2 } = await import('@praxis/shared');
+    registerProfileV2(uc2Profile());
+    const f = profileV2ById(UC2_PROFILE_ID)!;
+    const ids = Array.from({ length: 240 }, (_, i) => `TRG-US-${1001 + i}`);
+    const big: TaskContextV2 = { ...ctx, dataset: { alias: 'uc1-us-v3', version: 1, versions: [{ version: 1, caseIds: ids, caseHashes: {}, caseEntities: {} }] } };
+    expect(briefFor(f, big).cases).toHaveLength(240);
+    expect(bankCaseIds(big)).toHaveLength(240);
+    expect(bankCaseIds(big)).toContain('TRG-US-1240');
+    const job = briefFor(f, big, { caseId: 'TRG-US-1001', title: 'Investigate the case assigned to you (TEST)' }, { count: 240 });
+    expect(job).toMatchObject({ cases: [], slot: { caseId: null, title: 'Investigate the case assigned to you (TEST)' }, job: { count: 240 } });
+    const doc = { name: 'job.docx', text: 'TEST' };
+    expect(JSON.parse(fitUser(job, doc)).job).toEqual({ count: 240 });
+    expect(JSON.parse(proposeUser(job, doc, { fits: true, summary: 'TEST', reasons: [], covers: [] })).job).toEqual({ count: 240 });
+    expect(FIT_SYSTEM).toContain('4. When "job" is given, the task is the job, not one case');
+    expect(PROPOSE_SYSTEM).toContain('When "job" is given, the task is the job');
+    expect(DOCUMENT_DRAFT_PROMPT_VERSION).toBe('v2-document-draft/5');
+    // A proposed case in a job is left out, and the SME is told why.
+    const r = itemsFromProposal(f, ctx, { cases: [{ tab: 'cases', caseId: 'INV-101', decision: 'recommend_closure' }] }, [], { job: true });
+    expect(r.items.filter((i) => i.target.kind === 'case')).toEqual([]);
+    expect(r.dropped).toContain('Cases: this task is the job, and its cases come from the case keys the Admin loads, so the proposed cases were left out.');
   });
 });

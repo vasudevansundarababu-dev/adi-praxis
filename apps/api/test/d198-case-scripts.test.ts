@@ -36,19 +36,31 @@ const SCRIPT_101 = { script_version: 2, clock: { horizon: '2026-06-14T18:00:00-0
 const PIN_101 = jcsSha256(SCRIPT_101);
 const CLOCK_101 = '2026-06-10T10:00:00-04:00';
 const CLOCK_201 = '2026-06-11T09:00:00-04:00';
-const TIMELINE_101 = { now: CLOCK_101, horizon: '2026-06-14T18:00:00-04:00', later: [{ collection: 'handoffs', id: 'H02-R', kind: 'handoff_receipt', label: 'Filing queue receipt (TEST)', at: '2026-06-10T14:00:00-04:00' }], restricted: [] };
+// The timelines as Studio's route serves them: the bank's zone, the call that reveals a record, a restricted record's scope.
+const TIMELINE_101 = {
+  now: CLOCK_101,
+  horizon: '2026-06-14T18:00:00-04:00',
+  time_zone: 'America/New_York',
+  later: [{ collection: 'handoffs', id: 'H02-R', kind: 'handoff_receipt', label: 'Filing queue receipt (TEST)', at: '2026-06-10T14:00:00-04:00', revealed_by: 'route_handoff' }],
+  restricted: [{ collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' }],
+};
+const TIMELINE_201 = { now: CLOCK_201, horizon: '2026-06-18T09:00:00-04:00', time_zone: 'America/New_York', later: [], restricted: [] };
 const manifestBody = { case_ids: ['INV-101', 'INV-201'], cases: [
   { case_id: 'INV-101', sha256: UC2_CASE_HASHES['INV-101'], entity: 'NB-US', variant: 'I01-01', script_sha256: PIN_101, clock_now: CLOCK_101 },
   { case_id: 'INV-201', sha256: UC2_CASE_HASHES['INV-201'], entity: 'NB-US', variant: 'X-STALE', clock_now: CLOCK_201 },
 ] };
 const envelope = (body: Record<string, unknown> = manifestBody, version = '1') => ({ schema_version: 'adi.content.v1', content_type: 'dataset_version', id: ALIAS, version, sha256: jcsSha256(body), owner_app: 'studio', approval: { state: 'approved' }, body });
-/** Studio's answer for the version: every pinned case, with its clock, script and timeline. */
+/**
+ * Studio's answer for the version, as its route is built (forge-v2-studio-e014): time_layer, every case with its clock and
+ * timeline, a pinned case with its script.
+ */
 const served = (over: { script?: unknown } = {}) => ({
   alias: ALIAS,
-  version: 1,
+  version: '1',
+  time_layer: true,
   cases: [
     { case_id: 'INV-101', clock_now: CLOCK_101, script_sha256: PIN_101, script: over.script ?? SCRIPT_101, timeline: TIMELINE_101 },
-    { case_id: 'INV-201', clock_now: CLOCK_201, timeline: { now: CLOCK_201, horizon: '2026-06-18T09:00:00-04:00', later: [], restricted: [] } },
+    { case_id: 'INV-201', clock_now: CLOCK_201, timeline: TIMELINE_201 },
   ],
 });
 // A PM's script for one case of one task (route_handoff rejected, then accepted).
@@ -195,7 +207,7 @@ describe('D-198: case scripts from the dataset (Studio v6, the time layer)', () 
     expect(loaded.json()).toMatchObject({ alias: ALIAS, version: 1, state: 'loaded', note: null, cases: 2 });
     row = await db.studioCaseScripts.findUniqueOrThrow({ where: { datasetVersionId: versionId } });
     expect(row.state).toBe('loaded');
-    expect(row.cases).toEqual({ 'INV-101': { clockNow: CLOCK_101, scriptSha256: PIN_101, script: SCRIPT_101, timeline: TIMELINE_101 }, 'INV-201': { clockNow: CLOCK_201, timeline: { now: CLOCK_201, horizon: '2026-06-18T09:00:00-04:00', later: [], restricted: [] } } });
+    expect(row.cases).toEqual({ 'INV-101': { clockNow: CLOCK_101, scriptSha256: PIN_101, script: SCRIPT_101, timeline: TIMELINE_101 }, 'INV-201': { clockNow: CLOCK_201, timeline: TIMELINE_201 } });
     const audit = await db.auditEvent.findFirstOrThrow({ where: { entityId: versionId, action: 'studio.case_scripts_loaded' } });
     expect(audit).toMatchObject({ actorType: 'USER', after: { alias: ALIAS, version: 1, state: 'loaded', cases: 2, scripts: 1 } });
     // Loaded is final (the pins never change): Studio isn't asked again; the PM's request is still recorded.

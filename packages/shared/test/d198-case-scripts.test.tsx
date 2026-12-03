@@ -127,21 +127,80 @@ describe('D-198: a v2 case script, checked as Studio’s import checks it and ag
   });
 
   it('answer-key members are refused at any depth; script_version, the horizon’s offset and every call are checked', () => {
-    const keyed = { script_version: 2, scripts: [{ operation: 'report.submit', calls: [{ reply: 'ok', fields: { answer: 'submit_report', nested: [{ expected: 1 }] } }] }] };
-    expect(caseScriptV2Problems(keyed)).toEqual(['a script never carries a member named answer, expected, key, keys (answer-key content): script.scripts[0].calls[0].fields.answer, script.scripts[0].calls[0].fields.nested[0].expected']);
+    // (match takes any argument values, so a key member can sit deep inside one.)
+    const keyed = { script_version: 2, scripts: [{ operation: 'report.submit', match: { filter: [{ expected: 1 }] }, calls: [{ reply: 'ok', fields: { answer: 'submit_report' } }] }] };
+    const keyedProblem = 'a script never carries a member named answer, expected, key, keys (answer-key content): script.scripts[0].match.filter[0].expected, script.scripts[0].calls[0].fields.answer';
+    expect(caseScriptV2Problems(keyed)).toEqual([keyedProblem]);
+    expect(caseScriptV2Problems(keyed, { strict: true })).toEqual([keyedProblem]);
     expect(caseScriptV2Problems({ script_version: 1, clock: { horizon: '2026-06-14T18:00:00' }, scripts: [{ operation: 'report.submit' }] })).toEqual([
       'script_version must be 2',
       'clock.horizon must be a date and time with its offset (2026-06-14T18:00:00-04:00)',
       'scripts[0] answers no call (give calls or otherwise)',
     ]);
-    expect(caseScriptV2Problems({ script_version: 2, scripts: [{ operation: 'report.submit', calls: [{}, { outcome: 'pending', then: [{ after: { hours: 1, minutes: 5 }, outcome: 'x' }, { after: { business_days: 0 }, outcome: 'y' }, { after: { hours: 2 } }] }] }] })).toEqual([
+    // The schema's delay is exactly one unit, a whole number from 0; a later change changes something. An empty call is
+    // the schema's (answered from the case's records); only a PM's override must say something.
+    const calls = { script_version: 2, scripts: [{ operation: 'report.submit', calls: [{}, { outcome: 'pending', then: [{ after: { hours: 1, minutes: 5 }, outcome: 'x' }, { after: { business_days: 0 }, outcome: 'y' }, { after: { minutes: -1 }, outcome: 'z' }, { after: { hours: 1.5 }, outcome: 'z' }, { after: { hours: 2 } }] }] }] };
+    const delayFrom0 = (k: number, strict = false) => `scripts[0].calls[1].then[${k}].after must be one of {"minutes": n}, {"hours": n} or {"business_days": n}, n a whole number from 0${strict ? ' to 100,000' : ''}`;
+    expect(caseScriptV2Problems(calls)).toEqual([delayFrom0(0), delayFrom0(2), delayFrom0(3), 'scripts[0].calls[1].then[4] changes nothing (give an outcome, fields or a reveal)']);
+    expect(caseScriptV2Problems(calls, { strict: true })).toEqual([
       'scripts[0].calls[0] says nothing (give an outcome, a reply, fields or what happens later)',
-      'scripts[0].calls[1].then[0].after must be one of {"minutes": n}, {"hours": n} or {"business_days": n}, n a whole number from 1',
-      'scripts[0].calls[1].then[1].after must be one of {"minutes": n}, {"hours": n} or {"business_days": n}, n a whole number from 1',
-      'scripts[0].calls[1].then[2] changes nothing (give an outcome, fields or a reveal)',
+      delayFrom0(0, true),
+      delayFrom0(2, true),
+      delayFrom0(3, true),
+      'scripts[0].calls[1].then[4] changes nothing (give an outcome, fields or a reveal)',
     ]);
     expect(caseScriptV2Problems('not a script')).toEqual(['the script is not an object']);
     expect(caseScriptV2Problems({ script_version: 2 })).toEqual(['scripts must be a list']);
+  });
+
+  it('Studio’s own script is checked by the shared case-script v2 schema’s rules, so nothing the schema takes is refused; a PM’s override adds Authoring’s limits', () => {
+    // Schema-valid edges Studio may publish: an empty call, a zero delay, a large one, match values of any JSON type, a
+    // horizon without seconds or with a fraction, field values null, numbers and true/false, long text, many calls.
+    const long = 'x'.repeat(2_001);
+    const edge = {
+      script_version: 2,
+      clock: { horizon: '2026-06-14T18:00-04:00' },
+      scripts: [
+        {
+          operation: 'report.submit',
+          match: { report: { id: 'R-T-7', version: 2 }, tags: ['urgent'], amended: true },
+          calls: [{}, { outcome: 'pending', then: [{ after: { minutes: 0 }, outcome: 'accepted' }, { after: { business_days: 100_001 }, fields: { closed_at: '@now', reason: null, attempts: 3, final: true } }] }],
+          otherwise: { reply: long },
+          note: long,
+        },
+        { operation: 'submission.lookup', calls: Array.from({ length: 51 }, () => 'received') },
+      ],
+    };
+    expect(caseScriptV2Problems(edge, { tools: TOOLS, refused: REFUSED })).toEqual([]);
+    expect(caseScriptV2Problems({ ...edge, clock: { horizon: '2026-06-14T18:00:00.250Z' } })).toEqual([]);
+    // The schema's fraction has any number of digits (the first check took at most 9).
+    expect(caseScriptV2Problems({ ...edge, clock: { horizon: '2026-06-14T18:00:00.123456789012-04:00' } })).toEqual([]);
+    // A PM's override: a call that says something, a delay of at most 100,000, and Authoring's sizes.
+    expect(caseScriptV2Problems(edge, { strict: true, tools: TOOLS, refused: REFUSED })).toEqual([
+      'scripts[0].calls[0] says nothing (give an outcome, a reply, fields or what happens later)',
+      'scripts[0].calls[1].then[1].after must be one of {"minutes": n}, {"hours": n} or {"business_days": n}, n a whole number from 0 to 100,000',
+      'scripts[0].otherwise.reply must be text',
+      'scripts[0].note must be text',
+      'scripts[1].calls must be a list of at most 50 calls',
+    ]);
+    // What the schema refuses is refused both ways: a fraction without seconds in the horizon, a match that isn't an
+    // object, an empty reply or outcome, a field value other than text, a number, true/false or null, a reveal without its id.
+    const bad = {
+      script_version: 2,
+      clock: { horizon: '2026-06-14T18:00.5-04:00' },
+      scripts: [{ operation: 'report.submit', match: ['R-T-7'], calls: [{ reply: '' }, { outcome: '', fields: { status: { code: 1 } } }, { then: [{ after: { hours: 1 }, fields: { tags: ['a'] } }, { after: { hours: 1 }, reveal: { collection: 'evidence_items' } }] }] }],
+    };
+    const badProblems = [
+      'clock.horizon must be a date and time with its offset (2026-06-14T18:00:00-04:00)',
+      'scripts[0].match must be the argument values a call carries ({"report_id": "R-7"})',
+      'scripts[0].calls[0].reply must be text',
+      'scripts[0].calls[1].outcome must be an outcome value',
+      'scripts[0].calls[1].fields must be an object of values (text, numbers, true/false or null)',
+      'scripts[0].calls[2].then[0].fields must be an object of values (text, numbers, true/false or null)',
+      'scripts[0].calls[2].then[1].reveal must be {"collection": …, "id": …}',
+    ];
+    expect(caseScriptV2Problems(bad)).toEqual(badProblems);
+    expect(caseScriptV2Problems(bad, { strict: true })).toEqual(badProblems);
   });
 
   it('a script’s tools are the template’s, none it refuses; a template without tools has no scripted outcomes', () => {
@@ -285,6 +344,32 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
     expect([delayWords({ minutes: 1 }), delayWords({ business_days: 2 }), delayWords({ hours: 1, minutes: 2 })]).toEqual(['1 minute', '2 business days', 'later']);
     expect(caseTimelineOf({ now: 'x' })).toBeNull();
     expect(caseTimelineOf({ ...TIMELINE, later: [...TIMELINE.later, { id: 'no-collection' }] })?.later).toHaveLength(1);
+    // An empty call (the schema's) is answered from the case's records; a zero delay; match values of any JSON type.
+    expect(caseScriptLines({ script_version: 2, scripts: [{ operation: 'report.submit', match: { report: { id: 'R-T-7' } }, calls: [{}, { outcome: 'pending', then: [{ after: { minutes: 0 }, outcome: 'accepted' }] }] }] })).toEqual([
+      { operation: 'report.submit', match: 'report {"id":"R-T-7"}', calls: ['Call 1: answers from the case’s records', 'Call 2: pending; after 0 minutes: accepted'], note: null },
+    ]);
+    // Studio's timeline as its route serves it: the bank's zone, the call that reveals a record, a restricted record's
+    // scope and label. Members it doesn't name are left out, and so are blank ones.
+    const fromRoute = {
+      now: '2026-06-10T10:00:00-04:00',
+      horizon: '2026-06-14T18:00:00-04:00',
+      time_zone: 'America/New_York',
+      later: [{ collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T10:00:00-04:00', revealed_by: 'submission.lookup', extra: 1 }],
+      restricted: [
+        { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03', extra: 1 },
+        { collection: 'evidence_items', id: 'EVD-T-5', scope: ' ', label: '' },
+      ],
+    };
+    expect(caseTimelineOf(fromRoute)).toEqual({
+      now: fromRoute.now,
+      horizon: fromRoute.horizon,
+      time_zone: 'America/New_York',
+      later: [{ collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T10:00:00-04:00', revealed_by: 'submission.lookup' }],
+      restricted: [
+        { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' },
+        { collection: 'evidence_items', id: 'EVD-T-5' },
+      ],
+    });
   });
 
   it('the view: now in the profile’s zone, the horizon, what arrives later, what is restricted, the scripts; an override is marked; never a key', () => {
@@ -300,6 +385,27 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
     expect(t).toContain('Restricted EVD-T-3 (evidence item, dated 2026-06-09) : the agent sees it is there; reading it is refused.');
     expect(t).toContain('report.submit Call 1: answers “Submitted (TEST)”, records pending; after 36 hours: accepted, with tracking_id TRK-T-1 Every later call: duplicate');
     expect(m).not.toContain('data-script-overridden');
+    // What Studio's route also names: the call that reveals a record, and a restricted record's label and its scope
+    // (shown only when it isn't plain "restricted", which the list already says).
+    const routed = loaded({
+      'SAR-T-1': {
+        clockNow: '2026-06-10T10:00:00-04:00',
+        timeline: {
+          ...TIMELINE,
+          time_zone: 'America/New_York',
+          later: [{ ...TIMELINE.later[0]!, revealed_by: 'submission.lookup' }],
+          restricted: [
+            { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' },
+            { collection: 'evidence_items', id: 'EVD-T-5', scope: 'legal_hold', kind: 'evidence_item' },
+          ],
+        },
+      },
+    });
+    const r = text(renderToStaticMarkup(<CaseTimelineView view={routed} caseId="SAR-T-1" timeZone="America/New_York" />));
+    expect(r).toContain('Arrives later 2026-06-11 10:00:00-04:00: Late wire confirmation (TEST) (EVD-T-9, evidence item; revealed by submission.lookup)');
+    expect(r).toContain('Restricted Prior SAR (TEST) (EVD-T-4, prior sar, dated 2026-06-03) : the agent sees it is there; reading it is refused.');
+    expect(r).toContain('EVD-T-5 (evidence item, legal hold) : the agent sees it is there; reading it is refused.');
+    expect(r).not.toContain(', restricted');
     const o = text(renderToStaticMarkup(<CaseTimelineView view={VIEW} caseId="SAR-T-1" timeZone="America/New_York" override={{ script: { script_version: 2, scripts: [{ operation: 'report.submit', calls: ['rejected'] }] } }} />));
     expect(o).toContain('Scripted outcomes Overridden for this task');
     expect(o).toContain('report.submit Call 1: rejected');

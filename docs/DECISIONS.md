@@ -4342,6 +4342,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - Studio v6 adds a time layer to a dataset. Each case has a clock (`clock_now`) and a v2 script: what each tool answers, call by call, and what changes later.
   - The owner's answer 5(a): scripts have one source, the dataset. A PM may override one task's case.
   - Studio's proposal (studio-v6-contracts-proposal, draft 2 §5) was agreed on 3 Dec, with five asks. The plan is authoring-v6-scripts-plan.md, rev 3.
+  - Studio's build session answered the asks the same day and built the route, with case-script.v2.schema.json, on its branch forge-v2-studio-e014 (not pushed or deployed). A third commit aligns Authoring with what Studio built.
   - The coordinator gave the go under the owner's one-build approval (3 Dec), with one additive migration, in the same deployable set as 2df85e49 (D-195, D-196) and de7838c7 (D-197).
 - **Manifest pins.**
   - The dataset_version receiver takes two optional members per case: `script_sha256` (64 hex) and `clock_now` (a date and time with its offset).
@@ -4354,11 +4355,12 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - each pinned script served, hashing (JCS SHA-256) to its pin;
     - a served clock_now equal to the pin;
     - no script the manifest doesn't pin;
-    - no member named answer, expected, key or keys.
+    - no member named answer, expected, key or keys;
+    - each served script by the rules of Studio's case-script v2 schema (members it doesn't name aside).
   - **The outcomes:**
     - **`loaded`** when all of it holds. That is final: the pins never change, so Studio isn't asked again.
     - **`refused`** on any mismatch. Nothing of the answer is kept.
-    - **`waiting`**, with the reason, while Studio is down.
+    - **`waiting`**, with the reason, while Studio is down or doesn't serve the scripts. Any answer that isn't a success (401, 403, 404, 409 `HASH_MISMATCH`, a 5xx, no answer) keeps the version waiting, and the note gives Studio's status and message: "Studio answered 409: …". The worker tries again; a PM can load it again.
   - **By hand:** a PM or Admin can load a version again from the task page. It's an audited, idempotent command, and Studio is called outside the transaction. A load never sets back a version loaded meanwhile.
 - **One source.**
   - **Where it applies:** wherever a task is checked (submission, the approval re-check), recorded (the approved record) and exported. It covers each case whose fixture's version is loaded.
@@ -4372,7 +4374,8 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **The PM's override.**
   - **Who and when:** a PM or Admin sets or clears one case's script for one task, before the task is submitted (`PUT` / `DELETE /projects/:id/tasks/:taskId/case-scripts/:caseId`).
   - **It's checked whole:**
-    - only the members the v2 shape names;
+    - Studio's case-script v2 schema, with only the members it names;
+    - Authoring's limits on top: a call that says something, a delay of at most 100,000, at most 200 scripts, 50 calls per script and 20 later changes per call, and text sizes;
     - the template's tools, and none the template refuses;
     - no answer-key members;
     - at most 100,000 characters.
@@ -4408,8 +4411,9 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Screens.**
   - **SME, Cases tab:** a time-layer case shows its timeline, read only:
     - now, in the profile's zone, and the horizon;
-    - what arrives later, and what is restricted;
-    - the scripted outcomes, in plain words, with an override marked.
+    - what arrives later, with the call that reveals it when Studio names one (`revealed_by`);
+    - what is restricted, with its label, and its scope when that isn't plain `restricted`;
+    - the scripted outcomes, in plain words, with an override marked. An empty call (`{}`, which the schema allows) reads "answers from the case's records".
 
     Its clock and scripted responses aren't typed. A job lists its cases with their variants, and each opens its timeline.
   - **Console task page: a "Case scripts" panel** (PMs and Admins):
@@ -4423,27 +4427,33 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - The table owner gets UPDATE on `StudioDatasetVersion`'s id column only. The new foreign key's check locks the referenced row as the owner, and a non-superuser owner (Cloud SQL) has had UPDATE on that append-only table revoked. This is the same fix as 20260927200000_append_only_fk_check. The append-only trigger still rejects every UPDATE and DELETE.
   - No existing row changes.
 - **Decided here:**
-  - **The route's path** follows Studio's other content reads. Studio's build session is to confirm it.
+  - **The route's path** follows Studio's other content reads. Studio built it so (3 Dec): `GET /api/v1/content/dataset_version/{alias}/versions/{version}/case-scripts[?case_id=]`, answering `{alias, version, time_layer, cases: [{case_id, clock_now, script_sha256?, script?, timeline?}]}`.
   - **`expected.expected_search`, not `expected.search`:** the RL Gym's default path.
   - **A fixed list of sent key parts,** the four the RL Gym named, not every key field a template's check might read. The import also takes any key field a template check reads (a `when` field, a key or allowed_from_key path); adding one is a one-line change.
   - **A key's `script`** is ignored, not refused, in a time-layer version. A key's `clock_now` must match the dataset's.
   - **`loaded` is final.** A `refused` version is tried again only at a PM's or Admin's request.
-  - **The override's check** follows the documented v2 shape until Studio shares case-script.v2.schema.json.
+  - **Both script checks follow case-script.v2.schema.json** (Studio shared it on 3 Dec).
+    - **Studio's own script is checked by the schema's rules alone,** so a version Studio's import takes isn't refused here, beyond two checks: a horizon must be a real date and time, and text mustn't be only spaces. The schema takes an empty call, a delay of 0 or of any size, match values of any JSON type, and any number of calls or length of text.
+    - **A PM's override is checked by the schema plus Authoring's limits** (see The PM's override).
+    - The first commit's check was stricter than the schema (a delay from 1, a call that says something, scalar match values, size limits). It would have refused versions Studio may publish.
+  - **Every answer from Studio that isn't a success keeps the version waiting.** Only an answer that disagrees with the pins or the schema refuses it. A 409 `HASH_MISMATCH` is Studio's to fix, and it is shown, not hidden.
+  - **Peers (Studio's D1, 3 Dec):** a case body may carry an optional `peers` block, `{collections: {party, account, role}}`. Authoring never fetches, validates or shows case bodies: only the manifest's per-case hash passes through to the RL Gym. So nothing changes, and an SME never sees peers as the case's records.
   - **The SME's task context** carries each version's scripts and timelines (they hold no answers). The agent's view gets the dataset only when some version has the time layer.
-- **Open:**
-  - **Studio's five asks:**
-    1. clock_now on every case of a time-layer version;
-    2. a case without a script still gets its clock and timeline;
-    3. the inbox's service identity may read the route;
-    4. 404 for an unknown alias, version or case; 5xx or 409 when Studio's own pin check fails;
-    5. times in the profile's zone, and business days by its calendar.
+- **Answered by Studio (3 Dec; built on its branch forge-v2-studio-e014, not pushed or deployed):**
+  1. clock_now is on every case.
+  2. A case with no script gets its clock_now and timeline (no script or script_sha256). A version without the time layer answers `{alias, version, time_layer: false, cases: [{case_id}]}`.
+  3. **Identity:** the service headers (`X-Tenant-Id`, `X-Actor-Id`, `X-Actor-Kind: service`, `X-Actor-Roles: service`), which Authoring's client sends, or the RL Gym's bearer. A `STUDIO_INBOX_KEY` bearer without the headers gets 401.
+  4. 404 for an unknown alias, version or case_id (or another tenant's). 409 `HASH_MISMATCH`, serving nothing. No 5xx.
+  5. Times are in the case's bank zone (the timeline gives it as `time_zone`); business days follow the bank's calendar.
 
-    Also a copy of case-script.v2.schema.json.
+  Studio's timeline also names the call that reveals a later record (`revealed_by`) and a restricted record's `scope` and `label`. Authoring keeps and shows them.
+- **Open:**
+  - **The deploy's environment:** the API and the worker need `STUDIO_TENANT_ID` and `STUDIO_ACTOR_ID`, else Studio answers 401 and every time-layer version stays waiting. If Studio lists Authoring's actor in `UTILITY_SERVICE_ACTORS`, that entry's routes must include this one, else 403.
   - **The RL Gym:** its import must take the four key parts in `expected` and a v2 `script` object in task_cases.
   - **Studio: the templates' checks must carry the params** (step 2 of the RL Gym's four): C2, UC2 C3's `allowed_from_key`, CF5's `at_most_once` / `resend_after` and CF7's `when`. That is a template release in Studio. A project gets it when it moves to that template version.
   - **Key fields a template check may read that aren't sent:** UC3's `handoff_states`, and UC4's `approval`, `expected_stake` and `outcome_confirmed_by`. If a grader reads one, it joins `KEY_PARTS_SENT`.
   - **Design and Studio:** the UC2–UC4 keys files must use these shapes (their sessions are fixing them). The notes' `{table, condition, finds}` and where-as-SQL-text are refused at load.
-  - **Until Studio serves the route,** a version that pins scripts stays `waiting`. Its tasks can't be submitted and say why; the PM can load them again.
+  - **Until Studio's route is deployed,** a version that pins scripts stays `waiting`. Its tasks can't be submitted and say why; the PM can load them again.
 - **Not changed:**
   - Existing templates, versions, approvals, records and exports.
   - A dataset version without pins behaves exactly as before.
@@ -4532,3 +4542,34 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
       - Console: 78 files, 391 passed.
       - `pnpm -r typecheck`: clean. A first run caught a type gap (the sent parts typed as a plain record), fixed before these gates.
     - **Not exercised:** the RL Gym's import of these parts (not run here); the new UC2–UC4 keys files (not delivered yet).
+  - **Third commit (Studio's route as built, and its shared schema):**
+    - **Shared (`d198-case-scripts`, 15 tests, updated):**
+      - Studio's own script is checked by the schema's rules. It takes an empty call, a delay of 0 or over 100,000, match values that are objects, a horizon without seconds or with a 3- or 12-digit fraction, field values that are null, numbers or true/false, long text, and 51 calls;
+      - a PM's override still refuses the empty call, the large delay, the long text and the 51 calls;
+      - both refuse what the schema refuses: a fraction without seconds, a match that isn't an object, an empty reply or outcome, a nested field value, a reveal without its id, and a later change that changes nothing;
+      - answer-key members are refused deep inside a match;
+      - the timeline keeps the bank's zone, `revealed_by`, and a restricted record's scope and label. It leaves out members it doesn't name, and blank ones;
+      - an empty call reads "answers from the case's records";
+      - the view shows the reveal's call, a restricted record's label, and a scope other than plain `restricted`.
+    - **API (`d198-studio-route`, 4 tests, pure):**
+      - the route, and one case_id, encoded;
+      - the service headers, and a bearer key beside them;
+      - Studio's 409 `HASH_MISMATCH`, 404, 401 and 403 come back with their status, code and message;
+      - Studio's answer as built (time_layer, the version as text or a number, a case with only its clock and timeline) is verified and kept as served;
+      - refused whole: an answer without the time layer while the manifest pins scripts, and a pinned script the schema refuses.
+    - **API (`d198-case-scripts`, updated):** the mock answers as Studio's route is built. The stored and shown timelines keep the zone, `revealed_by`, and the scope and label.
+    - **Mutation check:** 19 of 19 breaks fail a test:
+      - Studio's script: Authoring's limits applied to it, an empty call or a zero delay refused, a match value that is an object refused, an empty reply taken, a field value of any kind taken, the fraction capped at 9 digits;
+      - an override: no cap on its delay, and its delay message without the cap;
+      - the timeline: the zone, `revealed_by`, the scope or a restricted record's label dropped, and an empty call in no words;
+      - the view: a plain `restricted` scope shown; the reveal's call, a restricted record's label, or a labelled record's id not shown;
+      - the verifier checking Studio's script as strictly as an override.
+
+      One more break, the regex taking a fraction without seconds, changes nothing: the date check refuses that horizon too.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 167 files, 1,720 passed, 6 skipped.
+      - Shared: 47 files, 605 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean.
+    - **Not exercised:** Studio's real route (its build isn't deployed; the tests use the answers its build session gave); the screens in a browser.

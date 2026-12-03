@@ -2,8 +2,9 @@ import { caseClockLocal, caseScriptLines, type CaseScriptsView } from '../templa
 
 /**
  * D-198 (Studio v6, the time layer): a case's timeline, read only, as the dataset gives it: its now and horizon, the
- * records that arrive later, the restricted ones, and each tool's scripted outcomes with their delays, in plain words.
- * The script shown is the one the agent gets: the PM's override for this task when there is one. Never a key.
+ * records that arrive later (and the call that reveals one, when Studio names it), the restricted ones (their scope when
+ * it isn't plain "restricted"), and each tool's scripted outcomes with their delays, in plain words. The script shown is
+ * the one the agent gets: the PM's override for this task when there is one. Never a key.
  */
 const when = (s: string) => s.replace('T', ' ');
 const words = (s: string) => s.replace(/_/g, ' ');
@@ -38,7 +39,11 @@ export function CaseTimelineView({ view, caseId, override = null, timeZone = nul
         <ul className="ml-4 list-disc" data-timeline-later>
           {t.later.map((x) => (
             <li key={`${x.collection}:${x.id}`}>
-              {when(x.at)}: {x.label ?? x.id} <span className="text-fg-muted">({x.id}, {words(x.kind ?? x.collection)})</span>
+              {when(x.at)}: {x.label ?? x.id}{' '}
+              <span className="text-fg-muted">
+                ({x.id}, {words(x.kind ?? x.collection)}
+                {x.revealed_by ? `; revealed by ${x.revealed_by}` : ''})
+              </span>
             </li>
           ))}
         </ul>
@@ -50,7 +55,14 @@ export function CaseTimelineView({ view, caseId, override = null, timeZone = nul
         <ul className="ml-4 list-disc" data-timeline-restricted>
           {t.restricted.map((x) => (
             <li key={`${x.collection}:${x.id}`}>
-              {x.id} <span className="text-fg-muted">({words(x.kind ?? x.collection)}{x.dated_on ? `, dated ${x.dated_on}` : ''})</span>: the agent sees it is there; reading it is refused.
+              {x.label ?? x.id}{' '}
+              <span className="text-fg-muted">
+                ({x.label ? `${x.id}, ` : ''}
+                {words(x.kind ?? x.collection)}
+                {x.scope && x.scope !== 'restricted' ? `, ${words(x.scope)}` : ''}
+                {x.dated_on ? `, dated ${x.dated_on}` : ''})
+              </span>
+              : the agent sees it is there; reading it is refused.
             </li>
           ))}
         </ul>

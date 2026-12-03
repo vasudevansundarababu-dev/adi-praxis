@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { seed } from '../prisma/seed';
+import { hashPassword } from '../src/auth/password';
 
 // Explicit isolated local service only: never the normal dev/test database port.
 const raw = process.env.E2E_DATABASE_URL;
@@ -12,6 +13,12 @@ const db = new PrismaClient({ datasources: { db: { url: raw } } });
 try {
   const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'pagination@e2e.local', SEED_ADMIN_PASSWORD: 'pagination-local-password', TASKFLOW_PATH: '/none' });
   const start = Date.UTC(2026, 0, 5);
+  for (const role of ['PM', 'FINANCE'] as const) {
+    await db.user.upsert({
+      where: { email: `${role.toLowerCase()}-access@e2e.local` }, update: {},
+      create: { clientId: client.id, email: `${role.toLowerCase()}-access@e2e.local`, name: `${role} access fixture`, roles: [role], passwordHash: await hashPassword('access-local-password') },
+    });
+  }
   for (let i = 0; i < 66; i++) {
     const periodStart = new Date(start - i * 604800000);
     if (await db.payRun.findFirst({ where: { clientId: client.id, periodStart } })) continue;

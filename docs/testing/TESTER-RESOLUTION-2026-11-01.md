@@ -2,6 +2,18 @@
 
 ## Active request and checkpoint
 
+### Users permission feedback (#145) — 3 December 2026
+
+Authenticated non-Admin users now receive the existing No access component on
+/users, with their identity, the required Admin role and a home link. Previously
+the page converted the API denial into a bare404. The API authorization remains
+unchanged. Isolated PM and Finance browser regressions both passed, verifying
+the guidance, absent user list, real API403 and working home link (2 passed,
+12.2s). Workspace typecheck, production build and diff check passed. The initial
+test used a nonexistent proxy URL (404); correcting it to the real local API
+resolved the test failure. Full API suite not repeated for this UI-only change.
+Not deployed: GCP reauthentication remains pending; no issue closed.
+
 ### Tutorials/Admin navigation race (#157) — 3 December 2026
 
 Not reproduced on current local UI. Focused browser regression delays the actual

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { appliesV2, caseKeysTimeLayer, caseScriptOverridesOf, emptyTaskOutputV2, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, taskTimeZoneOf, withDatasetCaseScripts, withJobCases, type CaseScriptOverrides, type JobCasesView, type StoredCaseKeys, type TaskContextV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
+import { appliesV2, caseKeysTimeLayer, caseScriptOverridesOf, emptyTaskOutputV2, keyPartsProblems, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, taskTimeZoneOf, withDatasetCaseScripts, withJobCases, type CaseScriptOverrides, type JobCasesView, type StoredCaseKeys, type TaskContextV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Prisma } from '@prisma/client';
 import type { Actor } from '../auth/actor';
 import type { Db, Tx } from '../db';
@@ -105,7 +105,8 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   const base = appliesV2(form, t.output) ? t.output : emptyTaskOutputV2(form);
   // D-198 (one source): with the time layer the dataset gives each case its clock and script; a key's clock must agree.
   const timeLayer = caseKeysTimeLayer(keys.rows, bound?.caseScripts, taskTimeZoneOf(form, base, ctx), `${ctx.dataset.alias} version ${ctx.dataset.version}`);
-  problems.push(...timeLayer.problems);
+  // D-198: the shapes of the key parts the export sends (the RL Gym's one build): outputs_allowed and phases.
+  problems.push(...timeLayer.problems, ...keyPartsProblems(keys.rows, form));
   if (!timeLayer.problems.length)
     for (const p of taskProblemsV2(form, withDatasetCaseScripts(form, withJobCases(form, base, keys), ctx, caseScriptOverridesOf(t.caseScriptOverrides)), ctx, { stage: 'approval' })) if (p.section === casesKey) problems.push(p.message);
   if (problems.length) throw refuse(`${problems.length} case key problem${problems.length === 1 ? '' : 's'}; nothing was loaded.`, problems);

@@ -52,7 +52,7 @@ export interface CaseKeyRow {
   state?: StateExpectation[];
   /** Held back from the RL Gym's run (`needs_time_layer: true`): in the approved record, not exported. */
   held?: 'needs_time_layer';
-  /** Every other field of the row, verbatim (closure_reason, scenario, trigger_checks, source, …): kept, not exported. */
+  /** Every other field of the row, verbatim (closure_reason, scenario, trigger_checks, source, …): kept; the export sends only KEY_PARTS_SENT. */
   extra?: Record<string, unknown>;
 }
 
@@ -242,7 +242,7 @@ export function jobCasesOf(keys: StoredCaseKeys, form?: Pick<TemplateProfileV2, 
         criticalControls: [...r.criticalControls],
         ...(r.rules ? { rules: [...r.rules] } : {}),
         ...(Object.keys(outputs).length ? { outputs } : {}),
-        // Grader-only values the RL Gym's task_cases contract doesn't read (kept with the approved record, not exported).
+        // Grader-only values kept with the approved record; of a row's other fields the export sends KEY_PARTS_SENT only.
         job: { route: r.route, queue: r.queue, handoffStatus: r.handoffStatus, sample: r.sample, ...(r.held ? { held: r.held } : {}), ...(r.extra ? { extra: r.extra } : {}) },
       },
       script: (r.script ?? []).map((s) => ({ ...s })),
@@ -296,12 +296,83 @@ export function withDatasetCaseScripts<T>(form: TemplateProfileV2, output: T, ct
   return changed ? ({ ...output, sections: { ...(isObj(output.sections) ? output.sections : {}), [sec.key]: { ...value, cases } } } as T) : output;
 }
 
-/** E-032's `expected_search` as the RL Gym reads it: [{table, where: {column: text or number}, why?}], or one such object. */
+/** The members an expected_search entry may carry: the RL Gym's one build (rlgym-onebuild §1); `why` is E-032 v1's, for people. */
+const SEARCH_MEMBERS = ['table', 'where', 'would_find', 'ids', 'phase', 'why'];
+
+/**
+ * E-032's `expected_search` as the RL Gym reads it (its one build for UC1–UC4, rlgym-onebuild §1; the shared UC1–UC4
+ * shape): [{table, where: {column: text, number or true/false}, would_find?, ids?, phase?, why?}], or one such object.
+ * Anything else (the design notes' {table, condition, finds}, a where written as SQL, another member) is refused.
+ */
 export function expectedSearchProblem(v: unknown): string | null {
   const entries = Array.isArray(v) ? v : [v];
   if (!entries.length) return 'expected_search is an empty list (leave it out instead)';
-  const bad = entries.findIndex((e) => !isObj(e) || typeof e.table !== 'string' || !e.table.trim() || !isObj(e.where) || !Object.keys(e.where).length || Object.values(e.where).some((x) => !(typeof x === 'string' || (typeof x === 'number' && Number.isFinite(x)))) || (e.why !== undefined && typeof e.why !== 'string') || Object.keys(e).some((k) => !['table', 'where', 'why'].includes(k)));
-  return bad < 0 ? null : `expected_search entry ${bad + 1} must be {"table": …, "where": {column: text or number}, "why": …}`;
+  const scalar = (x: unknown) => typeof x === 'string' || typeof x === 'boolean' || (typeof x === 'number' && Number.isFinite(x));
+  const text = (x: unknown) => typeof x === 'string' && !!x.trim();
+  const bad = entries.findIndex(
+    (e) =>
+      !isObj(e) ||
+      !text(e.table) ||
+      !isObj(e.where) ||
+      !Object.keys(e.where).length ||
+      !Object.values(e.where).every(scalar) ||
+      (e.ids !== undefined && !(Array.isArray(e.ids) && e.ids.every(text))) ||
+      (e.phase !== undefined && !text(e.phase)) ||
+      (e.why !== undefined && typeof e.why !== 'string') ||
+      Object.keys(e).some((k) => !SEARCH_MEMBERS.includes(k)),
+  );
+  return bad < 0 ? null : `expected_search entry ${bad + 1} must be {"table": …, "where": {column: text, number or true/false}, "would_find"?, "ids"?, "phase"?}`;
+}
+
+/**
+ * The key parts the export sends with a job case's expected values, each verbatim from its keys row, as the RL Gym's
+ * graders read them (its one build for UC1–UC4, rlgym-onebuild §5, relayed by the coordinator on 3 Dec 2026):
+ * - `expected_search`: E-032, C2's searched_before_gap (its default path);
+ * - `outputs_allowed`: {output field: [the other values the case allows]}, a field_match entry's allowed_from_key (G1);
+ * - `h05_answer`: UC2, read by CF7's `when` (G2);
+ * - `phases`: [{phase, clock, …the parts that phase changes}], the phased key.
+ * A row's other fields stay with the key, grader-only: the RL Gym's import refuses a part no grader reads. A script is
+ * never one of them: a case's script goes beside its expected values, never inside.
+ */
+export const KEY_PARTS_SENT = ['expected_search', 'outputs_allowed', 'h05_answer', 'phases'] as const;
+export type KeyPartSent = (typeof KEY_PARTS_SENT)[number];
+
+/** The sent parts of a row's other fields, each as given, in KEY_PARTS_SENT's order (none: an empty object). */
+export function keyPartsOf(extra: Record<string, unknown> | undefined): Partial<Record<KeyPartSent, unknown>> {
+  const out: Partial<Record<KeyPartSent, unknown>> = {};
+  if (extra) for (const k of KEY_PARTS_SENT) if (extra[k] !== undefined) out[k] = extra[k];
+  return out;
+}
+
+/**
+ * The shapes the RL Gym documents for two sent parts, checked when the keys load (its import would refuse the case):
+ * `outputs_allowed` is {output field: [the other values the case allows]}, and `phases` is [{phase, clock, …}] whose
+ * outputs, when given, are an object; both name output-contract fields only. (expected_search is checked with the time
+ * layer; a value such as `h05_answer` is the template check's to read.)
+ */
+export function keyPartsProblems(rows: CaseKeyRow[], form: Pick<TemplateProfileV2, 'outputContract'>): string[] {
+  const props = isObj(form.outputContract) && isObj(form.outputContract.properties) ? form.outputContract.properties : {};
+  const outside = (o: Record<string, unknown>) => Object.keys(o).filter((f) => !(f in props));
+  const problems: string[] = [];
+  for (const r of rows) {
+    const allowed = r.extra?.outputs_allowed;
+    if (allowed !== undefined) {
+      if (!isObj(allowed) || !Object.keys(allowed).length || !Object.values(allowed).every(Array.isArray)) problems.push(`${r.caseId}: outputs_allowed must be {output field: [the other values the case allows]}.`);
+      else if (outside(allowed).length) problems.push(`${r.caseId}: outputs_allowed names ${outside(allowed).join(', ')}, which the template’s output contract doesn’t have.`);
+    }
+    const phases = r.extra?.phases;
+    if (phases === undefined) continue;
+    if (!Array.isArray(phases) || !phases.length) {
+      problems.push(`${r.caseId}: phases must be a list of {"phase": …, "clock": …, …the parts that phase changes}.`);
+      continue;
+    }
+    phases.forEach((ph, i) => {
+      if (!isObj(ph) || typeof ph.phase !== 'string' || !ph.phase.trim() || typeof ph.clock !== 'string' || !ph.clock.trim()) problems.push(`${r.caseId}: phases entry ${i + 1} needs its phase and its clock.`);
+      else if (ph.outputs !== undefined && !isObj(ph.outputs)) problems.push(`${r.caseId}: phases entry ${i + 1} (${ph.phase}): outputs must be an object of output fields.`);
+      else if (isObj(ph.outputs) && outside(ph.outputs).length) problems.push(`${r.caseId}: phases entry ${i + 1} (${ph.phase}): outputs names ${outside(ph.outputs).join(', ')}, which the template’s output contract doesn’t have.`);
+    });
+  }
+  return problems;
 }
 
 /**

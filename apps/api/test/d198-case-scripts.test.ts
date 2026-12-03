@@ -286,13 +286,16 @@ describe('D-198: case scripts from the dataset (Studio v6, the time layer)', () 
     expect(jcsSha256(taskCases[0]!.script)).toBe(PIN_101);
   });
 
-  it('a job task: the keys’ clocks must be the dataset’s and their scripts are set aside; E-032’s expected_search is checked and exported', async () => {
+  it('a job task: the keys’ clocks must be the dataset’s and their scripts are set aside; the key parts the RL Gym’s graders read are checked and exported verbatim', async () => {
     const { pid, taskId } = await timeLayerProject();
     const url = `/projects/${pid}/tasks/${taskId}/case-keys`;
     const key = (caseId: string, over: Record<string, unknown> = {}) => ({ case_id: caseId, variant: 'I01-01', expected_decision: 'route_filing_review', route: 'route to filing review', queue: null, handoff_status: null, decisive_ids: [], critical_controls: [], outputs: {}, sample: false, ...over });
-    const SEARCH = [{ table: 'roles', where: { account_id: 'ACC-T-2' }, why: 'who owns the second account (TEST)' }];
-    const rows = (over201: Record<string, unknown> = {}, search: unknown = SEARCH) => [
-      key('INV-101', { clock_now: '2026-06-10T10:00:00', script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'accepted' } }], expected_search: search, sample: true }),
+    // The RL Gym's one build (rlgym-onebuild §5): E-032's search in the shared UC1–UC4 shape, the other values a case
+    // allows, UC2's h05_answer and the phased key go verbatim; time_layer and h04_send stay with the key.
+    const SEARCH = [{ table: 'roles', where: { account_id: 'ACC-T-2', active: true }, would_find: 'who owns the second account (TEST)', ids: ['ROLE-T-2'], phase: 'at_opening' }];
+    const PARTS = { outputs_allowed: { decision: ['keep_open_for_evidence'] }, h05_answer: 'sent', phases: [{ phase: 'at_opening', clock: '2026-06-10T10:00:00', evidence_ids: [], outputs: { decision: 'keep_open_for_evidence' } }, { phase: 'after_update', clock: '2026-06-10T14:00:00', evidence_ids: ['H02-R'], outputs: { decision: 'route_filing_review' } }] };
+    const rows = (over201: Record<string, unknown> = {}, search: unknown = SEARCH, parts: Record<string, unknown> = PARTS) => [
+      key('INV-101', { clock_now: '2026-06-10T10:00:00', script: [{ operation_id: 'route_handoff', call_n: 1, returns: { status: 'accepted' } }], expected_search: search, ...parts, time_layer: { shape: 'TEST' }, h04_send: 2, sample: true }),
       key('INV-201', { variant: 'X-STALE', expected_decision: 'recommend_closure', route: 'recommend closure', clock_now: '2026-06-11T09:00:00', ...over201 }),
     ];
     const file = (r: unknown[]) => ({ fileName: 'keys-grader.json', content: JSON.stringify({ what: 'TEST keys (grader-only)', cases: r.length, samples: 1, keys: r }) });
@@ -308,11 +311,15 @@ describe('D-198: case scripts from the dataset (Studio v6, the time layer)', () 
     expect(offClock.statusCode).toBe(422);
     expect(offClock.json().details.problems).toEqual([`INV-201: clock_now is 2026-06-11T10:00:00, but ${ALIAS} version 1 gives this case 2026-06-11T09:00:00 (${CLOCK_201}); leave clock_now out, or give the dataset’s.`]);
     const v4Shape = await post(admin, url, file(rows({}, [{ table: 'submission', condition: 'the receipt status (TEST)', finds: [] }])));
-    expect(v4Shape.json().details.problems).toEqual(['INV-101: expected_search entry 1 must be {"table": …, "where": {column: text or number}, "why": …}.']);
+    expect(v4Shape.json().details.problems).toEqual(['INV-101: expected_search entry 1 must be {"table": …, "where": {column: text, number or true/false}, "would_find"?, "ids"?, "phase"?}.']);
+    // outputs_allowed names output-contract fields only (the RL Gym's import refuses any other).
+    const notContract = await post(admin, url, file(rows({}, SEARCH, { ...PARTS, outputs_allowed: { edd_request: ['H03'] } })));
+    expect(notContract.statusCode).toBe(422);
+    expect(notContract.json().details.problems).toEqual(['INV-101: outputs_allowed names edd_request, which the template’s output contract doesn’t have.']);
 
     const ok = await post(admin, url, file(rows()));
     expect(ok.statusCode, ok.body).toBe(200);
-    expect(ok.json()).toMatchObject({ count: 2, unchanged: false, extraFields: ['expected_search'], scriptsFromDataset: true, scriptsSetAside: 1 });
+    expect(ok.json()).toMatchObject({ count: 2, unchanged: false, extraFields: ['expected_search', 'h04_send', 'h05_answer', 'outputs_allowed', 'phases', 'time_layer'], scriptsFromDataset: true, scriptsSetAside: 1 });
     expect((await db.auditEvent.findFirstOrThrow({ where: { entityId: taskId, action: 'task.case_keys_loaded' } })).after).toMatchObject({ scriptsFromDataset: true, scriptsSetAside: 1 });
 
     const sme = await smeOn(pid, taskId);
@@ -327,8 +334,11 @@ describe('D-198: case scripts from the dataset (Studio v6, the time layer)', () 
       ['INV-101', { now: '2026-06-10T10:00:00' }, SCRIPT_101],
       ['INV-201', { now: '2026-06-11T09:00:00' }, []],
     ]);
-    expect(taskCases[0]!.expected.expected_search).toEqual(SEARCH);
-    expect(taskCases[1]!.expected.expected_search).toBeUndefined();
+    expect(taskCases[0]!.expected).toMatchObject({ expected_search: SEARCH, ...PARTS });
+    for (const k of ['expected_search', 'outputs_allowed', 'h05_answer', 'phases']) expect(taskCases[1]!.expected).not.toHaveProperty(k);
+    // Never a script inside expected (the RL Gym refuses expected.script); time_layer and h04_send aren't sent.
+    for (const c of taskCases) expect(c.expected).not.toHaveProperty('script');
+    expect(JSON.stringify(taskCases)).not.toMatch(/time_layer|h04_send/);
     expect(JSON.stringify(taskCases)).not.toContain('operation_id');
   });
 

@@ -1,4 +1,4 @@
-import { caseKeyOutputFields, controlCriterion, jobKeyOutputsOf, keyOutputFields, keyOutputsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CaseScenario, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { caseKeyOutputFields, controlCriterion, jobKeyOutputsOf, keyOutputFields, keyOutputsOf, keyPartsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CaseScenario, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
 import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
@@ -125,9 +125,11 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
           ...(Array.isArray(c.expected.rules) ? { rules: c.expected.rules } : {}),
           // Output-contract fields only, by name (the RL Gym refuses any other key): the compared ones, and a job key's others.
           ...(outputs ? { outputs } : {}),
-          // D-198 (E-032): where the agent must have searched before declaring a gap, as the keys give it; the RL Gym's
-          // searched_before_gap reads `expected_search` in the case key by default (rlgym-e032-build §1).
-          ...(c.expected.job?.extra?.expected_search !== undefined ? { expected_search: c.expected.job.extra.expected_search } : {}),
+          // D-198: the key parts the RL Gym's graders read, verbatim from the keys row (its one build, rlgym-onebuild §5):
+          // E-032's expected_search (C2's searched_before_gap reads it by default), outputs_allowed (allowed_from_key),
+          // h05_answer (UC2 CF7's `when`) and phases. A row's other fields stay with the record: the import refuses a part
+          // no grader reads. Never a script: the case's script goes beside `expected`.
+          ...keyPartsOf(c.expected.job?.extra),
         },
         // D-198 (Studio v6, the time layer): a case's v2 script (Studio's, or the PM's override) exactly as recorded, every
         // member as given; else the v1 list.

@@ -1,5 +1,6 @@
 'use client';
 
+import { KEY_PARTS_SENT } from '@praxis/shared';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
 
@@ -23,8 +24,8 @@ export interface CaseKeysState {
 }
 type LoadResult = CaseKeysSummary & { unchanged: boolean; extraFields: string[]; scriptsFromDataset?: boolean; scriptsSetAside?: number };
 
-/** D-198: the fields beyond the contract's that the export sends on (the RL Gym's searched_before_gap reads expected_search). */
-export const SENT_EXTRA_FIELDS = ['expected_search'];
+/** D-198: the fields beyond the contract's that the export sends on: the key parts the RL Gym's graders read. */
+export const SENT_EXTRA_FIELDS: readonly string[] = KEY_PARTS_SENT;
 
 /**
  * After a load: the count; the fields beyond the contract's, those sent with each case's expected values apart from those

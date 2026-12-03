@@ -234,15 +234,22 @@ describe('D-198: keys files against a time-layer dataset, and E-032’s expected
     return p.rows;
   };
 
-  it('E-032’s shape: [{table, where: {column: text or number}, why?}] or one such object; anything else is refused at load', () => {
+  it('E-032’s shape, as the RL Gym’s one build reads it: [{table, where: {column: text, number or true/false}, would_find?, ids?, phase?}] or one such object; anything else is refused at load', () => {
     expect(expectedSearchProblem([{ table: 'roles', where: { account_id: 'ACC-2' }, why: 'who owns the second account' }])).toBeNull();
     expect(expectedSearchProblem({ table: 'transactions', where: { amount: 9500 } })).toBeNull();
-    const shape = 'expected_search entry 1 must be {"table": …, "where": {column: text or number}, "why": …}';
-    // The design notes' v4 shapes (UC3 {table, condition, finds}; UC4's where as SQL text) aren't the RL Gym's.
+    // The shared UC1–UC4 shape (UC3: would_find and ids; UC4: a phase; a where may test true/false).
+    expect(expectedSearchProblem([{ table: 'roles', where: { account_id: 'ACC-T-2', active: true }, would_find: 'the second account’s holder (TEST)', ids: ['ROLE-T-2'] }])).toBeNull();
+    expect(expectedSearchProblem([{ table: 'evidence_item', where: { case_id: 'EDD-T-2' }, would_find: true, phase: 'at_opening' }])).toBeNull();
+    const shape = 'expected_search entry 1 must be {"table": …, "where": {column: text, number or true/false}, "would_find"?, "ids"?, "phase"?}';
+    // The design notes' v4 shapes (UC3 {table, condition, finds}; UC4's where as SQL text, deciding, record_ids) aren't the RL Gym's.
     expect(expectedSearchProblem([{ table: 'submission', condition: 'the receipt status (TEST)', finds: [] }])).toBe(shape);
     expect(expectedSearchProblem([{ table: 'evidence_item', where: "case_id = 'EDD-T-2'" }])).toBe(shape);
-    expect(expectedSearchProblem([{ table: 'roles', where: { active: true } }])).toBe(shape);
+    expect(expectedSearchProblem([{ table: 'evidence_item', where: { case_id: 'EDD-T-2' }, deciding: true, record_ids: [] }])).toBe(shape);
+    expect(expectedSearchProblem([{ table: 'roles', where: { closed_at: null } }])).toBe(shape);
+    expect(expectedSearchProblem([{ table: 'roles', where: { id: ['A', 'B'] } }])).toBe(shape);
     expect(expectedSearchProblem([{ table: 'roles', where: {} }])).toBe(shape);
+    expect(expectedSearchProblem([{ table: 'roles', where: { id: 'A' }, ids: 'ROLE-T-2' }])).toBe(shape);
+    expect(expectedSearchProblem([{ table: 'roles', where: { id: 'A' }, phase: '' }])).toBe(shape);
     expect(expectedSearchProblem([])).toBe('expected_search is an empty list (leave it out instead)');
     const p = caseKeysTimeLayer(rowsOf([row('SAR-T-1', { expected_search: [{ table: 'roles', where: { account_id: 'ACC-2' } }] }), row('SAR-T-2', { expected_search: { table: 'submission', condition: 'x' } })]), undefined, null, 'uc3-cases version 2');
     expect(p).toEqual({ problems: [`SAR-T-2: ${shape}.`], scriptsSetAside: 0 });

@@ -66,12 +66,16 @@ describe('D-198: the case scripts panel (console task page)', () => {
 });
 
 describe('D-198: the keys load message with the time layer and E-032', () => {
-  it('expected_search is sent with each case’s expected values; other extra fields stay grader-only; scripts come from the dataset', () => {
+  it('the key parts the RL Gym’s graders read are sent with each case’s expected values; other extra fields stay grader-only; scripts come from the dataset', () => {
     expect(loadedMessage({ count: 150, samples: 15 }, ['expected_search', 'time_layer'], { fromDataset: true, setAside: 140 })).toBe(
       'Loaded 150 cases (15 samples for the SME to judge). Sent to the RL Gym with each case’s expected values: expected_search. Also kept with the keys (grader-only, not sent to the RL Gym): time_layer. Each case’s clock and scripted outcomes come from the dataset; the scripts of 140 rows in the file were set aside.',
     );
     expect(loadedMessage({ count: 2, samples: 0 }, [], { fromDataset: true, setAside: 0 })).toBe('Loaded 2 cases. Each case’s clock and scripted outcomes come from the dataset.');
     expect(loadedMessage({ count: 2, samples: 0 }, ['closure_reason'], { fromDataset: false, setAside: 0 })).toBe('Loaded 2 cases. Also kept with the keys (grader-only, not sent to the RL Gym): closure_reason.');
+    // The RL Gym's one build: the four key parts its graders read are sent; a part no grader reads stays with the keys.
+    expect(loadedMessage({ count: 200, samples: 20 }, ['expected_search', 'h04_send', 'h05_answer', 'outputs_allowed', 'phases', 'time_layer'], { fromDataset: true, setAside: 0 })).toBe(
+      'Loaded 200 cases (20 samples for the SME to judge). Sent to the RL Gym with each case’s expected values: expected_search, h05_answer, outputs_allowed, phases. Also kept with the keys (grader-only, not sent to the RL Gym): h04_send, time_layer. Each case’s clock and scripted outcomes come from the dataset.',
+    );
   });
 });
 

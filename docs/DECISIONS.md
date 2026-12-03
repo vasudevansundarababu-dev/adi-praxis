@@ -4383,11 +4383,23 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - A key's `clock_now`, when given, must be the dataset's clock (local).
   - The scripts must have loaded before the keys load.
   - The Admin's message says which fields are sent and that clocks and scripts come from the dataset.
-- **E-032's expected_search.**
-  - It is sent with each case's expected values, as `expected.expected_search`. That is the default path of the RL Gym's searched_before_gap check (rlgym-e032-build §1).
-  - Its shape is checked when the keys load: `[{table, where: {column: text or number}, why?}]`, or one such object.
-  - Any other shape is refused, naming the entry, because the RL Gym would block such a case.
-  - This supersedes D-197's "not sent" for expected_search. UC4's provisional time_layer still isn't sent.
+- **The key parts the RL Gym's graders read** (its one build for UC1–UC4, rlgym-onebuild §5; relayed by the coordinator with the owner's go on 3 Dec, after the first commit; folded into this build as a second commit).
+  - **Sent with each job case's expected values, verbatim from the keys row** (`KEY_PARTS_SENT`):
+    - `expected_search`: E-032, read by C2's searched_before_gap at its default path. Not `expected.search`.
+    - `outputs_allowed`: `{output field: [the other values the case allows]}`, read by a field_match entry's `allowed_from_key` (G1; UC2 C3's edd_request).
+    - `h05_answer`: UC2, read by CF7's `when: {field, in, source: "key"}` (G2).
+    - `phases`: `[{phase, clock, …the parts that phase changes}]`, the phased key (UC4's `time_layer` becomes this in its keys file).
+  - **Nothing else of a row is sent.** The RL Gym's import refuses a part no grader reads, so `time_layer`, `h04_send`, `handoff_states`, `closure_reason` and the rest stay with the key, grader-only. The Admin's load message names both lists.
+  - **Never a script inside `expected`.** The import refuses `expected.script`. A case's script goes beside its expected values: the dataset's v2 script (or the PM's override) with the time layer, else the key row's v1 list.
+  - **Checked when the keys load,** naming the row, because the RL Gym would refuse the case:
+    - `expected_search` in the shared UC1–UC4 shape: `[{table, where: {column: text, number or true/false}, would_find?, ids?, phase?}]` (`why` is still allowed), or one such object. The design notes' `{table, condition, finds}`, a where written as SQL, and `deciding` / `record_ids` are refused.
+    - `outputs_allowed`: an object of lists, naming output-contract fields only.
+    - `phases`: a non-empty list. Each entry has its `phase` and its `clock`, and its `outputs`, when given, name output-contract fields only.
+    - `h05_answer` isn't checked: it is the template check's to read.
+  - **The template's checks keep their params as Studio writes them:** C2's found_decisive / searched_before_gap, C3's `allowed_from_key`, CF5's `mode: at_most_once` with `resend_after`, and CF7's `when` on a key field. A check's params are an open object.
+    - A control goes to the RL Gym with its check verbatim (A1), in the rubric and in the declared scale.
+    - A checked criterion is bound by its kind. Its check stays on the template the RL Gym pins (D-191).
+  - This supersedes D-197's "not sent" for expected_search. The first commit's check, `{table, where: {column: text or number}, why?}`, would have refused UC3's and UC4's new keys.
 - **The task's checks add:**
   - scripts not loaded (the PM's to fix: load them again);
   - scripts refused (Studio's);
@@ -4413,6 +4425,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Decided here:**
   - **The route's path** follows Studio's other content reads. Studio's build session is to confirm it.
   - **`expected.expected_search`, not `expected.search`:** the RL Gym's default path.
+  - **A fixed list of sent key parts,** the four the RL Gym named, not every key field a template's check might read. The import also takes any key field a template check reads (a `when` field, a key or allowed_from_key path); adding one is a one-line change.
   - **A key's `script`** is ignored, not refused, in a time-layer version. A key's `clock_now` must match the dataset's.
   - **`loaded` is final.** A `refused` version is tried again only at a PM's or Admin's request.
   - **The override's check** follows the documented v2 shape until Studio shares case-script.v2.schema.json.
@@ -4426,13 +4439,15 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     5. times in the profile's zone, and business days by its calendar.
 
     Also a copy of case-script.v2.schema.json.
-  - **The RL Gym:** its import must take `expected.expected_search` and a v2 `script` object in task_cases.
-  - **Design and Studio:** the UC3 and UC4 v4 keys must give expected_search in E-032's shape. The notes' `{table, condition, finds}` and where-as-SQL-text are refused at load.
+  - **The RL Gym:** its import must take the four key parts in `expected` and a v2 `script` object in task_cases.
+  - **Studio: the templates' checks must carry the params** (step 2 of the RL Gym's four): C2, UC2 C3's `allowed_from_key`, CF5's `at_most_once` / `resend_after` and CF7's `when`. That is a template release in Studio. A project gets it when it moves to that template version.
+  - **Key fields a template check may read that aren't sent:** UC3's `handoff_states`, and UC4's `approval`, `expected_stake` and `outcome_confirmed_by`. If a grader reads one, it joins `KEY_PARTS_SENT`.
+  - **Design and Studio:** the UC2–UC4 keys files must use these shapes (their sessions are fixing them). The notes' `{table, condition, finds}` and where-as-SQL-text are refused at load.
   - **Until Studio serves the route,** a version that pins scripts stays `waiting`. Its tasks can't be submitted and say why; the PM can load them again.
 - **Not changed:**
   - Existing templates, versions, approvals, records and exports.
   - A dataset version without pins behaves exactly as before.
-  - The keys contract, apart from expected_search's shape check.
+  - The keys contract, apart from the shape checks of the four sent parts.
 - **Tested:**
   - **Shared (`d198-case-scripts`, 14 tests):**
     - the v2 shape, strict and lenient: refused members, delays, tools, operations the template refuses, a template with no tools;
@@ -4484,3 +4499,36 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
     - Console: 78 files, 391 passed.
     - `pnpm -r typecheck`: clean.
   - **Not exercised:** Studio's real route (mocked); the screens live in a browser.
+  - **Second commit (the RL Gym's key parts):**
+    - **Shared (`d198-key-parts`, 2 tests):**
+      - the four parts are sent verbatim (a null or false too), in order, and nothing else;
+      - outputs_allowed and phases are checked: contract fields, lists, each phase's phase and clock, and a phase's outputs.
+    - **Shared (`d198-case-scripts`, updated):** expected_search's one-build shape is accepted (would_find, ids, phase, a true/false where); the design notes' shapes are still refused.
+    - **API (`d198-key-parts`, 1 test, pure):**
+      - a template whose checks carry the one build's params is accepted and kept as written;
+      - a job case sends the four parts verbatim, nothing else of its row, and no script inside expected;
+      - CF5's and CF7's checks go verbatim in the rubric and the declared scale;
+      - C2 and C3 are bound by kind, their checks left on the template.
+    - **API (`d198-case-scripts`, the job test, updated):** through the keys route to the approved export:
+      - the parts verbatim;
+      - outputs_allowed naming a non-contract field refused at load;
+      - time_layer and h04_send not sent;
+      - no script inside expected.
+    - **Console (`d198-case-scripts-panel`, updated):** the load message names the four parts sent and what stays.
+    - **Mutation check:** 9 of 9 breaks fail a test:
+      - phases not sent;
+      - h05_answer not sent;
+      - would_find refused;
+      - a true/false where refused;
+      - outputs_allowed's contract check off;
+      - a phase's clock not required;
+      - the export dropping the parts;
+      - the export sending every extra field;
+      - the load skipping the part checks.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 166 files, 1,716 passed, 6 skipped.
+      - Shared: 47 files, 604 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean. A first run caught a type gap (the sent parts typed as a plain record), fixed before these gates.
+    - **Not exercised:** the RL Gym's import of these parts (not run here); the new UC2–UC4 keys files (not delivered yet).

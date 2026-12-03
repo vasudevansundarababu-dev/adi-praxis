@@ -48,13 +48,23 @@ export interface CaseScriptV2 {
   scripts: CaseScriptEntry[];
 }
 
+/** A scripted reveal (Studio, 3 Dec): the record comes into view this long after the agent calls this operation. */
+export interface CaseTimelineReveal {
+  operation: string;
+  after: CaseScriptDelay;
+}
+
 /** Studio's timeline of a case, computed by the engine's own visibility rule (§5 item 2). */
 export interface CaseTimeline {
   now: string;
   horizon: string;
   /** The case's bank zone: Studio gives the case's times in it, and counts business days by the bank's calendar. */
   time_zone?: string;
-  later: { collection: string; id: string; kind?: string; label?: string; at: string; revealed_by?: string }[];
+  /**
+   * Records that arrive after now. A scripted reveal's `at` is the earliest it can come (the operation called at the
+   * case's now, plus the delay). A record that also arrives on its own is listed again at that time, without revealed_by.
+   */
+  later: { collection: string; id: string; kind?: string; label?: string; at: string; revealed_by?: CaseTimelineReveal }[];
   restricted: { collection: string; id: string; scope?: string; kind?: string; label?: string; dated_on?: string }[];
 }
 
@@ -248,10 +258,12 @@ export const caseScriptOperations = (v: unknown): string[] => (isObj(v) && Array
 export function caseTimelineOf(v: unknown): CaseTimeline | null {
   if (!isObj(v) || !str(v.now) || !str(v.horizon)) return null;
   const opt = (x: Record<string, unknown>, k: string) => (str(x[k]) ? { [k]: str(x[k]) } : {});
+  // A scripted reveal is {operation, after} (Studio, 3 Dec); one that isn't is left out.
+  const reveal = (r: unknown): { revealed_by?: CaseTimelineReveal } => (isObj(r) && str(r.operation) && delayOk(r.after) ? { revealed_by: { operation: str(r.operation), after: { ...r.after } } } : {});
   const later = (Array.isArray(v.later) ? v.later : [])
     .filter(isObj)
     .filter((x) => str(x.collection) && str(x.id) && str(x.at))
-    .map((x) => ({ collection: str(x.collection), id: str(x.id), ...opt(x, 'kind'), ...opt(x, 'label'), at: str(x.at), ...opt(x, 'revealed_by') }));
+    .map((x) => ({ collection: str(x.collection), id: str(x.id), ...opt(x, 'kind'), ...opt(x, 'label'), at: str(x.at), ...reveal(x.revealed_by) }));
   const restricted = (Array.isArray(v.restricted) ? v.restricted : [])
     .filter(isObj)
     .filter((x) => str(x.collection) && str(x.id))
@@ -281,6 +293,11 @@ export function delayWords(d: unknown): string {
   const unit = Object.keys(d)[0] as (typeof DELAY_UNITS)[number];
   const n = d[unit] as number;
   return `${n} ${UNIT_WORDS[unit][n === 1 ? 0 : 1]}`;
+}
+
+/** A scripted reveal in words, as Studio suggests: "revealed 2 hours after evidence.request" ("right after" with no delay). */
+export function revealWords(r: CaseTimelineReveal): string {
+  return `revealed ${Object.values(r.after)[0] === 0 ? 'right' : delayWords(r.after)} after ${r.operation}`;
 }
 
 const valueWords = (v: unknown) => (v === '@now' ? 'the time it happens' : typeof v === 'string' ? v : JSON.stringify(v));

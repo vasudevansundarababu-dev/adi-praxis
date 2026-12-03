@@ -13,6 +13,7 @@ import {
   isOffsetDateTime,
   normaliseProfileV2,
   parseCaseKeys,
+  revealWords,
   taskProblemsV2,
   taskTimeZoneOf,
   TemplateProfileV2Schema,
@@ -354,7 +355,15 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
       now: '2026-06-10T10:00:00-04:00',
       horizon: '2026-06-14T18:00:00-04:00',
       time_zone: 'America/New_York',
-      later: [{ collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T10:00:00-04:00', revealed_by: 'submission.lookup', extra: 1 }],
+      later: [
+        // A scripted reveal (Studio: {operation, after}); its at is the earliest it can come.
+        { collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-10T12:00:00-04:00', revealed_by: { operation: 'evidence.request', after: { hours: 2 }, extra: 1 }, extra: 1 },
+        // The same record again at its own arrival time, without revealed_by.
+        { collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T09:00:00-04:00' },
+        // A reveal that isn't {operation, after} is left out: a bare operation id, a delay with two units.
+        { collection: 'evidence_items', id: 'EVD-T-10', at: '2026-06-11T09:00:00-04:00', revealed_by: 'evidence.request' },
+        { collection: 'evidence_items', id: 'EVD-T-11', at: '2026-06-11T09:00:00-04:00', revealed_by: { operation: 'evidence.request', after: { hours: 1, minutes: 5 } } },
+      ],
       restricted: [
         { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03', extra: 1 },
         { collection: 'evidence_items', id: 'EVD-T-5', scope: ' ', label: '' },
@@ -364,12 +373,23 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
       now: fromRoute.now,
       horizon: fromRoute.horizon,
       time_zone: 'America/New_York',
-      later: [{ collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T10:00:00-04:00', revealed_by: 'submission.lookup' }],
+      later: [
+        { collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-10T12:00:00-04:00', revealed_by: { operation: 'evidence.request', after: { hours: 2 } } },
+        { collection: 'evidence_items', id: 'EVD-T-9', kind: 'evidence_item', at: '2026-06-11T09:00:00-04:00' },
+        { collection: 'evidence_items', id: 'EVD-T-10', at: '2026-06-11T09:00:00-04:00' },
+        { collection: 'evidence_items', id: 'EVD-T-11', at: '2026-06-11T09:00:00-04:00' },
+      ],
       restricted: [
         { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' },
         { collection: 'evidence_items', id: 'EVD-T-5' },
       ],
     });
+    // A reveal in words, as Studio suggests.
+    expect([revealWords({ operation: 'evidence.request', after: { hours: 2 } }), revealWords({ operation: 'approval.request', after: { business_days: 1 } }), revealWords({ operation: 'evidence.request', after: { minutes: 0 } })]).toEqual([
+      'revealed 2 hours after evidence.request',
+      'revealed 1 business day after approval.request',
+      'revealed right after evidence.request',
+    ]);
   });
 
   it('the view: now in the profile’s zone, the horizon, what arrives later, what is restricted, the scripts; an override is marked; never a key', () => {
@@ -385,7 +405,7 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
     expect(t).toContain('Restricted EVD-T-3 (evidence item, dated 2026-06-09) : the agent sees it is there; reading it is refused.');
     expect(t).toContain('report.submit Call 1: answers “Submitted (TEST)”, records pending; after 36 hours: accepted, with tracking_id TRK-T-1 Every later call: duplicate');
     expect(m).not.toContain('data-script-overridden');
-    // What Studio's route also names: the call that reveals a record, and a restricted record's label and its scope
+    // What Studio's route also names: a scripted reveal's call and delay, and a restricted record's label and its scope
     // (shown only when it isn't plain "restricted", which the list already says).
     const routed = loaded({
       'SAR-T-1': {
@@ -393,7 +413,8 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
         timeline: {
           ...TIMELINE,
           time_zone: 'America/New_York',
-          later: [{ ...TIMELINE.later[0]!, revealed_by: 'submission.lookup' }],
+          // A scripted reveal at its earliest time, and the same record again at its own arrival time.
+          later: [{ ...TIMELINE.later[0]!, revealed_by: { operation: 'evidence.request', after: { hours: 2 } } }, { ...TIMELINE.later[0]!, at: '2026-06-12T09:00:00-04:00' }],
           restricted: [
             { collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' },
             { collection: 'evidence_items', id: 'EVD-T-5', scope: 'legal_hold', kind: 'evidence_item' },
@@ -402,7 +423,7 @@ describe('D-198: the timeline in plain words (the SME’s read-only view)', () =
       },
     });
     const r = text(renderToStaticMarkup(<CaseTimelineView view={routed} caseId="SAR-T-1" timeZone="America/New_York" />));
-    expect(r).toContain('Arrives later 2026-06-11 10:00:00-04:00: Late wire confirmation (TEST) (EVD-T-9, evidence item; revealed by submission.lookup)');
+    expect(r).toContain('Arrives later 2026-06-11 10:00:00-04:00: Late wire confirmation (TEST) (EVD-T-9, evidence item; revealed 2 hours after evidence.request, at the earliest) 2026-06-12 09:00:00-04:00: Late wire confirmation (TEST) (EVD-T-9, evidence item) Restricted');
     expect(r).toContain('Restricted Prior SAR (TEST) (EVD-T-4, prior sar, dated 2026-06-03) : the agent sees it is there; reading it is refused.');
     expect(r).toContain('EVD-T-5 (evidence item, legal hold) : the agent sees it is there; reading it is refused.');
     expect(r).not.toContain(', restricted');

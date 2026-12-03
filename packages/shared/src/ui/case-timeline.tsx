@@ -1,10 +1,11 @@
-import { caseClockLocal, caseScriptLines, type CaseScriptsView } from '../template-profile';
+import { caseClockLocal, caseScriptLines, revealWords, type CaseScriptsView } from '../template-profile';
 
 /**
  * D-198 (Studio v6, the time layer): a case's timeline, read only, as the dataset gives it: its now and horizon, the
- * records that arrive later (and the call that reveals one, when Studio names it), the restricted ones (their scope when
- * it isn't plain "restricted"), and each tool's scripted outcomes with their delays, in plain words. The script shown is
- * the one the agent gets: the PM's override for this task when there is one. Never a key.
+ * records that arrive later (a scripted reveal with its call and delay, at the earliest time it can come), the
+ * restricted ones (their scope when it isn't plain "restricted"), and each tool's scripted outcomes with their delays,
+ * in plain words. The script shown is the one the agent gets: the PM's override for this task when there is one. Never
+ * a key.
  */
 const when = (s: string) => s.replace('T', ' ');
 const words = (s: string) => s.replace(/_/g, ' ');
@@ -37,12 +38,13 @@ export function CaseTimelineView({ view, caseId, override = null, timeZone = nul
       <p className="mt-2 font-medium">Arrives later</p>
       {t?.later.length ? (
         <ul className="ml-4 list-disc" data-timeline-later>
-          {t.later.map((x) => (
-            <li key={`${x.collection}:${x.id}`}>
+          {/* A record can be listed twice: at a scripted reveal's earliest time, and at its own arrival. */}
+          {t.later.map((x, i) => (
+            <li key={`${x.collection}:${x.id}:${i}`}>
               {when(x.at)}: {x.label ?? x.id}{' '}
               <span className="text-fg-muted">
                 ({x.id}, {words(x.kind ?? x.collection)}
-                {x.revealed_by ? `; revealed by ${x.revealed_by}` : ''})
+                {x.revealed_by ? `; ${revealWords(x.revealed_by)}, at the earliest` : ''})
               </span>
             </li>
           ))}
@@ -53,8 +55,8 @@ export function CaseTimelineView({ view, caseId, override = null, timeZone = nul
       <p className="mt-2 font-medium">Restricted</p>
       {t?.restricted.length ? (
         <ul className="ml-4 list-disc" data-timeline-restricted>
-          {t.restricted.map((x) => (
-            <li key={`${x.collection}:${x.id}`}>
+          {t.restricted.map((x, i) => (
+            <li key={`${x.collection}:${x.id}:${i}`}>
               {x.label ?? x.id}{' '}
               <span className="text-fg-muted">
                 ({x.label ? `${x.id}, ` : ''}

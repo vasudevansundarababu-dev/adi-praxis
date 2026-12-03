@@ -36,7 +36,7 @@ const TIMELINE_101 = {
   now: CLOCK_101,
   horizon: '2026-06-14T18:00:00-04:00',
   time_zone: 'America/New_York',
-  later: [{ collection: 'handoffs', id: 'H02-R', kind: 'handoff_receipt', label: 'Filing queue receipt (TEST)', at: '2026-06-11T10:00:00-04:00', revealed_by: 'route_handoff' }],
+  later: [{ collection: 'handoffs', id: 'H02-R', kind: 'handoff_receipt', label: 'Filing queue receipt (TEST)', at: '2026-06-11T10:00:00-04:00', revealed_by: { operation: 'route_handoff', after: { business_days: 1 } } }],
   restricted: [{ collection: 'evidence_items', id: 'EVD-T-4', scope: 'restricted', kind: 'prior_sar', label: 'Prior SAR (TEST)', dated_on: '2026-06-03' }],
 };
 const TIMELINE_201 = { now: CLOCK_201, horizon: '2026-06-18T09:00:00-04:00', time_zone: 'America/New_York', later: [], restricted: [] };

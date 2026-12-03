@@ -4411,7 +4411,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
 - **Screens.**
   - **SME, Cases tab:** a time-layer case shows its timeline, read only:
     - now, in the profile's zone, and the horizon;
-    - what arrives later, with the call that reveals it when Studio names one (`revealed_by`);
+    - what arrives later. A scripted reveal (`revealed_by: {operation, after}`) reads "revealed 2 hours after evidence.request, at the earliest", because its time is the earliest the reveal can come. A record that also arrives on its own is listed again at that time;
     - what is restricted, with its label, and its scope when that isn't plain `restricted`;
     - the scripted outcomes, in plain words, with an override marked. An empty call (`{}`, which the schema allows) reads "answers from the case's records".
 
@@ -4446,7 +4446,7 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   4. 404 for an unknown alias, version or case_id (or another tenant's). 409 `HASH_MISMATCH`, serving nothing. No 5xx.
   5. Times are in the case's bank zone (the timeline gives it as `time_zone`); business days follow the bank's calendar.
 
-  Studio's timeline also names the call that reveals a later record (`revealed_by`) and a restricted record's `scope` and `label`. Authoring keeps and shows them.
+  Studio's timeline also gives a scripted reveal as `revealed_by: {operation, after}`, where `after` is a case-script delay. That entry's `at` is the earliest the reveal can come (the operation called at the case's now, plus the delay); a record that also arrives on its own is listed again at that time, without `revealed_by`. The timeline also gives a restricted record's `scope` and `label`. Authoring keeps and shows them.
 - **Open:**
   - **The deploy's environment:** the API and the worker need `STUDIO_TENANT_ID` and `STUDIO_ACTOR_ID`, else Studio answers 401 and every time-layer version stays waiting. If Studio lists Authoring's actor in `UTILITY_SERVICE_ACTORS`, that entry's routes must include this one, else 403.
   - **The RL Gym:** its import must take the four key parts in `expected` and a v2 `script` object in task_cases.
@@ -4573,3 +4573,15 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
       - Console: 78 files, 391 passed.
       - `pnpm -r typecheck`: clean.
     - **Not exercised:** Studio's real route (its build isn't deployed; the tests use the answers its build session gave); the screens in a browser.
+  - **Fourth commit (`revealed_by` as Studio built it):** Studio's build session confirmed that `revealed_by` is `{operation, after}`, not an operation id. The third commit kept it only as text, so it would have dropped every reveal.
+    - The timeline keeps a reveal that is `{operation, after}` with a case-script delay. It leaves out any other (a bare operation id, a delay with two units), and members the reveal doesn't name.
+    - The view reads "revealed 2 hours after evidence.request, at the earliest" ("right after" with no delay).
+    - A record listed twice (at a reveal's earliest time, and at its own arrival) shows two lines. Each line's key now includes its place in the list, so the two don't collide (a static render can't test that).
+    - **Tests updated:** shared `d198-case-scripts` (the reveal kept or left out, its words, the view with a record listed twice); API `d198-studio-route` and `d198-case-scripts` (Studio's shape, kept as served).
+    - **Mutation check:** 6 of 6 breaks fail a test: the reveal kept only as text (the third commit's bug), its delay not checked, its other members kept, no delay worded as "0 minutes", the reveal not worded, and "at the earliest" left out.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 167 files, 1,720 passed, 6 skipped.
+      - Shared: 47 files, 605 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean.

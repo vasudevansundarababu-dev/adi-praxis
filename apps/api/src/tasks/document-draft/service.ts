@@ -5,22 +5,29 @@ import {
   authorFieldsOf,
   caseKeyOutputFields,
   citationFieldsOf,
+  citationLocatorText,
   cleanKeyOutputs,
   decisionsOf,
   docCaseChoices,
   DOC_JUDGEMENTS,
   GRADER_KINDS,
+  itemFieldsOf,
   keyOutputFields,
+  ProjectRuleSetContent,
   SECTION_KIND_HELP,
+  SOP_ID,
   taskProblemsV2,
   taskSectionsOf,
   taskTitleV2,
+  templateCriterionCheckOf,
   templateToolIds,
   valueAtPath,
   type DocFit,
   type DocItem,
   type DocJudgement,
+  type DocLibraryFill,
   type DocSource,
+  type ItemField,
   type CaseScenario,
   type SectionKind,
   type TaskContextV2,
@@ -35,6 +42,7 @@ import { aiErrorForLog, aiFailureKind } from '../../lib/ai-errors';
 import { AppError } from '../../lib/errors';
 import { stableStringify } from '../../lib/crypto';
 import type { writeAudit } from '../../platform/audit';
+import { latestRuleSet } from '../../policy/rule-sets';
 import { formV2Of, setupState } from '../../projects/setup';
 import { taskContextV2 } from '../../projects/task-context';
 import { extractSourceText, scanSource } from '../drafting/source-text';
@@ -67,6 +75,21 @@ export const AI_NAME = 'The AI';
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown, max = 4000) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strs = (v: unknown, max = 300) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim().slice(0, max)))] : []);
+
+/**
+ * D-196: the conditional SOPs a proposed decision point names, in order and each once: its "sopId" (one id), or several
+ * given together (a list in "sopId" or "sopIds", or ids run together in one text, such as "ESC-03, US-SAN-REVIEW" or
+ * "ESC-03 and US-SAN-REVIEW", where only the words shaped like an SOP id count).
+ */
+export function decisionPointSops(x: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const v of [x.sopIds, x.sopId].flatMap((v) => (Array.isArray(v) ? v : [v]))) {
+    if (typeof v !== 'string' || !v.trim()) continue;
+    const parts = v.trim().split(/[\s,;/&+]+/).filter(Boolean);
+    out.push(...(parts.length > 1 ? parts.filter((p) => SOP_ID.test(p)) : [v.trim().slice(0, 120)]));
+  }
+  return [...new Set(out)];
+}
 const json = (v: unknown) => JSON.parse(JSON.stringify(v ?? null)) as Prisma.InputJsonValue;
 const hashOf = (v: unknown) => createHash('sha256').update(stableStringify(v ?? null)).digest('hex').slice(0, 16);
 
@@ -86,6 +109,35 @@ export async function assertDocDraftable(tx: Db | Tx, t: TaskWithProject, consen
   if (t.project.authoringExperience && consentVersion !== authorshipVersion) throw new AppError(409, 'AUTHORSHIP_CONSENT_REQUIRED', 'Accept the authorship terms before using AI help.');
   const setup = await setupState(tx, t.clientId, t.project as never);
   if (setup.model === 'v2' && !setup.ready) throw new AppError(409, 'PROJECT_NOT_READY', 'AI help opens when the project’s setup is finished (the PM’s Setup tab).');
+}
+
+/**
+ * D-195: a published rule's own "applies when": its annotation's, as the rule picker shows it, else its applicability
+ * (a design import's `applies` is its condition), or null when it has none.
+ */
+export function appliesWhenOf(body: { applicability: { universal: boolean; actions: string[]; channels: string[]; locales: string[]; conditionText?: string | null }; annotation?: { appliesWhen: string | null } | null }): string | null {
+  const own = (body.annotation?.appliesWhen ?? '').trim();
+  if (own) return own;
+  const a = body.applicability;
+  if (a.universal) return 'Always applies';
+  const parts = [a.actions.length ? `when the agent ${a.actions.join(' / ')}` : '', a.channels.length ? `on ${a.channels.join(', ')}` : '', a.locales.length ? `for ${a.locales.join(', ')}` : '', (a.conditionText ?? '').trim()].filter(Boolean);
+  return parts.length ? parts.join('; ') : null;
+}
+
+/**
+ * The context the card reads: the task's own, and (D-195) each library rule's "applies when" from the project's latest
+ * published rule set, for the same rule version, so a rule the document gives no reason for can be proposed with it.
+ * The library revision itself doesn't carry applicability; nothing else reads this addition.
+ */
+export async function docDraftContext(tx: Db | Tx, clientId: string, project: Parameters<typeof taskContextV2>[2], form: TemplateProfileV2): Promise<TaskContextV2> {
+  const ctx = await taskContextV2(tx, clientId, project, form);
+  if (!ctx.ruleLibrary?.documents.length) return ctx;
+  const set = await latestRuleSet(tx, clientId, project.id);
+  const parsed = set ? ProjectRuleSetContent.safeParse(set.content) : null;
+  if (!parsed?.success) return ctx;
+  const applies = new Map(parsed.data.rules.map((x) => [`${x.ruleKey}@${x.version}`, appliesWhenOf(x.body)] as const));
+  const documents = ctx.ruleLibrary.documents.map((d) => ({ ...d, rules: d.rules.map((x) => ({ ...x, appliesWhen: x.appliesWhen ?? (x.version === null ? null : (applies.get(`${x.ruleKey}@${x.version}`) ?? null)) })) }));
+  return { ...ctx, ruleLibrary: { ...ctx.ruleLibrary, documents } };
 }
 
 /**
@@ -162,7 +214,7 @@ export function briefFor(form: TemplateProfileV2, ctx: TaskContextV2, slot: Auth
     decisions: decisionsOf(form),
     tools: templateToolIds(form),
     graders: [...(form.graderKinds ?? GRADER_KINDS)],
-    scale: sc ? { kind: sc.kind, criteria: sc.criteria, pointsEach: sc.pointsEach, total: sc.total, passMark: sc.passMark, criticalFailures: sc.criticalFailures.map((c) => ({ id: c.id, text: c.text, checkedByTemplate: !!c.check })) } : null,
+    scale: sc ? { kind: sc.kind, criteria: sc.criteria, pointsEach: sc.pointsEach, total: sc.total, passMark: sc.passMark, criticalFailures: sc.criticalFailures.map((c) => ({ id: c.id, text: c.text, checkedByTemplate: !!c.check })), ...(sc.criterionChecks?.length ? { criterionChecks: sc.criterionChecks.map((c) => ({ id: c.id, kind: c.check.kind, summary: c.check.summary })) } : {}) } : null,
     rules: ctx.rules.map((r) => ({ ruleId: r.ruleId, title: r.title })),
     sops: ctx.sops.map((x) => ({ sopId: x.sopId, title: x.title, ...(x.text ? { text: x.text } : {}) })),
     // D-194: a job's cases come from its case keys, so its brief lists none (and its slot has no case).
@@ -268,12 +320,18 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
     }
   }
 
-  // Applicable rules: cited by identity (the rule's version and text SHA-256 in the library revision).
+  // Applicable rules: cited by identity (the rule's version and text SHA-256 in the library revision), with every
+  // sub-field the picker's "Add rule" gives the item (D-195: the identity sub-fields alone lost the rest).
+  // D-195 (owner, 3 Dec 2026): the rule's source page / clause and quotation are the document's when it cites the rule
+  // (its page or heading, and its words), else the published library's (as "Add rule" fills them); the applicability
+  // rationale is the document's, else the rule's own "applies when". What the library gives carries a library source,
+  // shown as a chip, and the SME judges it like any other value: nothing is filled silently (E-023).
   const applicable = new Set<string>();
   const rulesTab = [...tabs.values()].find((s) => s.kind === 'rules');
   if (rulesTab) {
     const field = citationFieldsOf(rulesTab)[0]!;
-    const libRules = ctx.ruleLibrary?.documents.flatMap((d) => d.rules) ?? [];
+    const subs = itemFieldsOf(field as ItemField);
+    const docs = ctx.ruleLibrary?.documents ?? [];
     let i = 0;
     for (const x of Array.isArray(r.rules) ? r.rules : []) {
       if (!isObj(x)) continue;
@@ -285,18 +343,45 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
       }
       if (applicable.has(ruleId)) continue;
       const latest = (rule.versions ?? []).reduce<{ version: number; textSha256: string } | null>((a, b) => (!a || b.version > a.version ? b : a), null);
-      const lib = libRules.find((y) => y.ruleKey === ruleId && (!latest || y.version === latest.version));
+      const doc = docs.find((d) => d.rules.some((y) => y.ruleKey === ruleId && (!latest || y.version === latest.version)));
+      const lib = doc?.rules.find((y) => y.ruleKey === ruleId && (!latest || y.version === latest.version));
       const value: Record<string, unknown> = {};
-      for (const f of field.itemFields ?? []) value[f.key] = f.type === 'number' ? undefined : '';
+      for (const f of subs) value[f.key] = f.type === 'flag' ? false : f.type === 'number' ? undefined : '';
       Object.assign(value, { ruleId, ...(latest ? { ruleVersion: latest.version, textSha256: latest.textSha256 } : {}) });
-      if ('quote' in value && lib?.quote) value.quote = lib.quote;
+      const sources = sourcesOf(x.source);
+      // The document cites the rule when the AI gives a place in it (not just "the document") or its words; each part
+      // the document gives is kept, and only a part it doesn't give comes from the library.
+      const cited = sources.find((s) => s.kind === 'document' && (s.ref !== 'the document' || s.quote));
+      const fills: DocLibraryFill[] = [];
+      if ('locator' in value) {
+        if (cited && cited.ref !== 'the document') value.locator = cited.ref;
+        else if (doc && lib) {
+          value.locator = citationLocatorText(lib.locator, doc.title);
+          fills.push('locator');
+        }
+      }
+      const libQuote = lib ? (lib.quote ?? '').trim() || lib.requirement : '';
+      if ('quote' in value) {
+        if (cited?.quote) value.quote = cited.quote;
+        else if (libQuote) {
+          value.quote = libQuote;
+          fills.push('quote');
+        }
+      }
       for (const k of ['appliesTo', 'rationale', 'exception']) if (k in value) value[k] = str(x[k], 1000);
+      if ('rationale' in value && !value.rationale && lib?.appliesWhen) {
+        value.rationale = lib.appliesWhen;
+        fills.push('rationale');
+      }
       applicable.add(ruleId);
-      items.push({ id: `${rulesTab.key}.rule.${i++}`, section: rulesTab.key, target: { kind: 'citation', field: field.key }, label: `Rule ${ruleId}`, value: JSON.parse(JSON.stringify(value)), sources: sourcesOf(x.source) });
+      const fromLibrary: DocSource[] = fills.length ? [{ kind: 'library', ref: ruleId, ...(fills.includes('quote') ? { quote: libQuote.slice(0, 300) } : {}), fills }] : [];
+      items.push({ id: `${rulesTab.key}.rule.${i++}`, section: rulesTab.key, target: { kind: 'citation', field: field.key }, label: `Rule ${ruleId}`, value: JSON.parse(JSON.stringify(value)), sources: [...sources, ...fromLibrary] });
     }
   }
 
   // Decision points: step → the rule that settles it → the conditional SOP it leads to → what to record.
+  // D-196 (owner, 3 Dec 2026): a decision point leads to one conditional SOP. A step the model gives several SOPs (a list,
+  // or ids run together) becomes one point per SOP, each with the same step, rule and record, so every SOP is reached.
   const procTab = [...tabs.values()].find((s) => s.kind === 'procedure');
   if (procTab) {
     let i = 0;
@@ -309,14 +394,14 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
         dropped.push(`Decision point “${step.slice(0, 60)}”: rule ${ruleId} isn’t ${rulesTab ? 'one of the proposed applicable rules' : 'in the library revision'}, so it was left out.`);
         ruleId = '';
       }
-      let sopId = str(x.sopId, 120);
-      if (sopId && !conditional.includes(sopId)) {
-        dropped.push(`Decision point “${step.slice(0, 60)}”: ${sopId} isn’t one of the proposed conditional SOPs, so it was left out.`);
-        sopId = '';
-      }
+      const named = decisionPointSops(x);
+      for (const sopId of named.filter((id) => !conditional.includes(id))) dropped.push(`Decision point “${step.slice(0, 60)}”: ${sopId} isn’t one of the proposed conditional SOPs, so it was left out.`);
+      const sops = named.filter((id) => conditional.includes(id));
       const record = strs(x.record, 300).slice(0, 12);
-      items.push({ id: `${procTab.key}.decision_point.${i}`, section: procTab.key, target: { kind: 'decision_point' }, label: `Decision point ${i + 1}`, value: { step, ...(ruleId ? { ruleId } : {}), ...(sopId ? { sopId } : {}), record }, sources: sourcesOf(x.source) });
-      i++;
+      for (const sopId of sops.length ? sops : ['']) {
+        items.push({ id: `${procTab.key}.decision_point.${i}`, section: procTab.key, target: { kind: 'decision_point' }, label: `Decision point ${i + 1}`, value: { step, ...(ruleId ? { ruleId } : {}), ...(sopId ? { sopId } : {}), record }, sources: sourcesOf(x.source) });
+        i++;
+      }
     }
   }
 
@@ -390,14 +475,17 @@ export function itemsFromProposal(form: TemplateProfileV2, ctx: TaskContextV2, r
       const text = str(x.text, 4000);
       if (!text || ids.has(criterionId.toLowerCase())) continue;
       ids.add(criterionId.toLowerCase());
-      const grader = str(x.grader, 40);
+      // D-196: a criterion the template checks itself is graded by that check; any other takes a kind the template allows,
+      // or none (the SME chooses it on the tab): an unknown kind is never replaced by a default.
+      const check = templateCriterionCheckOf(sc, criterionId)?.check;
+      const grader = check ? check.kind : str(x.grader, 40);
       const anchors = Array.isArray(x.anchors) ? x.anchors.filter(isObj).map((a) => ({ points: typeof a.points === 'number' ? a.points : NaN, description: str(a.description, 1000) })).filter((a) => Number.isFinite(a.points) && a.description) : [];
       items.push({
         id: `${rubricTab.key}.criterion.${i}`,
         section: rubricTab.key,
         target: { kind: 'criterion' },
         label: `Criterion ${criterionId}`,
-        value: { criterionId, text, ...(points !== undefined ? { points } : {}), award: sc.kind, grader: { kind: graders.has(grader) ? grader : '' }, ...(sc.kind === 'anchored' && anchors.length === 3 ? { anchors } : {}) },
+        value: { criterionId, text, ...(points !== undefined ? { points } : {}), award: sc.kind, ...(graders.has(grader) ? { grader: { kind: grader } } : {}), ...(sc.kind === 'anchored' && anchors.length === 3 ? { anchors } : {}) },
         sources: sourcesOf(x.source),
       });
       i++;
@@ -535,7 +623,7 @@ export async function executeDocumentDraft(db: Db, deps: { author: DocumentAutho
     const task = await db.taskInstance.findUniqueOrThrow({ where: { id: run.taskInstanceId }, include: { project: { include: { template: true } } } });
     if (!DOC_EDITABLE.includes(task.status)) return finish(db, run, { status: 'FAILED', error: json({ kind: 'other', message: 'The task was submitted or closed before the AI finished. Nothing was changed.' }) }, 'task.document_draft.failed', { reason: 'read_only' });
     const form = await docDraftForm(db, task);
-    const ctx = await taskContextV2(db, task.clientId, task.project, form);
+    const ctx = await docDraftContext(db, task.clientId, task.project, form);
     const ids = sourceIdsOf(run);
     const found = await db.taskSource.findMany({ where: { id: { in: ids }, deletedAt: null } });
     if (found.length !== ids.length) return finish(db, run, { status: 'FAILED', error: json({ kind: 'other', message: 'A document was removed before the AI read it. Upload it again.' }) }, 'task.document_draft.failed', { reason: 'source_removed' });
@@ -649,7 +737,14 @@ function changedValue(form: TemplateProfileV2, ctx: TaskContextV2, it: DocItem, 
             : { criteria: [{ tab: it.section, ...(isObj(value) ? value : {}), ...(isObj(value) && isObj(value.grader) ? { grader: value.grader.kind } : {}) }] };
   const again = itemsFromProposal(form, ctx, raw);
   if (!again.items.length) throw new AppError(422, 'INVALID_CHANGE', `${it.label}: the changed value can’t be used${again.dropped.length ? ` (${again.dropped[0]})` : ''}.`);
-  return again.items[0]!.value;
+  const v = again.items[0]!.value;
+  // D-195: a cited rule's place and words are locked, as on the Applicable rules tab: a change to the same rule keeps the
+  // proposal's; its notes (what it applies to, why, any exception) are the SME's, as written.
+  if (kind === 'citation' && isObj(v) && isObj(it.value) && isObj(value) && v.ruleId === it.value.ruleId) {
+    for (const k of ['locator', 'quote']) if (k in v && typeof it.value[k] === 'string') v[k] = it.value[k];
+    for (const k of ['appliesTo', 'rationale', 'exception']) if (k in v && typeof value[k] === 'string') v[k] = str(value[k], 1000);
+  }
+  return v;
 }
 
 /**
@@ -671,7 +766,7 @@ export async function judgeDocumentDraft(tx: Tx, args: { task: TaskWithProject; 
   }
   if (run.status !== 'READY') throw new AppError(409, 'NOT_READY', 'This proposal can’t be applied (it is not ready, or it failed).');
   const form = await docDraftForm(tx, args.task);
-  const ctx = await taskContextV2(tx, args.task.clientId, args.task.project as never, form);
+  const ctx = await docDraftContext(tx, args.task.clientId, args.task.project as never, form);
   const by = new Map(args.judgements.map((j) => [j.itemId, j]));
   const missing = items.filter((i) => !by.has(i.id));
   if (missing.length) throw new AppError(422, 'JUDGEMENT_MISSING', `Mark every item Correct, Change or Exclude first (${missing.length} left, e.g. ${missing[0]!.label}).`);

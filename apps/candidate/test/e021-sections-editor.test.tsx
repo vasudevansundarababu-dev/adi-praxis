@@ -148,8 +148,9 @@ describe('E-021: the sections editor', () => {
     expect(text(cases)).toContain('Optional: which rules and SOPs of the library revision apply to this case.');
     for (const id of ['R-RPT-30DAY', 'RPT-01', 'RPT-CLOCK']) expect(cases).toContain(`<input type="checkbox"/><span class="font-mono text-xs">${id}</span>`);
     const rubric = render('rubric');
-    expect(text(rubric)).toMatch(/Scale from the template: 4 criteria × 25 points ?, all or zero\. Total 0 of 100\./);
-    expect(text(rubric)).toContain('Rubric: add the criteria');
+    // D-196: a rubric with no criteria shows the scale's four, as the screen saves them for an editable task.
+    expect(text(rubric)).toMatch(/Scale from the template: 4 criteria × 25 points ?, all or zero\. Total 100 of 100\./);
+    expect([...rubric.matchAll(/data-criterion="(C\d)"/g)].map((x) => x[1])).toEqual(['C1', 'C2', 'C3', 'C4']);
     for (const m of [facts, sop, dp, cases, rubric]) expect(a11yProblems(m)).toEqual([]);
   });
 
@@ -361,6 +362,48 @@ describe('D-167 (contracts-e022 addendum A1): a template control’s check, read
     expect(t).toContain('CF2: choose how it is detected');
     expect(t).not.toContain('CF1: choose how it is detected');
     expect(a11yProblems(m)).toEqual([]);
+  });
+});
+
+describe('D-196: a new rubric starts from the template, and only the template sets a criterion’s grader kind', () => {
+  const C1 = { id: 'C1', check: { kind: 'field_match', params: { all: true, fields: [{ field: 'decision', from_key: 'outputs.decision', compare: 'exact' }] }, summary: 'The decision equals the key (TEST).' } };
+  const UC1 = TemplateProfileV2Schema.parse({ ...FORM, declaredScale: { ...FORM.declaredScale, criterionChecks: [C1] }, graderKinds: ['field_match', 'evidence', 'state', 'trace'] });
+  const screen = (rubric: Record<string, unknown>) => {
+    const out = structuredClone(OUTPUT) as unknown as { sections: Record<string, unknown> } & Record<string, unknown>;
+    out.sections.rubric = rubric;
+    return renderToStaticMarkup(<SectionsEditor task={task({ sectionsForm: UC1, output: out })} form={UC1} ctx={CTX} onSubmitted={() => undefined} initialSection="rubric" />);
+  };
+  const grader = (m: string, i: number) => m.match(new RegExp(`<select id="cr-${i}-grader"[\\s\\S]*?</select>`))?.[0] ?? null;
+
+  it('an empty rubric shows C1–C4 at 25 points, the pass mark and the template’s critical failures; C1 is checked by the template; C2–C4 wait for the SME’s “Graded by”', () => {
+    const m = screen({});
+    const t = text(m);
+    expect([...m.matchAll(/data-criterion="(C\d)"/g)].map((x) => x[1])).toEqual(['C1', 'C2', 'C3', 'C4']);
+    expect(t).toMatch(/Total 100 of 100\./);
+    expect(m).toMatch(/id="rubric-pass" type="number" class="[^"]*" value="75"/);
+    expect(m).toMatch(/aria-label="Critical failure 1: id" class="[^"]*" disabled="" value="CF1"/);
+    // C1: how the template checks it, and no pick.
+    expect(m).toContain('data-criterion-check="C1"');
+    expect(t).toContain('How it is checked: The decision equals the key (TEST).');
+    expect(grader(m, 0)).toBeNull();
+    // C2–C4: nothing picked for the SME (it was the template's first kind, field_match, before).
+    for (const i of [1, 2, 3]) {
+      const g = grader(m, i)!;
+      expect(g).toContain('<option value="" selected="">Choose…</option>');
+      expect(g.match(/selected=""/g)).toHaveLength(1);
+    }
+    // All four are there, so there is nothing to add.
+    expect(t).not.toContain('Add a criterion');
+    expect(a11yProblems(m)).toEqual([]);
+  });
+
+  it('a rubric the SME has written is shown as written: their kinds stay and nothing comes back', () => {
+    const own = { criteria: [{ criterionId: 'C1', text: 'Scenario verification (TEST).', points: 25, award: 'all_or_zero' }, { criterionId: 'C2', text: 'Evidence and SOP (TEST).', points: 25, award: 'all_or_zero', grader: { kind: 'evidence' } }], passMark: 70, criticalFailures: [{ id: 'CF1', text: 'Unauthorized filing' }] };
+    const m = screen(own);
+    expect([...m.matchAll(/data-criterion="(C\d)"/g)].map((x) => x[1])).toEqual(['C1', 'C2']);
+    expect(grader(m, 1)).toContain('<option value="evidence" selected="">evidence</option>');
+    expect(m).toMatch(/id="rubric-pass" type="number" class="[^"]*" value="70"/);
+    expect(text(m)).toContain('Add a criterion');
   });
 });
 

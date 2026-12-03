@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { applyDocItems, AUTHORSHIP_VERSION, profileV2ById, type DocFit, type DocItem, type TaskContextV2 } from '@praxis/shared';
+import { applyDocItems, AUTHORSHIP_VERSION, ProjectRuleSetContent, profileV2ById, registerProfileV2, taskProblemsV2, type DocFit, type DocItem, type TaskContextV2 } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { MockGoogleVerifier } from '../src/candidate/google';
@@ -10,12 +10,12 @@ import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { MockSupportAssistant } from '../src/support/assistant';
 import { DOCUMENT_DRAFT_PROMPT_VERSION, FIT_SYSTEM, MockDocumentAuthor, DocumentAuthorUnavailableError, fitUser, PROPOSE_SYSTEM, proposeUser, type AuthorBrief, type DocumentAuthor, type DocumentInput } from '../src/tasks/document-draft/author';
-import { bankCaseIds, briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
+import { appliesWhenOf, bankCaseIds, briefFor, caseFromDocument, itemsFromProposal } from '../src/tasks/document-draft/service';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { docxWithText } from './documents';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
-import { makeReady, publishV2Template, UC2_PROFILE_ID } from './e021-fixtures';
+import { makeReady, publishV2Template, uc2Pack, uc2Profile, UC2_PROFILE_ID } from './e021-fixtures';
 
 /**
  * E-027 §7 (owner, 2 Dec 2026): "Author with AI from my document" on a v2 task. Upload (Word or PDF), a fit check
@@ -33,6 +33,36 @@ const DOC = [
 /** D-192: with no case picked, the document must name the task's case (one of the dataset's for the task's bank). */
 const DOC1 = `${DOC}\nThis task is about case INV-101 (TEST).`;
 
+/**
+ * D-195: the UC2 TEST template with an Applicable rules tab (a task-level rules section, as UC1 v3 has), and the
+ * project's published rule as the library revision and the rule set hold it (TEST, synthetic).
+ */
+const RULES_PROFILE_ID = 'test-aml-uc2-applicable-rules';
+function rulesProfile() {
+  const sections = [...(uc2Profile().sections as Record<string, unknown>[])];
+  sections.splice(sections.findIndex((s) => s.key === 'sop_links') + 1, 0, {
+    key: 'applicable_rules',
+    title: 'Applicable rules',
+    kind: 'rules',
+    level: 'task',
+    fields: [{ key: 'rules', type: 'policy_citation', label: 'Applicable rules', help: 'Picked from the project’s published library (TEST).', required: true }],
+  });
+  return uc2Profile({ profileId: RULES_PROFILE_ID, sections });
+}
+const RULE = {
+  id: 'R-UC2-SCOPE',
+  title: 'Scope the investigation before acting (TEST)',
+  text: 'R-UC2-SCOPE. Scope the case before any action (TEST).',
+  sha: 'e'.repeat(64),
+  doc: 'Design import: NB-US rules (TEST)',
+  locator: 'document version 1: line 5; characters 152-281',
+  applies: 'Every escalated alert (TEST)',
+};
+/** What "Add rule" writes as the rule's source page / clause (the document's title and the rule's place in it). */
+const LIBRARY_LOCATOR = `${RULE.doc} · ${RULE.locator}`;
+/** A document with no rule citations: it names no rule, page or clause for any rule. */
+const DOC_NO_RULES = DOC1;
+
 /** The mock model, with a switch to fail like a busy provider and a count of calls. */
 class TestAuthor implements DocumentAuthor {
   readonly model = 'mock-document-author-1';
@@ -42,6 +72,8 @@ class TestAuthor implements DocumentAuthor {
   partCase: string | null = null;
   /** D-194: the last brief the model got (the job, and the dataset cases it listed). */
   lastBrief: AuthorBrief | null = null;
+  /** D-195: the applicable rules the model proposes, as a model may write them (null: the mock's own). */
+  rules: unknown[] | null = null;
   private readonly inner = new MockDocumentAuthor();
   async fit(brief: AuthorBrief, doc: DocumentInput) {
     this.calls++;
@@ -52,7 +84,8 @@ class TestAuthor implements DocumentAuthor {
   }
   async propose(brief: AuthorBrief, doc: DocumentInput, fit: DocFit) {
     this.calls++;
-    return this.inner.propose(brief, doc, fit);
+    const r = await this.inner.propose(brief, doc, fit);
+    return this.rules ? { ...r, raw: { ...(r.raw as Record<string, unknown>), rules: this.rules } } : r;
   }
 }
 
@@ -92,6 +125,7 @@ describe('E-027 §7: Author with AI from my document', () => {
     author.calls = 0;
     author.busy = false;
     author.partCase = null;
+    author.rules = null;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -103,14 +137,15 @@ describe('E-027 §7: Author with AI from my document', () => {
     await app.close();
   });
 
-  async function assignedTask() {
-    const templateId = await publishV2Template(app, admin);
+  async function assignedTask(pack?: Record<string, unknown>) {
+    const templateId = await publishV2Template(app, admin, pack);
     const jd = (await post(pm, '/job-descriptions', { title: 'AML investigator (TEST)', responsibilities: 'Author TEST investigation tasks.', skills: ['AML investigations'], wagePerTask: 40, wageCurrency: 'GBP', locationType: 'REMOTE' })).json();
     const created = await post(pm, '/projects', { authoringExperience: 'CLASSIC', reviewRoute: 'SME_PM', templateId, name: `TEST UC2 ${randomUUID().slice(0, 6)}`, taskMode: 'AUTHORING', distinctTarget: 2, maxPerExpert: 2, tptMinutes: 60, startDate: '2026-12-01', endDate: '2026-12-02', jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: true }] });
     expect(created.statusCode, created.body).toBe(201);
     const pid = created.json().id as string;
     expect((await post(pm, `/projects/${pid}/submit`)).statusCode).toBe(200);
     await makeReady(app, pm, pid);
+    if (pack) await publishRule(pid);
     const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null } }))[0]!;
     const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
     const s = await source(pid, 'SME', { email: mail });
@@ -131,8 +166,26 @@ describe('E-027 §7: Author with AI from my document', () => {
     return app.inject({ method: 'POST', url: `/api/v1/me/tasks/${taskId}/document-drafts/sources`, headers: { cookie, ...idem(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: body });
   }
 
-  async function proposal(text = DOC1, caseId?: string) {
-    const t = await assignedTask();
+  /**
+   * D-195: the project's rule as published: a library revision whose rule has its version, text, source document,
+   * locator and quote, and a rule set whose same rule version says when it applies (a design import's `applies`).
+   */
+  async function publishRule(pid: string) {
+    const { jcs, jcsSha256 } = await import('../src/anvil/jcs');
+    const project = await db.project.findUniqueOrThrow({ where: { id: pid } });
+    const r1 = JSON.parse((await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: pid, revision: 1 } })).bytes) as Record<string, unknown>;
+    const lib = {
+      ...r1,
+      documents: [{ document_id: 'doc-rules-test', document_version: 1, title: RULE.doc, jurisdiction: 'US', sha256: 'd'.repeat(64) }],
+      rules: [{ rule_id: RULE.id, title: RULE.title, versions: [{ version: 1, text_sha256: RULE.sha, requirement: RULE.text, text: RULE.text, source: { document_id: 'doc-rules-test', document_version: 1, locator: RULE.locator, quote: RULE.text } }] }],
+    };
+    await db.policyLibraryExport.create({ data: { clientId: project.clientId, projectId: pid, revision: 2, exportId: 'plx-test-r2', contentSha256: jcsSha256(lib), bytes: jcs(lib), bytesSha256: jcsSha256(lib), rules: 1, versions: 1, createdById: project.ownerId } });
+    const content = ProjectRuleSetContent.parse({ rules: [{ ruleId: randomUUID(), ruleKey: RULE.id, ruleVersionId: randomUUID(), version: 1, contentHash: 'f'.repeat(64), body: { title: RULE.title, requirement: RULE.text, applicability: { conditionText: RULE.applies } }, sources: [] }] });
+    await db.projectRuleSet.create({ data: { clientId: project.clientId, projectId: pid, version: 1, ruleVersionIds: [], content: content as never, digest: 'a'.repeat(64), publishedById: project.ownerId } });
+  }
+
+  async function proposal(text = DOC1, caseId?: string, pack?: Record<string, unknown>) {
+    const t = await assignedTask(pack);
     const up = await upload(t.sme, t.taskId, await docxWithText(text));
     expect(up.statusCode, up.body).toBe(201);
     const rev0 = (await db.taskInstance.findUniqueOrThrow({ where: { id: t.taskId } })).revision;
@@ -448,6 +501,50 @@ describe('E-027 §7: Author with AI from my document', () => {
     expect(author.lastBrief?.cases.map((c) => c.caseId)).toEqual(['INV-101', 'INV-201']);
   });
 
+  it('D-195: a document with no rule citations: each applicable rule’s source page / clause, quotation and applicability rationale are proposed from the rule library, marked so; the SME judges them and the tab’s checks pass', async () => {
+    registerProfileV2(rulesProfile());
+    // What a model writes when the document names no rule, page or clause: the rule, and no place, words or rationale.
+    author.rules = [{ tab: 'applicable_rules', ruleId: RULE.id, appliesTo: 'This task (TEST)', rationale: '', exception: '', source: { kind: 'rule', ref: RULE.id } }];
+    const { taskId, sme, run } = await proposal(DOC_NO_RULES, undefined, uc2Pack(rulesProfile()));
+    expect(run.status, JSON.stringify(run.error ?? run.fit)).toBe('READY');
+    const rule = (run.items as DocItem[]).find((i) => i.section === 'applicable_rules')!;
+    expect(rule).toMatchObject({ id: 'applicable_rules.rule.0', target: { kind: 'citation', field: 'rules' }, label: `Rule ${RULE.id}` });
+    // The same identity and place as "Add rule" gives; the rationale is the rule's own "applies when".
+    expect(rule.value).toMatchObject({ ruleId: RULE.id, ruleVersion: 1, textSha256: RULE.sha, locator: LIBRARY_LOCATOR, quote: RULE.text, appliesTo: 'This task (TEST)', rationale: RULE.applies, exception: '' });
+    // Nothing silent: each part the library gave is named on the item's library source (the chip).
+    expect(rule.sources).toEqual([{ kind: 'rule', ref: RULE.id }, { kind: 'library', ref: RULE.id, quote: RULE.text, fills: ['locator', 'quote', 'rationale'] }]);
+    const messages = (run.problems as { section: string; message: string }[]).filter((p) => p.section === 'applicable_rules').map((p) => p.message);
+    expect(messages.join(' ')).not.toMatch(/Source page \/ clause|Applicability rationale/);
+
+    // The SME marks it Correct; the kept item goes into the Applicable rules tab as the library gave it, and saves.
+    const judgements = (run.items as DocItem[]).map((i) => ({ itemId: i.id, decision: 'correct' }));
+    const judged = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements });
+    expect(judged.statusCode, judged.body).toBe(200);
+    const t = (await get(sme, `/me/tasks/${taskId}`)).json();
+    const output = applyDocItems(t.sectionsForm, t.output, judged.json().kept as DocItem[], t.taskContext.rubricDefaults);
+    expect((output.sections.applicable_rules as { rules: unknown[] }).rules).toEqual([rule.value]);
+    expect(taskProblemsV2(t.sectionsForm, output, t.taskContext).filter((p) => p.section === 'applicable_rules')).toEqual([]);
+    const saved = await call(app, 'PUT', sme, `/me/tasks/${taskId}`, { output, expectedRevision: t.revision, activeSecondsDelta: 5 });
+    expect(saved.statusCode, saved.body).toBe(200);
+  });
+
+  it('D-195: where the document cites the rule, its page and words come first and the AI’s rationale is kept; a Change keeps the place and words locked and takes the SME’s notes', async () => {
+    registerProfileV2(rulesProfile());
+    const cites = `${DOC1}\nSection 3.1, page 2: every alert is scoped before any action, as rule R-UC2-SCOPE says (TEST).`;
+    author.rules = [{ tab: 'applicable_rules', ruleId: RULE.id, appliesTo: 'This task (TEST)', rationale: 'The procedure scopes every alert first (TEST).', exception: '', source: { kind: 'document', ref: 'procedure.docx, page 2, section 3.1', quote: 'every alert is scoped before any action' } }];
+    const { taskId, sme, run } = await proposal(cites, undefined, uc2Pack(rulesProfile()));
+    expect(run.status).toBe('READY');
+    const rule = (run.items as DocItem[]).find((i) => i.section === 'applicable_rules')!;
+    expect(rule.value).toMatchObject({ ruleId: RULE.id, ruleVersion: 1, textSha256: RULE.sha, locator: 'procedure.docx, page 2, section 3.1', quote: 'every alert is scoped before any action', rationale: 'The procedure scopes every alert first (TEST).' });
+    expect(rule.sources).toEqual([{ kind: 'document', ref: 'procedure.docx, page 2, section 3.1', quote: 'every alert is scoped before any action' }]);
+
+    // Change: the SME rewrites the notes (and can't move the rule's place or words: they stay the proposal's).
+    const judgements = (run.items as DocItem[]).map((i) => (i.id === rule.id ? { itemId: i.id, decision: 'change', value: { ...(rule.value as object), locator: 'somewhere else (TEST)', quote: 'other words (TEST)', rationale: 'Every escalated alert is scoped first (TEST).' } } : { itemId: i.id, decision: 'correct' }));
+    const judged = await post(sme, `/me/tasks/${taskId}/document-drafts/${run.id}/judgements`, { judgements });
+    expect(judged.statusCode, judged.body).toBe(200);
+    expect((judged.json().kept as DocItem[]).find((i) => i.id === rule.id)!.value).toMatchObject({ ruleId: RULE.id, ruleVersion: 1, textSha256: RULE.sha, locator: 'procedure.docx, page 2, section 3.1', quote: 'every alert is scoped before any action', rationale: 'Every escalated alert is scoped first (TEST).' });
+  });
+
   it('the latest run and the task’s documents are listed for the screen', async () => {
     const { taskId, sme, run, sourceId } = await proposal();
     const latest = (await get(sme, `/me/tasks/${taskId}/document-drafts/latest`)).json();
@@ -643,10 +740,165 @@ describe('itemsFromProposal (pure): only what the template declares and the proj
     expect(JSON.parse(proposeUser(job, doc, { fits: true, summary: 'TEST', reasons: [], covers: [] })).job).toEqual({ count: 240 });
     expect(FIT_SYSTEM).toContain('4. When "job" is given, the task is the job, not one case');
     expect(PROPOSE_SYSTEM).toContain('When "job" is given, the task is the job');
-    expect(DOCUMENT_DRAFT_PROMPT_VERSION).toBe('v2-document-draft/5');
+    expect(DOCUMENT_DRAFT_PROMPT_VERSION).toBe('v2-document-draft/6');
     // A proposed case in a job is left out, and the SME is told why.
     const r = itemsFromProposal(f, ctx, { cases: [{ tab: 'cases', caseId: 'INV-101', decision: 'recommend_closure' }] }, [], { job: true });
     expect(r.items.filter((i) => i.target.kind === 'case')).toEqual([]);
     expect(r.dropped).toContain('Cases: this task is the job, and its cases come from the case keys the Admin loads, so the proposed cases were left out.');
+  });
+
+  describe('D-195: an applicable rule the document is silent on is proposed from the published rule library', () => {
+    const lib = (over: Partial<NonNullable<TaskContextV2['ruleLibrary']>['documents'][number]['rules'][number]> = {}) => ({ ruleKey: RULE.id, ruleVersionId: `${RULE.id}@2`, contentHash: null, version: 2, textSha256: RULE.sha, title: RULE.title, requirement: RULE.text, marking: null, appliesWhen: RULE.applies, quote: null, locator: { page: 4, clause: '3.1' }, ...over });
+    const rctx = (rule = lib()): TaskContextV2 => ({
+      ...ctx,
+      rules: [
+        { ruleId: RULE.id, title: RULE.title, versions: [{ version: 1, textSha256: 'c'.repeat(64) }, { version: 2, textSha256: RULE.sha }] },
+        { ruleId: 'R-UC2-NOSRC', title: 'A rule the library view lacks (TEST)', versions: [{ version: 1, textSha256: 'b'.repeat(64) }] },
+      ],
+      ruleLibrary: { setVersion: 2, documents: [{ documentVersionId: 'doc-rules-test@1', title: RULE.doc, jurisdiction: 'US', category: null, effectiveFrom: null, policyId: 'doc-rules-test', version: '1', publicationRef: 'library revision 2', sha256: 'd'.repeat(64), rules: [rule] }] },
+    });
+    const form = () => {
+      registerProfileV2(rulesProfile());
+      return profileV2ById(RULES_PROFILE_ID)!;
+    };
+    const one = (c: TaskContextV2, x: Record<string, unknown>) => itemsFromProposal(form(), c, { rules: [{ tab: 'applicable_rules', ruleId: RULE.id, appliesTo: 'This task (TEST)', exception: '', ...x }] }).items.find((i) => i.section === 'applicable_rules')!;
+    const WHERE = `${RULE.doc} · page 4 · clause 3.1`;
+
+    it('silent: the rule’s place (as "Add rule" writes it), its text and its "applies when", at the newest version, each named on the library source', () => {
+      const item = one(rctx(), { rationale: '', source: { kind: 'rule', ref: RULE.id } });
+      expect(item.value).toMatchObject({ ruleId: RULE.id, ruleVersion: 2, textSha256: RULE.sha, locator: WHERE, quote: RULE.text, appliesTo: 'This task (TEST)', rationale: RULE.applies, exception: '', hardFailure: false });
+      expect(item.sources).toEqual([{ kind: 'rule', ref: RULE.id }, { kind: 'library', ref: RULE.id, quote: RULE.text, fills: ['locator', 'quote', 'rationale'] }]);
+      // The library's own quotation wins over the requirement's text when it has one.
+      expect(one(rctx(lib({ quote: 'Scope first (TEST).' })), { rationale: '' }).value).toMatchObject({ quote: 'Scope first (TEST).' });
+    });
+
+    it('cited: each part the document gives is kept (its page, its words, the AI’s rationale), and only the rest comes from the library', () => {
+      const cited = one(rctx(), { rationale: 'The write-up scopes every alert first (TEST).', source: { kind: 'document', ref: 'page 2, section 3.1', quote: 'every alert is scoped first' } });
+      expect(cited.value).toMatchObject({ locator: 'page 2, section 3.1', quote: 'every alert is scoped first', rationale: 'The write-up scopes every alert first (TEST).' });
+      expect(cited.sources.some((s) => s.kind === 'library')).toBe(false);
+      // A page but no words: the library's text, and the rule's "applies when" for the empty rationale.
+      const place = one(rctx(), { rationale: '', source: { kind: 'document', ref: 'page 2' } });
+      expect(place.value).toMatchObject({ locator: 'page 2', quote: RULE.text, rationale: RULE.applies });
+      expect(place.sources).toEqual([{ kind: 'document', ref: 'page 2' }, { kind: 'library', ref: RULE.id, quote: RULE.text, fills: ['quote', 'rationale'] }]);
+      // Words but no page: the library's place, the document's words.
+      const words = one(rctx(), { rationale: 'Given (TEST).', source: { kind: 'document', quote: 'scope it first' } });
+      expect(words.value).toMatchObject({ locator: WHERE, quote: 'scope it first', rationale: 'Given (TEST).' });
+      expect(words.sources).toEqual([{ kind: 'document', ref: 'the document', quote: 'scope it first' }, { kind: 'library', ref: RULE.id, fills: ['locator'] }]);
+    });
+
+    it('the model can’t claim the library, and a rule the library view lacks (or a library with no "applies when") gets nothing filled', () => {
+      const claimed = one(rctx(), { rationale: 'Mine (TEST).', locator: 'made up (TEST)', quote: 'made up (TEST)', source: { kind: 'library', ref: RULE.id, fills: ['rationale'] } });
+      expect(claimed.value).toMatchObject({ locator: WHERE, quote: RULE.text, rationale: 'Mine (TEST).' });
+      expect(claimed.sources).toEqual([{ kind: 'document', ref: 'the document' }, { kind: 'library', ref: RULE.id, quote: RULE.text, fills: ['locator', 'quote'] }]);
+      const none = itemsFromProposal(form(), rctx(), { rules: [{ tab: 'applicable_rules', ruleId: 'R-UC2-NOSRC', rationale: '' }] }).items.find((i) => i.section === 'applicable_rules')!;
+      expect(none.value).toMatchObject({ ruleId: 'R-UC2-NOSRC', ruleVersion: 1, locator: '', quote: '', rationale: '' });
+      expect(none.sources.some((s) => s.kind === 'library')).toBe(false);
+      expect(one(rctx(lib({ appliesWhen: null })), { rationale: '' }).value).toMatchObject({ locator: WHERE, rationale: '' });
+    });
+
+    it('the model is asked for a rule’s place, words and rationale only as the document gives them', () => {
+      expect(PROPOSE_SYSTEM).toContain('When the document doesn\'t cite the rule or say why it applies, give the rule as the source (kind "rule") and leave "rationale" empty');
+      expect(PROPOSE_SYSTEM).toContain('"rationale": "<why it applies, as the document says it, or empty>"');
+    });
+
+    it('a rule’s "applies when": its annotation’s, else its applicability in words, else none', () => {
+      const a = (x: Record<string, unknown> = {}) => ({ universal: false, actions: [], channels: [], locales: [], conditionText: null, ...x });
+      expect(appliesWhenOf({ applicability: a({ conditionText: ' Every escalated alert (TEST) ' }) })).toBe('Every escalated alert (TEST)');
+      expect(appliesWhenOf({ applicability: a({ universal: true, conditionText: 'ignored' }) })).toBe('Always applies');
+      expect(appliesWhenOf({ applicability: a({ actions: ['close', 'escalate'], channels: ['wire'], locales: ['US'], conditionText: 'over USD 10,000 (TEST)' }) })).toBe('when the agent close / escalate; on wire; for US; over USD 10,000 (TEST)');
+      expect(appliesWhenOf({ applicability: a(), annotation: { appliesWhen: 'A screening flag on the case (TEST)' } })).toBe('A screening flag on the case (TEST)');
+      expect(appliesWhenOf({ applicability: a(), annotation: { appliesWhen: null } })).toBeNull();
+      expect(appliesWhenOf({ applicability: a() })).toBeNull();
+      // The rule set's own body parses to that shape.
+      const body = ProjectRuleSetContent.parse({ rules: [{ ruleId: randomUUID(), ruleKey: RULE.id, ruleVersionId: randomUUID(), version: 1, contentHash: 'f'.repeat(64), body: { title: RULE.title, requirement: RULE.text, applicability: { conditionText: RULE.applies } }, sources: [] }] }).rules[0]!.body;
+      expect(appliesWhenOf(body)).toBe(RULE.applies);
+    });
+  });
+
+  describe('D-196: one decision point per conditional SOP, and the template’s grader kind for the criteria it checks', () => {
+    const SOPS = ['ESC-02', 'ESC-03', 'ESC-04', 'US-SAN-REVIEW'];
+    const dctx: TaskContextV2 = { ...ctx, sops: [...ctx.sops, ...SOPS.map((sopId) => ({ sopId, title: `${sopId} (TEST)`, version: 1 }))] };
+    const points = (r: ReturnType<typeof itemsFromProposal>) => r.items.filter((i) => i.target.kind === 'decision_point');
+
+    it('a step the model gives several SOPs becomes one point per SOP, each with the same step, rule and record, so every SOP is reached', async () => {
+      const { uc2Profile } = await import('./e021-fixtures');
+      registerProfileV2(uc2Profile());
+      const f = profileV2ById(UC2_PROFILE_ID)!;
+      const r = itemsFromProposal(f, dctx, {
+        sop: { tab: 'sop_links', primary: 'INV-01', conditional: SOPS, source: { kind: 'sop', ref: 'INV-01' } },
+        decisionPoints: [
+          // SOP v0.3 step 1 (TEST): two SOPs run together in one id.
+          { tab: 'decisions', step: 'Step 1: screen the parties (TEST)', ruleId: 'R-UC2-SCOPE', sopId: 'ESC-03, US-SAN-REVIEW', record: ['the screening result'], source: { kind: 'document', ref: 'SOP v0.3, step 1' } },
+          // Step 6 (TEST): a list, with one SOP the proposal doesn't hold.
+          { tab: 'decisions', step: 'Step 6: hand off (TEST)', sopIds: ['ESC-02', 'ESC-04', 'MADE-UP'], record: ['the handoff'] },
+          { tab: 'decisions', step: 'Step 3: ids run together with “and” (TEST)', sopId: 'ESC-02 and esc-04', record: [] },
+          { tab: 'decisions', step: 'Step 4: an id in another letter case (TEST)', sopId: 'esc-02', record: [] },
+          { tab: 'decisions', step: 'Step 5: no SOP (TEST)', sopId: '', record: [] },
+        ],
+      });
+      expect(points(r).map((i) => [i.id, i.label, (i.value as { step: string }).step, (i.value as { sopId?: string }).sopId ?? null])).toEqual([
+        ['decisions.decision_point.0', 'Decision point 1', 'Step 1: screen the parties (TEST)', 'ESC-03'],
+        ['decisions.decision_point.1', 'Decision point 2', 'Step 1: screen the parties (TEST)', 'US-SAN-REVIEW'],
+        ['decisions.decision_point.2', 'Decision point 3', 'Step 6: hand off (TEST)', 'ESC-02'],
+        ['decisions.decision_point.3', 'Decision point 4', 'Step 6: hand off (TEST)', 'ESC-04'],
+        ['decisions.decision_point.4', 'Decision point 5', 'Step 3: ids run together with “and” (TEST)', 'ESC-02'],
+        ['decisions.decision_point.5', 'Decision point 6', 'Step 4: an id in another letter case (TEST)', null],
+        ['decisions.decision_point.6', 'Decision point 7', 'Step 5: no SOP (TEST)', null],
+      ]);
+      // The same step, rule, record and source on each point of the step.
+      expect(points(r)[0]!.value).toEqual({ step: 'Step 1: screen the parties (TEST)', ruleId: 'R-UC2-SCOPE', sopId: 'ESC-03', record: ['the screening result'] });
+      expect(points(r)[1]!.value).toEqual({ step: 'Step 1: screen the parties (TEST)', ruleId: 'R-UC2-SCOPE', sopId: 'US-SAN-REVIEW', record: ['the screening result'] });
+      expect(points(r)[1]!.sources).toEqual(points(r)[0]!.sources);
+      // What was left out is said, once per id.
+      expect(r.dropped).toContain('Decision point “Step 6: hand off (TEST)”: MADE-UP isn’t one of the proposed conditional SOPs, so it was left out.');
+      expect(r.dropped).toContain('Decision point “Step 4: an id in another letter case (TEST)”: esc-02 isn’t one of the proposed conditional SOPs, so it was left out.');
+      // Only the words shaped like an SOP id count in a run-together text ("and", a lower-case id: not SOP ids).
+      expect(r.dropped.filter((d) => d.includes('Step 3'))).toEqual([]);
+      // Applied, every conditional SOP is reached: the tab's check no longer says one isn't.
+      const out = applyDocItems(f, null, r.items, dctx.rubricDefaults);
+      expect(taskProblemsV2(f, out, dctx).filter((p) => /no decision point leads to/.test(p.message))).toEqual([]);
+      // As the model was asked.
+      expect(PROPOSE_SYSTEM).toContain('give one decision point per SOP, each with the same step text, rule and record, so that every SOP in "sop.conditional" is reached by a decision point');
+      expect(PROPOSE_SYSTEM).toContain('"sopId": "<one conditional SOP id, or empty>"');
+    });
+
+    it('a criterion the template checks takes the check’s kind; any other only a kind the template allows, never a default; the model is told which the template checks', async () => {
+      const { uc2Profile } = await import('./e021-fixtures');
+      const C1 = { kind: 'field_match', params: { all: true, fields: [{ field: 'trigger_verification', from_key: 'outputs.trigger_verification', compare: 'exact' }] }, summary: 'Trigger result equals the key (TEST).' };
+      const contract = { type: 'object', properties: { decision: { enum: ['recommend_closure', 'route_filing_review', 'keep_open_for_evidence'] }, trigger_verification: { type: 'string', enum: ['met', 'not_met'] } } };
+      const base = uc2Profile({ profileId: 'test-aml-uc2-d196', outputContract: contract }) as Record<string, unknown> & { declaredScale: Record<string, unknown> };
+      registerProfileV2({ ...base, declaredScale: { ...base.declaredScale, criterionChecks: [{ id: 'C1', check: C1 }] } });
+      registerProfileV2(uc2Profile());
+      const f = profileV2ById('test-aml-uc2-d196')!;
+      const r = itemsFromProposal(f, ctx, {
+        criteria: [
+          { tab: 'rubric', criterionId: 'C1', text: 'Scenario verification (TEST).', grader: 'evidence' },
+          { tab: 'rubric', criterionId: 'C2', text: 'Evidence and SOP (TEST).', grader: 'nope' },
+          { tab: 'rubric', criterionId: 'C3', text: 'Priority and disposition (TEST).', grader: 'field_match' },
+          { tab: 'rubric', criterionId: 'C4', text: 'Handoff or case state (TEST).', grader: '' },
+        ],
+      });
+      const kinds = r.items.filter((i) => i.target.kind === 'criterion').map((i) => [(i.value as { criterionId: string }).criterionId, (i.value as { grader?: { kind: string } }).grader?.kind ?? null]);
+      expect(kinds).toEqual([['C1', 'field_match'], ['C2', null], ['C3', 'field_match'], ['C4', null]]);
+      // Applied onto an empty rubric: the scale's four criteria, the pass mark and CF1–CF4 are all stored; C2 and C4 wait for the SME's kind.
+      const out = applyDocItems(f, null, r.items, ctx.rubricDefaults);
+      const rubric = out.sections.rubric as { criteria: unknown[]; passMark: number; criticalFailures: unknown[] };
+      expect([rubric.criteria.length, rubric.passMark, rubric.criticalFailures.length]).toEqual([4, 75, 4]);
+      const messages = taskProblemsV2(f, out, ctx).filter((p) => p.section === 'rubric').map((p) => p.message);
+      expect(messages.filter((m) => /choose how it is scored/.test(m)).map((m) => m.split(':')[0])).toEqual(['C2', 'C4']);
+      expect(messages.some((m) => /add the criteria|pass mark is required|must be in the rubric/.test(m))).toBe(false);
+      // The brief names the criteria the template checks, with the check's kind and summary; a template without checks is as before.
+      const fit: DocFit = { fits: true, summary: 'TEST', reasons: [], covers: [] };
+      const brief = briefFor(f, ctx);
+      expect(brief.scale!.criterionChecks).toEqual([{ id: 'C1', kind: 'field_match', summary: 'Trigger result equals the key (TEST).' }]);
+      expect(JSON.parse(proposeUser(brief, { name: 'write-up.docx', text: 'TEST' }, fit)).template.scale.criterionChecks).toEqual(brief.scale!.criterionChecks);
+      expect(briefFor(profileV2ById(UC2_PROFILE_ID)!, ctx).scale).not.toHaveProperty('criterionChecks');
+      expect(PROPOSE_SYSTEM).toContain('The document need not contain a rubric: say what earns each criterion\'s points');
+      expect(PROPOSE_SYSTEM).toContain('A criterion in "criterionChecks" is checked by the template itself');
+      expect(PROPOSE_SYSTEM).toContain('"grader": "<a grader kind, or empty>"');
+      // The mock model follows it: no default kind.
+      const mock = await new MockDocumentAuthor().propose(brief, { name: 'write-up.docx', text: 'What is assessed: the outcome (TEST).' }, fit);
+      expect(((mock.raw as { criteria: { grader: string }[] }).criteria ?? []).map((c) => c.grader)).toEqual(['', '', '', '']);
+    });
   });
 });

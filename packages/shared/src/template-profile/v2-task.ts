@@ -120,6 +120,84 @@ export interface RubricContent {
   criticalFailures: CriticalFailure[];
 }
 
+/** A rubric criterion as the author edits it: how it is scored may still be unchosen (the checks say so). */
+export type RubricCriterionDraft = Omit<RubricCriterion, 'grader'> & { grader?: RubricCriterion['grader'] };
+/** A rubric as the author edits it: a criterion's grader or how a critical failure is detected may still be unchosen. */
+export interface RubricDraftV2 {
+  criteria?: RubricCriterionDraft[];
+  passMark?: number;
+  criticalFailures?: (Partial<CriticalFailure> & { grader?: Partial<CriticalFailure['grader']> })[];
+}
+
+/** Three levels for a new anchored criterion: full, half and none (the author describes each). */
+export const startAnchors = (points: number): RubricAnchor[] => [
+  { points, description: '' },
+  { points: Math.floor(points / 2), description: '' },
+  { points: 0, description: '' },
+];
+
+/**
+ * D-196 (owner, 3 Dec 2026): a new criterion in the template's scale, with the first free id (C1, C2…), the scale's
+ * points and award and, when the template checks that criterion itself, the check's grader kind. Its text, and any other
+ * criterion's grader kind, are the author's: nothing else is picked for them. (A new criterion used to take the
+ * template's first grader kind, so a rubric could be exported as field_match throughout without anyone choosing it.)
+ */
+export function newCriterionV2(form: TemplateProfileV2, taken: readonly string[] = []): RubricCriterionDraft {
+  const sc = form.declaredScale;
+  const used = new Set(taken.map((x) => x.toLowerCase()));
+  let n = 1;
+  while (used.has(`c${n}`)) n++;
+  const criterionId = `C${n}`;
+  const points = sc?.pointsEach ?? 0;
+  const award: RubricCriterion['award'] = sc?.kind === 'anchored' ? 'anchored' : 'all_or_zero';
+  const check = templateCriterionCheckOf(sc, criterionId)?.check;
+  return { criterionId, text: '', points, award, ...(check ? { grader: { kind: check.kind } } : {}), ...(award === 'anchored' ? { anchors: startAnchors(points) } : {}) };
+}
+
+/** Whether the author has written nothing of the rubric yet: no criteria, no pass mark, no critical failures. */
+export function rubricIsEmpty(r: unknown): boolean {
+  const x = isObj(r) ? r : {};
+  return x.passMark === undefined && !(Array.isArray(x.criteria) && x.criteria.length) && !(Array.isArray(x.criticalFailures) && x.criticalFailures.length);
+}
+
+/**
+ * D-196 (owner, 3 Dec 2026): what the template and the project give a rubric before the author writes it, so the task
+ * stores it (the Rubric tab used to show it without saving it, and the checks then said it was missing):
+ * - one criterion per criterion of the template's scale, when the scale fixes how many (newCriterionV2);
+ * - the project's pass mark, else the template's;
+ * - the template's critical failures (CF1…), then the project's own, numbered after them (not when the template sets
+ *   every control and its check: A1 §4).
+ * `rubricDefaults` is the task context's.
+ */
+export function rubricStartV2(form: TemplateProfileV2, rubricDefaults?: { passMark: number; criticalFailures: string[] } | null): { criteria: RubricCriterionDraft[]; passMark: number | undefined; criticalFailures: { id: string; text: string }[] } {
+  const sc = form.declaredScale;
+  const criteria: RubricCriterionDraft[] = [];
+  for (let i = 0; i < (sc?.criteria ?? 0); i++) criteria.push(newCriterionV2(form, criteria.map((c) => c.criterionId)));
+  const own = sc?.criticalFailures ?? [];
+  const projectOwn = controlsAllChecked(sc) ? [] : (rubricDefaults?.criticalFailures ?? []);
+  return {
+    criteria,
+    passMark: rubricDefaults?.passMark ?? sc?.passMark,
+    criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...projectOwn.map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))],
+  };
+}
+
+/**
+ * D-196: the rubric with what the template gives filled in, or null when there is nothing to fill. An empty rubric gets
+ * the whole start (rubricStartV2); a rubric with no criteria gets the scale's criteria, when the scale fixes how many,
+ * and keeps the rest as the author left it. Anything else is left as it is, so nothing the author wrote or removed comes back.
+ */
+export function rubricFillV2<T extends Record<string, unknown>>(form: TemplateProfileV2, r: T, rubricDefaults?: { passMark: number; criticalFailures: string[] } | null): (T & RubricDraftV2) | null {
+  const start = rubricStartV2(form, rubricDefaults);
+  if (rubricIsEmpty(r)) {
+    const fill = { ...r, criteria: start.criteria, criticalFailures: start.criticalFailures } as T & RubricDraftV2;
+    if (start.passMark !== undefined) fill.passMark = start.passMark;
+    return start.criteria.length || start.criticalFailures.length || start.passMark !== undefined ? fill : null;
+  }
+  if (!(Array.isArray(r.criteria) && r.criteria.length) && start.criteria.length) return { ...r, criteria: start.criteria } as T & RubricDraftV2;
+  return null;
+}
+
 export interface TaskOutputV2 extends Record<string, unknown> {
   profile: { id: string; version: number; model: 'v2' };
   header: { title?: string };

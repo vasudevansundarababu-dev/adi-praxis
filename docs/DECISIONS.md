@@ -4166,3 +4166,115 @@ A review by a separate agent, not anchored on mine, found these; each is fixed w
   - **If the project's dataset binding changes after the keys are loaded,** load the keys again: each case's fixture is the version bound at load time.
   - "Move to the newer version" checks a job's cases as its approved record holds them (keys included); a key the newer template refuses sends the task back, and the Admin loads corrected keys. Not adapted further tonight.
   - The SME's judging screen for the sample cases (Correct / Change / Exclude) is not built (owner: not needed for 3 Dec).
+
+## D-195: A rule the SME's document doesn't cite gets its source page / clause and applicability rationale from the published rule library, as a marked proposal (owner, 3 Dec 2026)
+- **Why:** on UC1 v3's TSK-001, every applicable rule the card proposed failed the tab's checks: "Source page / clause: required" and "Applicability rationale: required" (9 rules). There were two causes.
+  - The card built each citation from the identity sub-fields only. The rule's place and words were never set, and what the AI wrote (applies to, rationale, exception) was dropped.
+  - Documents often don't say where a rule comes from or why it applies.
+- **The owner's go,** relayed by the coordinator on 3 Dec: "fix the issue in Authoring. I will enter manually." The owner is typing TSK-001's 9 locators and rationales by hand. This change doesn't touch that task's draft.
+- **The rule (owner):**
+  - When the uploaded document doesn't state a rule's source or applicability, the card proposes them from the project's published rule library: the rule's source becomes Source page / clause, and its `applies` becomes Applicability rationale.
+  - Each one is a proposal with a "From the rule library" chip. The SME marks it Correct, Change or Exclude like any other. Nothing is filled silently (E-023).
+  - Where the document cites the rule, its page and words come first.
+- **What the card proposes for each applicable rule** (a task-level rules section, cited by identity, D-171):
+  - Every sub-field that "Add rule" gives the item, the template's own included.
+  - **Identity:** the rule id, its newest version in the library revision and that version's text SHA-256 (as before).
+  - **Source page / clause:** the document's page or heading, when the AI gives one for the rule.
+    - Otherwise, the library's: the source document's title and the rule's place in it, written exactly as "Add rule" writes it. That code is now shared (`citationLocatorText`).
+  - **Quotation:** the document's words, when given. Otherwise the library's quote, else the rule's requirement text (as "Add rule").
+  - **Applies to, Applicability rationale and Exception:** the AI's, from the document.
+    - When the rationale is empty, the card uses the rule's own "applies when": its annotation's (as the rule picker shows it), else its applicability in words. A design import's `applies` is its condition, and a universal rule reads "Always applies".
+    - It is read from the project's latest published rule set, for the same rule version. The library revision itself doesn't carry applicability.
+  - **What the library gave is recorded:** a library source on the item (`{kind: "library", ref, quote?, fills: [...]}`). The card shows it as a "From the rule library" chip, marks each such value "(from the rule library)" and shows the quote.
+    - The model can't claim the library: a library source from the model is read as "the document".
+  - A rule missing from the library view gets nothing filled. The SME fills it on the tab.
+- **A changed rule on the server:** the proposal's place and words stay (they are locked, as on the tab), and the SME's notes are taken. The card offers no Change control for a rule, as before ("Change it on the tab after applying").
+- **The prompt is `v2-document-draft/6`.**
+  - It asks for a rule's place, words and rationale only as the document gives them. Otherwise it asks for the rule as the source and an empty rationale, so the library's are proposed instead.
+  - The mock model follows it.
+- **On UC1 v3's real library (read-only dry run):** all 9 rules get a library place and a rationale. For example:
+  - PIL-CLS-01: "Design import: NB-US rules · document version 1: line 10; characters 414-562", rationale "No material concern remains".
+  - PIL-TRG-US-01: "… line 5; characters 152-281", rationale "Every US-SCN-06 alert".
+- **Not changed:**
+  - No migration.
+  - The Applicable rules tab, its checks, the export, and KYC and Marketing are unchanged.
+- **Open:** for a rule the document cites, Source page / clause is the SME document's place, not the policy's. That follows the owner's "keep the document's page and quote first". The library's place is one Remove and "Add rule" away on the tab.
+- **Tested:**
+  - **API (`e027-document-draft`):**
+    - Two route tests. A document with no rule citations: the rule is judged Correct, applied, passes the tab's checks and is saved. A cited rule: the document comes first, and a Change keeps the place and words locked.
+    - Five pure tests: a silent document; a cited rule, part by part; the model can't claim the library; the prompt; `appliesWhenOf`.
+  - **SME app:** the chip and the preview.
+  - **Mutation check:** with the library fill switched off, 4 of the D-195 tests fail.
+  - **Read-only dry run on UC1 v3's real library:** all 9 rules filled.
+  - **Gates:** run with D-196 (below).
+
+## D-196: The card proposes one decision point per conditional SOP; a task's rubric starts from the template and is saved; only the template sets a criterion's grader kind (owner, 3 Dec 2026)
+- **Why:** three problems on UC1 v3's TSK-001, relayed by the coordinator on 3 Dec. Each was checked read-only on the serving database.
+  - **Decision points.** SOP v0.3's step 1 leads to ESC-03 and US-SAN-REVIEW, so the check said "Conditional SOPs: no decision point leads to US-SAN-REVIEW".
+    - The card's run (ca9619ca) proposed 7 points, one SOP each. Step 1 got ESC-03 only.
+    - Nothing was dropped after the model answered: the model merged.
+    - There was no step-6 point for ESC-04: the model put ESC-04 on step 2.
+  - **Rubric.** The tab showed pass mark 75 and CF1–CF4, but the checks said "Rubric: add the criteria", "the pass mark is required" and "CF1…CF4 must be in the rubric".
+    - The tab showed a start it never saved (a display default) until the SME edited the rubric, and that start had no criteria.
+    - The card proposed no criteria. Its note says the document has no rubric, so nothing was dropped.
+  - **Grader kinds.** The RL Gym found field_match for C2, C3 and C4 in export exp-ab0c6d962e57f921.
+    - "Add a criterion" gave every new criterion the template's first grader kind, which is field_match for UC1 v3.
+- **The owner's go,** typed in the coordinator session: "we should also fix authoring if it needs fix". It ships in one commit with D-195, with tests, not pushed and not deployed.
+- **What changed:**
+  - **Decision points (the card).** A decision point leads to one conditional SOP.
+    - When the model gives a step several SOPs (a list, or ids run together such as "ESC-03, US-SAN-REVIEW"), the card makes one point per SOP, each with the same step, rule and record.
+    - In run-together text, only words shaped like an SOP id count.
+    - An SOP that isn't one of the proposed conditional SOPs is left out and listed, as before.
+    - The prompt now asks for one point per SOP, so every conditional SOP is reached.
+  - **The rubric's start (shared, `rubricStartV2`).**
+    - One criterion per criterion of the template's scale, when the scale fixes how many: C1…Cn, at the scale's points and award.
+    - The project's pass mark, else the template's.
+    - The template's critical failures, then the project's own (not when the template sets every control and its check).
+    - Criterion text starts empty. The SME writes it, or judges the card's proposal.
+  - **The SME screen saves the start.**
+    - An editable task with an empty rubric gets the start, saved by autosave, as with the single bank profile (E-027 §2).
+    - A rubric with a pass mark or critical failures but no criteria (as saved before this fix) gets the scale's criteria only.
+    - Anything else the SME wrote stays, and nothing removed comes back. A read-only task is never changed.
+  - **Grader kinds.**
+    - A criterion the template checks itself (D-191: UC1 v3's C1) gets the check's kind.
+    - Any other criterion has no kind until the SME picks one under "Graded by". Until then the checks say "choose how it is scored".
+    - "Add a criterion" takes the first free id and picks no kind.
+    - The card proposes the template's kind for a criterion the template checks; for any other, a kind the template allows, or none. The mock model gives none.
+  - **The card's criteria go onto the rubric by id** (`applyDocItems`), onto the template's start when the rubric is empty.
+    - An excluded criterion keeps its place, so the rubric keeps the scale's count.
+    - A kept criterion that leaves its kind open keeps the rubric's.
+    - A new id is added at the end.
+    - The pass mark and critical failures fill as before.
+  - **The prompt** is still `v2-document-draft/6` (same commit as D-195).
+    - It says the rubric's criteria are the template's, C1 to Cn, written from the document's procedure even when the document has no rubric.
+    - The brief's scale names the criteria the template checks (`criterionChecks`: id, kind, summary).
+- **Who can change a grader kind:** the SME, on the Rubric tab under "Graded by", for every criterion the template doesn't check. The Admin console shows the rubric but can't edit it; the Admin sends the task back.
+- **Open:**
+  - UC1 v3's released template doesn't declare the design's kinds for C2 (evidence) and C4 (state), or the names of C1–C4. It checks only C1 (`criterionChecks`).
+  - Pre-filling those needs the template to declare them, which is a Studio change: every template change goes through Studio. Until then the SME picks C2–C4's kinds.
+- **Where it applies:** only templates with a Rubric tab. On the serving stack (read-only check, 3 Dec) those are AML UC1 v1–v3, AML UC2 v1 and the TEST AML UC2–UC4 templates. KYC has no Rubric tab, and Marketing isn't a template with tabs.
+  - After a deploy, opening an editable task with no criteria saves the start. On the serving stack today that means 7 assigned or in-progress UC1 v1/v2 tasks.
+  - UC1 v3 has only TSK-001, which is accepted.
+- **Not changed:**
+  - No migration.
+  - The tab's checks and the export.
+  - TSK-001 (accepted, read-only).
+- **Tested:**
+  - **Shared (`d196-rubric-start`, 5 tests):** the start; the checks on the stored start; a new criterion; the fill; the card's merge by id.
+  - **API (`e027-document-draft`, 2 tests):**
+    - One point per SOP: ids run together, a list, an unknown id, another letter case. Every SOP is then reached.
+    - The criteria's kinds, with the brief and the prompt. The mock gives no default kind.
+  - **SME app (`e021-sections-editor`):** 2 new tests and 1 updated.
+    - An empty rubric shows C1–C4, with C1 checked by the template and C2–C4 on "Choose…".
+    - A written rubric stays as written.
+  - **Mutation check:** undoing any of the five fixes fails a new test. The five fixes are the merge, the default kind, the tab's start, the split, and the template's kind.
+  - **Read-only dry run on UC1 v3's released template:** the start is C1–C4 × 25 (C1 field_match), pass mark 75, CF1–CF4. Only the text and C2–C4's kinds are left for the SME.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 163 files, 1,708 passed, 6 skipped.
+    - Shared: 44 files, 586 passed.
+    - SME app: 27 files, 191 passed.
+    - Console: 77 files, 385 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:**
+    - Saving on open, in a browser. The SME app's tests have no DOM, so the effect doesn't run in them; the effect's logic is the tested `rubricFillV2`.
+    - A live model run with the new prompt.

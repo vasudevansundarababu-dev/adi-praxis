@@ -19,7 +19,9 @@ import {
   isAgentAnswerField,
   keyOutputFields,
   keyValueText,
+  newCriterionV2,
   outputsForCase,
+  rubricFillV2,
   SECTION_KIND_HELP,
   taskProblemsV2,
   taskSectionsOf,
@@ -36,6 +38,8 @@ import {
   type ProfileSectionV2,
   type RubricAnchor,
   type RubricCriterion,
+  type RubricCriterionDraft,
+  type RubricDraftV2,
   type SectionKind,
   type SopLinks,
   type TaskCase,
@@ -509,15 +513,8 @@ function CaseCard({ c, i, ctx, entity, withClock, withDecision, decisions, tools
   );
 }
 
-/** A rubric as the author edits it: critical failures may still lack how they are detected (the check says so). */
-type RubricDraft = { criteria?: RubricCriterion[]; passMark?: number; criticalFailures?: (Partial<CriticalFailure> & { grader?: Partial<CriticalFailure['grader']> })[] };
-
-/** Three levels for a new anchored criterion: full, half and none (the author describes each). */
-const startAnchors = (points: number): RubricAnchor[] => [
-  { points, description: '' },
-  { points: Math.floor(points / 2), description: '' },
-  { points: 0, description: '' },
-];
+/** A rubric as the author edits it: a criterion's grader or how a critical failure is detected may still be unchosen (the checks say so). */
+type RubricDraft = RubricDraftV2;
 
 function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: RubricDraft; ctx: TaskContextV2; set: (v: Record<string, unknown>) => void; ro: boolean }) {
   const sc = form.declaredScale;
@@ -529,7 +526,7 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
   // the task adds none of its own.
   const allChecked = controlsAllChecked(sc);
   const anyChecked = !!sc?.criticalFailures.some((x) => x.check);
-  const at = (i: number, patch: Partial<RubricCriterion>) => set({ ...r, criteria: criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const at = (i: number, patch: Partial<RubricCriterionDraft>) => set({ ...r, criteria: criteria.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const anchor = (i: number, k: number, patch: Partial<RubricAnchor>) => at(i, { anchors: (criteria[i]!.anchors ?? []).map((a, j) => (j === k ? { ...a, ...patch } : a)) });
   const failure = (i: number, patch: Record<string, unknown>) => set({ ...r, criticalFailures: failures.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const total = criteria.reduce((n, c) => n + (typeof c.points === 'number' ? c.points : 0), 0);
@@ -597,7 +594,9 @@ function RubricSection({ form, r, ctx, set, ro }: { form: TemplateProfileV2; r: 
         </div>
       ))}
       {!ro && (!sc?.criteria || criteria.length < sc.criteria) && (
-        <button type="button" className={button} onClick={() => set({ ...r, criteria: [...criteria, { criterionId: `C${criteria.length + 1}`, text: '', points: sc?.pointsEach ?? 0, award, grader: { kind: kinds[0]! }, ...(award === 'anchored' ? { anchors: startAnchors(sc?.pointsEach ?? 0) } : {}) }] })}>
+        // D-196: a new criterion takes the first free id and, only when the template checks it itself, the check's grader
+        // kind; how any other criterion is scored is the author's choice ("Graded by"), never the first kind on the list.
+        <button type="button" className={button} onClick={() => set({ ...r, criteria: [...criteria, newCriterionV2(form, criteria.map((c) => c.criterionId))] })}>
           Add a criterion
         </button>
       )}
@@ -928,6 +927,14 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
     setSection(factsSec.key, { ...factsNow, profileKey: onlyProfile.key, profileVersion: onlyProfile.version });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ro, factsSec?.key, onlyProfile?.key, factsNow.profileKey]);
+  // D-196 (owner, 3 Dec 2026): an editable task's rubric is filled from the template and the project, and saved, when
+  // it has nothing yet (or no criteria): the tab used to show the pass mark and critical failures without storing them, so
+  // the checks said they were missing. Criterion text and any grader the template doesn't set stay the author's.
+  const rubricFill = rubricKey && !ro ? rubricFillV2(form, rubricNow as Record<string, unknown>, ctx.rubricDefaults) : null;
+  useEffect(() => {
+    if (rubricKey && rubricFill) setSection(rubricKey, rubricFill);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rubricKey, !!rubricFill]);
   // E-027 §2: Help (AI) is primed with the open tab's instruction (the task page's Help listens).
   useEffect(() => {
     if (tab) window.dispatchEvent(new CustomEvent('praxis:task-tab', { detail: { key: tab.key, title: tab.title, instruction } }));
@@ -1028,13 +1035,12 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
       );
     }
     if (kind === 'rubric') {
-      const r = c as RubricDraft;
-      // A new rubric starts from the project's defaults: its pass mark, the template's critical failures (CF1…), then the
-      // project's own (numbered after them). The author says how each is detected, unless the template's check says it
-      // (A1 §4); when the template sets every control and its check, the project's own are not added.
-      const own = form.declaredScale?.criticalFailures ?? [];
-      const projectOwn = controlsAllChecked(form.declaredScale) ? [] : (ctx.rubricDefaults?.criticalFailures ?? []);
-      const start: RubricDraft = r.passMark === undefined && !r.criteria?.length && !r.criticalFailures?.length ? { ...r, passMark: ctx.rubricDefaults?.passMark ?? form.declaredScale?.passMark, criticalFailures: [...own.map((x) => ({ id: x.id, text: x.text })), ...projectOwn.map((text, i) => ({ id: `CF${own.length + i + 1}`, text }))] } : r;
+      const r = c as RubricDraft & Record<string, unknown>;
+      // A new rubric starts from the template and the project (rubricStartV2): the scale's criteria (C1…, each with the
+      // scale's points and, when the template checks it itself, the check's grader kind), the project's pass mark, the
+      // template's critical failures (CF1…), then the project's own (numbered after them; not when the template sets every
+      // control and its check, A1 §4). D-196: an editable task saves it (the effect above), so what the tab shows is stored.
+      const start: RubricDraft = rubricFillV2(form, r, ctx.rubricDefaults) ?? r;
       return (
         <div className="space-y-4">
           {s.fields.length > 0 && fields(s, (c.values as Record<string, unknown>) ?? {}, (v) => setSection(s.key, { ...start, values: v }))}

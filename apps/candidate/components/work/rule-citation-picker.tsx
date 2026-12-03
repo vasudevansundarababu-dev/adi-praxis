@@ -1,6 +1,6 @@
 'use client';
 
-import { itemFieldsOf, publicText, type ItemField } from '@praxis/shared';
+import { citationLocatorText, itemFieldsOf, publicText, type ItemField } from '@praxis/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { LibraryDocumentView, LibraryRuleView, LibraryView } from './policy-picker';
 
@@ -15,19 +15,8 @@ import type { LibraryDocumentView, LibraryRuleView, LibraryView } from './policy
 /** The item fields the library fills (read-only in the form). */
 export const CITATION_LOCKED = ['ruleId', 'ruleVersion', 'locator', 'quote'] as const;
 
-const prim = (v: unknown) => typeof v === 'string' || typeof v === 'number';
-
-/** Readable source locator: the document title plus the rule's page / section / clause, when the library has them. */
-export function locatorText(locator: unknown, documentTitle: string): string {
-  let where = '';
-  if (prim(locator)) where = String(locator);
-  else if (locator && typeof locator === 'object' && !Array.isArray(locator))
-    where = Object.entries(locator as Record<string, unknown>)
-      .filter(([, v]) => prim(v) && String(v).trim() !== '')
-      .map(([k, v]) => `${k} ${String(v)}`)
-      .join(' · ');
-  return where ? `${documentTitle} · ${where}` : documentTitle;
-}
+/** Readable source locator: the document title plus the rule's page / section / clause (shared with the document card, D-195). */
+export const locatorText = citationLocatorText;
 
 /** The citation item for one published rule (the author's notes start empty). */
 export function citationFromRule(field: ItemField, doc: LibraryDocumentView, rule: LibraryRuleView): Record<string, unknown> {

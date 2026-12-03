@@ -13,6 +13,7 @@ import {
   type DocFit,
   type DocItem,
   type DocJudgement,
+  type DocLibraryFill,
   type DocSource,
   type TaskContextV2,
   type TemplateProfileV2,
@@ -95,6 +96,7 @@ export function sourceChip(s: DocSource): string {
   if (s.kind === 'case') return `Case ${s.ref}`;
   if (s.kind === 'record') return `Record ${s.ref}`;
   if (s.kind === 'key') return 'Computed key';
+  if (s.kind === 'library') return 'From the rule library';
   return 'The template';
 }
 
@@ -137,7 +139,18 @@ export function previewOf(it: DocItem, form?: TemplateProfileV2): string {
     }
     case 'citation': {
       const o = isObj(v) ? v : {};
-      return [`${String(o.ruleId ?? '')}${o.ruleVersion !== undefined ? ` version ${String(o.ruleVersion)}` : ''}`, o.appliesTo ? `Applies to: ${String(o.appliesTo)}` : '', o.rationale ? `Why: ${String(o.rationale)}` : ''].filter(Boolean).join(' · ');
+      // D-195: named as on the Applicable rules tab; what the rule library gave (the document didn't) is marked beside the
+      // value, so nothing is filled silently.
+      const fills = new Set<DocLibraryFill>(it.sources.flatMap((s) => (s.kind === 'library' ? (s.fills ?? []) : [])));
+      const lib = (k: DocLibraryFill) => (fills.has(k) ? ' (from the rule library)' : '');
+      return [
+        `${String(o.ruleId ?? '')}${o.ruleVersion !== undefined ? ` version ${String(o.ruleVersion)}` : ''}`,
+        o.locator ? `Source page / clause${lib('locator')}: ${String(o.locator)}` : '',
+        o.appliesTo ? `Applies to: ${String(o.appliesTo)}` : '',
+        o.rationale ? `Applicability rationale${lib('rationale')}: ${String(o.rationale)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
     }
     case 'profile': {
       const o = isObj(v) ? v : {};

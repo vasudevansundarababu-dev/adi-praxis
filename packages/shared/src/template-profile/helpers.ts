@@ -53,6 +53,22 @@ export function itemFieldsOf(field: ItemField): ItemField[] {
   return [...merged, ...extra];
 }
 
+/**
+ * A policy citation's readable source locator: the document title plus the rule's page / section / clause, when the
+ * library has them. The Applicable rules picker's "Add rule" and the document card (D-195) write the same text.
+ */
+export function citationLocatorText(locator: unknown, documentTitle: string): string {
+  const prim = (v: unknown) => typeof v === 'string' || typeof v === 'number';
+  let where = '';
+  if (prim(locator)) where = String(locator);
+  else if (locator && typeof locator === 'object' && !Array.isArray(locator))
+    where = Object.entries(locator as Record<string, unknown>)
+      .filter(([, v]) => prim(v) && String(v).trim() !== '')
+      .map(([k, v]) => `${k} ${String(v)}`)
+      .join(' · ');
+  return where ? `${documentTitle} · ${where}` : documentTitle;
+}
+
 /** C1 rule identity sub-fields a policy citation may declare beyond the built-in ones (KYC Judgment v1 C4). */
 export const CITATION_IDENTITY_FIELDS: ItemField[] = [{ key: 'textSha256', type: 'text', label: 'Text SHA-256', help: 'The SHA-256 of the rule version’s text, as served (C1).', visibility: 'private_reference' }];
 

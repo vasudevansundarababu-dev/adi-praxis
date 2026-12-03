@@ -1,5 +1,5 @@
-import { appliesV2, emptyTaskOutputV2, fieldValuesOf, sectionValue, type TaskContextV2, type TaskOutputV2 } from './v2-task';
-import { controlsAllChecked, taskSectionsOf, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
+import { appliesV2, emptyTaskOutputV2, fieldValuesOf, rubricStartV2, sectionValue, type TaskContextV2, type TaskOutputV2 } from './v2-task';
+import { controlsAllChecked, taskSectionsOf, templateCriterionCheckOf, type ProfileSectionV2, type TemplateProfileV2 } from './v2';
 
 /**
  * E-027 §7 (owner, 1 and 2 Dec 2026): "Author with AI from my document" on the SME task screen of a v2 task.
@@ -12,15 +12,20 @@ import { controlsAllChecked, taskSectionsOf, type ProfileSectionV2, type Templat
 /**
  * Where a proposed value comes from, shown as a chip beside it (E-027 §7.1): a page of the SME's document with its quote,
  * a rule or SOP of the project's library, a case of the dataset or one of its records (a value of the case's work item,
- * such as its alert id), or the expected result worked out from the rules (the computed key).
+ * such as its alert id), the expected result worked out from the rules (the computed key), or (D-195) the project's
+ * published rule library, for the parts of a cited rule the document doesn't give.
  */
-export type DocSourceKind = 'document' | 'rule' | 'sop' | 'case' | 'record' | 'key' | 'template';
+export type DocSourceKind = 'document' | 'rule' | 'sop' | 'case' | 'record' | 'key' | 'template' | 'library';
+/** D-195: the parts of a cited rule the published rule library can give: its source page / clause, quotation and applicability. */
+export type DocLibraryFill = 'locator' | 'quote' | 'rationale';
 export interface DocSource {
   kind: DocSourceKind;
-  /** A document place (file, page, heading or line), or a rule, SOP, case or record id. */
+  /** A document place (file, page, heading or line), or a rule, SOP, case or record id (for a library source, the rule's id). */
   ref: string;
-  /** The document's own words, when the value comes from the document (at most 300 characters). */
+  /** The document's own words, when the value comes from the document (at most 300 characters); for a library source, the rule's. */
   quote?: string;
+  /** D-195: for a library source, which parts of the cited rule the library gave because the document didn't. */
+  fills?: DocLibraryFill[];
 }
 
 /** What an item fills in its tab. List items (decision points, cases, criteria, cited rules) replace the tab's list. */
@@ -129,6 +134,9 @@ function listKey(t: DocTarget): string | null {
  * - A field item sets that field (procedure, cases and rubric keep declared fields under `values`).
  * - A list item replaces the tab's list with the kept items of that list, in the proposal's order; a list whose items
  *   were all excluded is left as it was.
+ * - D-196: kept rubric criteria go onto the rubric's own criteria by id (onto the template's start when it has none,
+ *   rubricStartV2), so a criterion the SME excluded keeps its place and the rubric keeps the scale's criteria. A kept
+ *   criterion that leaves how it is scored open keeps the rubric's; one the template checks itself is graded by that check.
  * - Kept rubric criteria fill an empty pass mark and empty critical failures as the Rubric tab does when it is first
  *   opened: the project's pass mark (else the template's), the template's critical failures (CF1…), then the project's
  *   own, numbered after them (not when the template sets every control and its check). `rubricDefaults` is the task
@@ -181,7 +189,7 @@ export function applyDocItems(form: TemplateProfileV2, output: unknown, kept: Do
         if (e && !isObj(e.outputs) && prev) e.outputs = clone((prev.expected as Record<string, unknown>).outputs);
       }
     }
-    content[key] = items;
+    content[key] = s.kind === 'rubric' && key === 'criteria' ? mergeCriteria(form, Array.isArray(content.criteria) && content.criteria.length ? (content.criteria as unknown[]) : rubricStartV2(form, rubricDefaults).criteria, items) : items;
     if (s.kind === 'rubric' && key === 'criteria') {
       const sc = form.declaredScale;
       const passMark = rubricDefaults?.passMark ?? sc?.passMark;
@@ -197,6 +205,22 @@ export function applyDocItems(form: TemplateProfileV2, output: unknown, kept: Do
   const [tk, tf] = form.titleField.split('.');
   const title = fieldValuesOf(sections.get(tk!) ?? { kind: 'task' }, sectionValue(out, tk!))[tf!];
   if (typeof title === 'string') out.header = { ...(out.header ?? {}), title };
+  return out;
+}
+
+/** D-196: kept criteria onto the rubric's, by id (ids compare case-insensitively); a criterion with a new id is added at the end. */
+function mergeCriteria(form: TemplateProfileV2, base: unknown[], kept: unknown[]): Record<string, unknown>[] {
+  const out = base.filter(isObj).map((c) => clone(c));
+  const idOf = (c: Record<string, unknown>) => (typeof c.criterionId === 'string' ? c.criterionId.toLowerCase() : '');
+  for (const k of kept.filter(isObj)) {
+    const patch = clone(k);
+    if (!(isObj(patch.grader) && typeof patch.grader.kind === 'string' && patch.grader.kind)) delete patch.grader;
+    const check = templateCriterionCheckOf(form.declaredScale, patch.criterionId)?.check;
+    if (check) patch.grader = { kind: check.kind };
+    const at = idOf(patch) ? out.findIndex((c) => idOf(c) === idOf(patch)) : -1;
+    if (at >= 0) out[at] = { ...out[at], ...patch };
+    else out.push(patch);
+  }
   return out;
 }
 

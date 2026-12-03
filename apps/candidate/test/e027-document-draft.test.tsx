@@ -318,3 +318,43 @@ describe('D-191: a proposed case shows its trigger values when the template chec
     expect(await applyAndRecord('t-1', 'r-3', kept, async () => true, async () => Promise.reject(new Error('offline')))).toBe(true);
   });
 });
+
+describe('D-195: an applicable rule the document is silent on, proposed from the rule library', () => {
+  const RULES_FORM: TemplateProfileV2 = TemplateProfileV2Schema.parse({
+    ...FORM,
+    sections: [...FORM.sections.slice(0, 4), { key: 'applicable_rules', title: 'Applicable rules', kind: 'rules', level: 'task', fields: [f('rules', 'policy_citation', 'Applicable rules', { required: true })] }, ...FORM.sections.slice(4)],
+  });
+  const LOCATOR = 'Design import: NB-US rules (TEST) · document version 1: line 10';
+  const QUOTE = 'PIL-CLS-01. Closure may be recommended when verified (TEST).';
+  const citation = (sources: DocItem['sources'], over: Record<string, unknown> = {}): DocItem => ({
+    id: 'applicable_rules.rule.0',
+    section: 'applicable_rules',
+    target: { kind: 'citation', field: 'rules' },
+    label: 'Rule PIL-CLS-01',
+    value: { ruleId: 'PIL-CLS-01', ruleVersion: 1, textSha256: 'e'.repeat(64), locator: LOCATOR, quote: QUOTE, appliesTo: 'This task (TEST)', rationale: 'No material concern remains (TEST)', exception: '', ...over },
+    sources,
+  });
+  const fromLibrary = citation([{ kind: 'rule', ref: 'PIL-CLS-01' }, { kind: 'library', ref: 'PIL-CLS-01', quote: QUOTE, fills: ['locator', 'quote', 'rationale'] }]);
+
+  it('names each part the library gave, with the tab’s own labels; a value the document cites is not marked', () => {
+    expect(sourceChip({ kind: 'library', ref: 'PIL-CLS-01', fills: ['locator'] })).toBe('From the rule library');
+    expect(previewOf(fromLibrary, RULES_FORM)).toBe(`PIL-CLS-01 version 1 · Source page / clause (from the rule library): ${LOCATOR} · Applies to: This task (TEST) · Applicability rationale (from the rule library): No material concern remains (TEST)`);
+    const cited = citation([{ kind: 'document', ref: 'page 2', quote: 'closure when verified' }], { locator: 'page 2', quote: 'closure when verified', rationale: 'The write-up says so (TEST).' });
+    expect(previewOf(cited, RULES_FORM)).toBe('PIL-CLS-01 version 1 · Source page / clause: page 2 · Applies to: This task (TEST) · Applicability rationale: The write-up says so (TEST).');
+    // Only the parts the library gave are marked.
+    const mixed = citation([{ kind: 'document', ref: 'page 2' }, { kind: 'library', ref: 'PIL-CLS-01', quote: QUOTE, fills: ['quote', 'rationale'] }], { locator: 'page 2' });
+    expect(previewOf(mixed, RULES_FORM)).toBe('PIL-CLS-01 version 1 · Source page / clause: page 2 · Applies to: This task (TEST) · Applicability rationale (from the rule library): No material concern remains (TEST)');
+  });
+
+  it('on the card: the library chip and the rule’s own words beside the item, judged Correct / Change / Exclude like any other', () => {
+    const m = renderToStaticMarkup(<DocumentDraftCard taskId="00000000-0000-4000-8000-000000000021" form={RULES_FORM} ctx={CTX} apply={async () => true} defaultCaseId="TRG-US-1022" initial={{ run: run({ items: [...ITEMS, fromLibrary] }), sources: SOURCES }} initialOpen />);
+    const t = text(m);
+    expect([...m.matchAll(/data-doc-tab="([a-z_]+)"/g)].map((x) => x[1])).toContain('applicable_rules');
+    expect(m).toMatch(/data-doc-item="applicable_rules\.rule\.0"[\s\S]*data-source-kind="library"[^>]*>From the rule library/);
+    expect(t).toContain(`“${QUOTE}”`);
+    expect(t).toContain('Source page / clause (from the rule library)');
+    expect((m.match(/role="radiogroup"/g) ?? []).length).toBe(ITEMS.length + 1);
+    expect(m).not.toMatch(/skill/i);
+    expect(a11yProblems(m)).toEqual([]);
+  });
+});

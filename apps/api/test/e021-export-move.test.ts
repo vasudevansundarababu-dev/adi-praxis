@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
+import type { TrustedPilotEvidence } from '../src/anvil/pilot-export';
 import { rlgymProjectId } from '../src/anvil/rlgym-export';
 import { MockGoogleVerifier } from '../src/candidate/google';
 import { MockIdentityProvider } from '../src/candidate/identity-provider';
@@ -39,10 +40,14 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let admin: string;
   let pm: string;
   let gymKey: string;
+  const pilotEvidence: TrustedPilotEvidence[] = [];
+  let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
-    calls.push({ url, body: init.body ? JSON.parse(init.body) : null });
-    return { status: 201, text: async () => JSON.stringify({ data: { export_id: 'x', received: 1, blocked: [] }, meta: { request_id: 'req-1' } }) };
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ url, body });
+    const pilot = body?.pilot_protocol ? { pilot_preparation: gymBlocksPilot ? { status: 'blocked', message: 'Fixture temporarily unavailable.' } : { status: 'prepared', suite_version_id: 'suite-v1' } } : {};
+    return { status: 201, text: async () => JSON.stringify({ data: { export_id: 'x', received: 1, blocked: [], ...pilot }, meta: { request_id: 'req-1' } }) };
   };
   const { source, signIn, assign, setFlow } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
@@ -51,7 +56,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
+      config: { ...testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }), RLGYM_PILOT_EVIDENCE: pilotEvidence },
       db,
       pingRedis: async () => true,
       google,
@@ -66,6 +71,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   beforeEach(async () => {
     await resetDb();
     calls.length = 0;
+    pilotEvidence.length = 0;
+    gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -192,6 +199,60 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(actor.body).not.toContain(check.id);
     expect(actor.body).not.toContain('Verify handoff receipt');
     await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
+  });
+
+  it('re-exports frozen eight-case coverage with trusted evidence and records the preparation receipt', async () => {
+    const t = await qualifiedTemplate();
+    const pid = await readyProject(t.id);
+    const output = i01Output();
+    const original = output.sections.cases.cases[0]!;
+    const cases = ['I01-01', 'I01-02', 'I01-03', 'I01-04', 'I01-05', 'I01-06', 'I01-07', 'I01-08'];
+    output.sections.cases.cases = cases.map((caseId) => ({ ...original, caseId }));
+    const { taskId } = await authorAndApprove(pid, output, async (id) => {
+      const response = await call(app, 'PUT', pm, `/projects/${pid}/tasks/${id}/benchmark-coverage`, {
+        expectedVersion: 0, coverage: { schema_id: 'praxis.benchmark-coverage.v1', cases: cases.map((case_id) => ({ case_id, first_action: true })) },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+    });
+    const path = `/projects/${pid}/rlgym-exports`;
+    expect((await post(pm, path)).statusCode).toBe(201);
+    expect(calls[0]!.body).not.toHaveProperty('pilot_protocol');
+    const first = calls[0]!.body.tasks[0];
+    const { environment, dataset } = first.pins;
+    const manifest = await db.studioDatasetVersion.findFirstOrThrow({ where: { clientId, alias: dataset.alias, version: dataset.version } });
+    const evidence: TrustedPilotEvidence = {
+      project_id: pid, task_id: taskId, environment_version: `${environment.id}@${environment.version}`,
+      environment_spec_sha256: 'a'.repeat(64), image_digest: `sha256:${'b'.repeat(64)}`,
+      dataset: { ...dataset, manifest_sha256: manifest.sha256 }, studio_evidence_sha256: 'c'.repeat(64),
+      cases: first.task_cases.body.cases.map((row: { case_id: string; case_ref: { case_id: string; sha256: string }; script: unknown }) => ({
+        case_id: row.case_id, fixture_case_id: row.case_ref.case_id, sha256: row.case_ref.sha256, script_sha256: jcsSha256(row.script),
+      })),
+    };
+    pilotEvidence.push(evidence);
+    gymBlocksPilot = true;
+    const firstAttempt = await post(pm, path);
+    expect(firstAttempt.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
+    gymBlocksPilot = false;
+    const response = await post(pm, path);
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'prepared', suite_version_id: 'suite-v1' } } });
+    const { export_sha256, ...wire } = calls[2]!.body;
+    expect(calls[2]!.body.export_id).not.toBe(calls[1]!.body.export_id);
+    expect(calls[2]!.body.pilot_protocol).toEqual(calls[1]!.body.pilot_protocol);
+    expect(export_sha256).toBe(jcsSha256(wire));
+    expect(wire.tasks[0]).toEqual(first);
+    const coverage = await get(pm, `/projects/${pid}/tasks/${taskId}/benchmark-coverage/approved`);
+    expect(wire.pilot_protocol).toMatchObject({
+      scope: 'pilot', authoring_coverage_sha256: coverage.headers['x-content-sha256'], studio_evidence_sha256: 'c'.repeat(64),
+      cases: cases.map((case_id) => ({ case_id, task_id: taskId, revision: 1, first_action: true })),
+    });
+    await post(pm, path);
+    expect(calls[3]!.body).toEqual(calls[2]!.body);
+    evidence.cases.reverse();
+    const blocked = await post(pm, path);
+    expect(blocked.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
+    expect(calls[4]!.body).not.toHaveProperty('pilot_protocol');
+    expect(calls[4]!.body.export_id).not.toBe(wire.export_id);
   });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {

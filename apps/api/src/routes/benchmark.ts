@@ -1,6 +1,7 @@
 import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, taskTitleV2, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
 import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
+import { blockedPilot, PilotPreparation, retryPilotExport, type TrustedPilotEvidence } from '../anvil/pilot-export';
 import { formV2Of } from '../projects/setup';
 import { projectWorkspace } from '../projects/export-target';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -108,10 +109,14 @@ function inRlGym(runs: RlGymProjectExport[]): Set<string> {
 }
 
 /** The RL Gym's receipt as stored: its counts, blocked tasks and whether it replayed an earlier receipt. */
-function receiptOf(data: Record<string, unknown>) {
+function receiptOf(data: Record<string, unknown>, built: BuiltExport) {
   const n = (v: unknown) => (Number.isInteger(v) ? (v as number) : 0);
   const blocked = (Array.isArray(data.blocked) ? data.blocked : []).flatMap((b) => (isObj(b) && typeof b.task_id === 'string' ? [{ taskId: b.task_id, reason: String(b.reason ?? 'blocked') }] : []));
-  return { new: n(data.new), superseding: n(data.superseding), unchanged: n(data.unchanged), blocked, replayed: data.replayed === true, receiptSha256: typeof data.receipt_sha256 === 'string' ? data.receipt_sha256 : null };
+  const pilot = PilotPreparation.safeParse(data.pilot_preparation);
+  const pilotPreparation = built.pilotPreparation ?? (built.body.pilot_protocol
+    ? pilot.success ? pilot.data : blockedPilot('RL Gym did not confirm pilot draft preparation.')
+    : undefined);
+  return { ...(pilotPreparation ? { pilotPreparation } : {}), new: n(data.new), superseding: n(data.superseding), unchanged: n(data.unchanged), blocked, replayed: data.replayed === true, receiptSha256: typeof data.receipt_sha256 === 'string' ? data.receipt_sha256 : null };
 }
 
 const runDto = (r: RlGymProjectExport, all: RlGymProjectExport[] = []) => ({
@@ -203,7 +208,7 @@ export function waitingBatches(
   });
 }
 
-export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [] }) => {
+export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[]; pilotEvidence?: TrustedPilotEvidence[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [], pilotEvidence = [] }) => {
   // ── Templates → version detail: edge cases and read-only checks (spec 1.4, 2.3) ──
   app.get('/templates/:id/benchmark', { config: { access: STAFF_REVIEW }, schema: { tags: ['templates'], params: Id } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
@@ -457,7 +462,11 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         // E-021: a project built from a v2 template (sections by kind) exports content envelopes (rlgym.project-export.v2).
         const formV2 = await formV2Of(db, p.template);
         if (formV2) {
-          const built = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, { exported: s.runs.some((r) => r.outcome === 'received'), held: s.held });
+          const candidate = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, {
+            exported: s.runs.some((r) => r.outcome === 'received'), held: s.held,
+            pilotEvidence: pilotEvidence.find((entry) => entry.project_id === p.id),
+          });
+          const built = retryPilotExport(candidate, s.runs.filter((run) => run.workspace === workspace));
           if (!built.tasks.length) throw new AppError(422, 'NOTHING_TO_EXPORT', 'None of the approved tasks can be sent.', { notSent: built.notSent });
           const result = await rlgym.exportProject(rlgymProjectId(p.id), built.body, built.exportSha256, workspace);
           return { projectId: p.id, built, result, workspace };
@@ -481,6 +490,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         return { projectId: p.id, built, result, workspace };
       },
       async ({ tx, actor, audit }, { built, result, projectId, workspace }) => {
+        const receipt = result.ok ? receiptOf(result.data, built) : null;
         const run = await tx.rlGymProjectExport.create({
           data: {
             clientId: actor.clientId,
@@ -496,11 +506,11 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
             outcome: result.ok ? 'received' : result.kind,
             httpStatus: result.httpStatus,
             requestId: result.requestId,
-            ...(result.ok ? { receipt: receiptOf(result.data) as Prisma.InputJsonValue } : { error: { code: result.code, message: result.message } as Prisma.InputJsonValue }),
+            ...(result.ok ? { receipt: receipt as Prisma.InputJsonValue } : { error: { code: result.code, message: result.message } as Prisma.InputJsonValue }),
             requestedById: actor.userId,
           },
         });
-        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: { runId: run.id, workspace, exportId: run.exportId, exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null, outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt: receiptOf(result.data) } : { error: result.code }) } });
+        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: { runId: run.id, workspace, exportId: run.exportId, exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null, outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt } : { error: result.code }) } });
         return { status: 201, body: runDto(run, await tx.rlGymProjectExport.findMany({ where: { clientId: actor.clientId, projectId } })) };
       },
     );

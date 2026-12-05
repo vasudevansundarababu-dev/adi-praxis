@@ -112,6 +112,7 @@ export function coveredSelectorOf(template: Template, record: ApprovedTaskRecord
 }
 
 export interface BuiltExport {
+  pilotPreparation?: import('./pilot-export').PilotPreparation;
   body: Record<string, unknown>;
   exportSha256: string;
   exportId: string;

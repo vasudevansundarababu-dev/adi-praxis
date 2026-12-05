@@ -4,6 +4,7 @@ import type { Db, Tx } from '../db';
 import { jcsSha256 } from './jcs';
 import { rlgymProjectId } from './project-ids';
 import type { BuiltExport, ExportTask, NotSent } from './rlgym-export';
+import { blockedPilot, preparePilot, type PilotPreparation, type TrustedPilotEvidence } from './pilot-export';
 import { recordEnvelopes } from '../content/envelopes';
 import { taskContextV2 } from '../projects/task-context';
 import { OWNER_LABEL, taskCheckReport } from '../tasks/task-integrity';
@@ -36,12 +37,15 @@ export async function buildRlGymExportV2(
   ref: { id: string; version: number; specSha256: string },
   form: TemplateProfileV2,
   /** `held`: a task waiting for the Studio item it needs (a sent new-case-kind need) is not sent, as in v1. */
-  opts: { exported: boolean; held?: Map<string, string> },
+  opts: { exported: boolean; held?: Map<string, string>; pilotEvidence?: TrustedPilotEvidence },
 ): Promise<BuiltExport> {
   const now = await taskContextV2(db, p.clientId, { id: p.id, templateId: p.templateId }, form);
   const tasks: ExportTask[] = [];
   const notSent: NotSent[] = [];
   const wire: Record<string, unknown>[] = [];
+  const evidence = opts.pilotEvidence;
+  let pilotPreparation: PilotPreparation | undefined = evidence && blockedPilot('The pilot task is not in this approved export.');
+  let pilotProtocol: ReturnType<typeof import('@praxis/shared').buildBenchmarkProtocol> | undefined;
   for (const r of records) {
     const title = taskTitleV2(form, r.output) || r.taskInstanceId;
     const skip = (code: string, message: string) => notSent.push({ recordId: r.id, taskId: r.taskInstanceId, title, code, message });
@@ -75,6 +79,22 @@ export async function buildRlGymExportV2(
     }
     const packageSha256 = jcsSha256({ task: env.task.sha256, task_cases: env.task_cases.sha256, rubric: env.rubric.sha256 });
     tasks.push({ recordId: r.id, taskId: r.taskInstanceId, title, revision: env.version, packageSha256, correctsRevision: env.version > 1 ? env.version - 1 : null, smeBatchId: null, complexity: null, archetype: null, edgeCase: null, contentHash: r.contentHash, snapshotSha256: report.snapshotSha256, checkReportSha256: jcsSha256(report), ...(warnings.length ? { warnings } : {}) });
+    if (evidence?.task_id === r.taskInstanceId) {
+      const [saved, manifest] = await Promise.all([
+        db.benchmarkCoverageApproval.findUnique({ where: { recordId: r.id }, select: { content: true, sha256: true } }),
+        pins.dataset ? db.studioDatasetVersion.findUnique({
+          where: { clientId_alias_version: { clientId: p.clientId, alias: pins.dataset.alias, version: pins.dataset.version } },
+          select: { sha256: true },
+        }) : null,
+      ]);
+      const pilot = preparePilot(evidence, {
+        recordId: r.id, taskId: r.taskInstanceId, revision: env.version,
+        environmentVersion: pins.environment ? `${pins.environment.id}@${pins.environment.version}` : null,
+        dataset: pins.dataset, datasetManifestSha256: manifest?.sha256 ?? null, cases: env.task_cases.body.cases,
+      }, saved);
+      if ('status' in pilot) pilotPreparation = pilot;
+      else { pilotProtocol = pilot; pilotPreparation = undefined; }
+    }
     wire.push({ task: env.task, task_cases: env.task_cases, rubric: env.rubric, pins: pinsObject(p.id, pins) });
   }
   // The activation the RL Gym finds (id and version from its qualification receipt, as in v1) and its spec hash.
@@ -83,10 +103,11 @@ export async function buildRlGymExportV2(
   const reason = opts.exported ? `re-export of ${p.name}` : `first export of ${p.name}`;
   const projectId = rlgymProjectId(p.id);
   const test = p.testOnly ? { test_only: true as const } : {};
-  const exportId = `exp-${jcsSha256({ project: projectId, name: p.name, template, project_config, reason, tasks: wire, ...test }).slice(0, 16)}`;
-  const body: Record<string, unknown> = { schema_version: RLGYM_EXPORT_V2, project_id: projectId, project_name: p.name, ...test, template, project_config, export_id: exportId, reason, tasks: wire };
+  const pilot = pilotProtocol ? { pilot_protocol: pilotProtocol } : {};
+  const exportId = `exp-${jcsSha256({ project: projectId, name: p.name, template, project_config, reason, tasks: wire, ...pilot, ...test }).slice(0, 16)}`;
+  const body: Record<string, unknown> = { schema_version: RLGYM_EXPORT_V2, project_id: projectId, project_name: p.name, ...test, template, project_config, export_id: exportId, reason, tasks: wire, ...pilot };
   // The shared rule: the JCS SHA-256 of the body without export_sha256.
   const exportSha256 = jcsSha256(body);
   body.export_sha256 = exportSha256;
-  return { body, exportSha256, exportId, reason, tasks, notSent };
+  return { body, exportSha256, exportId, reason, tasks, notSent, pilotPreparation };
 }

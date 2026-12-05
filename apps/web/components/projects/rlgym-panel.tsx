@@ -22,7 +22,7 @@ export interface RlGymExportState {
   rlgymTemplate: { id: string; version: number; specSha256: string } | null;
   exported: boolean;
   tasks: { recordId: string; taskId: string; title: string; revision: number | null; inRlGym: boolean; waitingFor: string | null }[];
-  runs: { id: string; exportId: string; reason: string; outcome: string; createdAt: string; tasks: unknown[]; notSent: { title: string; code: string; message: string; problems?: { code: string; section: string; field: string | null; owner: string; retryHelps: boolean; message: string }[] }[]; authoringReceiptSha256?: string | null; taskAnswers?: Record<string, 'accepted' | 'duplicate' | 'rejected' | 'not_answered'>; receipt: { new: number; superseding: number; unchanged: number; blocked: { taskId: string; reason: string }[]; replayed: boolean } | null; error: { code: string; message: string } | null }[];
+  runs: { id: string; exportId: string; reason: string; outcome: string; createdAt: string; tasks: unknown[]; notSent: { title: string; code: string; message: string; problems?: { code: string; section: string; field: string | null; owner: string; retryHelps: boolean; message: string }[] }[]; authoringReceiptSha256?: string | null; taskAnswers?: Record<string, 'accepted' | 'duplicate' | 'rejected' | 'not_answered'>; receipt: { new: number; superseding: number; unchanged: number; blocked: { taskId: string; reason: string }[]; replayed: boolean; pilotPreparation?: { status: 'prepared' | 'blocked'; suite_version_id?: string; message?: string } } | null; error: { code: string; message: string } | null }[];
 }
 export interface NeedRow {
   id: string;
@@ -144,6 +144,13 @@ export function RlGymExportPanel({ projectId, initial }: { projectId: string; in
                 {r.outcome === 'received' && r.receipt
                   ? `RL Gym receipt: ${r.receipt.new} imported, ${r.receipt.superseding} superseding, ${r.receipt.unchanged} unchanged, ${r.receipt.blocked.length} blocked${r.receipt.replayed ? ' (replayed)' : ''}`
                   : `${r.outcome === 'rejected' ? 'Refused by RL Gym' : 'RL Gym unavailable'}: ${r.error?.message ?? ''}`}
+                {r.receipt?.pilotPreparation && (
+                  <p className="mt-1" role="status">
+                    {r.receipt.pilotPreparation.status === 'prepared' ? 'RL Gym pilot draft prepared.' : 'RL Gym pilot draft blocked.'}
+                    {r.receipt.pilotPreparation.suite_version_id && ` Suite version ${r.receipt.pilotPreparation.suite_version_id}.`}
+                    {r.receipt.pilotPreparation.message && ` ${r.receipt.pilotPreparation.message}`}
+                  </p>
+                )}
                 {r.taskAnswers && Object.keys(r.taskAnswers).length > 0 && (
                   <ul className="mt-1 list-disc pl-5" aria-label="RL Gym’s answer per task" data-task-answers>
                     {(r.tasks as { taskId: string; title: string; revision: number; checksGap?: boolean; warnings?: string[]; policyIdsUnmapped?: { ruleId: string }[] }[]).map((t) => (

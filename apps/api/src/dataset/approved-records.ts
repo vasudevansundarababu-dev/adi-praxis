@@ -11,6 +11,7 @@ import { appliesV2, caseScriptOverridesOf, storedCaseKeysOf, withDatasetCaseScri
 import { issueTaskEnvelopes } from '../content/envelopes';
 import { formV2Of } from '../projects/setup';
 import { pinsNow, taskContextV2 } from '../projects/task-context';
+import { snapshotBenchmarkCoverage } from '../tasks/benchmark-coverage';
 
 export const APPROVED_RECORD_SCHEMA_VERSION = 1;
 /** One writer at a time extends the hash chain (transaction-scoped advisory lock). */
@@ -31,7 +32,7 @@ export const recordHash = (content: unknown, prevHash: string | null) => sha256(
 export async function writeApprovedRecord(tx: Tx, args: { taskId: string; reviewerId: string; reviewNotes: string | null; duplicateDecision: 'ACCEPT_AS_DISTINCT' | null; decidedAt: Date }) {
   const t = await tx.taskInstance.findUniqueOrThrow({
     where: { id: args.taskId },
-    include: { project: { include: { template: { include: { domain: true } } } }, slot: true, inputBatch: true, assignedTo: true, projectAssignment: { include: { smeAssignment: true } } },
+    include: { project: { include: { template: { include: { domain: true } } } }, slot: true, inputBatch: true, assignedTo: true, projectAssignment: { include: { smeAssignment: true } }, benchmarkCoverage: true },
   });
   if (!t.assignedTo || !t.submittedAt || !t.output) throw new Error('Only a submitted, assigned task can be recorded');
   // AUTHORING-SPEC 2.4: a task on a template whose expected values come from SMEs is not approved with a required
@@ -100,13 +101,13 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
     provenance: (await provenanceFor(tx, t, t.project.template.workflowName)) as Prisma.JsonValue,
   };
 
-  return appendRecord(tx, base);
+  return appendRecord(tx, base, t.benchmarkCoverage?.content);
 }
 
 type RecordBase = Omit<ApprovedTaskRecord, 'id' | 'seq' | 'createdAt' | 'contentHash' | 'prevHash'>;
 
 /** Appends one record to the hash chain: under the chain lock, prev_hash is the latest record's content_hash. */
-export async function appendRecord(tx: Tx, base: RecordBase) {
+export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown) {
   const output = base.output as Record<string, unknown>;
   if (base.workflow === EXECUTABLE_WORKFLOW || (output && Object.hasOwn(output, 'praxisContract'))) {
     const issues = praxisContractIssues(output.praxisContract);
@@ -131,8 +132,10 @@ export async function appendRecord(tx: Tx, base: RecordBase) {
   // E-022: a template-driven record issues its task, task_cases and rubric envelopes now (served by version and by hash).
   const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true } });
   const formV2 = template ? await formV2Of(tx, template) : null;
-  if (formV2 && appliesV2(formV2, record.output)) {
-    await issueTaskEnvelopes(tx, record, formV2, { studioKey: formV2.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version });
+  const activeForm = formV2 && appliesV2(formV2, record.output) ? formV2 : null;
+  const diagnostics = coverage === undefined ? [] : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm);
+  if (activeForm) {
+    await issueTaskEnvelopes(tx, record, activeForm, { studioKey: activeForm.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version }, diagnostics);
     return record;
   }
   // New RL Gym part 1: keep this revision's authored task package so RL Gym can fetch it by hash. Never blocks approval.

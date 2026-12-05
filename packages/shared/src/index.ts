@@ -42,6 +42,7 @@ export * from "./field-suggestions";
 export * from './pagination';
 export * from './tutorials-switch';
 export * from './benchmark';
+export * from './benchmark-coverage';
 export * from './step-tools';
 export * from './clause-condition';
 export * from './benchmark-plain';

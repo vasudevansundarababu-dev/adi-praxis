@@ -1001,6 +1001,7 @@ model TaskInstance {
   projectAssignment ProjectAssignment?   @relation(fields: [projectAssignmentId], references: [id])
   similarityChecks  SimilarityCheck[]    @relation("SimilaritySubject")
   approvedRecords   ApprovedTaskRecord[]
+  benchmarkCoverage BenchmarkCoverageDraft?
 
   @@index([projectId, status])
   @@index([assignedToId, status])
@@ -1097,9 +1098,26 @@ model ApprovedTaskRecord {
   taskInstance TaskInstance         @relation(fields: [taskInstanceId], references: [id])
   supersedes   ApprovedTaskRecord?  @relation("Supersedes", fields: [supersedesId], references: [id])
   supersededBy ApprovedTaskRecord[] @relation("Supersedes")
+  benchmarkCoverage BenchmarkCoverageApproval?
 
   @@index([createdAt])
   @@index([projectId])
+}
+
+/// Staff-only coverage inputs, edited through the benchmark workbench, independently of SME autosave.
+model BenchmarkCoverageDraft {
+  taskId   String   @id @map("task_id") @db.Uuid
+  version  Int
+  content  Json
+  task     TaskInstance @relation(fields: [taskId], references: [id], onDelete: Cascade)
+}
+
+/// One immutable coverage handoff for a newly approved task record.
+model BenchmarkCoverageApproval {
+  recordId String             @id @map("record_id") @db.Uuid
+  content  Json
+  sha256   String
+  record   ApprovedTaskRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
 }
 
 model RLReviewRequest {

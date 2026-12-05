@@ -1,4 +1,4 @@
-import { agentGraphProjection, agentProjection, coveredCaseValues, followUpsOf, type TemplateProfile, WorkflowGraph } from '@praxis/shared';
+import { agentGraphProjection, agentProjection, coveredCaseValues, followUpsOf, type BenchmarkDiagnostic, type TemplateProfile, WorkflowGraph } from '@praxis/shared';
 import type { ApprovedTaskRecord, Template } from '@prisma/client';
 import { jcs, jcsBytes, JcsError, jcsSha256, sha256Hex } from './jcs';
 import { caseSelectorOf } from '../tasks/task-service';
@@ -346,12 +346,18 @@ export function buildGenericPackages(inputs: PackageInput[], scope: { projectId:
  */
 export const TASK_PACKAGE_SCHEMA = 'praxis.authored-task-package.v1' as const;
 
-export function buildTaskPackage(input: PackageInput, revision: number, benchmark: unknown = null, clauses: Record<string, unknown>[] = []): { package: Record<string, unknown>; packageSha256: string; bytes: Buffer } | PackageProblem {
+export function buildTaskPackage(input: PackageInput, revision: number, benchmark: unknown = null, clauses: Record<string, unknown>[] = [], diagnostics: readonly BenchmarkDiagnostic[] = []): { package: Record<string, unknown>; packageSha256: string; bytes: Buffer } | PackageProblem {
   const t = taskFiles(input);
   if ('code' in t) return t;
   const entry = t.entry as { template: unknown; form: { sha256: string }; agent_mode: unknown; review: unknown };
   const form = t.form as { profileId?: unknown; version?: unknown };
   const tools = declaredToolIds(t.spec.execution);
+  const authored = t.privateRef.authored as { sections?: Record<string, unknown> };
+  const s7 = authored.sections?.S7;
+  // Add reporting-only rows to the legacy private package, after public projection and validation.
+  const privateRef = diagnostics.length && isObj(s7) && Array.isArray(s7.criteria)
+    ? { ...t.privateRef, authored: { ...authored, sections: { ...authored.sections, S7: { ...s7, diagnostic_checks: diagnostics } } } }
+    : t.privateRef;
   const pkg = {
     schema: TASK_PACKAGE_SCHEMA,
     task_id: input.record.taskInstanceId,
@@ -369,7 +375,7 @@ export function buildTaskPackage(input: PackageInput, revision: number, benchmar
     // AUTHORING-SPEC 1.6 / 2.4: slice tags, the focused edge case and (sme templates) the slot values. Added only when
     // present, so packages of other templates keep their bytes and hashes.
     // E-002: the cited clause versions with their approved conditions, only when there are any (bytes unchanged otherwise).
-    private: { ...t.privateRef, ...benchmarkPrivatePart(input.template, (t.privateRef.authored as { sections?: unknown }).sections, benchmark), ...(clauses.length ? { clauses } : {}) },
+    private: { ...privateRef, ...benchmarkPrivatePart(input.template, authored.sections, benchmark), ...(clauses.length ? { clauses } : {}) },
   };
   // RFC 8785 bytes, as every product hashes them. RL Gym's import still re-serialises with Python's encoder, which
   // differs for non-integer numbers (criterion weights such as 0.5); RL Gym is changing to hash the raw body (22 Nov).

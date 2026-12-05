@@ -1,4 +1,4 @@
-import { ForgeCorrectRequest, ForgeDecisionRequest, ForgeSendBackRequest, ReviewerDecisionRequest, storedCaseKeysOf, taskSectionsOf } from '@praxis/shared';
+import { BenchmarkCoverageProtocolInput, ForgeCorrectRequest, ForgeDecisionRequest, ForgeSendBackRequest, ReviewerDecisionRequest, storedCaseKeysOf, taskSectionsOf } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db';
@@ -14,6 +14,8 @@ import { caseKeysSummary, KEYS_EDITABLE, loadCaseKeys } from '../tasks/case-keys
 import { caseScriptsPanel, clearCaseScriptOverride, setCaseScriptOverride } from '../tasks/case-scripts';
 import { notFound } from '../lib/errors';
 import { formV2Of } from '../projects/setup';
+import { approvedBenchmarkProtocol, benchmarkCoverageView, saveBenchmarkCoverage } from '../tasks/benchmark-coverage';
+import { jcs } from '../anvil/jcs';
 
 const ACCESS = ['ADMIN', 'PM'] as const;
 const IdParams = z.object({ id: z.string().uuid() });
@@ -60,6 +62,52 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
   app.post('/projects/:id/tasks/:taskId/correct', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams, body: ForgeCorrectRequest } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await forgeCorrect(tx, actor, req.params.id, req.params.taskId, req.body, audit) }));
     return reply;
+  });
+
+  // Shared staff workflow for both the template-driven form and the legacy S1–S8 form.
+  app.get('/projects/:id/tasks/:taskId/benchmark-coverage', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams } }, async (req, reply) => {
+    const { id, taskId } = req.params;
+    const actor = req.actor!;
+    await sourcingProject(db, actor, id);
+    return reply.header('Cache-Control', 'no-store').send(await benchmarkCoverageView(db, { projectId: id, taskId, clientId: actor.clientId }));
+  });
+
+  app.get('/projects/:id/tasks/:taskId/benchmark-coverage/approved', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams } }, async (req, reply) => {
+    const { id, taskId } = req.params;
+    const actor = req.actor!;
+    await sourcingProject(db, actor, id);
+    const view = await benchmarkCoverageView(db, { projectId: id, taskId, clientId: actor.clientId });
+    if (!view.approved) throw notFound('Approved benchmark coverage not found');
+    return reply.header('Cache-Control', 'no-store')
+      .header('Content-Disposition', 'attachment; filename="reporting-coverage.json"')
+      .header('X-Content-SHA256', view.approved.sha256)
+      .type('application/json')
+      .send(jcs(view.approved.content));
+  });
+
+  app.put('/projects/:id/tasks/:taskId/benchmark-coverage', {
+    config: { access: ACCESS },
+    bodyLimit: 5_000_000,
+    schema: { tags: ['tasks'], params: TaskParams, body: z.object({ expectedVersion: z.number().int().min(0), coverage: z.unknown() }).strict() },
+  }, async (req, reply) => {
+    const { id, taskId } = req.params;
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      await sourcingProject(tx, actor, id);
+      const body = await saveBenchmarkCoverage(tx, { projectId: id, taskId, clientId: actor.clientId }, actor, req.body.expectedVersion, req.body.coverage, audit);
+      return { status: 200, body };
+    });
+    return reply;
+  });
+
+  app.post('/projects/:id/tasks/:taskId/benchmark-coverage/protocol', {
+    config: { access: ACCESS },
+    schema: { tags: ['tasks'], params: TaskParams, body: BenchmarkCoverageProtocolInput },
+  }, async (req, reply) => {
+    const { id, taskId } = req.params;
+    const actor = req.actor!;
+    await sourcingProject(db, actor, id);
+    const body = await approvedBenchmarkProtocol(db, { projectId: id, taskId, clientId: actor.clientId }, req.body);
+    return reply.header('Cache-Control', 'no-store').send(body);
   });
 
   // D-194 (a task is the job, its cases the queue): a job task's case keys (keys-grader.json, grader-only). PMs and

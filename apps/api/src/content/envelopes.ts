@@ -1,5 +1,6 @@
 import { caseKeyOutputFields, controlCriterion, jobKeyOutputsOf, keyOutputFields, keyOutputsOf, keyPartsOf, sectionValue, taskBodySectionsV2, taskSectionsOf, taskTitleV2, templateControlOf, templateCriterionCheckOf, type CaseScenario, type CriticalFailure, type DecisionPoint, type RubricContent, type ProjectSectionView, type SopLinks, type TaskCase, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
+import type { BenchmarkDiagnostic } from '@praxis/shared';
 import { AppError } from '../lib/errors';
 import { jcsSha256 } from '../anvil/jcs';
 import { rlgymProjectId } from '../anvil/project-ids';
@@ -77,7 +78,7 @@ export function pinList(projectId: string, pins: TaskPinsV2): ContentPin[] {
  * - rubric: criteria in the declared scale, the pass mark in points, the critical failures with their detectors (a
  *   template control's check as the template gives it, A1).
  */
-export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null, projectSections: readonly ProjectSectionView[] = [], caseScenario: (alias: string, version: number, caseId: string) => CaseScenario | null | undefined = () => undefined) {
+export function taskBodies(form: TemplateProfileV2, output: unknown, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, caseHash: (alias: string, version: number, caseId: string) => string | null, projectSections: readonly ProjectSectionView[] = [], caseScenario: (alias: string, version: number, caseId: string) => CaseScenario | null | undefined = () => undefined, diagnostics: readonly BenchmarkDiagnostic[] = []) {
   const of = (kind: string) => taskSectionsOf(form).find((s) => s.kind === kind) ?? null;
   const links = (of('sop') ? sectionValue(output, of('sop')!.key) : {}) as SopLinks;
   const procedure = of('procedure') ? sectionValue(output, of('procedure')!.key) : {};
@@ -153,6 +154,7 @@ export function taskBodies(form: TemplateProfileV2, output: unknown, template: {
       return check ? { id: f.id, text: f.text, grader: { kind: check.kind, criterion: controlCriterion(check.kind, f.id) }, check } : { id: f.id, text: f.text, grader: { kind: f.grader.kind } };
     }),
     declared_scale: declaredScaleBody(form),
+    ...(diagnostics.length ? { diagnostic_checks: diagnostics } : {}),
   };
   return { task, task_cases, rubric };
 }
@@ -163,7 +165,7 @@ const contentIds = (taskId: string) => ({ task: taskId, task_cases: `${taskId}.c
  * Issues the three envelopes of an approved v2 record (at approval, inside its transaction) and stores them. The
  * version is the record's place in its task's chain of approved records.
  */
-export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, form: TemplateProfileV2, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }) {
+export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, form: TemplateProfileV2, template: { studioKey: string; forgeTemplateId: string; forgeVersion: number }, diagnostics: readonly BenchmarkDiagnostic[] = []) {
   const pins = (record.output as { pins?: TaskPinsV2 }).pins;
   if (!pins) throw new AppError(409, 'NOT_PINNED', 'A task built from a template with sections by kind is approved through its review, which pins the versions it was checked against.');
   const version = await tx.approvedTaskRecord.count({ where: { taskInstanceId: record.taskInstanceId, seq: { lte: record.seq } } });
@@ -176,7 +178,7 @@ export async function issueTaskEnvelopes(tx: Tx, record: ApprovedTaskRecord, for
     return dv ? (dv.caseScenarios?.[caseId] ?? null) : undefined;
   };
   // The project's own settings the agent sees, as confirmed at this approval (contracts-e022 §7).
-  const bodies = taskBodies(form, record.output, template, caseHash, await projectSectionsNow(tx, record.clientId, record.projectId, form), caseScenario);
+  const bodies = taskBodies(form, record.output, template, caseHash, await projectSectionsNow(tx, record.clientId, record.projectId, form), caseScenario, diagnostics);
   const approver = await tx.user.findUnique({ where: { id: record.reviewerId }, select: { roles: true } });
   const approval = { state: 'approved' as const, by_role: approver?.roles.includes('ADMIN') ? 'admin' : approver?.roles.includes('PM') ? 'pm' : 'reviewer', at: record.reviewDecisionAt.toISOString() };
   const ids = contentIds(record.taskInstanceId);

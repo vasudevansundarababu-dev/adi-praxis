@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { seed } from '../prisma/seed';
@@ -101,7 +101,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   }
 
   /** An SME writes the task and submits it; the PM approves it through the review route, as on screen. */
-  async function authorAndApprove(pid: string, output: Record<string, unknown> = i01Output()) {
+  async function authorAndApprove(pid: string, output: Record<string, unknown> = i01Output(),
+    beforeSubmit?: (taskId: string, candidateCookie: string) => Promise<void>) {
     const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null }, orderBy: { id: 'asc' } }))[0]!;
     const mail = `${randomUUID().slice(0, 8)}@gmail.test`;
     const s = await source(pid, 'SME', { email: mail });
@@ -111,6 +112,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const rev0 = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
     const saved = await call(app, 'PUT', sme, `/me/tasks/${task.id}`, { output, expectedRevision: rev0, activeSecondsDelta: 5 });
     expect(saved.statusCode, saved.body).toBe(200);
+    await beforeSubmit?.(task.id, sme);
     const rev = (await get(sme, `/me/tasks/${task.id}`)).json().revision;
     expect((await post(sme, `/me/tasks/${task.id}/conversation/review`, { expectedRevision: rev, ownWork: true, noExternalLlm: true, authorisedSources: true, resolutions: [] })).statusCode).toBe(200);
     const sub = await post(sme, `/me/tasks/${task.id}/submit`, { expectedRevision: rev, flagExplanations: {}, syntheticDeclaration: true });
@@ -134,6 +136,63 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const { taskId, record } = await authorAndApprove(pid);
     return { pid, template, taskId, record };
   }
+
+  it('freezes staff coverage at approval and issues diagnostics only in the private v2 rubric', async () => {
+    const t = await qualifiedTemplate();
+    const pid = await readyProject(t.id);
+    const output = i01Output();
+    const caseId = (output as { sections: { cases: { cases: { caseId: string }[] } } }).sections.cases.cases[0]!.caseId;
+    const check = { id: 'diag-handoff-proof', text: 'Verify the synthetic handoff receipt.', grader: { kind: 'state' } };
+    const coverage = {
+      schema_id: 'praxis.benchmark-coverage.v1',
+      diagnostic_checks: [check],
+      studio_defaults: {
+        schema: 'benchmark-coverage-defaults.v1',
+        template: { id: 'fixture-template', version: 1, sha256: 'b'.repeat(64) },
+        steps: [{ id: 'receipt', source_ref: 'TEST-SOP', proofs: [{ id: 'proof', evidence_capabilities: ['metric-observation-v1'] }] }],
+      },
+      steps: [{ id: 'receipt', label: 'Verify handoff receipt' }],
+      cases: [{
+        case_id: caseId,
+        completion: { kind: 'handoff-confirmed', check: { criterion: check.id, block: `${check.id}:state` } },
+        workflow_steps: [{ id: 'receipt', applicable: true, check: { criterion: check.id } }],
+      }],
+    };
+    const { taskId, record } = await authorAndApprove(pid, output, async (id, sme) => {
+      const path = `/projects/${pid}/tasks/${id}/benchmark-coverage`;
+      expect((await get(sme, path)).statusCode).toBeGreaterThanOrEqual(400);
+      const otherPm = await login(app, (await createUser(clientId, ['PM'])).email);
+      expect((await get(otherPm, path)).statusCode).toBe(404);
+      const first = await call(app, 'PUT', pm, path, { expectedVersion: 0, coverage });
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.json().version).toBe(1);
+      expect((await call(app, 'PUT', pm, path, { expectedVersion: 0, coverage })).statusCode).toBe(409);
+      expect((await call(app, 'PUT', pm, path, { expectedVersion: 1, coverage })).json().version).toBe(1);
+    });
+    const path = `/projects/${pid}/tasks/${taskId}/benchmark-coverage`;
+    expect((await call(app, 'PUT', pm, path, { expectedVersion: 1, coverage })).statusCode).toBe(409);
+    const exported = await get(pm, `${path}/approved`);
+    expect(exported.statusCode, exported.body).toBe(200);
+    expect(exported.headers['x-content-sha256']).toBe(createHash('sha256').update(exported.rawPayload).digest('hex'));
+    const frozen = exported.json();
+    expect(frozen).toMatchObject({ approved_record_id: record.id, task_revision: 1 });
+    expect(frozen.bindings.steps[0]).toMatchObject({ source: 'TEST-SOP', prerequisites: [] });
+    expect((await post(pm, `${path}/protocol`, { scope: 'pilot', environment_version: 'wrong@1', studio_evidence_sha256: 'a'.repeat(64) })).statusCode).toBe(422);
+    const protocol = await post(pm, `${path}/protocol`, { scope: 'pilot', environment_version: frozen.environment_version, studio_evidence_sha256: 'a'.repeat(64) });
+    expect(protocol.statusCode, protocol.body).toBe(200);
+    expect(protocol.json()).toMatchObject({
+      schema_id: 'rlgym.enterprise-metrics.v1',
+      authoring_coverage_sha256: exported.headers['x-content-sha256'],
+      cases: [{ case_id: caseId, task_id: taskId, revision: 1, workflow_steps: [{ label: 'Verify handoff receipt' }] }],
+    });
+    const rubric = (await asGym(`/content/rubric/${taskId}.rubric/versions/1`)).json().body;
+    expect(rubric.diagnostic_checks).toEqual([check]);
+    expect(rubric.criteria.map((criterion: { criterion_id: string }) => criterion.criterion_id)).not.toContain(check.id);
+    const actor = await asGym(`/content/task/${taskId}/versions/1`);
+    expect(actor.body).not.toContain(check.id);
+    expect(actor.body).not.toContain('Verify handoff receipt');
+    await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
+  });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {
     const { pid } = await exportableProject();

@@ -2,6 +2,7 @@ import { clausesFor } from './clause-export';
 import type { ApprovedTaskRecord } from '@prisma/client';
 import type { Db, Tx } from '../db';
 import { buildTaskPackage, TASK_PACKAGE_SCHEMA, type PackageProblem } from './generic-package';
+import { BenchmarkCoverageDraft } from '@praxis/shared';
 
 /**
  * New RL Gym part 1 (docs/design/FORGE-RLGYM-V2-DESIGN.md): every approved revision is kept as an authored task
@@ -38,7 +39,10 @@ export async function storeTaskPackage(tx: Db | Tx, record: ApprovedTaskRecord, 
   const template = await tx.template.findUnique({ where: { id: record.templateId } });
   if (!template) return { status: 'problem', problem: { recordId: record.id, taskId: record.taskInstanceId, code: 'GENERIC_TEMPLATE_MISSING', message: 'The task’s template version was not found.' } };
   const revision = await revisionOf(tx, record);
-  const built = buildTaskPackage({ record, template }, revision, benchmark === undefined ? await benchmarkFor(tx, record) : benchmark, await clausesFor(tx, record, template.anvilSpec));
+  const coverage = await tx.benchmarkCoverageApproval.findUnique({ where: { recordId: record.id }, select: { content: true } });
+  const approved = coverage?.content as { bindings?: unknown } | undefined;
+  const bindings = approved ? BenchmarkCoverageDraft.parse(approved.bindings) : null;
+  const built = buildTaskPackage({ record, template }, revision, benchmark === undefined ? await benchmarkFor(tx, record) : benchmark, await clausesFor(tx, record, template.anvilSpec), bindings?.diagnostic_checks);
   if ('code' in built) return { status: 'problem', problem: built };
   await tx.authoredTaskPackage.createMany({
     data: [{ packageSha256: built.packageSha256, clientId: record.clientId, projectId: record.projectId, taskInstanceId: record.taskInstanceId, recordId: record.id, revision, schema: TASK_PACKAGE_SCHEMA, content: built.bytes.toString('utf8') }],

@@ -135,9 +135,9 @@ export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown,
   const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true } });
   const formV2 = template ? await formV2Of(tx, template) : null;
   const activeForm = formV2 && appliesV2(formV2, record.output) ? formV2 : null;
-  const diagnostics = coverage === undefined ? [] : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm, keys);
+  const reporting = coverage === undefined ? undefined : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm, keys);
   if (activeForm) {
-    await issueTaskEnvelopes(tx, record, activeForm, { studioKey: activeForm.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version }, diagnostics);
+    await issueTaskEnvelopes(tx, record, activeForm, { studioKey: activeForm.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version }, reporting);
     return record;
   }
   // New RL Gym part 1: keep this revision's authored task package so RL Gym can fetch it by hash. Never blocks approval.

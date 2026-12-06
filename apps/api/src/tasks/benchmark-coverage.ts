@@ -61,6 +61,10 @@ function problemsFor(draft: BenchmarkCoverage, output: unknown, form: TemplatePr
     if (!allowed.has(check.grader.kind)) problems.add(`Diagnostic ${check.id} uses a grader kind the template does not allow.`);
     receipts.set(check.id, check.grader.kind);
   }
+  for (const id of Object.keys(draft.skill_tags ?? {})) {
+    if (!form) problems.add('Skill tags require a template-driven v2 rubric.');
+    else if (!receipts.has(id)) problems.add(`Skill tag references unknown check ${id}.`);
+  }
   const casesKey = form && taskSectionsOf(form).find((s) => s.kind === 'cases')?.key;
   const keys = storedCaseKeysOf(caseKeys);
   const cases = casesKey ? items(sectionValue(output, casesKey).cases) : [];
@@ -214,7 +218,7 @@ export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskReco
       ...(privateInputs.success && Object.keys(privateInputs.data).length ? { diagnosticReferences: privateInputs.data as Json } : {}),
     },
   });
-  return form ? draft.diagnostic_checks : [];
+  return { diagnostics: form ? draft.diagnostic_checks : [], skillTags: form ? draft.skill_tags : undefined };
 }
 
 export async function approvedBenchmarkProtocol(db: Db, scope: Scope, input: BenchmarkProtocolInput) {

@@ -11,6 +11,8 @@ export const CoverageDigest = z.string().regex(/^[a-f0-9]{64}$/);
 const Count = z.number().int().min(1).max(10_000);
 const Label = z.string().trim().min(1).max(140).regex(/^[^\x00-\x1f\x7f]+$/);
 const Note = z.string().trim().min(1).max(300);
+const Skill = z.enum(['tool_calling', 'instruction_following', 'reasoning', 'decisioning', 'safety']);
+export type BenchmarkSkillTags = Record<string, z.infer<typeof Skill>>;
 const Check = z.object({ criterion: Id, block: Id.optional() }).strict();
 const Cohort = z.object({ positive: z.boolean(), check: Check }).strict();
 const Recovery = z.object({ incident: Id, check: Check }).strict();
@@ -83,6 +85,7 @@ export const BenchmarkCoverageDraft = z.object({
   studio_defaults: StudioBenchmarkCoverageDefaults.optional(),
   environment_version: Id.optional(),
   diagnostic_checks: z.array(Diagnostic).max(100).default([]),
+  skill_tags: z.record(Id, Skill).optional(),
   steps: z.array(Step.extend({ source: z.string().trim().min(1).max(300).optional(), prerequisites: z.array(Id).max(100).optional() })).max(100).default([]),
   cases: z.array(Case).min(1).max(5000),
   gaps: z.record(z.enum(ENTERPRISE_METRICS), Note).default({}),

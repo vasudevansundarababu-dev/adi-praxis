@@ -150,9 +150,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const output = i01Output();
     const caseId = (output as { sections: { cases: { cases: { caseId: string }[] } } }).sections.cases.cases[0]!.caseId;
     const check = { id: 'diag-handoff-proof', text: 'Verify the synthetic handoff receipt.', grader: { kind: 'state' } };
+    const skillTags = { C2: 'tool_calling', CF2: 'instruction_following', C3: 'decisioning', CF1: 'safety' };
     const coverage = {
       schema_id: 'praxis.benchmark-coverage.v1',
       diagnostic_checks: [check],
+      skill_tags: skillTags,
       studio_defaults: {
         schema: 'benchmark-coverage-defaults.v1',
         template: { id: 'fixture-template', version: 1, sha256: 'b'.repeat(64) },
@@ -162,7 +164,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       cases: [{
         case_id: caseId,
         completion: { kind: 'handoff-confirmed', source: 'receipt', check: { criterion: check.id, block: `${check.id}:state` } },
-        workflow_steps: [{ id: 'receipt', applicable: true, check: { criterion: check.id } }],
+        workflow_steps: [{ id: 'receipt', applicable: true, check: { criterion: check.id }, ordering_check: { criterion: 'CF1', block: 'CF1:trace' } }],
       }],
     };
     const { taskId, record } = await authorAndApprove(pid, output, async (id, sme) => {
@@ -170,6 +172,16 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       expect((await get(sme, path)).statusCode).toBeGreaterThanOrEqual(400);
       const otherPm = await login(app, (await createUser(clientId, ['PM'])).email);
       expect((await get(otherPm, path)).statusCode).toBe(404);
+      const invalid = await call(app, 'PUT', pm, path, { expectedVersion: 0, coverage: {
+        ...coverage, skill_tags: { ...skillTags, 'unknown-check': 'reasoning' },
+      } });
+      expect(invalid.statusCode, invalid.body).toBe(422);
+      const unknownOrder = await call(app, 'PUT', pm, path, { expectedVersion: 0, coverage: {
+        ...coverage, cases: [{ ...coverage.cases[0], workflow_steps: [
+          { ...coverage.cases[0]!.workflow_steps[0]!, ordering_check: { criterion: 'unknown-check' } },
+        ] }],
+      } });
+      expect(unknownOrder.statusCode, unknownOrder.body).toBe(422);
       const first = await call(app, 'PUT', pm, path, { expectedVersion: 0, coverage });
       expect(first.statusCode, first.body).toBe(200);
       expect(first.json().version).toBe(1);
@@ -190,13 +202,26 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(protocol.json()).toMatchObject({
       schema_id: 'rlgym.enterprise-metrics.v1',
       authoring_coverage_sha256: exported.headers['x-content-sha256'],
-      cases: [{ case_id: caseId, task_id: taskId, revision: 1, completion: { source: 'receipt' }, workflow_steps: [{ label: 'Verify handoff receipt' }] }],
+      cases: [{ case_id: caseId, task_id: taskId, revision: 1, completion: { source: 'receipt' }, workflow_steps: [{ label: 'Verify handoff receipt', ordering_check: { criterion: 'CF1', block: 'CF1:trace' } }] }],
     });
+    expect(frozen.bindings.skill_tags).toEqual(skillTags);
+    expect(protocol.json()).not.toHaveProperty('skill_tags');
     const rubric = (await asGym(`/content/rubric/${taskId}.rubric/versions/1`)).json().body;
+    const baselineProject = await readyProject(t.id);
+    const { taskId: baselineId } = await authorAndApprove(baselineProject);
+    const baseline = (await asGym(`/content/rubric/${baselineId}.rubric/versions/1`)).json().body;
+    const { diagnostic_checks: _, criteria, critical_failures, ...rest } = rubric;
+    expect({ ...rest, criteria: criteria.map(({ skill: _skill, ...row }: Record<string, unknown>) => row),
+      critical_failures: critical_failures.map(({ skill: _skill, ...row }: Record<string, unknown>) => row) }).toEqual(baseline);
+    expect(Object.fromEntries([...criteria, ...critical_failures].filter((row: { skill?: string }) => row.skill).map(
+      (row: { criterion_id?: string; id?: string; skill: string }) => [row.criterion_id ?? row.id, row.skill],
+    ))).toEqual(skillTags);
+    expect(rubric.pass_mark).toBe(75);
     expect(rubric.diagnostic_checks).toEqual([check]);
     expect(rubric.criteria.map((criterion: { criterion_id: string }) => criterion.criterion_id)).not.toContain(check.id);
     const actor = await asGym(`/content/task/${taskId}/versions/1`);
     expect(actor.body).not.toContain(check.id);
+    expect(actor.body).not.toContain('tool_calling');
     expect(actor.body).not.toContain('Verify handoff receipt');
     await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
   });

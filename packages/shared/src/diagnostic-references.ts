@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
-const Id = z.string().trim().min(1).max(128);
-const Terms = z.array(z.string().trim().min(1).max(200)).min(1).max(32);
+const Id = z.string().trim().min(1).max(160);
+const Terms = z.array(Id).min(1).max(32);
 const Reference = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('exact_integer'), trigger_check_id: Id, expected_integer: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
   z.object({ kind: z.literal('grounded_transaction'), alert_id: Id, account_id: Id,
-    transaction_ids: z.array(Id).min(1).max(1_000).refine((ids) => new Set(ids).size === ids.length) }).strict(),
+    transaction_ids: z.array(Id).min(1).max(256).refine((ids) => new Set(ids).size === ids.length) }).strict(),
   z.object({ kind: z.literal('targeted_clarification'), gap_terms: Terms, proof_terms: Terms, hold_decision: Id.optional() }).strict(),
   z.object({ kind: z.literal('closure_receipt'), queue_id: Id }).strict(),
 ]);

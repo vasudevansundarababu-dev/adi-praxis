@@ -161,7 +161,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       steps: [{ id: 'receipt', label: 'Verify handoff receipt' }],
       cases: [{
         case_id: caseId,
-        completion: { kind: 'handoff-confirmed', check: { criterion: check.id, block: `${check.id}:state` } },
+        completion: { kind: 'handoff-confirmed', source: 'receipt', check: { criterion: check.id, block: `${check.id}:state` } },
         workflow_steps: [{ id: 'receipt', applicable: true, check: { criterion: check.id } }],
       }],
     };
@@ -190,7 +190,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(protocol.json()).toMatchObject({
       schema_id: 'rlgym.enterprise-metrics.v1',
       authoring_coverage_sha256: exported.headers['x-content-sha256'],
-      cases: [{ case_id: caseId, task_id: taskId, revision: 1, workflow_steps: [{ label: 'Verify handoff receipt' }] }],
+      cases: [{ case_id: caseId, task_id: taskId, revision: 1, completion: { source: 'receipt' }, workflow_steps: [{ label: 'Verify handoff receipt' }] }],
     });
     const rubric = (await asGym(`/content/rubric/${taskId}.rubric/versions/1`)).json().body;
     expect(rubric.diagnostic_checks).toEqual([check]);

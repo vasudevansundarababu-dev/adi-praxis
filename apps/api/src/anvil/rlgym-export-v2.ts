@@ -1,4 +1,4 @@
-import { appliesV2, taskProblemsV2, taskTitleV2, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
+import { appliesV2, CaseDiagnosticReferences, taskProblemsV2, taskTitleV2, type TaskPinsV2, type TemplateProfileV2 } from '@praxis/shared';
 import type { ApprovedTaskRecord, Template } from '@prisma/client';
 import type { Db, Tx } from '../db';
 import { jcsSha256 } from './jcs';
@@ -71,6 +71,15 @@ export async function buildRlGymExportV2(
       notSent.push({ recordId: r.id, taskId: r.taskInstanceId, title, code: 'CHECKS_FAILED', message: failing.map((x) => `${x.section}: ${x.message} (to fix: ${OWNER_LABEL[x.owner]})`).join(' · '), problems: failing });
       continue;
     }
+    const saved = await db.benchmarkCoverageApproval.findUnique({
+      where: { recordId: r.id },
+      select: { content: true, sha256: true, diagnosticReferences: true },
+    });
+    const refs = CaseDiagnosticReferences.safeParse(saved?.diagnosticReferences ?? {});
+    if (!refs.success) {
+      skip('INVALID_DIAGNOSTIC_REFERENCES', 'This approved task has invalid protected diagnostic references.');
+      continue;
+    }
     // A newer library revision the task was not written against: still correct against its pins, reported as a warning.
     const warnings: string[] = [];
     if (now.libraryRevision && pins.libraryRevision && now.libraryRevision.revision > pins.libraryRevision.revision) {
@@ -80,13 +89,10 @@ export async function buildRlGymExportV2(
     const packageSha256 = jcsSha256({ task: env.task.sha256, task_cases: env.task_cases.sha256, rubric: env.rubric.sha256 });
     tasks.push({ recordId: r.id, taskId: r.taskInstanceId, title, revision: env.version, packageSha256, correctsRevision: env.version > 1 ? env.version - 1 : null, smeBatchId: null, complexity: null, archetype: null, edgeCase: null, contentHash: r.contentHash, snapshotSha256: report.snapshotSha256, checkReportSha256: jcsSha256(report), ...(warnings.length ? { warnings } : {}) });
     if (evidence?.task_id === r.taskInstanceId) {
-      const [saved, manifest] = await Promise.all([
-        db.benchmarkCoverageApproval.findUnique({ where: { recordId: r.id }, select: { content: true, sha256: true } }),
-        pins.dataset ? db.studioDatasetVersion.findUnique({
-          where: { clientId_alias_version: { clientId: p.clientId, alias: pins.dataset.alias, version: pins.dataset.version } },
-          select: { sha256: true },
-        }) : null,
-      ]);
+      const manifest = pins.dataset ? await db.studioDatasetVersion.findUnique({
+        where: { clientId_alias_version: { clientId: p.clientId, alias: pins.dataset.alias, version: pins.dataset.version } },
+        select: { sha256: true },
+      }) : null;
       const pilot = preparePilot(evidence, {
         recordId: r.id, taskId: r.taskInstanceId, revision: env.version,
         environmentVersion: pins.environment ? `${pins.environment.id}@${pins.environment.version}` : null,
@@ -95,7 +101,11 @@ export async function buildRlGymExportV2(
       if ('status' in pilot) pilotPreparation = pilot;
       else { pilotProtocol = pilot; pilotPreparation = undefined; }
     }
-    wire.push({ task: env.task, task_cases: env.task_cases, rubric: env.rubric, pins: pinsObject(p.id, pins) });
+    // The content API issues these immutable envelopes to multiple services. Only the authenticated Gym transfer carries
+    // the protected sidecar, and its full-body digest covers the sidecar and the exact task revision together.
+    wire.push({ task: env.task, task_cases: env.task_cases, rubric: env.rubric, pins: pinsObject(p.id, pins),
+      ...(Object.keys(refs.data).length ? { diagnostic_references: refs.data } : {}),
+    });
   }
   // The activation the RL Gym finds (id and version from its qualification receipt, as in v1) and its spec hash.
   const template = { id: ref.id, version: ref.version, spec_sha256: ref.specSha256, forge_template_id: p.template.lineageId, forge_version: p.template.version, profile_id: form.profileId };
@@ -104,7 +114,11 @@ export async function buildRlGymExportV2(
   const projectId = rlgymProjectId(p.id);
   const test = p.testOnly ? { test_only: true as const } : {};
   const pilot = pilotProtocol ? { pilot_protocol: pilotProtocol } : {};
-  const exportId = `exp-${jcsSha256({ project: projectId, name: p.name, template, project_config, reason, tasks: wire, ...pilot, ...test }).slice(0, 16)}`;
+  const exportId = `exp-${jcsSha256({ project: projectId, name: p.name, template, project_config, reason, tasks: wire.map((entry, index) => {
+    if (!Object.hasOwn(entry, 'diagnostic_references')) return entry;
+    const { diagnostic_references: _private, ...envelopes } = entry;
+    return { ...envelopes, approved_record_id: tasks[index]!.recordId };
+  }), ...pilot, ...test }).slice(0, 16)}`;
   const body: Record<string, unknown> = { schema_version: RLGYM_EXPORT_V2, project_id: projectId, project_name: p.name, ...test, template, project_config, export_id: exportId, reason, tasks: wire, ...pilot };
   // The shared rule: the JCS SHA-256 of the body without export_sha256.
   const exportSha256 = jcsSha256(body);

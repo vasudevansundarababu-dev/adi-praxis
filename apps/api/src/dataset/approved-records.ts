@@ -7,7 +7,7 @@ import { sha256, stableStringify } from '../lib/crypto';
 import { provenanceFor } from '../tasks/drafting/service';
 import type { StoredChecks } from '../tasks/submission';
 import { storeTaskPackageOnApproval } from '../anvil/task-package-store';
-import { appliesV2, caseScriptOverridesOf, storedCaseKeysOf, withDatasetCaseScripts, withJobCases } from '@praxis/shared';
+import { appliesV2, caseScriptOverridesOf, storedCaseKeysOf, withDatasetCaseScripts, withJobCases, type StoredCaseKeys } from '@praxis/shared';
 import { issueTaskEnvelopes } from '../content/envelopes';
 import { formV2Of } from '../projects/setup';
 import { pinsNow, taskContextV2 } from '../projects/task-context';
@@ -101,13 +101,15 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
     provenance: (await provenanceFor(tx, t, t.project.template.workflowName)) as Prisma.JsonValue,
   };
 
-  return appendRecord(tx, base, t.benchmarkCoverage?.content);
+  return appendRecord(tx, base, t.benchmarkCoverage?.content, keys);
 }
 
 type RecordBase = Omit<ApprovedTaskRecord, 'id' | 'seq' | 'createdAt' | 'contentHash' | 'prevHash'>;
 
 /** Appends one record to the hash chain: under the chain lock, prev_hash is the latest record's content_hash. */
-export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown) {
+export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown, keys?: StoredCaseKeys | null) {
+  if (coverage === undefined && keys?.rows.some((row) => row.diagnosticReferences !== undefined))
+    throw new AppError(422, 'BENCHMARK_COVERAGE_REQUIRED', 'Protected diagnostic references require approved case coverage.');
   const output = base.output as Record<string, unknown>;
   if (base.workflow === EXECUTABLE_WORKFLOW || (output && Object.hasOwn(output, 'praxisContract'))) {
     const issues = praxisContractIssues(output.praxisContract);
@@ -133,7 +135,7 @@ export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown)
   const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true } });
   const formV2 = template ? await formV2Of(tx, template) : null;
   const activeForm = formV2 && appliesV2(formV2, record.output) ? formV2 : null;
-  const diagnostics = coverage === undefined ? [] : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm);
+  const diagnostics = coverage === undefined ? [] : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm, keys);
   if (activeForm) {
     await issueTaskEnvelopes(tx, record, activeForm, { studioKey: activeForm.templateId, forgeTemplateId: template!.lineageId, forgeVersion: template!.version }, diagnostics);
     return record;

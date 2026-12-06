@@ -4,13 +4,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AUTHORSHIP_VERSION, JOB_CASE_CHANGE } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
+import { jcsSha256 } from '../src/anvil/jcs';
 import { MockGoogleVerifier } from '../src/candidate/google';
 import { MockIdentityProvider } from '../src/candidate/identity-provider';
 import { MemoryStorage } from '../src/candidate/storage';
 import { MemoryEmailSender } from '../src/lib/email';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { templateVersionHash } from '../src/routes/anvil-templates';
 import { call, forgeKit } from './forge-helpers';
-import { createUser, db, login, resetDb, testConfig } from './helpers';
+import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { i01Output, makeReady, publishV2Template, US_BANK } from './e021-fixtures';
 
 /**
@@ -37,6 +39,9 @@ const KEYS = [
 /** The file around its rows: {what, cases, samples, keys}. */
 const keysFile = (rows: unknown[]) => JSON.stringify({ what: 'TEST keys (grader-only)', cases: rows.length, samples: rows.filter((r) => (r as { sample?: boolean }).sample).length, keys: rows });
 const FILE = { fileName: 'keys-grader.json', content: keysFile(KEYS) };
+const PRIVATE_COUNT = 819135;
+const CHECK = { id: 'diag-test-count', text: 'Check the reported total.', grader: { kind: 'field_match' } };
+const PRIVATE_REF = { [CHECK.id]: { kind: 'exact_integer', trigger_check_id: 'credit_count', expected_integer: PRIVATE_COUNT } };
 
 describe('D-194: a job task, its cases loaded from the case keys', () => {
   let app: FastifyInstance;
@@ -44,13 +49,14 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
   let clientId: string;
   let admin: string;
   let pm: string;
+  const exports: Record<string, unknown>[] = [];
   const { source, signIn, assign, setFlow } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
 
   beforeAll(async () => {
     app = await buildApp({
-      config: testConfig(),
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: 'http://127.0.0.1:8070', RLGYM_WORKSPACE: 'test-gym', RLGYM_WORKSPACES: 'test-gym', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
       db,
       pingRedis: async () => true,
       google,
@@ -59,10 +65,15 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
       storage: new MemoryStorage(),
       email: new MemoryEmailSender(),
       embeddings: new HashingEmbeddingProvider(),
+      outboundFetch: async (_url, init) => {
+        exports.push(JSON.parse(init.body ?? '{}'));
+        return { status: 201, text: async () => JSON.stringify({ data: { received: 1, blocked: [], receipt_sha256: 'a'.repeat(64) } }) };
+      },
     });
   });
   beforeEach(async () => {
     await resetDb();
+    exports.length = 0;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -82,7 +93,7 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     await makeReady(app, pm, pid, US_BANK);
     expect((await get(pm, `/projects/${pid}/forge-tasks`)).statusCode).toBe(200);
     const task = (await db.taskInstance.findMany({ where: { projectId: pid, assignedToId: null }, orderBy: { id: 'asc' } }))[0]!;
-    return { pid, taskId: task.id };
+    return { pid, taskId: task.id, templateId };
   }
 
   async function smeOn(pid: string, taskId: string) {
@@ -121,6 +132,11 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
       'INV-999: critical control 1 must be one of the rubric’s critical failures (CF1, CF2, CF3, CF4)',
     ]);
     expect((await post(admin, url, { fileName: 'k.json', content: '{not json' })).json().details.problems).toEqual(['The file is not JSON.']);
+    const invalidDiagnostic = await post(admin, url, { fileName: 'k.json', content: keysFile([
+      { ...KEYS[0], diagnostic_references: { [CHECK.id]: { ...PRIVATE_REF[CHECK.id], expected_integer: 'test-private-value' } } },
+    ]) });
+    expect(invalidDiagnostic.statusCode).toBe(422);
+    expect(invalidDiagnostic.body).not.toContain('test-private-value');
     expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).caseKeys).toBeNull();
     expect(await db.auditEvent.count({ where: { entityId: taskId, action: 'task.case_keys_loaded' } })).toBe(0);
 
@@ -139,14 +155,23 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     expect(seen.body).not.toContain(SECRET_QUEUE);
   });
 
-  it('the SME sees the count only; the task submits with no cases typed; approval records and exports every case with its key', async () => {
-    const { pid, taskId } = await jobTask();
-    expect((await post(admin, `/projects/${pid}/tasks/${taskId}/case-keys`, FILE)).statusCode).toBe(200);
+  it('sends frozen diagnostic references only on the authenticated Gym export', async () => {
+    const { pid, taskId, templateId } = await jobTask();
+    const keyUrl = `/projects/${pid}/tasks/${taskId}/case-keys`;
+    const upload = await post(admin, keyUrl, { fileName: FILE.fileName, content: keysFile([{ ...KEYS[0], diagnostic_references: PRIVATE_REF }, KEYS[1]]) });
+    expect(upload.statusCode, upload.body).toBe(200);
+    expect(upload.json().sha256).toBeNull();
+    expect(upload.body).not.toContain(String(PRIVATE_COUNT));
+    const coverage = await call(app, 'PUT', pm, `/projects/${pid}/tasks/${taskId}/benchmark-coverage`, {
+      expectedVersion: 0,
+      coverage: { schema_id: 'praxis.benchmark-coverage.v1', diagnostic_checks: [CHECK], cases: [{ case_id: 'INV-101', checks: { E09: [{ criterion: CHECK.id }] } }] },
+    });
+    expect(coverage.statusCode, coverage.body).toBe(200);
     const sme = await smeOn(pid, taskId);
     const view = await get(sme, `/me/tasks/${taskId}`);
     // The cases the agent runs: INV-201 is held for the time layer.
     expect(view.json().jobCases).toEqual({ count: 1 });
-    for (const secret of [SECRET_QUEUE, SECRET_REASON, 'caseKeys', 'keys-grader.json']) expect(view.body, secret).not.toContain(secret);
+    for (const secret of [SECRET_QUEUE, SECRET_REASON, 'caseKeys', 'keys-grader.json', 'diagnostic_references', String(PRIVATE_COUNT)]) expect(view.body, secret).not.toContain(secret);
 
     const rev0 = view.json().revision;
     const saved = await call(app, 'PUT', sme, `/me/tasks/${taskId}`, { output: jobOutput(), expectedRevision: rev0, activeSecondsDelta: 5 });
@@ -168,6 +193,10 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     expect(res.json().status, res.body).toBe('ACCEPTED');
 
     const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: taskId }, orderBy: { seq: 'desc' } });
+    const frozen = await db.benchmarkCoverageApproval.findUniqueOrThrow({ where: { recordId: record.id } });
+    expect(frozen.diagnosticReferences).toEqual({ 'INV-101': PRIVATE_REF });
+    expect(JSON.stringify(frozen.content)).not.toContain(String(PRIVATE_COUNT));
+    expect(JSON.stringify(record.output)).not.toContain(String(PRIVATE_COUNT));
     const cases = (record.output as { sections: { cases: { cases: Record<string, any>[] } } }).sections.cases.cases;
     expect(cases.map((c) => c.caseId)).toEqual(['INV-101', 'INV-201']);
     expect(cases[0]).toMatchObject({ change: JOB_CASE_CHANGE, variant: 'I01-01', clock: { now: '2026-12-01T09:30:00' }, expected: { decision: 'route_filing_review', evidenceIds: ['TX1', 'TX2'], criticalControls: ['CF1', 'CF3'], outputs: { decision: 'route_filing_review', not_in_contract: 'x' }, job: { route: 'H02', queue: SECRET_QUEUE, handoffStatus: 'accepted', sample: true, extra: { closure_reason: null } } } });
@@ -197,6 +226,31 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     // The task body (what the agent gets) names no case and no key.
     const task = await db.contentEnvelope.findFirstOrThrow({ where: { recordId: record.id, contentType: 'task' } });
     for (const secret of ['INV-101', SECRET_QUEUE, SECRET_REASON]) expect(JSON.stringify(task.envelope), secret).not.toContain(secret);
+    const gymKey = (await post(admin, '/api-clients', { name: 'RL Gym (TEST)', kind: 'ANVIL' })).json().key;
+    const template = await db.template.findUniqueOrThrow({ where: { id: templateId } });
+    const qualified = await app.inject({ method: 'POST', url: '/api/v1/integrations/anvil/templates/qualifications',
+      headers: { authorization: `Bearer ${gymKey}`, ...idem() },
+      payload: { template_id: template.lineageId, version: template.version, template_version_hash: templateVersionHash(template),
+        status: 'QUALIFIED', receipt_id: 'tq-diagnostic-test', receipt: { rlgym_template_id: 'tpl_diagnostic_test', rlgym_template_version: 1, spec_sha256: 'c'.repeat(64) } },
+    });
+    expect(qualified.statusCode, qualified.body).toBeLessThan(300);
+    const response = await post(pm, `/projects/${pid}/rlgym-exports`);
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json()).not.toHaveProperty('exportSha256');
+    expect(response.json()).not.toHaveProperty('authoringReceiptSha256');
+    expect(response.json().receipt.receiptSha256).toBeNull();
+    expect(response.body).not.toContain(String(PRIVATE_COUNT));
+    expect(response.body).not.toContain('diagnostic_references');
+    const { export_sha256, tasks, ...root } = exports[0]!;
+    expect(export_sha256).toBe(jcsSha256({ ...root, tasks }));
+    expect(tasks).toMatchObject([{ task_cases: env.envelope, diagnostic_references: { 'INV-101': PRIVATE_REF } }]);
+    const audit = await db.auditEvent.findFirstOrThrow({ where: { entityId: pid, action: 'project.exported_to_rlgym' } });
+    expect(audit.after).not.toHaveProperty('exportSha256');
+    expect(JSON.stringify(audit.after)).not.toContain(String(PRIVATE_COUNT));
+    const read = await app.inject({ method: 'GET', url: `/api/v1/content/by-hash/${env.sha256}`, headers: { authorization: `Bearer ${gymKey}` } });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.body).not.toContain(String(PRIVATE_COUNT));
+    expect(read.body).not.toContain('diagnostic_references');
   });
 
   it('without keys the task is a fixed-case task, as before: an empty Cases list can’t be submitted', async () => {

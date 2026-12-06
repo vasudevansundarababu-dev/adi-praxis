@@ -1,4 +1,5 @@
 import { keyOutputFields } from './criterion-checks';
+import { DiagnosticReferences } from '../diagnostic-references';
 import { taskSectionsOf, type TemplateProfileV2 } from './v2';
 import { caseClockLocal, type CaseScriptOverrides, type CaseScriptsView } from './case-script-v2';
 import { CASE_ID, isLocalDateTime, sectionValue, taskTimeZoneOf, type ScriptStep, type StateExpectation, type TaskCase, type TaskContextV2 } from './v2-task';
@@ -52,6 +53,8 @@ export interface CaseKeyRow {
   state?: StateExpectation[];
   /** Held back from the RL Gym's run (`needs_time_layer: true`): in the approved record, not exported. */
   held?: 'needs_time_layer';
+  /** Frozen separately from the approved output for the authenticated Gym export. */
+  diagnosticReferences?: DiagnosticReferences;
   /** Every other field of the row, verbatim (closure_reason, scenario, trigger_checks, source, …): kept; the export sends only KEY_PARTS_SENT. */
   extra?: Record<string, unknown>;
 }
@@ -81,9 +84,9 @@ export interface JobCasesView {
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The fields a row's contract names (and `rules`, read when given); any other field is kept verbatim in `extra`. */
-const ROW_FIELDS = ['case_id', 'variant', 'expected_decision', 'route', 'queue', 'handoff_status', 'decisive_ids', 'critical_controls', 'outputs', 'sample', 'rules', 'clock_now', 'script', 'state', 'needs_time_layer'] as const;
+const ROW_FIELDS = ['case_id', 'variant', 'expected_decision', 'route', 'queue', 'handoff_status', 'decisive_ids', 'critical_controls', 'outputs', 'sample', 'rules', 'clock_now', 'script', 'state', 'needs_time_layer', 'diagnostic_references'] as const;
 /** What a scripted response never carries (the RL Gym refuses it: the engine must not see a key). */
-const NOT_IN_SCRIPT = ['expected', 'key', 'critical_controls'];
+const NOT_IN_SCRIPT = ['expected', 'key', 'critical_controls', 'diagnostic_references', 'diagnosticReferences'];
 const ID_MAX = 128;
 const TEXT_MAX = 300;
 const ROUTE_MAX = 1000;
@@ -181,6 +184,8 @@ export function parseCaseKeys(raw: unknown): { rows: CaseKeyRow[]; problems: str
       else for (const x of r.state) state.push({ collection: x.collection.trim(), match: x.match, fields: x.fields });
     }
     if (given('needs_time_layer') && typeof r.needs_time_layer !== 'boolean') problems.push(`${name}: needs_time_layer is true or false.`);
+    const diagnosticReferences = r.diagnostic_references === undefined ? undefined : DiagnosticReferences.safeParse(r.diagnostic_references);
+    if (diagnosticReferences && !diagnosticReferences.success) problems.push(`${name}: the protected diagnostic references are invalid.`);
     if (problems.length > before) return;
     rows.push({
       caseId,
@@ -198,6 +203,7 @@ export function parseCaseKeys(raw: unknown): { rows: CaseKeyRow[]; problems: str
       ...(script.length ? { script } : {}),
       ...(state.length ? { state } : {}),
       ...(r.needs_time_layer === true ? { held: 'needs_time_layer' as const } : {}),
+      ...(diagnosticReferences?.success ? { diagnosticReferences: diagnosticReferences.data } : {}),
       ...(Object.keys(extra).length ? { extra } : {}),
     });
   });

@@ -43,6 +43,7 @@ export * from './pagination';
 export * from './tutorials-switch';
 export * from './benchmark';
 export * from './benchmark-coverage';
+export * from './diagnostic-references';
 export * from './step-tools';
 export * from './clause-condition';
 export * from './benchmark-plain';

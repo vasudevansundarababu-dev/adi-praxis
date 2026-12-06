@@ -1,5 +1,6 @@
 import { BenchmarkCoverageDraft, buildBenchmarkProtocol, CoverageDigest } from '@praxis/shared';
 import { z } from 'zod';
+import { hasProtectedDiagnosticReferences } from './rlgym-export';
 import { jcsSha256 } from './jcs';
 
 const CaseId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,159}$/);
@@ -97,7 +98,7 @@ export function retryPilotExport(built: import('./rlgym-export').BuiltExport, hi
   const receipt = z.object({ pilotPreparation: PilotPreparation }).safeParse(previous.receipt);
   if (!receipt.success) return built;
   const exportId = receipt.data.pilotPreparation.status === 'prepared' ? previous.exportId
-    : `exp-${jcsSha256({ fingerprint, retry_after: previous.exportId }).slice(0, 16)}`;
+    : `exp-${jcsSha256({ ...(hasProtectedDiagnosticReferences(payload) ? { export_id: built.exportId } : { fingerprint }), retry_after: previous.exportId }).slice(0, 16)}`;
   const body: Record<string, unknown> = { ...payload, export_id: exportId };
   const exportSha256 = jcsSha256(body);
   body.export_sha256 = exportSha256;

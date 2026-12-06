@@ -21,6 +21,7 @@ import type { Db, Tx } from '../db';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
+import { CaseDiagnosticReferences, referenceGraderKind, type StoredCaseKeys } from '@praxis/shared';
 import { formV2Of } from '../projects/setup';
 import { KEYS_EDITABLE } from './case-keys';
 
@@ -157,9 +158,24 @@ export async function saveBenchmarkCoverage(tx: Tx, scope: Scope, actor: Actor, 
 }
 
 /** Snapshot staff bindings outside the actor/task output and the historical official rubric. */
-export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskRecord, input: unknown, form: TemplateProfileV2 | null) {
+export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskRecord, input: unknown, form: TemplateProfileV2 | null, keys?: StoredCaseKeys | null) {
   const draft = parseDraft(input);
   const problems = problemsFor(draft, record.output, form);
+  const references = Object.fromEntries((keys?.rows ?? []).flatMap((row) =>
+    row.diagnosticReferences !== undefined ? [[row.caseId, row.diagnosticReferences]] : []));
+  const privateInputs = CaseDiagnosticReferences.safeParse(references);
+  if (!privateInputs.success) problems.push('The protected diagnostic references are invalid.');
+  if (privateInputs.success && Object.keys(privateInputs.data).length) {
+    const declared = new Map(draft.diagnostic_checks.map((check) => [check.id, check.grader.kind]));
+    const caseChecks = new Map(draft.cases.map((entry) => [entry.case_id, new Set(caseReceiptReferences(entry).map((ref) => ref.criterion))]));
+    const activeCases = new Set(keys?.rows.filter((row) => !row.held).map((row) => row.caseId));
+    for (const [caseId, refs] of Object.entries(privateInputs.data)) {
+      if (!form || !activeCases.has(caseId) || Object.entries(refs).some(([id, value]) =>
+        !caseChecks.get(caseId)?.has(id) || declared.get(id) !== referenceGraderKind[value.kind])) {
+        problems.push(`Case ${caseId}: a protected reference needs a matching declared diagnostic in this case’s coverage.`);
+      }
+    }
+  }
   if (problems.length) throw coverageError(problems);
   const revision = await tx.approvedTaskRecord.count({
     where: { taskInstanceId: record.taskInstanceId, seq: { lte: record.seq } },
@@ -194,7 +210,9 @@ export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskReco
     bindings: draft,
   };
   await tx.benchmarkCoverageApproval.create({
-    data: { recordId: record.id, content: content as Json, sha256: jcsSha256(content) },
+    data: { recordId: record.id, content: content as Json, sha256: jcsSha256(content),
+      ...(privateInputs.success && Object.keys(privateInputs.data).length ? { diagnosticReferences: privateInputs.data as Json } : {}),
+    },
   });
   return form ? draft.diagnostic_checks : [];
 }

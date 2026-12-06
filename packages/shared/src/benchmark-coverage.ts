@@ -14,7 +14,7 @@ const Note = z.string().trim().min(1).max(300);
 const Check = z.object({ criterion: Id, block: Id.optional() }).strict();
 const Cohort = z.object({ positive: z.boolean(), check: Check }).strict();
 const Recovery = z.object({ incident: Id, check: Check }).strict();
-const Completion = z.object({ kind: Id, check: Check, source: z.enum(['operation', 'output']).optional() }).strict();
+const Completion = z.object({ kind: Id, check: Check, source: z.enum(['operation', 'output', 'receipt']).optional() }).strict();
 
 const CHECK_METRICS = ['E05', 'E08', 'E09', 'E11', 'E12'] as const;
 const Checks = z.record(z.enum(CHECK_METRICS), z.array(Check).min(1).max(100));

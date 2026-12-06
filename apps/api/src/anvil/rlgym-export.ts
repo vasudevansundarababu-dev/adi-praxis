@@ -19,6 +19,10 @@ import { authoredContent } from '../tasks/profile-output';
 export const RLGYM_EXPORT_SCHEMA = 'rlgym.project-export.v1' as const;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+export function hasProtectedDiagnosticReferences(body: unknown) {
+  return isObj(body) && Array.isArray(body.tasks)
+    && body.tasks.some((task: unknown) => isObj(task) && Object.hasOwn(task, 'diagnostic_references'));
+}
 const snake = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_').toLowerCase();
 /**
  * The RL Gym's project ID for an Authoring project. The RL Gym accepts only `prj_[a-z0-9]{4,40}` (its database check),

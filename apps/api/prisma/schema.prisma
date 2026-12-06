@@ -1117,6 +1117,8 @@ model BenchmarkCoverageApproval {
   recordId String             @id @map("record_id") @db.Uuid
   content  Json
   sha256   String
+  /// Grader-only references from the case keys at approval. Excluded from coverage views and content envelopes.
+  diagnosticReferences Json?  @map("diagnostic_references")
   record   ApprovedTaskRecord @relation(fields: [recordId], references: [id], onDelete: Restrict)
 }
 

@@ -10,7 +10,7 @@ import type { Db, Tx } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand } from '../platform/command';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
-import { buildRlGymExport, exportReceipt, projectIdFromRlGym, rlgymProjectId, rlgymTaskAnswers, rlgymTemplateRef, titleOf, type BuiltExport } from '../anvil/rlgym-export';
+import { buildRlGymExport, exportReceipt, hasProtectedDiagnosticReferences, projectIdFromRlGym, rlgymProjectId, rlgymTaskAnswers, rlgymTemplateRef, titleOf, type BuiltExport } from '../anvil/rlgym-export';
 import { recordReports } from './project-export';
 import { familyCatalog } from '../anvil/edge-family-catalog';
 import { answerProblems } from '../forge/outcome-batches';
@@ -111,18 +111,24 @@ function inRlGym(runs: RlGymProjectExport[]): Set<string> {
 /** The RL Gym's receipt as stored: its counts, blocked tasks and whether it replayed an earlier receipt. */
 function receiptOf(data: Record<string, unknown>, built: BuiltExport) {
   const n = (v: unknown) => (Number.isInteger(v) ? (v as number) : 0);
-  const blocked = (Array.isArray(data.blocked) ? data.blocked : []).flatMap((b) => (isObj(b) && typeof b.task_id === 'string' ? [{ taskId: b.task_id, reason: String(b.reason ?? 'blocked') }] : []));
+  const protectedReferences = hasProtectedDiagnosticReferences(built.body);
+  const blocked = (Array.isArray(data.blocked) ? data.blocked : []).flatMap((b) => (isObj(b) && typeof b.task_id === 'string'
+    ? [{ taskId: b.task_id, reason: protectedReferences ? 'RL Gym blocked this task.' : String(b.reason ?? 'blocked') }] : []));
   const pilot = PilotPreparation.safeParse(data.pilot_preparation);
   const pilotPreparation = built.pilotPreparation ?? (built.body.pilot_protocol
     ? pilot.success ? pilot.data : blockedPilot('RL Gym did not confirm pilot draft preparation.')
     : undefined);
-  return { ...(pilotPreparation ? { pilotPreparation } : {}), new: n(data.new), superseding: n(data.superseding), unchanged: n(data.unchanged), blocked, replayed: data.replayed === true, receiptSha256: typeof data.receipt_sha256 === 'string' ? data.receipt_sha256 : null };
+  const safePilot = protectedReferences && pilotPreparation?.status === 'blocked' ? blockedPilot('RL Gym could not prepare this pilot.') : pilotPreparation;
+  return { ...(safePilot ? { pilotPreparation: safePilot } : {}), new: n(data.new), superseding: n(data.superseding), unchanged: n(data.unchanged), blocked, replayed: data.replayed === true, receiptSha256: !protectedReferences && typeof data.receipt_sha256 === 'string' ? data.receipt_sha256 : null };
 }
 
 const runDto = (r: RlGymProjectExport, all: RlGymProjectExport[] = []) => ({
-  authoringReceiptSha256: (r.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null,
+  ...(!hasProtectedDiagnosticReferences(r.body) ? {
+    authoringReceiptSha256: (r.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null,
+    exportSha256: r.exportSha256,
+  } : {}),
   taskAnswers: rlgymTaskAnswers(r, all),
-  id: r.id, exportId: r.exportId, exportSha256: r.exportSha256, reason: r.reason, tasks: r.tasks, notSent: r.notSent, outcome: r.outcome, httpStatus: r.httpStatus, requestId: r.requestId, receipt: r.receipt, error: r.error, createdAt: r.createdAt.toISOString() });
+  id: r.id, exportId: r.exportId, reason: r.reason, tasks: r.tasks, notSent: r.notSent, outcome: r.outcome, httpStatus: r.httpStatus, requestId: r.requestId, receipt: r.receipt, error: r.error, createdAt: r.createdAt.toISOString() });
 
 const needDto = (n: SmeNeed, title: string | null) => ({ id: n.id, taskId: n.taskInstanceId, taskTitle: title, kind: n.kind, content: n.content, state: n.state, mergedIntoId: n.mergedIntoId, rejectReason: n.rejectReason, summary: n.summary, studioItemId: n.studioItemId, studioState: n.studioState, sentAt: n.sentAt?.toISOString() ?? null, createdAt: n.createdAt.toISOString() , studioDetail: n.studioDetail});
 
@@ -490,6 +496,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         return { projectId: p.id, built, result, workspace };
       },
       async ({ tx, actor, audit }, { built, result, projectId, workspace }) => {
+        const protectedReferences = hasProtectedDiagnosticReferences(built.body);
         const receipt = result.ok ? receiptOf(result.data, built) : null;
         const run = await tx.rlGymProjectExport.create({
           data: {
@@ -506,11 +513,17 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
             outcome: result.ok ? 'received' : result.kind,
             httpStatus: result.httpStatus,
             requestId: result.requestId,
-            ...(result.ok ? { receipt: receipt as Prisma.InputJsonValue } : { error: { code: result.code, message: result.message } as Prisma.InputJsonValue }),
+            ...(result.ok ? { receipt: receipt as Prisma.InputJsonValue } : { error: (protectedReferences
+              ? { code: 'GYM_EXPORT_FAILED', message: 'RL Gym could not receive this export.' }
+              : { code: result.code, message: result.message }) as Prisma.InputJsonValue }),
             requestedById: actor.userId,
           },
         });
-        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: { runId: run.id, workspace, exportId: run.exportId, exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null, outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt } : { error: result.code }) } });
+        await audit({ entityType: 'Project', entityId: projectId, action: 'project.exported_to_rlgym', after: {
+          runId: run.id, workspace, exportId: run.exportId,
+          ...(!protectedReferences ? { exportSha256: run.exportSha256, authoringReceiptSha256: (run.authoringReceipt as { receipt_sha256?: string } | null)?.receipt_sha256 ?? null } : {}),
+          outcome: run.outcome, tasks: built.tasks.length, notSent: built.notSent.length, requestId: run.requestId, ...(result.ok ? { receipt } : { error: protectedReferences ? 'GYM_EXPORT_FAILED' : result.code }),
+        } });
         return { status: 201, body: runDto(run, await tx.rlGymProjectExport.findMany({ where: { clientId: actor.clientId, projectId } })) };
       },
     );

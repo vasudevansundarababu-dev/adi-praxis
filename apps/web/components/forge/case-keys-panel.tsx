@@ -7,7 +7,7 @@ import { mutate } from '@/lib/client-api';
 /** D-194: the summary of a job task's case keys (never a row's values). */
 export interface CaseKeysSummary {
   fileName: string;
-  sha256: string;
+  sha256: string | null;
   loadedAt: string;
   loadedById: string;
   dataset: { alias: string; version: number };
@@ -101,7 +101,7 @@ export function CaseKeysPanel({ projectId, taskId, initial }: { projectId: strin
           </dd>
           <dt className="text-fg-muted">File</dt>
           <dd>
-            {k.fileName} (SHA-256 {k.sha256.slice(0, 12)}…), loaded {new Date(k.loadedAt).toLocaleString('en-US')}
+            {k.fileName}{k.sha256 ? ` (SHA-256 ${k.sha256.slice(0, 12)}…)` : ''}, loaded {new Date(k.loadedAt).toLocaleString('en-US')}
           </dd>
         </dl>
       ) : (

@@ -60,7 +60,8 @@ export function caseKeysSummary(keys: StoredCaseKeys | null) {
   if (!keys) return null;
   const decisions: Record<string, number> = {};
   for (const r of keys.rows) decisions[r.decision] = (decisions[r.decision] ?? 0) + 1;
-  return { fileName: keys.fileName, sha256: keys.sha256, loadedAt: keys.loadedAt, loadedById: keys.loadedById, dataset: keys.dataset, count: keys.rows.length, samples: keys.rows.filter((r) => r.sample).length, held: keys.rows.length - runCaseCount(keys), decisions };
+  const sha256 = keys.rows.some((row) => row.diagnosticReferences !== undefined) ? null : keys.sha256;
+  return { fileName: keys.fileName, sha256, loadedAt: keys.loadedAt, loadedById: keys.loadedById, dataset: keys.dataset, count: keys.rows.length, samples: keys.rows.filter((r) => r.sample).length, held: keys.rows.length - runCaseCount(keys), decisions };
 }
 
 const refuse = (message: string, problems: string[]) => new AppError(422, 'CASE_KEYS_INVALID', message, { problems: problems.slice(0, MAX_LISTED), more: Math.max(0, problems.length - MAX_LISTED) });
@@ -82,8 +83,9 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
   const sha = createHash('sha256').update(body.content, 'utf8').digest('hex');
   const prev = storedCaseKeysOf(t.caseKeys);
   if (prev?.sha256 === sha) {
-    await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.case_keys_unchanged', after: { projectId, fileName: body.fileName, sha256: sha, cases: prev.rows.length } });
-    return { ...caseKeysSummary(prev)!, unchanged: true, extraFields: [] as string[], scriptsFromDataset: false, scriptsSetAside: 0 };
+    const summary = caseKeysSummary(prev)!;
+    await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.case_keys_unchanged', after: { projectId, fileName: body.fileName, sha256: summary.sha256, cases: prev.rows.length } });
+    return { ...summary, unchanged: true, extraFields: [] as string[], scriptsFromDataset: false, scriptsSetAside: 0 };
   }
   let raw: unknown;
   try {
@@ -116,8 +118,8 @@ export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, task
     entityType: 'TaskInstance',
     entityId: t.id,
     action: 'task.case_keys_loaded',
-    ...(prev ? { before: { fileName: prev.fileName, sha256: prev.sha256, cases: prev.rows.length } } : {}),
-    after: { projectId, fileName: keys.fileName, sha256: sha, cases: summary.count, samples: summary.samples, held: summary.held, dataset: keys.dataset, extraFields: parsed.extraFields, ...(bound?.caseScripts ? { scriptsFromDataset: true, scriptsSetAside: timeLayer.scriptsSetAside } : {}) },
+    ...(prev ? { before: { fileName: prev.fileName, sha256: caseKeysSummary(prev)!.sha256, cases: prev.rows.length } } : {}),
+    after: { projectId, fileName: keys.fileName, sha256: summary.sha256, cases: summary.count, samples: summary.samples, held: summary.held, dataset: keys.dataset, extraFields: parsed.extraFields, ...(bound?.caseScripts ? { scriptsFromDataset: true, scriptsSetAside: timeLayer.scriptsSetAside } : {}) },
   });
   return { ...summary, unchanged: false, extraFields: parsed.extraFields, scriptsFromDataset: !!bound?.caseScripts, scriptsSetAside: timeLayer.scriptsSetAside };
 }

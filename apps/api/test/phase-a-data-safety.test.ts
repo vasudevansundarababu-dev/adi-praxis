@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -12,13 +13,50 @@ import { db } from './helpers';
 const DIR = path.resolve(import.meta.dirname, '../prisma/migrations');
 const PHASE_A = readdirSync(DIR).filter((d) => /^\d{14}_/.test(d) && d >= '20261208000000');
 
+const COVERAGE_TENANCY_MIGRATION = '20261220000000_benchmark_coverage_tenancy';
+const COVERAGE_TENANCY_SHA256 = '36fe812a5eeeeefbb31855ea70173d7e2922233a3992b3c721b2b8b2c53598b3';
+
+// This migration fills only the two new tenant columns from their parents, then
+// requires matching tenant IDs wherever the previous foreign keys matched IDs alone.
+const COVERAGE_TENANCY_STATEMENTS = [
+  `UPDATE "BenchmarkCoverageDraft" AS coverage
+SET "client_id" = task."client_id"
+FROM "TaskInstance" AS task
+WHERE task."id" = coverage."task_id";`,
+  `UPDATE "BenchmarkCoverageApproval" AS coverage
+SET "client_id" = record."client_id"
+FROM "ApprovedTaskRecord" AS record
+WHERE record."id" = coverage."record_id";`,
+  `ALTER TABLE "BenchmarkCoverageDraft"
+  ALTER COLUMN "client_id" SET NOT NULL,
+  DROP CONSTRAINT "BenchmarkCoverageDraft_task_id_fkey",
+  ADD CONSTRAINT "BenchmarkCoverageDraft_task_id_client_id_fkey"
+    FOREIGN KEY ("task_id", "client_id") REFERENCES "TaskInstance" ("id", "client_id")
+    ON DELETE CASCADE ON UPDATE CASCADE;`,
+  `ALTER TABLE "BenchmarkCoverageApproval"
+  ALTER COLUMN "client_id" SET NOT NULL,
+  DROP CONSTRAINT "BenchmarkCoverageApproval_record_id_fkey",
+  ADD CONSTRAINT "BenchmarkCoverageApproval_record_id_client_id_fkey"
+    FOREIGN KEY ("record_id", "client_id") REFERENCES "ApprovedTaskRecord" ("id", "client_id")
+    ON DELETE RESTRICT ON UPDATE CASCADE;`,
+];
+
 describe('Phase A migrations keep existing data', () => {
   afterAll(async () => db.$disconnect());
 
   it('are additive only', () => {
     expect(PHASE_A.length).toBeGreaterThanOrEqual(4);
     for (const d of PHASE_A) {
-      const sql = readFileSync(path.join(DIR, d, 'migration.sql'), 'utf8').replace(/--.*$/gm, '');
+      const source = readFileSync(path.join(DIR, d, 'migration.sql'), 'utf8');
+      let sql = source.replace(/--.*$/gm, '');
+      if (d === COVERAGE_TENANCY_MIGRATION) {
+        // Pin the entire file, including the transaction and trigger restoration.
+        expect(createHash('sha256').update(source).digest('hex'), d).toBe(COVERAGE_TENANCY_SHA256);
+        for (const statement of COVERAGE_TENANCY_STATEMENTS) {
+          expect(sql, d).toContain(statement);
+          sql = sql.replace(statement, '');
+        }
+      }
       expect(sql, d).not.toMatch(/^\s*(UPDATE|DELETE|TRUNCATE)\b|\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bRENAME\b|\bALTER\s+COLUMN\b/im);
       // A dropped check constraint is only ever re-added wider in the same migration.
       for (const m of sql.matchAll(/DROP CONSTRAINT "([^"]+)"/g)) expect(sql, `${d}: ${m[1]}`).toMatch(new RegExp(`ADD CONSTRAINT "${m[1]}"`));

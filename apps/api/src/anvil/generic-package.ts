@@ -1,10 +1,11 @@
-import { agentGraphProjection, agentProjection, type TemplateProfile, WorkflowGraph } from '@praxis/shared';
+import { agentGraphProjection, agentProjection, coveredCaseValues, followUpsOf, type BenchmarkDiagnostic, type TemplateProfile, WorkflowGraph } from '@praxis/shared';
 import type { ApprovedTaskRecord, Template } from '@prisma/client';
 import { jcs, jcsBytes, JcsError, jcsSha256, sha256Hex } from './jcs';
 import { caseSelectorOf } from '../tasks/task-service';
 import { jointHashes, jointTemplateSpec, type JointTemplateSpec } from './joint-template';
 import { declaredToolIds, TOOL_UNDECLARED, undeclaredTools, undeclaredToolMessage } from './tool-binding';
 import { writeZip } from './zip';
+import { benchmarkPrivatePart } from './benchmark';
 
 /**
  * Generic authored-task export package for Anvil (`praxis.authored-task-export.v1`; Anvil's generic export API and
@@ -103,6 +104,15 @@ export function actorProjection(form: Record<string, unknown>, authored: Record<
   const sections: Record<string, unknown> = {};
   for (const s of (form.sections as { key: string; fields?: Field[] }[]) ?? []) {
     const v = publicFields(s.fields ?? [], source[s.key] ?? {});
+    // D-016: a procedure step's conditional follow-ups reach the agent with the step (only when a step has any, so
+    // packages without them keep their exact bytes).
+    if (s.key === 'S5' && Array.isArray(v.steps) && isObj(source.S5) && Array.isArray(source.S5.steps)) {
+      const raw = (source.S5.steps as unknown[]).filter(isObj);
+      v.steps = (v.steps as Record<string, unknown>[]).map((step, i) => {
+        const f = followUpsOf(raw[i]);
+        return f.length ? { ...step, followUps: f } : step;
+      });
+    }
     if (Object.keys(v).length) sections[s.key] = v;
   }
   const header = isObj(authored.header) ? authored.header : {};
@@ -138,6 +148,12 @@ function selectorBlock(input: PackageInput, authored: Record<string, unknown>): 
   const [sectionKey, fieldKey] = sel.source.split('.');
   const s = sectionKey ? sections[sectionKey] : undefined;
   const authoredValue = isObj(s) && fieldKey ? s[fieldKey] : undefined;
+  // KYC Judgment v1 §16: a stratified selector (one task for every value) carries the task's covered list.
+  if (sel.strategy === 'stratified') {
+    const values = coveredCaseValues(sel, authored);
+    if (!values?.length) return { problem: { code: 'GENERIC_CASE_SELECTOR_MISSING', message: `The task covers no ${sel.field} value: choose at least one in ${sel.source}.` } };
+    return { fields: { case_selector: { field: sel.field, values, strategy: 'stratified' } } };
+  }
   const slot = isObj(input.record.input) && isObj(input.record.input.slot) ? input.record.input.slot : {};
   // A slot made for another selector field (the template changed under it) is a conflict, never ignored.
   if (isObj(slot.case) && slot.case.field !== sel.field) return { problem: { code: 'GENERIC_CASE_SELECTOR_MISMATCH', message: `The task's slot is for ${String(slot.case.field)}, but its template selects tasks by ${sel.field}.` } };
@@ -330,12 +346,18 @@ export function buildGenericPackages(inputs: PackageInput[], scope: { projectId:
  */
 export const TASK_PACKAGE_SCHEMA = 'praxis.authored-task-package.v1' as const;
 
-export function buildTaskPackage(input: PackageInput, revision: number): { package: Record<string, unknown>; packageSha256: string; bytes: Buffer } | PackageProblem {
+export function buildTaskPackage(input: PackageInput, revision: number, benchmark: unknown = null, clauses: Record<string, unknown>[] = [], diagnostics: readonly BenchmarkDiagnostic[] = []): { package: Record<string, unknown>; packageSha256: string; bytes: Buffer } | PackageProblem {
   const t = taskFiles(input);
   if ('code' in t) return t;
   const entry = t.entry as { template: unknown; form: { sha256: string }; agent_mode: unknown; review: unknown };
   const form = t.form as { profileId?: unknown; version?: unknown };
   const tools = declaredToolIds(t.spec.execution);
+  const authored = t.privateRef.authored as { sections?: Record<string, unknown> };
+  const s7 = authored.sections?.S7;
+  // Add reporting-only rows to the legacy private package, after public projection and validation.
+  const privateRef = diagnostics.length && isObj(s7) && Array.isArray(s7.criteria)
+    ? { ...t.privateRef, authored: { ...authored, sections: { ...authored.sections, S7: { ...s7, diagnostic_checks: diagnostics } } } }
+    : t.privateRef;
   const pkg = {
     schema: TASK_PACKAGE_SCHEMA,
     task_id: input.record.taskInstanceId,
@@ -350,7 +372,10 @@ export function buildTaskPackage(input: PackageInput, revision: number): { packa
     // refused. Forge sends the template's declared tool IDs; a template that declares none sends no list (an empty
     // list would refuse every call).
     actor: tools?.length ? { ...t.actor, tools } : t.actor,
-    private: t.privateRef,
+    // AUTHORING-SPEC 1.6 / 2.4: slice tags, the focused edge case and (sme templates) the slot values. Added only when
+    // present, so packages of other templates keep their bytes and hashes.
+    // E-002: the cited clause versions with their approved conditions, only when there are any (bytes unchanged otherwise).
+    private: { ...privateRef, ...benchmarkPrivatePart(input.template, authored.sections, benchmark), ...(clauses.length ? { clauses } : {}) },
   };
   // RFC 8785 bytes, as every product hashes them. RL Gym's import still re-serialises with Python's encoder, which
   // differs for non-integer numbers (criterion weights such as 0.5); RL Gym is changing to hash the raw body (22 Nov).

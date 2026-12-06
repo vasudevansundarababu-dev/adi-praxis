@@ -53,7 +53,7 @@ describe('joint template object and revocation events', () => {
   let anvilKey: string;
 
   beforeAll(async () => {
-    app = await buildApp({ config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString(), ANVIL_ENVIRONMENT: 'qa', ANVIL_EXPORT_BASE_URL: BASE }), db, pingRedis: async () => true, selectionGate: stubSelectionGate });
+    app = await buildApp({ config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString(), ANVIL_ENVIRONMENT: 'qa', ANVIL_EXPORT_BASE_URL: BASE }), db, pingRedis: async () => true, selectionGate: stubSelectionGate, anvilIdTokenProvider: async () => 'test-identity' });
   });
   beforeEach(async () => {
     await resetDb();
@@ -110,6 +110,26 @@ describe('joint template object and revocation events', () => {
     expect(pub).toMatchObject({ publication_status: 'published', template_sha256: draft.template_sha256, template_version_hash: draft.template_sha256 });
   });
 
+  it('D-178: a Studio skill over 100 characters (the UC1 US draft): the template page\'s blueprint loads and an Admin publishes', async () => {
+    const long = 'AML Level 1 alert triage or investigation experience at a US bank; knows transaction-monitoring scenarios';
+    const fragment = "the bank's escalation matrix and SAR referral routes.";
+    expect(long).toHaveLength(105);
+    const body = proposal();
+    body.skills = { ...body.skills, authoring: { mandatory: [long, fragment], languages: ['en'] } };
+    const p = await anvil('POST', '/proposals', body);
+    expect(p.statusCode, p.body).toBe(201);
+    const id = p.json().data.template_version_id as string;
+    // Stored as Studio sent it.
+    expect((await db.template.findUniqueOrThrow({ where: { id } })).skills).toEqual([long, fragment]);
+    const page = await app.inject({ method: 'GET', url: `/api/v1/templates/${id}/blueprint`, headers: { cookie: admin } });
+    expect(page.statusCode, page.body).toBe(200);
+    expect(page.json().blueprint.catalog.skills).toEqual([long, fragment]);
+    const pub = await app.inject({ method: 'POST', url: `/api/v1/templates/${id}/publish`, headers: { cookie: admin, ...idem() } });
+    expect(pub.statusCode, pub.body).toBe(200);
+    expect(pub.json().status).toBe('PUBLISHED');
+    expect((await app.inject({ method: 'GET', url: `/api/v1/templates/${id}/blueprint`, headers: { cookie: admin } })).statusCode).toBe(200);
+  });
+
   it('refuses identity Anvil may not assign, unknown fields and a wrong wrapper', async () => {
     const bad = { ...proposal(), template_id: randomUUID(), extra: 1, authoring: { form: {} } };
     const r = await anvil('POST', '/validate', bad);
@@ -119,6 +139,55 @@ describe('joint template object and revocation events', () => {
     const noTool = proposal();
     noTool.execution.tools = noTool.execution.tools.slice(1);
     expect((await anvil('POST', '/validate', noTool)).json().data.errors.map((e: { code: string }) => e.code)).toContain('TP_TOOL_SCHEMA_MISSING');
+  });
+
+  it('a form with sections by kind (E-021, D-148): each tool its tools section declares needs its schemas; a worked example must be a complete task', async () => {
+    const { uc2Profile, i01Output } = await import('./e021-fixtures');
+    const id = `anvil-joint-v2-${randomUUID().slice(0, 8)}`;
+    // A plain copy: this proposal carries a v2 form, not the S1–S8 one the helper is typed with.
+    const p = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: { tools: Record<string, unknown>[]; evaluators?: unknown[] } };
+    // D-159: a form with sections by kind carries no template-level evaluator mapping.
+    p.execution.evaluators = [];
+    const example = { ...i01Output(), profile: { id, version: 1, model: 'v2' } };
+    p.authoring = { ...p.authoring, profile: uc2Profile({ profileId: id, catalogWorkflowName: `Joint v2 ${id}` }), examples: [{ name: 'I01 (TEST)', output: example }] };
+    const tool = p.execution.tools[0]!;
+    p.execution.tools = [{ ...tool, id: 'case_manager' }];
+    const missing = (await anvil('POST', '/validate', p)).json().data.errors as { code: string; message: string }[];
+    expect(missing.filter((e) => e.code === 'TP_TOOL_SCHEMA_MISSING').map((e) => e.message)).toEqual(['Tool "route_handoff" is offered by the form but has no schemas in the execution part.']);
+    p.execution.tools = [{ ...tool, id: 'case_manager' }, { ...tool, id: 'route_handoff' }];
+    const ok = await anvil('POST', '/validate', p);
+    expect(ok.json().data.errors ?? []).toEqual([]);
+    // An example missing its cases' keys is not a worked example.
+    const partial = structuredClone(example) as { sections: { cases: { cases: { expected: Record<string, unknown> }[] } } };
+    partial.sections.cases.cases[0]!.expected = { evidenceIds: [], state: [], events: [], criticalControls: [] };
+    p.authoring = { ...p.authoring, examples: [{ name: 'I01 (TEST)', output: partial }] };
+    const bad = (await anvil('POST', '/validate', p)).json().data.errors as { code: string; message: string }[];
+    expect(bad.map((e) => e.code)).toEqual(['TP_EXAMPLE_INVALID']);
+    expect(bad[0]!.message).toContain('I01-01: the expected decision is required');
+  });
+
+  it('D-159: a form with sections by kind carries no evaluator mapping and no federal policies; S1–S8 forms keep theirs', async () => {
+    const { uc2Profile } = await import('./e021-fixtures');
+    const id = `anvil-joint-v2-${randomUUID().slice(0, 8)}`;
+    const base = JSON.parse(JSON.stringify(proposal())) as { authoring: Record<string, unknown>; execution: Record<string, unknown> & { tools: Record<string, unknown>[] } };
+    const tool = base.execution.tools[0]!;
+    const v2 = { ...base, authoring: { profile: uc2Profile({ profileId: id, catalogWorkflowName: `Joint v2 ${id}` }), template: base.authoring.template } };
+    const errors = async (body: object) => ((await anvil('POST', '/validate', body)).json().data.errors ?? []) as { code: string; pointer: string; message: string }[];
+    const exec = { ...base.execution, tools: [{ ...tool, id: 'case_manager' }, { ...tool, id: 'route_handoff' }], evaluators: [] as unknown[] };
+    // None is invented: an empty mapping, or none at all, under execution v1 or v2 (no federal policies, no library binding).
+    expect(await errors({ ...v2, execution: exec })).toEqual([]);
+    const { evaluators: _none, ...noMapping } = exec;
+    expect(await errors({ ...v2, execution: { ...noMapping, schema_version: 'anvil.template-execution.v2' } })).toEqual([]);
+    // Either one would never be used, so it is refused, not ignored.
+    const mapped = await errors({ ...v2, execution: { ...exec, evaluators: [{ criterion_id: 'C1', capability: { id: 'output-reference-v1', version: '1' }, evidence_source: 'output' }] } });
+    expect(mapped.map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/evaluators']]);
+    expect(mapped[0]!.message).toBe('A form with sections by kind grades each task’s own rubric criteria with the RL Gym’s evaluator versions, bound per criterion; a template-level evaluator mapping would never be used.');
+    const federal = await errors({ ...v2, execution: { ...exec, schema_version: 'anvil.template-execution.v2', federalPolicies: [{ id: 'FED-1', version: '1', content_sha256: 'a'.repeat(64), publication_ref: 'TEST' }] } });
+    expect(federal.map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/federalPolicies']]);
+    // S1–S8 forms (KYC) are unchanged: the mapping is required, and execution v2 needs federal policies or a library binding.
+    const kyc = proposal();
+    expect((await errors({ ...kyc, execution: { ...kyc.execution, evaluators: [] } })).map((e) => e.code)).toEqual(['TP_EVALUATOR_KIND_UNKNOWN']);
+    expect((await errors({ ...kyc, execution: { ...kyc.execution, schema_version: 'anvil.template-execution.v2' } })).map((e) => [e.code, e.pointer])).toEqual([['TP_SPEC_SHAPE', '/execution/federalPolicies']]);
   });
 
   it('qualification by (template_id, version, whole hash); revocation envelope: applied once, acknowledged, per-receipt', async () => {

@@ -1,4 +1,5 @@
 import { executableDemoSetup } from '../src/jobs/demo-setup';
+import { APPEND_ONLY_TABLES } from '../src/jobs/grant-app-role';
 import { writeFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +14,7 @@ import { processDomainEvent } from '../src/outbox/dispatcher';
 import { defaultHandlers } from '../src/outbox/handlers';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
+import { SIMILARITY_UNAVAILABLE_ON_CHECK } from '../src/routes/work';
 import { parseCsv } from '../src/routes/tasks';
 import { runChainVerification, verifyApprovedChain, verifyRlChain } from '../src/dataset/verify';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -377,6 +379,7 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
       expect(check.similar[0]).toMatchObject({ flagged: true });
       expect(check.similar[0].score).toBeGreaterThan(0.9);
       expect(JSON.stringify(check.similar)).not.toContain('discretionary trust'); // briefs only, never the other author's text
+      expect(check).not.toHaveProperty('similarityUnavailable'); // D-164: the note appears only when the check could not run
       expect((await submit(b, tb.id)).statusCode).toBe(200);
       const sims = await db.similarityCheck.findMany({ where: { taskInstanceId: tb.id, comparedToId: ta.id } });
       expect(sims.find((s) => s.method === 'EMBEDDING')).toMatchObject({ flagged: true });
@@ -395,6 +398,30 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         const cur = await task(a, t.id);
         const res = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/submit`, headers: { cookie: a.cookie, ...idem() }, payload: { expectedRevision: cur.revision, syntheticDeclaration: true } });
         expect(res.json().error).toBe('SIMILARITY_UNAVAILABLE');
+        expect((await db.taskInstance.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('IN_PROGRESS');
+      } finally {
+        await failing.close();
+      }
+    });
+
+    it('D-164: Run checks still shows the task’s own checks when the embedding service is down, and says so; Submit still waits', async () => {
+      const failing = await buildApp({ config, db, pingRedis: async () => true, google, resolveClientId: async () => clientId, storage: new MemoryStorage(), selectionGate: stubSelectionGate, email, embeddings: { model: 'down', embed: async () => { throw new Error('invalid_grant (TEST)'); } } });
+      try {
+        const projectId = await project('AUTHORING');
+        const a = await expert();
+        await assign(projectId, a);
+        const t = (await myProject(a, projectId)).tasks.find((x: { isOpenSlot: boolean }) => !x.isOpenSlot);
+        await save(a, t.id, { header: { title: 'x' }, body: 'y' });
+        const res = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/check`, headers: { cookie: a.cookie, ...idem() }, payload: {} });
+        expect(res.statusCode).toBe(200);
+        const body = res.json();
+        expect(body.checks.length).toBeGreaterThan(0);
+        expect(body.similar).toEqual([]);
+        expect(body.similarityUnavailable).toBe(SIMILARITY_UNAVAILABLE_ON_CHECK);
+        expect(JSON.stringify(body)).not.toContain('invalid_grant'); // the reason goes to the service log, not to the author
+        const cur = await task(a, t.id);
+        const sub = await failing.inject({ method: 'POST', url: `/api/v1/me/tasks/${t.id}/submit`, headers: { cookie: a.cookie, ...idem() }, payload: { expectedRevision: cur.revision, syntheticDeclaration: true } });
+        expect(sub.json().error).toBe('SIMILARITY_UNAVAILABLE');
         expect((await db.taskInstance.findUniqueOrThrow({ where: { id: t.id } })).status).toBe('IN_PROGRESS');
       } finally {
         await failing.close();
@@ -769,6 +796,8 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
           db.$executeRawUnsafe('GRANT UPDATE ON "ApprovedTaskRecord" TO CURRENT_USER'),
           db.$executeRawUnsafe(sql),
           db.$executeRawUnsafe('REVOKE UPDATE ON "ApprovedTaskRecord" FROM CURRENT_USER'),
+          // The table-wide REVOKE also drops the id-column grant foreign keys need (20260927200000); put it back.
+          db.$executeRawUnsafe('GRANT UPDATE ("id") ON "ApprovedTaskRecord" TO CURRENT_USER'),
           db.$executeRawUnsafe('ALTER TABLE "ApprovedTaskRecord" ENABLE TRIGGER USER'),
         ]);
       }
@@ -784,7 +813,9 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         await expect(db.taskReview.updateMany({ data: { notes: 'x' } })).rejects.toThrow(/append-only|permission denied/);
         expect((await db.approvedTaskRecord.findUniqueOrThrow({ where: { id } })).reviewNotes).toBeNull();
         // Every append-only table has the trigger and no UPDATE/DELETE privilege for the application role.
-        const tables = ['ApprovedTaskRecord', 'AuthoredTaskPackage', 'RlGymProjectExport', 'RlGymReviewBatch', 'RlGymReviewDecision', 'RlGymDecisionDelivery', 'SmeNeed', 'SmeNeedClosure', 'SmeNeedSend', 'RLReviewRecord', 'AuditEvent', 'SelectionDecision', 'TaskReview', 'CandidateStateEvent', 'SmeStanding', 'EarningEntry', 'PartnerFeeEntry', 'PolicyDocumentVersion', 'ProjectRuleSet', 'TaskPolicySnapshot', 'ExtractionSpend', 'ProjectValidationRun', 'UploadedProfile', 'TemplateProposal', 'TemplateQualification', 'AnvilRevocationEvent', 'PolicyRuleAnnotationRevision', 'RubricRecommendationRun', 'RubricCriterionAnnotation', 'RubricTaskSources', 'TutorialSpend'];
+        // The list the application role's grants are revoked from (grant-app-role): it must be exactly the tables with the
+        // trigger, so a new append-only table can't be left with UPDATE/DELETE for the app role (PolicyQuestionAnswer was).
+        const tables: string[] = [...APPEND_ONLY_TABLES];
         const triggers = await db.$queryRaw<{ t: string }[]>`SELECT c.relname AS t FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE g.tgname LIKE '%_append_only'`;
         expect(triggers.map((x) => x.t).sort()).toEqual([...tables].sort());
         // Grants are revoked (the local superuser bypasses grants, so the triggers above are what stop it here).
@@ -796,7 +827,7 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         // a column; without the id grant every insert that references it fails on Cloud SQL (QA, 14 Nov 2026:
         // ExtractionJob -> PolicyDocumentVersion). The local superuser hides this, so check the grant itself.
         const referenced = await db.$queryRaw<{ t: string }[]>`SELECT DISTINCT c.relname AS t FROM pg_constraint k JOIN pg_class c ON c.oid = k.confrelid WHERE k.contype = 'f' AND c.relname = ANY(${tables})`;
-        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'PolicyDocumentVersion', 'SelectionDecision']);
+        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'PolicyDocumentVersion', 'RunReviewBatch', 'SelectionDecision', 'StudioDatasetVersion']);
         for (const { t } of referenced) {
           const cols = await db.$queryRaw<{ c: string }[]>`SELECT column_name AS c FROM information_schema.column_privileges WHERE table_name = ${t} AND privilege_type = 'UPDATE'`;
           expect(cols.map((x) => x.c), t).toEqual(['id']);
@@ -856,6 +887,16 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         expect(rec).toMatchObject({ taskMode: 'ANNOTATION', inputSource: 'API', authorTaskIndex: null, input: { case_id: 'X-1', text: 'Customer note' }, output: { answer: 'Escalate for review' } });
         const l = (await get(admin, `/dataset/records/${rec.id}/lineage`)).json();
         expect(l.inputProvider).toMatchObject({ kind: 'API', itemCount: 1, apiClient: { name: 'Bank intake system', kind: 'CLIENT_API' } });
+      });
+
+      it('D-121: searches the records by number, id, workflow or source hash', async () => {
+        const { records } = await acceptedRecords(2);
+        const ids = (q: string) => get(admin, `/dataset/records?q=${encodeURIComponent(q)}`).then((r) => r.json().items.map((x: { id: string }) => x.id));
+        expect(await ids(String(records[1]!.seq))).toEqual([records[1]!.id]);
+        expect(await ids(records[0]!.id.toUpperCase())).toEqual([records[0]!.id]);
+        expect(await ids(records[1]!.contentHash.slice(0, 12))).toEqual([records[1]!.id]);
+        expect(await ids(records[0]!.workflow.slice(1, 6).toUpperCase())).toEqual(records.map((r) => r.id));
+        expect(await ids('no such workflow')).toEqual([]);
       });
 
       it('lists and exports read-only in chain order; RL Gym reads with its key, others cannot', async () => {

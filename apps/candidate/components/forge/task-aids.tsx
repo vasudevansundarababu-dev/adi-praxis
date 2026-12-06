@@ -12,6 +12,8 @@ import { HelpMascot } from './help-mascot';
  */
 type Turn = { role: 'user' | 'assistant'; text: string };
 export type AidsFor = 'author' | 'reviewer';
+/** E-027 §2 (D-170): the tab open on the tabbed task screen, which it announces as `praxis:task-tab`. */
+export type OpenTab = { key: string; title: string; instruction: string };
 
 /** The tutorial card: a playable video for .mp4/.webm/.mov, a link for any other address, or a note when none. */
 export function TutorialCard({ tutorial, onClose }: { tutorial: Tutorial | null | undefined; onClose?: () => void }) {
@@ -80,7 +82,7 @@ export function TutorialCard({ tutorial, onClose }: { tutorial: Tutorial | null 
 }
 
 /** The Help drawer: a note on what it does, suggested questions, the conversation, and a box to ask. */
-export function HelpDrawer({ endpoint, kind, onClose }: { endpoint: string; kind: AidsFor; onClose: () => void }) {
+export function HelpDrawer({ endpoint, kind, onClose, tab = null }: { endpoint: string; kind: AidsFor; onClose: () => void; tab?: OpenTab | null }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState('');
   const [pending, setPending] = useState(false);
@@ -109,7 +111,7 @@ export function HelpDrawer({ endpoint, kind, onClose }: { endpoint: string; kind
     const history = turns.slice(-10);
     setTurns([...turns, { role: 'user', text }]);
     setQuestion('');
-    const r = await call<{ answer: string }>('POST', endpoint, { question: text.slice(0, 1000), history });
+    const r = await call<{ answer: string }>('POST', endpoint, { question: text.slice(0, 1000), history, ...(tab ? { section: tab.key } : {}) });
     setPending(false);
     if (r.ok && r.data) setTurns((t) => [...t, { role: 'assistant', text: r.data!.answer }]);
     else {
@@ -131,6 +133,11 @@ export function HelpDrawer({ endpoint, kind, onClose }: { endpoint: string; kind
         </button>
       </header>
       <p className="px-4 pt-3 text-xs text-fg-muted">Answers questions about this task and its form only. It explains and gives examples; you write the task.</p>
+      {tab && (
+        <p className="px-4 pt-2 text-xs" data-help-tab={tab.key}>
+          <span className="font-medium">On this tab: {tab.title}.</span> {tab.instruction}
+        </p>
+      )}
       <div className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
         {turns.map((t, i) => (
           <div key={i} className={t.role === 'user' ? 'ml-6 rounded-lg bg-primary px-3 py-2 text-on-primary' : 'mr-6 rounded-lg border border-line px-3 py-2'}>
@@ -209,6 +216,18 @@ export function TaskAids({ taskId, kind, tutorial, initial = null }: { taskId: s
   const [showTutorial, setShowTutorial] = useState(initial === 'tutorial');
   const [showHelp, setShowHelp] = useState(initial === 'help');
   const endpoint = kind === 'reviewer' ? `/me/reviews/${taskId}/help` : `/me/tasks/${taskId}/help`;
+  // E-027 §2 (D-170): the tabbed task screen says which tab is open, and its Help (AI) button opens this drawer.
+  const [tab, setTab] = useState<OpenTab | null>(null);
+  useEffect(() => {
+    const onTab = (e: Event) => setTab((e as CustomEvent<OpenTab>).detail ?? null);
+    const onOpen = () => setShowHelp(true);
+    window.addEventListener('praxis:task-tab', onTab);
+    window.addEventListener('praxis:open-help', onOpen);
+    return () => {
+      window.removeEventListener('praxis:task-tab', onTab);
+      window.removeEventListener('praxis:open-help', onOpen);
+    };
+  }, []);
   return (
     <div className="mb-2">
       <div className="flex justify-end gap-2">
@@ -225,7 +244,7 @@ export function TaskAids({ taskId, kind, tutorial, initial = null }: { taskId: s
       )}
       {showHelp && (
         <HelpBoundary onClose={() => setShowHelp(false)}>
-          <HelpDrawer endpoint={endpoint} kind={kind} onClose={() => setShowHelp(false)} />
+          <HelpDrawer endpoint={endpoint} kind={kind} onClose={() => setShowHelp(false)} tab={tab} />
         </HelpBoundary>
       )}
     </div>

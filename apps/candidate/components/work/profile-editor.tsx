@@ -29,6 +29,9 @@ import {
   AUTHORSHIP_DECLARATION,
   type FieldSuggestion,
   type SuggestionState,
+  optionPlainLabel,
+  type ProcedureStep,
+  type StepFollowUp,
 } from '@praxis/shared';
 import { FieldSuggestionBox, ProvenanceCounts, SectionConfirm, UseAllSuggestions, useSuggestions } from './field-suggestions';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
@@ -38,7 +41,10 @@ import type { TaskView } from '@/lib/work-types';
 import { SubmitPanel } from './submit-panel';
 import { SaveIndicator } from './task-page';
 import { useAutosave } from './use-autosave';
-import { SaveBar } from './save-bar';
+import { ClauseNotes } from './clause-notes';
+import { FieldCoach } from './field-coach';
+import { FollowUpsText, ProcedureTranslator, procedureWarnings, StepFollowUps, StepWarnings } from './step-guide';
+import { FormSaveContext, SaveBar } from './save-bar';
 import { PolicyPicker, type LibraryView } from './policy-picker';
 import { RuleCitationPicker } from './rule-citation-picker';
 import { RubricEditor, SourcePanel, rubricBlockers, useRubricView } from './rubric-editor';
@@ -46,6 +52,19 @@ import { criticalRulesFor } from '@/lib/whole-task-suggestion';
 
 /** RUBRIC_RECOMMENDATIONS_ENABLED: the S4/S7/S8 controls change. Template text always shows public names (D5). */
 const FormV2 = createContext(false);
+/** APR-13d: the template's declared tools; a procedure step's Tool (S5.steps[].tool) is a dropdown of these. */
+const StepTools = createContext<{ id: string; label: string }[] | null>(null);
+const STEP_TOOL_PATH = /^S5\.steps\[\d+\]\.tool$/;
+/** D-016: the task being edited, for the procedure translator. */
+const EditorTaskId = createContext<string | null>(null);
+export const NOT_A_TEMPLATE_TOOL = 'not one of this template’s tools: choose another';
+
+/** The step Tool field as a pick list of the template's tools; a value already saved that is not one of them stays visible, marked. */
+export function stepToolField(field: ItemField, value: unknown, tools: { id: string; label: string }[]): ItemField {
+  const options = tools.map((t) => ({ value: t.id, label: t.label }));
+  if (typeof value === 'string' && value && !tools.some((t) => t.id === value)) options.push({ value, label: `${value} (${NOT_A_TEMPLATE_TOOL})` });
+  return { ...field, type: 'pick_list', options } as ItemField;
+}
 
 /**
  * The Classic editor for any registered template profile (handover v2.1 ch. 04/05): eight sections with progress,
@@ -111,8 +130,11 @@ function Messages({ id, problems }: { id: string; problems: ProfileProblem[] }) 
   );
 }
 
-function FieldControl({ field, value, path, problems, lookup, onChange }: FieldProps) {
+export function FieldControl({ field: given, value, path, problems, lookup, onChange }: FieldProps) {
   const v2 = useContext(FormV2);
+  const stepTools = useContext(StepTools);
+  const field = stepTools?.length && STEP_TOOL_PATH.test(path) && !isArrayType(given.type) ? stepToolField(given, value, stepTools) : given;
+  const coachTaskId = useContext(EditorTaskId);
   const id = domId(path);
   const mine = problems.filter((p) => p.path === path);
   const describedBy = [`${id}-help`, mine.length ? `${id}-problems` : ''].filter(Boolean).join(' ');
@@ -213,16 +235,20 @@ function FieldControl({ field, value, path, problems, lookup, onChange }: FieldP
         <option value="">Choose…</option>
         {(field.options ?? []).map((o) => (
           <option key={o.value} value={o.value}>
-            {o.label}
+            {optionPlainLabel(o)}
           </option>
         ))}
       </select>
     );
   else control = <input {...common} type="text" value={typeof value === 'string' ? value : ''} onChange={(e) => onChange(e.target.value)} className={input} />;
+  // D-027: example text and "Check this" under each top-level free-text field of an editable task.
+  const top = /^(S[1-8])\.([A-Za-z0-9_]+)$/.exec(path);
+  const coach = coachTaskId && top && (field.type === 'text' || field.type === 'long_text') ? <FieldCoach taskId={coachTaskId} section={top[1]!} field={top[2]!} label={field.label} value={typeof value === 'string' ? value : ''} onUse={(t) => onChange(t)} /> : null;
   return (
     <div className="min-w-0">
       {header}
       {control}
+      {coach}
       {example}
       <Messages id={`${id}-problems`} problems={mine} />
     </div>
@@ -237,6 +263,20 @@ function ArrayControl({ field, value, path, problems, lookup, onChange }: FieldP
   const subs = itemFieldsOf(field);
   const mine = problems.filter((p) => p.path === path);
   const required = evaluateRequired(field.required, lookup).required;
+  // D-016: the procedure (S5 steps) gets the tool guide: conditional follow-ups, warnings and the translator.
+  const stepTools = useContext(StepTools);
+  const taskId = useContext(EditorTaskId);
+  const isSteps = path === 'S5.steps' && !!stepTools?.length;
+  const warnings = isSteps ? procedureWarnings(items, stepTools) : [];
+  const offered = new Set((stepTools ?? []).map((t) => t.id));
+  const setItem = (i: number, patch: Record<string, unknown>) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const withChain = (item: Record<string, unknown>, tool: unknown): Record<string, unknown> => {
+    // documents.list → document.read is one step: picking documents.list adds the read as its continuation.
+    if (!isSteps || tool !== 'documents.list' || !offered.has('document.read')) return item;
+    const fus = Array.isArray(item.followUps) ? (item.followUps as StepFollowUp[]) : [];
+    return fus.some((f) => !f.if && f.tools?.includes('document.read')) ? item : { ...item, followUps: [...fus, { tools: ['document.read'] }] };
+  };
+  const fromProposal = (st: ProcedureStep) => ({ ...newItem(field, items), action: st.action, tool: st.tool ?? '', ...(st.failureBehaviour ? { failureBehaviour: st.failureBehaviour } : {}), ...(st.followUps?.length ? { followUps: st.followUps } : {}) });
   return (
     <fieldset className="min-w-0 rounded-md border border-line p-3" aria-describedby={`${id}-help`}>
       <legend className="px-1 text-sm font-medium">
@@ -253,6 +293,7 @@ function ArrayControl({ field, value, path, problems, lookup, onChange }: FieldP
         </details>
       )}
       <Messages id={`${id}-problems`} problems={mine} />
+      {isSteps && taskId && <ProcedureTranslator taskId={taskId} hasSteps={items.length > 0} onApply={(steps, mode) => onChange([...(mode === 'append' ? items : []), ...steps.map(fromProposal)])} />}
       {items.length === 0 && <p className="mt-2 text-sm text-fg-muted">No {noun}s yet. Use “Add {noun}” to create one; it opens its fields here.</p>}
       <ol className="mt-2 space-y-3">
         {items.map((item, i) => {
@@ -272,14 +313,25 @@ function ArrayControl({ field, value, path, problems, lookup, onChange }: FieldP
               <div className="mt-2 grid gap-3 sm:grid-cols-2">
                 {subs.map((sub) => (
                   <div key={sub.key} className={sub.type === 'long_text' || isArrayType(sub.type) || sub.type === 'multi_select' ? 'sm:col-span-2' : ''}>
-                    <FieldControl field={sub} value={item[sub.key]} path={`${itemPath}.${sub.key}`} problems={problems} lookup={sibling} onChange={(v) => onChange(items.map((x, j) => (j === i ? { ...x, [sub.key]: v } : x)))} />
+                    <FieldControl field={sub} value={item[sub.key]} path={`${itemPath}.${sub.key}`} problems={problems} lookup={sibling} onChange={(v) => onChange(items.map((x, j) => (j === i ? (sub.key === 'tool' ? withChain({ ...x, tool: v }, v) : { ...x, [sub.key]: v }) : x)))} />
                   </div>
                 ))}
+                {isSteps && (
+                  <>
+                    {taskId ? <StepFollowUps step={item} index={i} tools={stepTools!} onChange={(fus) => setItem(i, { followUps: fus })} /> : <FollowUpsText step={item} />}
+                    <StepWarnings warnings={warnings.filter((w) => w.step === i && w.code !== 'NO_FINAL_RECOMMEND')} onUseTool={(t) => onChange(items.map((x, j) => (j === i ? withChain({ ...x, tool: t }, t) : x)))} />
+                  </>
+                )}
               </div>
             </li>
           );
         })}
       </ol>
+      {warnings.filter((w) => w.code === 'NO_FINAL_RECOMMEND').map((w, k) => (
+        <p key={k} className="mt-2 rounded-md border border-warning/60 bg-warning/10 p-2 text-xs">
+          {w.message}
+        </p>
+      ))}
       <button type="button" className={`${button} mt-3`} onClick={() => onChange([...items, newItem(field, items)])}>
         Add {noun}
       </button>
@@ -397,6 +449,9 @@ export function ProfileEditor({ task, profile, onSubmitted, initialSection, init
 
   return (
     <FormV2.Provider value={v2}>
+    <FormSaveContext.Provider value={task.readOnly ? null : { state, flush }}>
+    <EditorTaskId.Provider value={task.readOnly ? null : task.id}>
+    <StepTools.Provider value={task.template.stepTools ?? null}>
     <div className="max-w-4xl min-w-0 space-y-4">
       {openLink && <SourcePanel link={openLink} onClose={() => setOpenLink(null)} onOpenInForm={openInForm} />}
       <div className="flex flex-wrap items-center gap-3">
@@ -500,6 +555,7 @@ export function ProfileEditor({ task, profile, onSubmitted, initialSection, init
               </label>
             </div>
           )}
+          {section.key === 'S4' && <ClauseNotes taskId={task.id} />}
           {section.fields.map((f) =>
             slot?.case && slot.case.source === `${section.key}.${f.key}` ? (
               <SelectorField key={f.key} field={f} value={slot.case.value} label={slot.case.label} />
@@ -597,6 +653,9 @@ export function ProfileEditor({ task, profile, onSubmitted, initialSection, init
       </section>
 
     </div>
+    </StepTools.Provider>
+    </EditorTaskId.Provider>
+    </FormSaveContext.Provider>
     </FormV2.Provider>
   );
 }

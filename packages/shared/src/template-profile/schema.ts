@@ -30,6 +30,10 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 export const FIELD_VISIBILITY = ['author_and_agent', 'private_reference', 'private_rubric'] as const;
 export type FieldVisibility = (typeof FIELD_VISIBILITY)[number];
 
+/** E-009 §3.2 field roles (used by v2 forms; contracts-e022 §1). */
+export const PROFILE_FIELD_ROLES = ['objective', 'input', 'fact', 'tool_ref', 'policy_citation', 'procedure', 'decision_right', 'output', 'criterion', 'scoring_rule', 'reference', 'provenance'] as const;
+export type ProfileFieldRole = (typeof PROFILE_FIELD_ROLES)[number];
+
 /** The eight common sections (ch. 04), always in this order. */
 export const PROFILE_SECTIONS = [
   { key: 'S1', title: 'Assignment and brief' },
@@ -76,6 +80,11 @@ export interface TemplateProfileField {
   example?: string;
   required?: RequiredRule;
   visibility?: FieldVisibility;
+  /**
+   * E-009 field role (v2 forms, sections by kind): what the value is for. Metadata, except `output` (D-174, A2): such a
+   * field is the agent's answer form, so the SME never fills it, a task isn't checked for it, and it is never sent.
+   */
+  role?: ProfileFieldRole;
   /** pick_list / multi_select values; tool_call: the allowed tools; evidence_record: the evidence types. */
   options?: PickOption[];
   /** multi_select / tool_call / evidence_record: free entries are allowed (catalogue not yet confirmed). */
@@ -185,6 +194,7 @@ export const TemplateProfileFieldSchema: z.ZodType<TemplateProfileField> = z.laz
       example: z.string().optional(),
       required: RequiredRule.optional(),
       visibility: z.enum(FIELD_VISIBILITY).optional(),
+      role: z.enum(PROFILE_FIELD_ROLES).optional(),
       options: z.array(PickOption).optional(),
       allowCustom: z.boolean().optional(),
       min: z.number().optional(),

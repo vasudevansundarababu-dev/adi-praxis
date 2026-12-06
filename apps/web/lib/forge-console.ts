@@ -27,10 +27,14 @@ export function settingsUpdate(initial: Pick<ForgeSettingsView, 'newFlow' | 'can
 
 export const PROJECT_TABS = [
   { key: 'dashboard', label: 'Dashboard' },
+  // E-021: shown only for a project whose template form declares sections by kind (its setup sections and readiness).
+  { key: 'setup', label: 'Setup' },
   { key: 'people', label: 'Resource assignments' },
   { key: 'tasks', label: 'Tasks' },
   { key: 'policies', label: 'Policies' },
-  { key: 'benchmark', label: 'Benchmark review' },
+  // RL Gym export, SME needs and Benchmark review (AUTHORING-SNAPSHOT 3.4).
+  { key: 'benchmark', label: 'Benchmark' },
+  { key: 'legacy-benchmark', label: 'Benchmark review' },
   { key: 'needs', label: 'SME needs' },
 ] as const;
 export type ProjectTab = (typeof PROJECT_TABS)[number]['key'];
@@ -42,6 +46,14 @@ export function projectTab(v: string | string[] | undefined): ProjectTab {
 }
 
 export const tabHref = (projectId: string, tab: ProjectTab) => (tab === 'dashboard' ? `/projects/${projectId}` : `/projects/${projectId}?tab=${tab}`);
+
+/**
+ * Where the Policies tab sends a policy-library project (KYC Judgment, approval route `review_queue`; D-090): to the
+ * Policy page with its setup checklist and review queue. Every other project keeps the tab (null).
+ */
+export function policiesTabRedirect(projectId: string, approvalRoute: string | undefined | null): string | null {
+  return approvalRoute === 'review_queue' ? `/projects/${projectId}/policy` : null;
+}
 
 /** The seven task statuses as the console shows them (owner, 15 Nov), with the pill tone of the mockup. */
 const TASK_STATUS: Record<string, [string, string]> = {
@@ -162,14 +174,14 @@ export function nextStep(args: {
   return { text: 'Authors are working on their tasks.', href: tabHref(projectId, 'tasks'), link: 'Open tasks →' };
 }
 
-/** Dashboard "Export to RL Gym" row (new RL Gym, part 2). */
-export function exportStatusLine(e: { canExport: boolean; reason: string | null; connected: boolean; runs: { outcome: string; createdAt: string }[] } | null): string {
+/** Dashboard "Export to RL Gym" row. */
+export function exportStatusLine(e: { canExport: boolean; reason: string | null; runs: { kind: string; createdAt: string }[] } | null): string {
   if (!e) return '—';
-  if (!e.connected) return 'Not connected · RL Gym isn’t connected yet';
-  const last = e.runs.find((r) => r.outcome === 'received');
-  if (last) return `Exported ${fmtWhen(last.createdAt)}${e.canExport ? ' · can be re-exported' : ''}`;
-  if (e.canExport) return 'Not exported · ready to export the approved tasks so far';
-  return `Not exported · ${e.reason ? e.reason.replace(/\.$/, '') : 'not open yet'}`;
+  const last = e.runs.find((r) => r.kind === 'EXPORT');
+  if (last) return `Exported ${fmtWhen(last.createdAt)}${e.canExport ? ' · can be exported again' : ''}`;
+  if (e.canExport) return 'Not exported · ready: all tasks are approved';
+  const why = e.reason ? e.reason.replace(/^Export opens/, 'opens').replace(/\.$/, '') : 'not open yet';
+  return `Not exported · ${why}`;
 }
 
 // ── Assign screen ──
@@ -436,3 +448,11 @@ export function reviewTrail(v: {
   return steps;
 }
 
+/** The latest Validate (or export) result that covers this approved record. */
+export function latestValidation<T extends { results: { recordId: string }[] }>(runs: T[], recordId: string): { run: T; result: T['results'][number] } | null {
+  for (const run of runs) {
+    const result = run.results.find((r) => r.recordId === recordId);
+    if (result) return { run, result };
+  }
+  return null;
+}

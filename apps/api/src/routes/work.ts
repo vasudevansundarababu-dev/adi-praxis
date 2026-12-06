@@ -1,5 +1,10 @@
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
+import { caseScriptOverridesOf, storedCaseKeysOf } from '@praxis/shared';
+import { jobCasesView } from '../tasks/case-keys';
 import { Prisma } from '@prisma/client';
+import { taskShapeProblemsV2 } from '@praxis/shared';
+import { formV2Of, setupState } from '../projects/setup';
+import { taskContextV2 } from '../projects/task-context';
 import { CAPPED_TASK_STATUSES, identityEligible, OPEN_TASK_STATUSES, SaveTaskRequest, SubmitTaskRequest } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -25,8 +30,31 @@ import { profileSaveProblems, shownExportStatus } from '../tasks/profile-output'
 import { tutorialOf } from '../forge/tutorial';
 import { servedTutorial } from '../forge/tutorial-video/service';
 import { normaliseRubricOutput, rubricSubmitChecks } from '../tasks/rubric/service';
+import { jointTemplateSpec } from '../anvil/joint-template';
+import { declaredToolIds } from '../anvil/tool-binding';
+import { orderedTools, toolOptionLabel } from '@praxis/shared';
 
 const IdParams = z.object({ id: z.string().uuid() });
+
+/** D-164: what "Run checks" says when the duplicate check's embedding call fails (Submit still waits for it). */
+export const SIMILARITY_UNAVAILABLE_ON_CHECK =
+  'The duplicate check is unavailable right now, so similar tasks are not shown. Your other checks ran. Your work is saved; submitting waits until the duplicate check is back.';
+
+/**
+ * The template's declared tools as dropdown choices, in the tool guide's order and labelled "<purpose> — <tool>"
+ * (D-016), or null when it declares none. A tool outside the guide keeps its ID (and effect when stated).
+ */
+function stepToolsOf(template: Parameters<typeof jointTemplateSpec>[0]): { id: string; label: string }[] | null {
+  const spec = jointTemplateSpec(template);
+  const ids = spec ? declaredToolIds(spec.execution) : null;
+  if (!ids?.length) return null;
+  const tools = (spec!.execution as { tools?: { id?: unknown; effect?: unknown }[] }).tools ?? [];
+  return orderedTools(ids).map((id) => {
+    const effect = tools.find((x) => x?.id === id)?.effect;
+    const label = toolOptionLabel(id);
+    return { id, label: label !== id ? label : typeof effect === 'string' && effect ? `${id} (${effect})` : id };
+  });
+}
 
 /** What still stands between this candidate and the project's tasks (SPEC FLOW 3, candidate login step 4). */
 type Step = { step: 'identity' | 'account' | 'accept' | 'onboarding' | 'eligibility' | 'not_assigned' | 'terms'; message: string; href: string | null };
@@ -36,6 +64,7 @@ type Step = { step: 'identity' | 'account' | 'accept' | 'onboarding' | 'eligibil
  * (as SME) in Resource assignments. Then being assigned is the selection: no identity check, no selection or
  * onboarding gate, and tasks come only from the PM (no pulling).
  */
+
 export async function directWork(tx: Db | Tx, u: { id: string; clientId: string }, projectId: string) {
   if (!(await forgeSettings(tx, u.clientId)).newFlow) return false;
   return directlyAssignedSme(tx, u.id, projectId);
@@ -147,6 +176,9 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const template = await templateRef(db, t.project.templateId);
     const checks = t.checks as StoredChecks | null;
+    // E-021: a template whose form declares sections by kind: the form itself and what the project offers to link to.
+    const sectionsForm = t.taskType === 'AUTHORING' ? await formV2Of(db, t.project.template) : null;
+    const taskContext = sectionsForm ? await taskContextV2(db, t.clientId, t.project, sectionsForm) : null;
     const review = t.reviews[0];
     return {
       ...taskSummary(t),
@@ -179,7 +211,16 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         coverageDimensions: template.coverageDimensions,
         edgeCases: template.edgeCases,
         collectionSchema: template.collectionSchema,
+        // APR-13d: the tool IDs a procedure step may name (the S5 step Tool dropdown), or null when none are declared.
+        stepTools: stepToolsOf(t.project.template),
       },
+      sectionsForm,
+      taskContext,
+      // D-194: a job task (its cases are the queue): how many cases its case keys hold, never a key's value. D-198: with the
+      // time layer, which cases too (ids and the dataset's variants), so the SME can open each case's timeline.
+      jobCases: sectionsForm ? jobCasesView(storedCaseKeysOf(t.caseKeys), taskContext) : null,
+      // D-198: a PM's script for a case of this task, which the agent gets in place of the dataset's (a script, never a key).
+      caseScriptOverrides: sectionsForm ? Object.fromEntries(Object.entries(caseScriptOverridesOf(t.caseScriptOverrides)).map(([id, o]) => [id, { script: o.script, at: o.at }])) : null,
       input: t.input,
       output: t.quarantinedAt ? null : t.output,
       coverageTags: t.coverageTags,
@@ -237,20 +278,28 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
       if (t.taskType === 'AUTHORING') {
-        allowEditor(t.project,'CLASSIC');
+        // D-156: a task in the template's own sections has one editor (the sections editor), whatever the project's
+        // authoring experience; Classic or Chatbot applies to the S1–S8 form only. The authorship agreement applies to all.
+        if (!formV2) allowEditor(t.project,'CLASSIC');
         if (t.project.authoringExperience && chatOf(t).consent?.version !== AUTHORSHIP_VERSION) throw new AppError(409,'AUTHORSHIP_CONSENT_REQUIRED','Accept the human-authorship terms before editing.');
       }
       const ctx = await workContext(tx, selectionGate, actor.smeUserId, t.projectId);
       if (!ctx.ok) outstanding(ctx);
       if (!['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status)) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
       if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused. Your work is saved; you can continue when it resumes.');
-      const shape = t.taskType === 'AUTHORING' ? profileSaveProblems(t.project.template, req.body.output) : [];
+      // E-021 §3.5 step 3: task authoring opens when every project-level section of the setup passes.
+      if (formV2) {
+        const setup = await setupState(tx, t.clientId, t.project);
+        if (setup.model === 'v2' && !setup.ready) throw new AppError(409, 'PROJECT_NOT_READY', 'Task authoring opens when the project’s setup is finished (the PM’s Setup tab). Nothing you wrote is lost.', { waitingFor: setup.waitingFor });
+      }
+      const shape = t.taskType === 'AUTHORING' ? (formV2 ? taskShapeProblemsV2(formV2, req.body.output) : profileSaveProblems(t.project.template, req.body.output)) : [];
       if (shape.length) throw new AppError(422, 'INVALID_PROFILE_OUTPUT', 'This draft does not match the template profile.', { problems: shape });
       const locked = t.taskType === 'AUTHORING' ? caseLockProblem(t.input, req.body.output) : null;
       if (locked) throw new AppError(422, 'CASE_SELECTOR_LOCKED', locked);
       // D9 (flag on): a mapped criterion's evaluator and version always come from the template (correct values unchanged).
-      const output = rubricEnabled && t.taskType === 'AUTHORING' ? normaliseRubricOutput(t, req.body.output) : req.body.output;
+      const output = rubricEnabled && t.taskType === 'AUTHORING' && !formV2 ? normaliseRubricOutput(t, req.body.output) : req.body.output;
       const now = new Date();
       const { count } = await tx.taskInstance.updateMany({
         where: { id: t.id, revision: req.body.expectedRevision },
@@ -274,16 +323,27 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
   });
 
   // W06: run every automated check now (no state change) and show the closest existing tasks' briefs.
+  // D-164 (UC2–UC4 rehearsal): the duplicate check's embedding is a model call. When it fails, the task's own checks
+  // still come back, with a plain note that the duplicate check is unavailable. Submitting still waits for it.
   app.post('/me/tasks/:id/check', { config: { access: 'candidate', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const ev = await evaluateTask(db, t, { rubricChecks: rubricEnabled, suggestionChecks: suggestionsEnabled });
     let similar: { brief: string | null; score: number; flagged: boolean }[] = [];
+    let similarityUnavailable: string | undefined;
     if (t.taskType === 'AUTHORING' && t.output) {
-      const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, embedding: await embeddings.embed(ev.text), coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
-      const others = await db.taskInstance.findMany({ where: { id: { in: matches.map((m) => m.taskId) } }, select: { id: true, input: true } });
-      similar = matches.map((m) => ({ brief: ((others.find((o) => o.id === m.taskId)?.input ?? {}) as { slot?: { brief?: string } }).slot?.brief ?? null, score: Math.round(Math.max(m.embeddingScore, m.structuredScore) * 100) / 100, flagged: m.flagged }));
+      const embedding = await embeddings.embed(ev.text).catch((err: unknown) => {
+        // The reason only (never the request): an expired sign-in or quota, for whoever runs the service.
+        req.log.warn({ taskId: t.id, reason: err instanceof Error ? err.message.slice(0, 300) : 'unknown' }, 'duplicate check unavailable: the embedding call failed');
+        similarityUnavailable = SIMILARITY_UNAVAILABLE_ON_CHECK;
+        return null;
+      });
+      if (embedding) {
+        const matches = await findSimilar(db, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold, limit: 3 });
+        const others = await db.taskInstance.findMany({ where: { id: { in: matches.map((m) => m.taskId) } }, select: { id: true, input: true } });
+        similar = matches.map((m) => ({ brief: ((others.find((o) => o.id === m.taskId)?.input ?? {}) as { slot?: { brief?: string } }).slot?.brief ?? null, score: Math.round(Math.max(m.embeddingScore, m.structuredScore) * 100) / 100, flagged: m.flagged }));
+      }
     }
-    return { checks: ev.checks, flags: ev.flags, similar };
+    return { checks: ev.checks, flags: ev.flags, similar, ...(similarityUnavailable ? { similarityUnavailable } : {}) };
   });
 
   app.post('/me/tasks/:id/submit', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams, body: SubmitTaskRequest } }, async (req, reply) => {

@@ -180,6 +180,16 @@ export function isEarlierDefault(d: CriterionDefault | null | undefined, item: R
 }
 
 /**
+ * Owner, 27 Nov 2026 ("SME only judges"): a criterion still exactly as the template's defaults filled it reads "Draft
+ * from template: check and adjust" until its author accepts it as is or edits any part of it.
+ */
+export function isUntouchedDefault(d: CriterionDefault | null | undefined, item: Record<string, unknown>): boolean {
+  if (!d || item.id !== d.id || item.defaultAccepted === true) return false;
+  const keys = SHELL_FILL_KEYS.filter((k) => (d as unknown as Record<string, unknown>)[k] !== undefined);
+  return keys.length > 0 && keys.every((k) => sameFill(k, item[k], (d as unknown as Record<string, unknown>)[k]));
+}
+
+/**
  * The template values the editor merges into an item on open (D22 shell criteria, D28 untouched earlier defaults):
  * exactly the fill keys of the server's seed, or null when the item keeps its own values.
  */

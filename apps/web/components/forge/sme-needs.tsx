@@ -1,6 +1,6 @@
 'use client';
 
-import { NEED_KIND_LABEL, NEED_KINDS, type NeedDto, type NeedKind } from '@praxis/shared';
+import { NEED_KIND_LABEL, LEGACY_NEED_KINDS, type NeedDto, type NeedKind } from '@praxis/shared';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
 
@@ -19,7 +19,7 @@ function CloseNeed({ projectId, need, onDone }: { projectId: string; need: NeedD
   const [error, setError] = useState<string | null>(null);
   const act = async (how: 'reject' | 'resolve') => {
     setError(null);
-    const r = await mutate<NeedDto>('POST', `/projects/${projectId}/needs/${need.id}/${how}`, { reason });
+    const r = await mutate<NeedDto>('POST', `/legacy/projects/${projectId}/needs/${need.id}/${how}`, { reason });
     if (!r.ok) return setError(r.error);
     onDone(r.data!);
   };
@@ -65,7 +65,7 @@ export function SmeNeedsTab({ projectId, initial, connected }: { projectId: stri
   async function send() {
     setPending(true);
     setError(null);
-    const r = await mutate<{ items: NeedDto[] }>('POST', `/projects/${projectId}/needs/send`, { needIds: chosen.map((n) => n.id), summary, ...(neededBy ? { neededBy } : {}) });
+    const r = await mutate<{ items: NeedDto[] }>('POST', `/legacy/projects/${projectId}/needs/send`, { needIds: chosen.map((n) => n.id), summary, ...(neededBy ? { neededBy } : {}) });
     setPending(false);
     if (!r.ok) return setError(r.error);
     replace(r.data!.items);
@@ -159,7 +159,7 @@ export function SmeNeedsTab({ projectId, initial, connected }: { projectId: stri
         <p className="mt-1 text-fg-muted">
           {chosen.length} selected{kinds.size === 1 ? ` · ${NEED_KIND_LABEL[[...kinds][0] as NeedKind]}` : ''}. Studio gets one request with each need as evidence; no names are sent.
         </p>
-        {kinds.size > 1 && <p className="mt-1 text-error">Pick needs of one kind: {NEED_KINDS.map((k) => NEED_KIND_LABEL[k]).join(' and ')} go to Studio separately.</p>}
+        {kinds.size > 1 && <p className="mt-1 text-error">Pick needs of one kind: {LEGACY_NEED_KINDS.map((k) => NEED_KIND_LABEL[k]).join(' and ')} go to Studio separately.</p>}
         <label className="mt-2 block">
           <span className="block font-medium">Summary for Studio</span>
           <textarea className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1" rows={2} maxLength={4000} value={summary} onChange={(e) => setSummary(e.target.value)} />
@@ -196,14 +196,14 @@ export function RaiseNeed({ projectId, taskId, source }: { projectId: string; ta
         onSubmit={async (e) => {
           e.preventDefault();
           setError(null);
-          const r = await mutate('POST', `/projects/${projectId}/needs`, { kind, note, source, ...(taskId ? { taskId } : {}) });
+          const r = await mutate('POST', `/legacy/projects/${projectId}/needs`, { kind, note, source, ...(taskId ? { taskId } : {}) });
           if (!r.ok) return setError(r.error);
           setDone(true);
         }}
       >
         <fieldset className="flex flex-wrap gap-4">
           <legend className="sr-only">Kind of need</legend>
-          {NEED_KINDS.map((k) => (
+          {LEGACY_NEED_KINDS.map((k) => (
             <label key={k} className="inline-flex items-center gap-1.5">
               <input type="radio" name={`need-${source.itemId}`} value={k} checked={kind === k} onChange={() => setKind(k)} />
               {NEED_KIND_LABEL[k]}

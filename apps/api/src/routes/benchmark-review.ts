@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { Actor } from '../auth/actor';
 import type { Db, Tx } from '../db';
 import { jcsSha256 } from '../anvil/jcs';
-import { forgeProjectId } from '../anvil/rlgym-export';
+import { forgeProjectId } from '../anvil/rlgym-legacy-export';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared, runStaffOrServiceCommand } from '../platform/command';
 import type { AuditInput } from '../platform/audit';
@@ -69,7 +69,7 @@ async function reworkForBenchmark(tx: Tx, projectId: string, taskId: string, arg
 export const benchmarkReviewRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null }> = async (app, { db, rlgym }) => {
   // ── RL Gym → ADI Forge: a review batch for a project ──
   // The RL Gym names the project as it was exported (`prj_<32 hex>`); the plain ADI Forge UUID is accepted too.
-  app.post('/projects/:projectId/run-reviews', { config: { access: ANVIL }, bodyLimit: 8 * 1024 * 1024, schema: { tags: ['anvil'], params: z.object({ projectId: z.string().max(64) }), body: z.record(z.string(), z.unknown()) } }, async (req, reply) => {
+  app.post('/legacy/projects/:projectId/run-reviews', { config: { access: ANVIL }, bodyLimit: 8 * 1024 * 1024, schema: { tags: ['anvil'], params: z.object({ projectId: z.string().max(64) }), body: z.record(z.string(), z.unknown()) } }, async (req, reply) => {
     const client = req.apiClient;
     if (!client) throw new AppError(401, 'UNAUTHENTICATED', 'An RL Gym key is required.');
     const parsed = SmeReviewPackage.safeParse(req.body);

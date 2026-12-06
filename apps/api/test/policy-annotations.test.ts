@@ -91,7 +91,8 @@ const BASE = { requirementType: 'obligation', visibility: 'agent_visible', appli
 
 async function addRule(ruleKey: string, requirement: string, quote: string, over: Record<string, unknown> = {}, extra: string[] = []) {
   const citations = [{ fieldPath: 'requirement', role: 'supports', quote }, ...extra.map((fieldPath) => ({ fieldPath, role: fieldPath === 'exceptions' ? 'exception' : 'supports', quote }))];
-  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId, ruleKey, body: { ...BASE, title: ruleKey, requirement, ...over }, citations });
+  // D-180: a typed key is the rule's id exactly as typed; these tests use R- ids.
+  const r = await api(pmCookie).post(`/projects/${projectId}/policy/rules`, { documentVersionId, ruleKey: `R-${ruleKey}`, body: { ...BASE, title: ruleKey, requirement, ...over }, citations });
   expect(r.statusCode, r.body).toBe(201);
   return r.json() as { ruleId: string; ruleKey: string; versionId: string; contentHash: string };
 }

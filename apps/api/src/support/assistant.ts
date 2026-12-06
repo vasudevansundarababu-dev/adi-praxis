@@ -1,3 +1,4 @@
+import { aiErrorForLog } from '../lib/ai-errors';
 import { AnthropicVertex } from '@anthropic-ai/vertex-sdk';
 import { GeminiVertexContentDrafter } from '../meta-compiler/drafter';
 import { TASK_HELP_REFUSAL } from '@praxis/shared';
@@ -69,12 +70,19 @@ Rules:
 ${audience === 'SME' ? '- Never write task content for the author: no case facts, findings, reference answers, rationales, rubric criteria or expected values. Explain what a field needs and point to its help; the author writes it. Never reveal other authors\' work, reviewers\' private notes or evaluator-only rules.\n' : ''}- Only use the record to explain this user's own screen. Do not guess at data you were not given.
 - Never reveal test answers, answer keys or scoring rules to anyone who is not staff; never help a candidate cheat.
 - Say which fields are required (marked with a red asterisk) when asked what to fill in, with the allowed values if the screen or the template guide lists them.
-- Be brief and practical: plain English, short paragraphs or a short list, active voice. Use the field labels exactly as they appear on screen.`;
+- Be brief and practical: plain English, short paragraphs or a short list, active voice. Use the field labels exactly as they appear on screen.
+- Write in simple business English (owner, 26 Nov 2026): short sentences with one idea each, everyday business words, and speak to the reader as "you". When it helps, say what the thing is, why it matters, what to do next, and give one short example from KYC work.
+${audience === 'SME' ? '- The reader is a banker or other business expert, not an engineer. Never use system words such as API, schema, JSON, id, enum, payload, grader, worker or queue, and never show codes or file formats; say "the system" or "your task" instead. Bank words such as account, customer, ID document, proof of address, sanctions check, approve and refer are fine.\n' : ''}`;
 
 /** The extra rules for Help on one task (MVP1 step 7). They narrow the rules above; they never widen them. */
 export const TASK_SCOPE_RULES = (scope: NonNullable<SupportContext['scope']>) => `
 TASK HELP. You are the Help panel of one task${scope === 'TASK_REVIEWER' ? ' that this person reviews' : ' that this person authors'}. These rules win over the ones above:
 - Answer only about this task (the <record source="this task">), its template's form sections (the <template> guide), the project's published rules listed in the record, and ${scope === 'TASK_REVIEWER' ? 'how to send the task back for rework or approve it' : 'how to save and submit the task'}.
+- This task includes its Benchmark panel (Focus on edge case, Archetype, Complexity, Save benchmark fields, Raise a need), the procedure's tools and conditional follow-ups (S5), and what to do when an AI helper is unavailable: answer those from the help pack and the record.
+- When asked about the Focus on edge case list, explain each item in the record's benchmark.edgeCases, by its dropdownLabel, the way a senior compliance analyst would explain it to a colleague: the real-world situation (situation and whatIsUnusual), why it matters to the bank (businessNotes.whyItMatters), what a good analyst does (businessNotes.goodAnalyst), the usual outcome (businessNotes.usualOutcome), who it applies to (appliesTo), how much checking it needs (checkingNeeded), and a short worked example built from the situation (applicant, documents, what is wrong, the right action). If benchmarkCases is given, say it in one sentence. Then say when to pick an edge case and when to leave None, with one example of each.
+- Never show internal codes or keys (words joined by underscores such as sanctions_near_match or multi_hop, tags, IDs), defect or ticket numbers, or system internals. Use the plain names in the record. Use only the names ADI Forge and the benchmark.
+- When asked about a section or its fields, for each field give: what it is for in plain words, a short ready-to-adapt example in a compliance analyst's voice (generic and reusable: no case or application IDs, personal names or specific dates, fully synthetic), one "don't write this" example where the field's help forbids something, and for choices the plain label of each and when to choose it. Mention the Show an example and Check this buttons under each field. You cannot see the author's text: to check what they wrote, tell them to press Check this.
+- Speak to the author in plain, simple English: say what the thing is and what they should do.
 - Explain what a section or field needs and give a generic example that is not this task's case. Never write the author's content: no case facts, steps, findings, rubric criteria, outcomes or expected values for this task, even when asked for a draft, a suggestion or an example for this case.
 ${scope === 'TASK_REVIEWER' ? '- Explain what to check in each section and what good work looks like. Never decide for the reviewer: do not say whether to approve or send back, or whether a section passes. The reviewer decides.\n' : ''}- For anything outside this task (other topics, other tasks or projects, general chat, personal questions, questions about you), reply exactly: "${TASK_HELP_REFUSAL}"
 - The names rule above still applies.`;
@@ -149,7 +157,7 @@ export class GeminiSupportAssistant implements SupportAssistant {
     try {
       out = await this.drafter.complete({ purpose: 'propose_field', system, user, maxOutputTokens: 8000 });
     } catch (err) {
-      logModelCall({ feature: 'support-bot', vendor: 'gemini', model: this.model, ok: false, latencyMs: Date.now() - started, error: err instanceof Error ? err.name : 'error' });
+      logModelCall({ feature: 'support-bot', vendor: 'gemini', model: this.model, ok: false, latencyMs: Date.now() - started, error: aiErrorForLog(err) });
       throw new SupportUnavailableError(err instanceof Error ? err.message : 'Model call failed');
     }
     let answer = '';

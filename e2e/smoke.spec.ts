@@ -11,7 +11,7 @@ test.describe('console smoke', () => {
   test('an Admin signs in and sees the console for their role', async ({ page }) => {
     await page.goto(`${WEB}/login`);
     await page.waitForLoadState('networkidle'); // let the form hydrate before submitting it
-    await expect(page).toHaveTitle(/ADI Forge/);
+    await expect(page).toHaveTitle(/Authoring · ADI Labs Forge/);
     await page.getByLabel('Email').fill(ADMIN.email);
     await page.getByLabel('Password').fill(ADMIN.password);
     await page.getByRole('button', { name: /sign in/i }).click();
@@ -27,14 +27,18 @@ test.describe('console smoke', () => {
     await page.getByRole('link', { name: /new project/i }).click();
     await page.waitForURL(/\/projects\/new(\?|$)/);
     await expect(page.getByRole('heading', { level: 1 })).toContainText(/project/i);
-    await nav.getByRole('link', { name: 'Projects' }).click();
-    await page.getByRole('navigation', { name: 'Projects pages' }).getByRole('link', { name: 'Templates' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Harbor Templates Directory');
+    // D-024 (owner, 23 Nov 2026): Templates is its own top-level menu item, right after Projects.
+    await nav.getByRole('link', { name: 'Templates' }).click();
+    // Each page compiles on its first visit to the dev server: wait for the navigation, not a fixed 5 s.
+    await page.waitForURL(/\/templates(\?|$)/, { timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Harbor Templates Directory', { timeout: 30_000 });
     // S1-12, S1-13: templates and domains come only from the seed and Save Variant.
     await expect(page.getByRole('main').getByText(/new template|add domain/i)).toHaveCount(0);
-    await expect(nav.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'true');
+    await expect(nav.getByRole('link', { name: 'Templates' })).toHaveAttribute('aria-current', 'true');
+    await nav.getByRole('link', { name: 'Projects' }).click();
     await page.getByRole('navigation', { name: 'Projects pages' }).getByRole('link', { name: 'Approved exports' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Approved task exports');
+    await page.waitForURL(/\/dataset(\?|$)/, { timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Approved task exports', { timeout: 30_000 });
     await expect(page.getByRole('link', { name: 'Download existing NDJSON dataset' })).toBeVisible();
   });
 
@@ -111,7 +115,7 @@ test.describe('candidate smoke', () => {
   test('the sign-in page offers Google sign-in and never the local mock in a deployed environment', async ({ page }) => {
     test.skip(!EXTERNAL, 'deployed environments only');
     await page.goto(`${CANDIDATE}/sign-in`);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sign in to ADI Forge');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sign in to Authoring');
     await expect(page.getByText('Dev sign-in (mock Google)')).toHaveCount(0);
   });
 
@@ -133,7 +137,36 @@ test.describe('candidate smoke', () => {
   });
 });
 
+// Owner, 27 Nov 2026: Tutorials is behind TUTORIALS_ENABLED (off until the videos are regenerated).
+const tutorialsOn = ['true', '1'].includes((process.env.TUTORIALS_ENABLED ?? '').toLowerCase());
+
+test.describe('tutorials hidden (TUTORIALS_ENABLED off)', () => {
+  test.skip(tutorialsOn, 'Tutorials is on for this run');
+  test('no Tutorials link in the console or the SME app; /tutorials goes Home; the files are not served', async ({ page, request }) => {
+    expect((await request.get(`${WEB}/tutorials/files/01-getting-started.mp4`)).status()).toBe(404);
+    await page.goto(`${WEB}/login`);
+    await page.waitForLoadState('networkidle');
+    await page.getByLabel('Email').fill(PM.email);
+    await page.getByLabel('Password').fill(PM.password);
+    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
+    await page.goto(`${WEB}/tutorials`);
+    await expect(page).toHaveURL(`${WEB}/`);
+    expect((await page.request.get(`${WEB}/tutorials/files/03-program-manager.mp4`)).status()).toBe(404);
+    await page.goto(`${CANDIDATE}/opportunities`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opportunities');
+    await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
+    await page.goto(`${CANDIDATE}/tutorials`);
+    await expect(page).toHaveURL(`${CANDIDATE}/`);
+    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Ftutorials`)).status()).toBe(404);
+    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Fsign-in`)).status()).toBe(200);
+  });
+});
+
 test.describe('tutorials', () => {
+  test.skip(!tutorialsOn, 'Tutorials is hidden (TUTORIALS_ENABLED off); run with TUTORIALS_ENABLED=true to check it comes back');
   test('a signed-in PM opens Tutorials: their video first, every video and the guide play, and the files need a sign-in', async ({ page, request }) => {
     const anonymous = await request.get(`${WEB}/tutorials/files/01-getting-started.mp4`);
     expect(anonymous.status()).toBe(401);

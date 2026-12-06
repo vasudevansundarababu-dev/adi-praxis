@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeProjectFigures,
+  CreateJobDescriptionRequest,
   effectiveCoverage,
   filterProblems,
   SEED_DEMOGRAPHIC_ATTRIBUTES,
+  SKILL_MAX_CHARS,
   submitProblems,
+  TemplateFields,
+  UpdateJobDescriptionRequest,
   workingDays,
   type ProjectForSubmit,
   type SubmitContext,
@@ -134,5 +138,19 @@ describe('submit validation', () => {
   });
   it('the target must cover the required edge cases', () => {
     expect(submitProblems({ ...valid, distinctTarget: 1, maxPerExpert: 1, coverageQuotas: { cells: [], edgeCases: [{ name: 'PEP link', quota: 3 }] } }, ctx).problems.join()).toMatch(/at least 3/);
+  });
+});
+
+describe('D-178: job descriptions and template fields take a skill of up to 300 characters', () => {
+  const jd = { title: 'AML L1 analyst (TEST)', responsibilities: 'Triage synthetic alerts.', wagePerTask: 10, wageCurrency: 'USD', locationType: 'REMOTE' as const };
+  it('a job description keeps a template skill over 100 characters; one over the limit is refused', () => {
+    const long = 'x'.repeat(105);
+    expect(CreateJobDescriptionRequest.safeParse({ ...jd, skills: [long] }).success).toBe(true);
+    expect(UpdateJobDescriptionRequest.safeParse({ skills: [long] }).success).toBe(true);
+    expect(CreateJobDescriptionRequest.safeParse({ ...jd, skills: ['x'.repeat(SKILL_MAX_CHARS + 1)] }).success).toBe(false);
+  });
+  it('template fields take the same limit', () => {
+    expect(TemplateFields.partial().safeParse({ skills: ['x'.repeat(SKILL_MAX_CHARS)] }).success).toBe(true);
+    expect(TemplateFields.partial().safeParse({ skills: ['x'.repeat(SKILL_MAX_CHARS + 1)] }).success).toBe(false);
   });
 });

@@ -120,6 +120,29 @@ describe('M2 FLOW 1: project creation', () => {
       expect(res.json().demographicFilters).toEqual(FILTERS);
     });
 
+    it('D-161: a test project is chosen when the project is created, audited, and never changed by an edit', async () => {
+      const plain = await draft();
+      expect(plain.testOnly).toBe(false);
+      const rehearsal = await draft({ testOnly: true });
+      expect(rehearsal.testOnly).toBe(true);
+      expect((await get(pm, `/projects/${rehearsal.id}`)).json().testOnly).toBe(true);
+      const created = await db.auditEvent.findFirstOrThrow({ where: { entityId: rehearsal.id, action: 'project.created' } });
+      expect(created.after).toMatchObject({ testOnly: true });
+      // An edit may resend the same value (the whole form) ...
+      const same = await patch(pm, `/projects/${rehearsal.id}`, { testOnly: true, description: 'Rehearsal' });
+      expect(same.statusCode, same.body).toBe(200);
+      expect(same.json()).toMatchObject({ testOnly: true, description: 'Rehearsal' });
+      // ... but never change it, either way.
+      for (const [p, to] of [[rehearsal, false], [plain, true]] as const) {
+        const res = await patch(pm, `/projects/${p.id}`, { testOnly: to, description: 'Changed' });
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().error).toBe('TEST_PROJECT_FIXED');
+        const row = await db.project.findUniqueOrThrow({ where: { id: p.id } });
+        expect(row.testOnly).toBe(!to);
+        expect(row.description).not.toBe('Changed');
+      }
+    });
+
     it('submits a complete draft to READY_FOR_STAFFING', async () => {
       const p = await draft({ ...complete, jobDescriptionId: jdId });
       const res = await post(pm, `/projects/${p.id}/submit`);

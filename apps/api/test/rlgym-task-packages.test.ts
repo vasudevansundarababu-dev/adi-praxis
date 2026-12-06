@@ -239,6 +239,40 @@ describe('packages stored on approval and served to the RL Gym', () => {
     expect(JSON.parse((await fetchPackage(after.packageSha256)).body).revision).toBe(2);
   });
 
+  it('adds approved diagnostics only to the private S7 of a legacy successor', async () => {
+    const { packable } = await approvedProject();
+    const original = packable[0]!;
+    const task = await db.taskInstance.findUniqueOrThrow({ where: { id: original.taskInstanceId } });
+    const path = `/projects/${task.projectId}/tasks/${task.id}/benchmark-coverage`;
+    const check = { id: 'diag-verify-party', text: 'Verify the affected synthetic party.', grader: { kind: 'evidence' } };
+    await db.taskInstance.update({ where: { id: task.id }, data: { status: 'REWORK' } });
+    const stage = await call(app, 'PUT', pm, path, {
+      expectedVersion: 0,
+      coverage: {
+        schema_id: 'praxis.benchmark-coverage.v1', environment_version: 'synthetic-kyc@1',
+        diagnostic_checks: [check],
+        cases: [{ case_id: 'synthetic-party', checks: { E08: [{ criterion: check.id }] } }],
+      },
+    });
+    expect(stage.statusCode, stage.body).toBe(200);
+    await db.taskInstance.update({ where: { id: task.id }, data: { status: 'ACCEPTED' } });
+    const reviewer = await createUser(clientId, ['ADMIN']);
+    const accepted = await db.$transaction((tx) => writeApprovedRecord(tx, {
+      taskId: task.id, reviewerId: reviewer.id, reviewNotes: null, duplicateDecision: null, decidedAt: new Date(),
+    }));
+    const [oldPackage, newPackage] = await Promise.all([original, accepted].map(async (r) => JSON.parse(
+      (await db.authoredTaskPackage.findUniqueOrThrow({ where: { recordId: r.id } })).content,
+    )));
+    expect(newPackage.actor).toEqual(oldPackage.actor);
+    expect(newPackage.private.authored.sections.S7).toEqual({
+      ...oldPackage.private.authored.sections.S7, diagnostic_checks: [check],
+    });
+    expect(accepted.output).toEqual(original.output);
+    expect((await post(pm, `${path}/protocol`, {
+      scope: 'pilot', environment_version: 'synthetic-kyc@1', studio_evidence_sha256: 'a'.repeat(64),
+    })).body).toContain(check.id);
+  });
+
   it('storing again is idempotent: the same record keeps its one package', async () => {
     const { packable } = await approvedProject();
     const r = packable[0]!;

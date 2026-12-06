@@ -1,4 +1,11 @@
-import { evaluatorMap, JOINT_TEMPLATE_SPEC, jointToolIds } from '../anvil/joint-template';
+import { evaluatorMap, JOINT_TEMPLATE_SPEC, jointTemplateSpec, jointToolIds } from '../anvil/joint-template';
+import { caseKeysOf, caseScriptOverridesFor, jobView } from './case-keys';
+import { stepToolChecks } from '../anvil/tool-binding';
+import { agentViewV2 } from '@praxis/shared';
+import { formV2Of } from '../projects/setup';
+import { taskChecksV2, taskContextV2 } from '../projects/task-context';
+import { expectedWeightTotal, type WeightTotal } from './rubric/authoring-defaults';
+import { profileFor } from './profile-output';
 import { rubricSubmitChecks } from './rubric/service';
 import { suggestionChecks } from './suggestions/service';
 import type { Prisma, TaskInstance } from '@prisma/client';
@@ -35,14 +42,30 @@ export interface StoredChecks {
 
 export const blocking = (c: TaskCheck) => !c.ok && c.severity !== 'warning';
 
+/** E-021: the text the near-duplicate search compares for a v2 task: its title and agent-visible content. */
+const v2Text = (form: Parameters<typeof agentViewV2>[0], output: unknown) => {
+  const v = agentViewV2(form, output);
+  // D-177: a section's fixed lines (cited rules) count too; a section without them reads exactly as before.
+  return [v.title, ...v.sections.map((x) => [JSON.stringify(x.content), ...(x.lines ?? [])].join('\n'))].join('\n');
+};
+
 /** Every automated check for the task's current output (TASK-KYC section 5), without changing anything. */
-export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 'projectId' | 'taskType' | 'output' | 'input' | 'drafting' | 'revision'>, opts: { rubricChecks?: boolean; suggestionChecks?: boolean } = {}) {
+export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 'projectId' | 'taskType' | 'output' | 'input' | 'drafting' | 'revision'>, opts: { rubricChecks?: boolean; suggestionChecks?: boolean; skipV2Checks?: boolean } = {}) {
   const project = await tx.project.findUniqueOrThrow({ where: { id: task.projectId }, include: { template: true } });
   const template = await templateRef(tx, project.templateId);
   const def = definitionFor(template);
   const output = (task.output ?? {}) as Record<string, unknown>;
   const slot = task.taskType === 'AUTHORING' ? ((task.input as { slot?: SlotRef }).slot ?? null) : null;
-  const checks: TaskCheck[] = [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
+  // E-021: a template whose form declares sections by kind has its own checks, one set per kind; the S1–S8 families below
+  // do not apply to it.
+  const formV2 = task.taskType === 'AUTHORING' ? await formV2Of(tx, project.template) : null;
+  // D-194: a job task is checked with its cases, built from its case keys (server-side; the SME's output has none).
+  // D-198: and each case with its dataset version's clock and v2 script (or the PM's override), as approval records it.
+  const ctxV2 = formV2 && !opts.skipV2Checks ? await taskContextV2(tx, project.clientId, project, formV2) : null;
+  const job = formV2 && ctxV2 ? jobView(formV2, output, await caseKeysOf(tx, task.id), { ctx: ctxV2, overrides: await caseScriptOverridesFor(tx, task.id) }) : null;
+  const checks: TaskCheck[] = formV2
+    ? [...(!job || !ctxV2 ? [] : taskChecksV2(formV2, job.output, ctxV2, job.opts)), ...draftingChecks(task)]
+    : [...coverageChecks(template, slot, output), ...(def.key === 'kyc-onboarding-v1' ? praxisContractChecks(output) : []), ...def.validateSubmission(template, output, slot), ...(task.taskType === 'AUTHORING' ? profileChecks(template, output) : []), ...draftingChecks(task), ...(task.taskType === 'AUTHORING' ? graphChecks(output, project.template) : [])];
   const chat = chatOf(task);
   if (task.taskType === 'AUTHORING' && project.authoringExperience) checks.push({id:'authoring.consent',section:'W06',ok:!!chat.consent && !!chat.humanOnly,message:'Accept human-authorship terms and review this revision before submission'});
   if (chat.humanOnly) checks.push({id:'conversation.authorship',section:'W06',ok:chat.declaration?.revision===task.revision,message:'Confirm human authorship, no external LLM generation and authorised sources for this revision'});
@@ -51,12 +74,19 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
     const policy = await effectivePolicy(tx, project.clientId, task);
     checks.push({ id: 'conversation.policy_version', section: 'W06', ok: chat.policyDigest === (policy?.digest ?? 'none'), message: 'Reconcile conversation against current published project rules' });
   }
-  if (task.taskType === 'AUTHORING' && template.profileId) checks.push(...(await boundRuleChecks(tx, project.clientId, task, output)));
-  if (task.taskType === 'AUTHORING' && project.template.anvilSpec) checks.push(...anvilSpecChecks(project.template.anvilSpec, output));
+  if (task.taskType === 'AUTHORING' && template.profileId && !formV2) checks.push(...(await boundRuleChecks(tx, project.clientId, task, output)));
+  if (task.taskType === 'AUTHORING' && project.template.anvilSpec && !formV2) {
+    // D-029: the S7 weight total from the live template (its field's weightTotal, else its criteria's weights, else none).
+    const form = profileFor({ workflowName: template.workflowName, profileId: template.profileId });
+    const declared = form?.sections.find((s) => s.key === 'S7')?.fields.find((f) => f.type === 'criterion')?.weightTotal;
+    checks.push(...anvilSpecChecks(project.template.anvilSpec, output, expectedWeightTotal((project.template.anvilSpec as { execution?: unknown }).execution, template.profileId, declared)));
+  }
+  // D-016: each procedure step's tool fits its words; referral and findings are conditional; the procedure ends with recommend.
+  if (task.taskType === 'AUTHORING' && project.template.anvilSpec && !formV2) checks.push(...stepToolChecks(jointTemplateSpec(project.template)?.execution, output.sections));
   // RUBRIC_RECOMMENDATIONS_ENABLED: every template criterion present (D8); S4 references from the project library (D6).
-  if (task.taskType === 'AUTHORING' && opts.rubricChecks) checks.push(...(await rubricSubmitChecks(tx, { id: task.id, clientId: project.clientId, projectId: task.projectId, revision: task.revision, output: task.output, taskType: task.taskType, project: { template: project.template } })));
+  if (task.taskType === 'AUTHORING' && opts.rubricChecks && !formV2) checks.push(...(await rubricSubmitChecks(tx, { id: task.id, clientId: project.clientId, projectId: task.projectId, revision: task.revision, output: task.output, taskType: task.taskType, project: { template: project.template } })));
   // FIELD_SUGGESTIONS_ENABLED (owner decision 1): every section confirmed for its current content.
-  if (task.taskType === 'AUTHORING' && opts.suggestionChecks) checks.push(...suggestionChecks({ ...task, clientId: project.clientId, project: { template: project.template } }));
+  if (task.taskType === 'AUTHORING' && opts.suggestionChecks && !formV2) checks.push(...suggestionChecks({ ...task, clientId: project.clientId, project: { template: project.template } }));
   const coverage: CoverageTags | null = task.taskType === 'AUTHORING' ? finalCoverage(slot, output) : null;
   return {
     project,
@@ -65,9 +95,11 @@ export async function evaluateTask(tx: Db | Tx, task: Pick<TaskInstance, 'id' | 
     flags: task.taskType === 'AUTHORING' ? scanForRealData(output) : ([] as DataFlag[]),
     coverage,
     keyInputs: def.keyInputs(output),
-    text: def.canonicalText(output),
+    text: formV2 ? v2Text(formV2, output) : def.canonicalText(output),
     threshold: Number(project.template.similarityThreshold),
     lineageId: project.template.lineageId,
+    // D-146: a template-driven project is its own benchmark context, so near-duplicates are looked for in it alone.
+    similarProjectId: formV2 ? project.id : null,
   };
 }
 
@@ -126,8 +158,8 @@ export async function submitTask(
 }
 
 /** Near-duplicate search for the task's current text; replaces the task's stored similarity rows and embedding. */
-export async function refreshSimilarity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId'>, ev: Pick<Awaited<ReturnType<typeof evaluateTask>>, 'lineageId' | 'coverage' | 'keyInputs' | 'threshold'>, embedding: number[]) {
-  const similar = await findSimilar(tx, { taskId: t.id, lineageId: ev.lineageId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold });
+export async function refreshSimilarity(tx: Tx, t: Pick<TaskInstance, 'id' | 'clientId'>, ev: Pick<Awaited<ReturnType<typeof evaluateTask>>, 'lineageId' | 'similarProjectId' | 'coverage' | 'keyInputs' | 'threshold'>, embedding: number[]) {
+  const similar = await findSimilar(tx, { taskId: t.id, lineageId: ev.lineageId, projectId: ev.similarProjectId, embedding, coverage: ev.coverage, keyInputs: ev.keyInputs, threshold: ev.threshold });
   await storeEmbedding(tx, t.id, embedding);
   await tx.similarityCheck.deleteMany({ where: { taskInstanceId: t.id } });
   await tx.similarityCheck.createMany({
@@ -166,8 +198,8 @@ export async function boundRuleChecks(tx: Db | Tx, clientId: string, task: { id:
  * uses a tool Anvil described with its schemas. Owner, 11 Nov 2026: weights above 0 totalling exactly 100, and 5/2/0
  * descriptions on every criterion.
  */
-export function anvilSpecChecks(anvilSpec: unknown, output: Record<string, unknown>): TaskCheck[] {
-  if ((anvilSpec as { schemaVersion?: unknown }).schemaVersion === JOINT_TEMPLATE_SPEC) return jointSpecChecks(anvilSpec as { execution: Record<string, unknown> }, output);
+export function anvilSpecChecks(anvilSpec: unknown, output: Record<string, unknown>, weightTotal: WeightTotal = { total: 100, source: 'template_field' }): TaskCheck[] {
+  if ((anvilSpec as { schemaVersion?: unknown }).schemaVersion === JOINT_TEMPLATE_SPEC) return jointSpecChecks(anvilSpec as { execution: Record<string, unknown> }, output, weightTotal.total);
   const exec = (anvilSpec as { execution?: { evaluatorKinds?: string[]; tools?: { name: string }[] } }).execution ?? {};
   const kinds = new Set(exec.evaluatorKinds ?? []);
   const tools = new Set((exec.tools ?? []).map((t) => t.name));
@@ -202,15 +234,17 @@ export function anvilSpecChecks(anvilSpec: unknown, output: Record<string, unkno
 }
 
 /** Shared weight and 5/2/0 anchor checks (owner, 11 Nov 2026, Anvil Q4). */
-function weightAndAnchorChecks(criteria: { id?: string; weight?: unknown; passCondition?: unknown; partialCredit?: unknown; failCondition?: unknown }[]): TaskCheck[] {
+function weightAndAnchorChecks(criteria: { id?: string; weight?: unknown; passCondition?: unknown; partialCredit?: unknown; failCondition?: unknown }[], expected: number | null = 100): TaskCheck[] {
   const bps = criteria.map((c) => (typeof c.weight === 'number' && Number.isFinite(c.weight) ? Math.round(c.weight * 100) : NaN));
   const badWeights = criteria.filter((c, i) => !(bps[i]! > 0) || Math.abs((c.weight as number) * 100 - bps[i]!) > 1e-6);
   const total = bps.reduce((n, b) => n + (Number.isNaN(b) ? 0 : b), 0);
-  const weightsOk = criteria.length > 0 && badWeights.length === 0 && total === 10_000;
+  // D-029: the template's total (or none); legacy Anvil-format templates keep 100.
+  const target = expected === null ? null : Math.round(expected * 100);
+  const weightsOk = criteria.length > 0 && badWeights.length === 0 && (target === null || total === target);
   const text = (v: unknown) => typeof v === 'string' && v.trim() !== '';
   const badAnchors = criteria.filter((c) => !text(c.passCondition) || !text(c.partialCredit) || !text(c.failCondition));
   return [
-    { id: 'anvil.criteria-weights', section: 'S7', ok: weightsOk, message: weightsOk ? 'Every weight is above 0 with at most two decimals, and the weights total exactly 100' : badWeights.length ? `Give criteria ${badWeights.map((c) => c.id ?? '?').join(', ')} a weight above 0 with at most two decimals` : `Weights must total exactly 100 (now ${total / 100})` },
+    { id: 'anvil.criteria-weights', section: 'S7', ok: weightsOk, message: weightsOk ? (target === null ? `Every weight is above 0 with at most two decimals (total ${total / 100})` : `Every weight is above 0 with at most two decimals, and the weights total exactly ${target / 100}`) : badWeights.length ? `Give criteria ${badWeights.map((c) => c.id ?? '?').join(', ')} a weight above 0 with at most two decimals` : `Weights must total exactly ${target! / 100} for this template (now ${total / 100})` },
     { id: 'anvil.criteria-anchors', section: 'S7', ok: badAnchors.length === 0, message: badAnchors.length ? `State the pass condition (5), partial credit (2) and fail (0) for criteria ${badAnchors.map((c) => c.id ?? '?').join(', ')}` : 'Every criterion states full, partial and fail' },
   ];
 }
@@ -221,7 +255,7 @@ function weightAndAnchorChecks(criteria: { id?: string; weight?: unknown; passCo
  * the template's output schema and a private expected value; at least one criterion is critical; recorded calls use
  * tools the execution part declares.
  */
-function jointSpecChecks(spec: { execution: Record<string, unknown> }, output: Record<string, unknown>): TaskCheck[] {
+function jointSpecChecks(spec: { execution: Record<string, unknown> }, output: Record<string, unknown>, expectedTotal: number | null): TaskCheck[] {
   const sections = (output.sections ?? {}) as Record<string, Record<string, unknown> | undefined>;
   type C = { id?: string; evaluatorKind?: unknown; evaluatorVersion?: unknown; weight?: unknown; passCondition?: unknown; partialCredit?: unknown; failCondition?: unknown; critical?: unknown; outputField?: unknown; expectedValue?: unknown };
   const criteria = (Array.isArray(sections.S7?.criteria) ? sections.S7!.criteria : []) as C[];
@@ -238,7 +272,7 @@ function jointSpecChecks(spec: { execution: Record<string, unknown> }, output: R
   // A 0-4 template (execution v3 rubric descriptor, Keystone decision 3) is never scored on KYC's 5/2/0 anchors; its form
   // already requires the level 4, 2 and 0 statements. Weights are still checked.
   const zeroToFour = (spec.execution.rubric as { scale?: unknown } | undefined)?.scale === 'zero_to_four';
-  const weightAnchor = weightAndAnchorChecks(criteria).filter((c) => !(zeroToFour && c.id === 'anvil.criteria-anchors'));
+  const weightAnchor = weightAndAnchorChecks(criteria, expectedTotal).filter((c) => !(zeroToFour && c.id === 'anvil.criteria-anchors'));
   return [
     ...weightAnchor,
     { id: 'anvil.evaluator-binding', section: 'S7', ok: unmapped.length === 0, message: unmapped.length ? `Criteria ${unmapped.map((c) => c.id ?? '?').join(', ')} have no evaluator in this template; use the template’s criterion IDs (${[...map.keys()].join(', ')})` : 'Every criterion has an evaluator in the template' },

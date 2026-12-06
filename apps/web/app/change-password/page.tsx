@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { FullLogo } from '@/components/brand';
+import { PublicPageHelp } from '@/components/support/public-page-help';
 import { SignOutButton } from '@/components/shell-controls';
 import { ChangePasswordForm } from '@/components/users/change-password-form';
 import { getCurrentUser } from '@/lib/api';
@@ -13,7 +14,7 @@ export default async function ChangePasswordPage() {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   return (
-    <main className="dark flex min-h-screen items-center justify-center bg-brand-charcoal px-4 py-10 text-fg">
+    <main className="dark flex min-h-screen items-center justify-center bg-brand-navy px-4 py-10 text-fg">
       <div className="w-full max-w-sm">
         <FullLogo />
         <h1 className="mt-8 text-center text-lg font-semibold">{user.mustChangePassword ? 'Choose your own password' : 'Change password'}</h1>
@@ -32,6 +33,7 @@ export default async function ChangePasswordPage() {
           <SignOutButton />
         </div>
       </div>
+      <PublicPageHelp />
     </main>
   );
 }

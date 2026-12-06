@@ -145,9 +145,44 @@ describe('rule page (PR-M07)', () => {
     expect(a11yProblems(html)).toEqual([]);
   });
 
+  it('D-091: in a review-queue project the rule page has no tick; it shows the next action and sends approval to the queue', () => {
+    const flagged = renderToStaticMarkup(<RuleDetail projectId="p1" d={{ ...d, approvalRoute: 'review_queue', queueFlags: [{ code: 'library_incomplete', message: 'Missing for the policy library: issuer.' }], nextAction: { code: 'fill_library', label: 'Fill in library details', focus: 'library' } }} />);
+    expect(flagged).not.toContain('Apply to project');
+    expect(flagged).toContain('Next action: <strong>Fill in library details</strong>');
+    expect(flagged).toContain('data-fix-link="issuer"'); // owner, 27 Nov 2026: the flag is a "To fix" link to the Issuer field
+    expect(flagged).toContain('Issuer is missing.');
+    expect(flagged).toContain('href="/projects/p1/policy#review-queue"');
+    expect(flagged).toContain('Your confirm in the review queue is the approval.');
+    const ready = renderToStaticMarkup(<RuleDetail projectId="p1" d={{ ...d, approvalRoute: 'review_queue', queueFlags: [], nextAction: { code: 'ready', label: 'Ready to confirm', focus: null } }} />);
+    expect(ready).toContain('Confirm it in the review queue');
+    expect(ready).not.toContain('Apply to project');
+    expect(a11yProblems(flagged)).toEqual([]);
+  });
+
   it('an applied rule shows as applied and offers no AI redefinition', () => {
     const html = renderToStaticMarkup(<RuleDetail projectId="p1" d={{ ...d, state: 'REVIEWED', applied: true, reviewedAt: '2026-11-14T11:00:00Z' }} />);
     expect(html).toContain('Applied to the project (reviewed)');
     expect(html).not.toContain('Define with AI');
+  });
+});
+
+import { byName } from '@/components/policy/rules-table-logic';
+
+describe('rules table: search by rule name (owner, 23 Nov 2026)', () => {
+  const rules = [rule({ ruleId: 'a', ruleKey: 'R-BENEFICIAL-OWNER-IDENTIFICATION-AND-VERI', title: 'Beneficial-owner identification and verification' }), rule({ ruleId: 'b', ruleKey: 'R-BENEFICIAL-OWNERSHIP-EXCLUSIONS', title: 'Beneficial-ownership exclusions' }), rule({ ruleId: 'c', ruleKey: 'R-CIP-ADDRESS', title: 'CIP address' })];
+  it('matches every word in the name or key, in any order and case', () => {
+    expect(byName(rules, 'beneficial').map((r) => r.ruleId)).toEqual(['a', 'b']);
+    expect(byName(rules, 'Exclusions BENEFICIAL').map((r) => r.ruleId)).toEqual(['b']);
+    expect(byName(rules, 'r-cip').map((r) => r.ruleId)).toEqual(['c']);
+    expect(byName(rules, '  ').length).toBe(3);
+    expect(byName(rules, 'payment hold')).toEqual([]);
+  });
+
+  it('shows a labelled search box with a Search button above the filters', () => {
+    const html = renderToStaticMarkup(<RulesTable projectId="p1" documents={[{ id: 'd1', title: 'SEED — Federal KYC policy' }]} rules={rules} />);
+    expect(html).toContain('role="search"');
+    expect(html).toMatch(/Search rule name<\/span><input type="search"/);
+    expect(html).toMatch(/<button type="submit"[^>]*>Search<\/button>/);
+    expect(a11yProblems(html)).toEqual([]);
   });
 });

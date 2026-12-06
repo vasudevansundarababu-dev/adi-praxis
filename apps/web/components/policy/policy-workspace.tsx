@@ -6,9 +6,13 @@ import { useEffect, useState } from 'react';
 import { mutate } from '@/lib/client-api';
 import { elapsed, isActive, pollExtraction, stageLabel } from './extraction-progress';
 import { ClientPager } from '@/components/pager';
+import { EmptyState, TableLoading } from '@/components/table/record-table';
 import { RulesTable } from './rules-table';
+import { AddRuleByHand } from './add-rule';
+import { latestVersions } from './add-rule-logic';
 import type { AnnotatedRow } from './annotation-logic';
 import { MARKING_LABEL, type AnnotationFlag, type MandatoryMarking } from '@praxis/shared';
+import { ShortHash } from '@/components/hash';
 
 export interface DocVersion {
   id: string;
@@ -46,6 +50,9 @@ export interface ExtractionData {
   profile: { id: string; label: string; provider: string; revision: number; source: string } | null;
   available: boolean;
   problems: string[];
+  /** D-089: a requested extraction no worker has taken within a minute. */
+  workerMissing?: boolean;
+  workerMessage?: string;
   budget: { provider: string; ceilingUsd?: number | null; spentUsd?: number; usdPerPage?: number; exhausted?: boolean } | null;
   profiles?: Array<{ id: string; label: string; provider: string; enabled: boolean; isDefault: boolean; revision: number; problems: string[] }>;
   batches: Array<{ id: string; status: string; profileId: string; profileRevision: number; selectionSource: string; parentBatchId: string | null; createdAt: string; jobs: Job[] }>;
@@ -96,6 +103,7 @@ export function PolicyWorkspace(props: { projectId: string; isAdmin: boolean; do
     <div className="mt-6 space-y-6">
       <Documents projectId={props.projectId} data={props.documents} />
       <Extraction projectId={props.projectId} isAdmin={props.isAdmin} data={props.extraction} documents={props.documents} />
+      <AddRuleByHand projectId={props.projectId} documents={latestVersions(props.documents.items)} />
       <section aria-labelledby="rules-h" className="card p-4">
         <h2 id="rules-h" className="font-semibold">
           Rules
@@ -108,7 +116,7 @@ export function PolicyWorkspace(props: { projectId: string; isAdmin: boolean; do
   );
 }
 
-function Documents({ projectId, data }: { projectId: string; data: DocumentsData }) {
+export function Documents({ projectId, data }: { projectId: string; data: DocumentsData }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
@@ -151,6 +159,11 @@ function Documents({ projectId, data }: { projectId: string; data: DocumentsData
         Policy documents
       </h2>
       <p className="text-fg-muted">PDF, Word (.docx), plain text or Markdown, up to {data.maxPages} pages and 10 MB. Each upload is kept as an immutable version; a new upload never changes earlier versions.</p>
+      {data.items.length === 0 && (
+        <div className="mt-3">
+          <EmptyState>No policy document yet. Upload the first one below: a PDF, Word, text or Markdown file.</EmptyState>
+        </div>
+      )}
       {data.items.length > 0 && (
         <>
         <table className="mt-3 w-full text-left">
@@ -178,8 +191,8 @@ function Documents({ projectId, data }: { projectId: string; data: DocumentsData
                     {v.pageCount}
                     {v.pageCountMethod === 'text_estimate' && <span className="text-fg-muted"> (estimated)</span>}
                   </td>
-                  <td className="font-mono text-xs" title={v.sha256}>
-                    {v.sha256.slice(0, 12)}…
+                  <td>
+                    <ShortHash value={v.sha256} label="document SHA-256" />
                   </td>
                 </tr>
               );
@@ -275,7 +288,7 @@ function useLiveExtraction(projectId: string, initial: ExtractionData | null) {
   return { data, active, now, restart: () => setKick((k) => k + 1) };
 }
 
-function Extraction({ projectId, isAdmin, data: initial, documents }: { projectId: string; isAdmin: boolean; data: ExtractionData | null; documents: DocumentsData }) {
+export function Extraction({ projectId, isAdmin, data: initial, documents }:{ projectId: string; isAdmin: boolean; data: ExtractionData | null; documents: DocumentsData }) {
   const router = useRouter();
   const [chosen, setChosen] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -317,7 +330,7 @@ function Extraction({ projectId, isAdmin, data: initial, documents }: { projectI
       </p>
       {!data.available && (
         <div role="status" className="mt-2 rounded border border-warning/40 bg-warning/10 p-2">
-          <strong>Not available.</strong> {data.problems.join(' ')} You can still add rules by hand from pasted text.
+          <strong>Not available.</strong> {data.problems.join(' ')} You can still add rules by hand (Add a rule by hand, below).
         </div>
       )}
       {/* D7 (owner, 15 Nov 2026): no cost or budget figures on project screens; spending moves to an Admin usage page. */}
@@ -337,9 +350,14 @@ function Extraction({ projectId, isAdmin, data: initial, documents }: { projectI
         </fieldset>
       )}
       <Message m={msg} />
-      {live.active && (
+      {live.active && !data.workerMissing && (
         <p role="status" aria-live="polite" className="mt-2 text-fg-muted">
           Extraction in progress — this page updates by itself.
+        </p>
+      )}
+      {data.workerMissing && (
+        <p role="alert" className="mt-2 text-warning">
+          <strong>No worker is running.</strong> {data.workerMessage ?? 'The extraction has not started.'}
         </p>
       )}
       {receipts.total > 0 && (
@@ -428,7 +446,7 @@ const markingText = (c: Record<string, number> | undefined) =>
 /** Published rule-set versions with their rules per marking (mockup step 6, approved 15 Nov 2026). */
 export function PublishedVersions({ items }: { items: PublishedSet[] }) {
   const paged = usePagedRows(items, { param: 'versionsPage' });
-  if (!items.length) return <p className="mt-3 text-fg-muted">No rule set published yet.</p>;
+  if (!items.length) return <div className="mt-3"><EmptyState>No rule set published yet. Press “Publish rule set” above to publish version 1.</EmptyState></div>;
   return (
     <div className="mt-4">
       <h3 className="font-semibold">Published versions</h3>
@@ -451,7 +469,7 @@ export function PublishedVersions({ items }: { items: PublishedSet[] }) {
               </td>
               <td>{s.ruleCount}</td>
               <td className="text-xs">{markingText(s.markingCounts)}</td>
-              <td className="font-mono text-xs">{s.digest.slice(0, 8)}…</td>
+              <td><ShortHash value={s.digest} length={8} label="rule set digest" /></td>
               <td className="text-xs">{new Date(s.createdAt).toISOString().slice(0, 16).replace('T', ' ')}</td>
             </tr>
           ))}
@@ -463,18 +481,19 @@ export function PublishedVersions({ items }: { items: PublishedSet[] }) {
   );
 }
 
-function Publish({ projectId, preview }: { projectId: string; preview: PreviewData | null }) {
+export function Publish({ projectId, preview }:{ projectId: string; preview: PreviewData | null }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const [sets, setSets] = useState<PublishedSet[]>([]);
+  // D-199: null until the list arrives, so the page says it is loading instead of "No rule set published yet."
+  const [sets, setSets] = useState<PublishedSet[] | null>(null);
   const latestVersion = preview?.latest?.version ?? null;
   useEffect(() => {
     let stop = false;
     void fetch(`/api/v1/projects/${projectId}/policy/rule-sets`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((d: { items: PublishedSet[] }) => !stop && setSets(d.items))
-      .catch(() => undefined);
+      .catch(() => !stop && setSets([]));
     return () => {
       stop = true;
     };
@@ -554,7 +573,7 @@ function Publish({ projectId, preview }: { projectId: string; preview: PreviewDa
         Publish rule set
       </button>
       <Message m={msg} />
-      <PublishedVersions items={sets} />
+      {sets === null ? <div className="mt-3"><TableLoading what="published versions" /></div> : <PublishedVersions items={sets} />}
     </section>
   );
 }

@@ -1,11 +1,11 @@
-import type { Prisma, SmeNeed, SmeNeedClosure, SmeNeedSend } from '@prisma/client';
-import { CloseNeedRequest, holdsExport, NeedDto, RaiseNeedRequest, SendNeedsRequest, StaffNeedRequest, type NeedKind, type NeedState } from '@praxis/shared';
+import type { Prisma, LegacySmeNeed, SmeNeedClosure, SmeNeedSend } from '@prisma/client';
+import { CloseNeedRequest, holdsExport, NeedDto, LegacyRaiseNeedRequest, SendNeedsRequest, StaffNeedRequest, type NeedKind, type NeedState } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { jcsSha256 } from '../anvil/jcs';
-import { rlgymProjectId, rlgymTemplateRef } from '../anvil/rlgym-export';
-import type { StudioClient, StudioResult } from '../anvil/studio-client';
+import { rlgymProjectId, rlgymTemplateRef } from '../anvil/rlgym-legacy-export';
+import type { StudioClient, StudioResult } from '../anvil/legacy-studio-client';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCommand, runCommandPrepared } from '../platform/command';
 import { reviewableProject } from './benchmark-review';
@@ -24,7 +24,7 @@ const Params = z.object({ id: z.string().uuid() });
  */
 
 /** Each need's state from its closure and the sends that included it. */
-function states(needs: SmeNeed[], closures: SmeNeedClosure[], sends: SmeNeedSend[]) {
+function states(needs: LegacySmeNeed[], closures: SmeNeedClosure[], sends: SmeNeedSend[]) {
   const closed = new Map(closures.map((c) => [c.needId, c]));
   return needs.map((n) => {
     const mine = sends.filter((s) => s.needIds.includes(n.id)).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
@@ -36,8 +36,8 @@ function states(needs: SmeNeed[], closures: SmeNeedClosure[], sends: SmeNeedSend
   });
 }
 
-async function projectNeeds(db: Db | Tx, clientId: string, projectId: string, where: Prisma.SmeNeedWhereInput = {}) {
-  const needs = await db.smeNeed.findMany({ where: { clientId, projectId, ...where }, orderBy: { createdAt: 'desc' } });
+async function projectNeeds(db: Db | Tx, clientId: string, projectId: string, where: Prisma.LegacySmeNeedWhereInput = {}) {
+  const needs = await db.legacySmeNeed.findMany({ where: { clientId, projectId, ...where }, orderBy: { createdAt: 'desc' } });
   const ids = needs.map((n) => n.id);
   const [closures, sends] = await Promise.all([db.smeNeedClosure.findMany({ where: { needId: { in: ids } } }), db.smeNeedSend.findMany({ where: { projectId, needIds: { hasSome: ids.length ? ids : ['00000000-0000-0000-0000-000000000000'] } } })]);
   return states(needs, closures, sends);
@@ -71,41 +71,41 @@ async function dto(db: Db | Tx, rows: Awaited<ReturnType<typeof projectNeeds>>):
 
 export const smeNeedRoutes: FastifyPluginAsyncZod<{ db: Db; studio: StudioClient | null }> = async (app, { db, studio }) => {
   // ── Author (candidate app): send a need to the PM about my task ──
-  app.post('/me/tasks/:id/needs', { config: { access: 'candidate' }, schema: { tags: ['work'], params: Params, body: RaiseNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
+  app.post('/me/tasks/:id/legacy-needs', { config: { access: 'candidate' }, schema: { tags: ['work'], params: Params, body: LegacyRaiseNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
-      const n = await tx.smeNeed.create({ data: { clientId: t.clientId, projectId: t.projectId, taskId: t.id, kind: req.body.kind, note: req.body.note, raisedByKind: 'AUTHOR', raisedById: actor.smeUserId } });
+      const n = await tx.legacySmeNeed.create({ data: { clientId: t.clientId, projectId: t.projectId, taskId: t.id, kind: req.body.kind, note: req.body.note, raisedByKind: 'AUTHOR', raisedById: actor.smeUserId } });
       await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.need_raised', after: { needId: n.id, kind: n.kind, by: 'AUTHOR' } });
       return { status: 201, body: (await dto(tx, states([n], [], [])))[0]! };
     });
     return reply;
   });
 
-  app.get('/me/tasks/:id/needs', { config: { access: 'candidate' }, schema: { tags: ['work'], params: Params, response: { 200: z.object({ items: z.array(NeedDto) }) } } }, async (req) => {
+  app.get('/me/tasks/:id/legacy-needs', { config: { access: 'candidate' }, schema: { tags: ['work'], params: Params, response: { 200: z.object({ items: z.array(NeedDto) }) } } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     return { items: await dto(db, await projectNeeds(db, t.clientId, t.projectId, { taskId: t.id, raisedByKind: 'AUTHOR', raisedById: req.candidate!.smeUserId })) };
   });
 
   // ── Console: raise and list a project's needs (Reviewers, the PM, Admins) ──
-  app.post('/projects/:id/needs', { config: { access: STAFF }, schema: { tags: ['projects'], params: Params, body: StaffNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
+  app.post('/legacy/projects/:id/needs', { config: { access: STAFF }, schema: { tags: ['projects'], params: Params, body: StaffNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await reviewableProject(tx, req.params.id, actor);
       if (req.body.taskId && !(await tx.taskInstance.findFirst({ where: { id: req.body.taskId, projectId: p.id } }))) throw notFound('Task not found in this project');
       const by = actor.roles.includes('ADMIN') || actor.roles.includes('PM') ? 'PM' : 'REVIEWER';
-      const n = await tx.smeNeed.create({ data: { clientId: actor.clientId, projectId: p.id, taskId: req.body.taskId ?? null, kind: req.body.kind, note: req.body.note, raisedByKind: by, raisedById: actor.userId, ...(req.body.source ? { source: req.body.source } : {}) } });
+      const n = await tx.legacySmeNeed.create({ data: { clientId: actor.clientId, projectId: p.id, taskId: req.body.taskId ?? null, kind: req.body.kind, note: req.body.note, raisedByKind: by, raisedById: actor.userId, ...(req.body.source ? { source: req.body.source } : {}) } });
       await audit({ entityType: 'Project', entityId: p.id, action: 'project.need_raised', after: { needId: n.id, kind: n.kind, by, taskId: n.taskId, source: req.body.source ?? null } });
       return { status: 201, body: (await dto(tx, states([n], [], [])))[0]! };
     });
     return reply;
   });
 
-  app.get('/projects/:id/needs', { config: { access: STAFF }, schema: { tags: ['projects'], params: Params, response: { 200: z.object({ items: z.array(NeedDto), connected: z.boolean() }) } } }, async (req) => {
+  app.get('/legacy/projects/:id/needs', { config: { access: STAFF }, schema: { tags: ['projects'], params: Params, response: { 200: z.object({ items: z.array(NeedDto), connected: z.boolean() }) } } }, async (req) => {
     const p = await reviewableProject(db, req.params.id, req.actor!);
     return { connected: !!studio, items: await dto(db, await projectNeeds(db, req.actor!.clientId, p.id)) };
   });
 
   // ── PM: send open needs of one kind to Studio as one inbox item ──
-  app.post('/projects/:id/needs/send', { config: { access: PM }, schema: { tags: ['projects'], params: Params, body: SendNeedsRequest, response: { 201: z.object({ items: z.array(NeedDto) }) } } }, async (req, reply) => {
+  app.post('/legacy/projects/:id/needs/send', { config: { access: PM }, schema: { tags: ['projects'], params: Params, body: SendNeedsRequest, response: { 201: z.object({ items: z.array(NeedDto) }) } } }, async (req, reply) => {
     type Prep = { projectId: string; ids: string[]; kind: NeedKind; body: Record<string, unknown>; result: StudioResult };
     await runCommandPrepared<Prep, { items: NeedDto[] }>(
       db,
@@ -154,7 +154,7 @@ export const smeNeedRoutes: FastifyPluginAsyncZod<{ db: Db; studio: StudioClient
     ['reject', 'REJECTED'],
     ['resolve', 'RESOLVED'],
   ] as const) {
-    app.post(`/projects/:id/needs/:needId/${path}`, { config: { access: PM }, schema: { tags: ['projects'], params: Params.extend({ needId: z.string().uuid() }), body: CloseNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
+    app.post(`/legacy/projects/:id/needs/:needId/${path}`, { config: { access: PM }, schema: { tags: ['projects'], params: Params.extend({ needId: z.string().uuid() }), body: CloseNeedRequest, response: { 201: NeedDto } } }, async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await loadProject(tx, req.params.id, actor);
         const [row] = await projectNeeds(tx, actor.clientId, p.id, { id: req.params.needId });

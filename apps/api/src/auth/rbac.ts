@@ -61,6 +61,15 @@ async function resolveApiClient(db: Db, header: string | undefined, identity?: S
   return { type: 'SERVICE', apiClientId: c.id, clientId: c.clientId, kind: c.kind };
 }
 
+/** Every route with its declared access, per app (D-088: the SME app's proxy allowlist is checked against it). */
+export interface RouteAccess {
+  method: string;
+  url: string;
+  access: AccessPolicy;
+}
+const ROUTE_ACCESS = new WeakMap<object, RouteAccess[]>();
+export const routeAccessList = (app: FastifyInstance): RouteAccess[] => ROUTE_ACCESS.get(app) ?? [];
+
 /**
  * Resolves the session on every request and enforces each route's declared access policy.
  * A route without `config.access` fails at registration, so no endpoint can ship without RBAC.
@@ -71,12 +80,15 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
   app.decorateRequest('apiClient', null);
   app.decorateRequest('partner', null);
 
+  const routes: RouteAccess[] = [];
+  ROUTE_ACCESS.set(app, routes);
   app.addHook('onRoute', (route) => {
     const access = (route.config as { access?: AccessPolicy } | undefined)?.access;
     if (route.method === 'HEAD' || route.url.startsWith('/docs')) return;
     if (!access) {
       throw new Error(`Route ${route.method} ${route.url} has no access policy (config.access)`);
     }
+    for (const method of Array.isArray(route.method) ? route.method : [route.method]) if (method !== 'HEAD') routes.push({ method, url: route.url, access });
     const security: Record<string, string[]>[] = access === 'public' ? []
       : access === 'candidate' ? [{ candidateSession: [] }]
       : access === 'partner' ? [{ partnerSession: [] }]

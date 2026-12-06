@@ -1,6 +1,6 @@
 'use client';
 
-import { exportStatusLine, KYC_SECTIONS, responseArguments, type ExportStatusView, type KycTask, type TaskCheck } from '@praxis/shared';
+import { DOC_GAP_CHANGE_LABEL, exportStatusLine, KYC_SECTIONS, responseArguments, type DocGap, type ExportStatusView, type KycTask, type TaskCheck } from '@praxis/shared';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import { mutate } from '@/lib/client-api';
 import { TemplateInstructions } from './template-instructions';
 import { Req, RequiredNote } from '@/components/required';
 import { anchorOf, StageActions, StageSummary, type PinnedComment, type StageData } from './stage-review';
+import { ShortHash } from '@/components/hash';
 
 export interface TaskReviewData extends Partial<StageData> {
   id: string;
@@ -45,12 +46,91 @@ interface Drafting {
   interview: { turns: { id: string; speaker: string; questionId: string; content: string; redacted: boolean }[]; answered: number; total: number };
   runs: { id: string; section: string | null; status: string; sections: string[]; model: string | null; problems: string[]; notes: string | null; error: string | null; createdAt: string }[];
   sections: Record<string, { draftedAt: string; confirmedAt: string | null; editedAfterDraft: boolean }>;
+  /** E-027 §7.1: each "Author with AI from my document" run (v2 tasks). */
+  documentDrafts?: DocumentDraftRunView[];
+}
+
+export interface DocumentDraftRunView {
+  id: string;
+  status: 'RUNNING' | 'NOT_A_FIT' | 'READY' | 'FAILED' | 'JUDGED';
+  model: string | null;
+  caseId: string | null;
+  files: string[];
+  uploadedAt: string | null;
+  requestedAt: string;
+  proposedAt: string | null;
+  shownAt: string | null;
+  judgedAt: string | null;
+  /** D-192: when the kept items went into the author's saved draft (Apply). */
+  appliedAt?: string | null;
+  /** D-192: where the case came from: the author's pick, or found in the document by the fit check. */
+  caseFrom?: 'picked' | 'document' | null;
+  /** D-192: the fit check's result: whether the document fitted and why, and the part used. */
+  fit?: { fits: boolean; summary: string; reasons: string[]; part: { label: string; caseId: string | null; where: string } | null } | null;
+  items: number;
+  perTab: Record<string, { correct: number; change: number; exclude: number }>;
+  keyDisagreements: { itemId: string; reason: string }[];
+  gaps: DocGap[];
+  error: string | null;
+}
+
+const DOC_RUN_STATUS: Record<DocumentDraftRunView['status'], string> = {
+  RUNNING: 'In progress',
+  NOT_A_FIT: 'The document did not fit',
+  READY: 'Proposed, not judged yet',
+  FAILED: 'Failed',
+  JUDGED: 'Judged and applied',
+};
+const CASE_FROM: Record<'picked' | 'document', string> = { picked: 'picked by the author', document: 'found in the document' };
+
+/** E-027 §7.1: the times the owner compares (upload, proposal, first shown, judging finished) and the marks per tab. */
+export function DocumentDraftRuns({ runs }: { runs: DocumentDraftRunView[] }) {
+  const at = (s: string) => new Date(s).toLocaleString();
+  return (
+    <details open>
+      <summary className="cursor-pointer font-medium">Author with AI from my document ({runs.length})</summary>
+      <ul className="mt-2 space-y-2" aria-label="Author with AI from my document">
+        {runs.map((r) => (
+          <li key={r.id} data-doc-draft-run={r.status}>
+            <span className="font-medium">{r.status === 'JUDGED' && r.appliedAt === null ? 'Judged; Apply not recorded' : (DOC_RUN_STATUS[r.status] ?? r.status)}</span>
+            {r.files.length > 0 && ` · ${r.files.join(', ')}`}
+            {r.caseId && ` · case ${r.caseId}${r.caseFrom ? ` (${CASE_FROM[r.caseFrom]})` : ''}`}
+            {r.model && ` · ${r.model}`}
+            <span className="block text-xs text-fg-muted">
+              {[r.uploadedAt && `Uploaded ${at(r.uploadedAt)}`, `asked ${at(r.requestedAt)}`, r.proposedAt && `proposal ready ${at(r.proposedAt)}`, r.shownAt && `first shown ${at(r.shownAt)}`, r.judgedAt && `judging finished ${at(r.judgedAt)}`, r.appliedAt && `applied ${at(r.appliedAt)}`].filter(Boolean).join(' · ')}
+            </span>
+            {r.fit && (
+              <span className="block" data-doc-fit={r.fit.fits ? 'fits' : 'not-a-fit'}>
+                Fit check: {r.fit.fits ? 'fits' : 'doesn’t fit'}. {r.fit.summary}
+                {r.fit.part && ` Used: ${r.fit.part.label}${r.fit.part.where ? ` (${r.fit.part.where})` : ''}.`}
+                {r.fit.reasons.length > 0 && ` ${r.fit.reasons.join(' ')}`}
+              </span>
+            )}
+            {Object.keys(r.perTab).length > 0 && (
+              <span className="block">
+                {Object.entries(r.perTab)
+                  .map(([tab, c]) => `${tab}: ${c.correct} correct, ${c.change} changed, ${c.exclude} excluded`)
+                  .join(' · ')}
+              </span>
+            )}
+            {r.keyDisagreements.map((k) => (
+              <span key={k.itemId} className="block text-warning">
+                {k.itemId} differs from the computed key. The author’s reason: {k.reason || '(none given)'}
+              </span>
+            ))}
+            {r.gaps.length > 0 && <span className="block">The project lacks: {r.gaps.map((g) => `${g.need} (${DOC_GAP_CHANGE_LABEL[g.change] ?? g.change})`).join('; ')}</span>}
+            {r.error && <span className="block text-xs text-error">{r.error}</span>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** TASK-DRAFTING section 6: sources (opening one is audited), the interview, drafts and what the author changed. */
 function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
   const drafted = Object.entries(d.sections).sort(([a], [b]) => a.localeCompare(b));
-  if (!d.authorship && !d.sources.length && !d.interview.answered && !d.runs.length) {
+  if (!d.authorship && !d.sources.length && !d.interview.answered && !d.runs.length && !d.documentDrafts?.length) {
     return (
       <section aria-labelledby="made-h" className="card p-4 text-sm">
         <h2 id="made-h" className="font-semibold">How this task was made</h2>
@@ -85,7 +165,7 @@ function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
                   {s.fileName}
                 </a>{' '}
                 <span className="text-xs text-fg-muted">
-                  {s.kind === 'DOCUMENT' ? 'document' : 'transcript'} · {Math.max(1, Math.round(s.sizeBytes / 1024))} KB · SHA-256 {s.sha256.slice(0, 12)}…
+                  {s.kind === 'DOCUMENT' ? 'document' : 'transcript'} · {Math.max(1, Math.round(s.sizeBytes / 1024))} KB · <ShortHash value={s.sha256} label="source SHA-256" />
                 </span>
                 {s.flags.length > 0 && <span className="pill pill-warning ml-2">{s.flags.length} possible real identifier(s)</span>}
               </li>
@@ -94,6 +174,7 @@ function HowMade({ taskId, d }: { taskId: string; d: Drafting }) {
           <p className="mt-1 text-xs text-fg-muted">Opening a file is recorded in the audit log. Files never go into the dataset.</p>
         </div>
       )}
+      {!!d.documentDrafts?.length && <DocumentDraftRuns runs={d.documentDrafts} />}
       {d.interview.answered > 0 && (
         <details>
           <summary className="cursor-pointer font-medium">AI interview ({d.interview.answered} answers)</summary>
@@ -314,13 +395,18 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
               <p className="text-fg-muted">No similar tasks in this workflow.</p>
             ) : (
               <>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {d.similar.map((m, i) => (
-                    <button key={m.taskId} type="button" onClick={() => setCompare(i)} aria-pressed={compare === i} className={`rounded-full border px-3 py-1 ${m.flagged ? 'border-warning' : 'border-line'} ${compare === i ? 'bg-surface font-medium' : ''}`}>
-                      {Math.round(m.embeddingScore * 100)}% text · {Math.round(m.structuredScore * 100)}% structure
-                    </button>
-                  ))}
-                </div>
+                {/* D-121 (UI standard §3.11): the choice is a dropdown, not a row of buttons. */}
+                <label className="mt-2 inline-flex flex-wrap items-center gap-2" data-similar-select>
+                  <span>Compare with</span>
+                  <select className="rounded-md border border-line bg-surface px-2 py-1" value={compare} onChange={(e) => setCompare(Number(e.target.value))}>
+                    {d.similar.map((m, i) => (
+                      <option key={m.taskId} value={i}>
+                        {`${i + 1}. ${Math.round(m.embeddingScore * 100)}% text · ${Math.round(m.structuredScore * 100)}% structure${m.flagged ? ' · likely duplicate' : ''}${m.project ? ` · ${m.project}` : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs text-fg-muted">{d.similar.length === 1 ? '1 similar task' : `${d.similar.length} similar tasks`}</span>
+                </label>
                 {match && (
                   <div className="mt-3 grid gap-3 md:grid-cols-2">
                     <div>

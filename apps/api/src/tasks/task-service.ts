@@ -1,12 +1,15 @@
 import { Prisma, type CoverageSlot, type TaskInstance } from '@prisma/client';
-import { CAPPED_TASK_STATUSES, caseSelectorSlots, effectiveCoverage, CoverageDimensions, CoverageQuotas, generateSlots, OPEN_TASK_STATUSES, pickSlot, type CaseSelector, type SlotCase, type SlotSpec } from '@praxis/shared';
+import { CAPPED_TASK_STATUSES, caseSelectorSlots, coveredSelectorSlot, effectiveCoverage, CoverageDimensions, CoverageQuotas, generateSlots, OPEN_TASK_STATUSES, pickSlot, type CaseSelector, type SlotCase, type SlotSpec } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import type { writeAudit } from '../platform/audit';
 import type { TemplateRef } from './definitions';
 import { profileFor } from './profile-output';
+import { formV2Of } from '../projects/setup';
 
 type Audit = (i: Parameters<typeof writeAudit>[2]) => Promise<void>;
+/** D-166 (R-14): an open slot's brief in a v2 form (no coverage tags or edge case to choose there). */
+export const V2_SLOT_BRIEF = 'New task: write it in the template’s sections.';
 export const WORKABLE_PROJECT = ['STAFFING', 'STAFFED', 'IN_PROGRESS'] as const;
 /** Expert work; RL_REVIEW tasks (FLOW 4) belong to internal Reviewers and never mix with project work. */
 export const EXPERT_TASK_TYPES = { in: ['AUTHORING', 'ANNOTATION'] as ('AUTHORING' | 'ANNOTATION')[] };
@@ -32,7 +35,7 @@ export function caseSelectorOf(v: unknown): CaseSelector | null {
   const s = v as Partial<CaseSelector> | null;
   if (!s || typeof s.field !== 'string' || typeof s.source !== 'string' || !Array.isArray(s.values) || !s.values.every((x) => typeof x === 'string') || !s.values.length) return null;
   const labels = s.labels && typeof s.labels === 'object' && !Array.isArray(s.labels) ? Object.fromEntries(Object.entries(s.labels).filter(([k, l]) => typeof l === 'string' && s.values!.includes(k))) : null;
-  return { field: s.field, source: s.source, values: s.values, ...(labels && Object.keys(labels).length ? { labels } : {}) };
+  return { field: s.field, source: s.source, values: s.values, ...(labels && Object.keys(labels).length ? { labels } : {}), ...(s.strategy === 'stratified' || s.strategy === 'per_value' ? { strategy: s.strategy } : {}) };
 }
 
 /** The form field a case selector reads (`S1.applicationType`), when the version's form is registered. */
@@ -56,13 +59,19 @@ export async function ensureSlots(tx: Tx, projectId: string) {
   const cov = effectiveCoverage(p.template, CoverageQuotas.nullable().safeParse(p.coverageQuotas).data ?? null);
   const matrix = CoverageDimensions.safeParse(p.template.coverageDimensions).data ?? { dimensions: [], cells: [] };
   // A case-selector template: exactly one slot per value, whatever the project's target (13 Nov 2026).
-  const slots = sel ? selectorSlots(p.template, sel) : generateSlots({
+  // KYC Judgment v1 §16: a selector over a multi-select (covered application types) is ONE slot for every type.
+  const selField = sel ? selectorField(p.template, sel.source) : undefined;
+  // The template's own strategy decides (it holds even where the form isn't loaded); a multi-select source means the same.
+  const covered = sel?.strategy === 'stratified' || selField?.type === 'multi_select';
+  const slots = sel ? (covered ? [coveredSelectorSlot(sel, { fieldLabel: selField?.label, labelOf: (v) => selField?.options?.find((o) => o.value === v)?.label })] : selectorSlots(p.template, sel)) : generateSlots({
     dimensions: matrix.dimensions,
     cells: cov.cells,
     edgeCases: cov.edgeCases,
     distinctTarget: p.distinctTarget,
     openSlotShare: Number(p.openSlotShare ?? p.template.openSlotShare),
   });
+  // D-166 (R-14): an open slot in a v2 form has no coverage tags or edge case to choose, so its brief says what to do.
+  const v2Form = !!(await formV2Of(tx, p.template));
   await tx.coverageSlot.createMany({
     data: slots.map((s, position) => ({
       clientId: p.clientId,
@@ -71,7 +80,7 @@ export async function ensureSlots(tx: Tx, projectId: string) {
       isOpen: s.isOpen,
       required: s.required,
       position,
-      brief: s.brief,
+      brief: v2Form && s.isOpen ? V2_SLOT_BRIEF : s.brief,
     })),
   });
   return slots.length;

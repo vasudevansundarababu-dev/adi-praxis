@@ -151,6 +151,29 @@ describe('U3 Screen 3 rendering', () => {
     expect(text(m)).toContain('Step 2 starts after Step 1 succeeds.');
   });
 
+  it('D-199: the output SHA-256 shows its short form, and Copy copies the full value', () => {
+    const gen: GenerationRunDto = {
+      id: '00000000-0000-4000-8000-00000000d001',
+      templateId: T.id,
+      templateVersion: 1,
+      mode: 'BLUEPRINT',
+      provider: 'claude',
+      model: 'claude-sonnet-5',
+      status: 'SUCCEEDED',
+      progress: { ui: 100, backend: 100, message: 'Done.' },
+      estimatedCostUsd: 0.42,
+      actualCostUsd: 0.4,
+      outputSha256: 'b'.repeat(64),
+      error: null,
+      createdAt: '2026-11-07T12:00:00.000Z',
+      finishedAt: '2026-11-07T12:01:00.000Z',
+    };
+    const m = html(<Pipeline {...props({ initialGeneration: gen })} />);
+    expect(m).toMatch(/data-short-hash="true"|data-short-hash=""/);
+    expect(text(m)).toContain(`Output SHA-256 ${'b'.repeat(12)}… Copy`);
+    expect(m).toContain(`aria-label="Copy output SHA-256" data-copy="${'b'.repeat(64)}"`);
+  });
+
   it('S3-04/S3-08: five check cards with measured values and a log panel', () => {
     const m = html(<Pipeline {...props({ initialVerification: verification() })} />);
     for (const id of ['01_bundle_layout', '02_hidden_paths', '03_network_internal', '04_zero_baseline', '05_oracle_solve']) expect(m).toContain(`data-testid="check-${id}"`);

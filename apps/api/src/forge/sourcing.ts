@@ -155,8 +155,19 @@ export async function listSourcedPeople(db: Db, actor: Actor, args: { role?: 'SM
   return rows.filter(hit).map((r) => toSourcedPersonDto(r.s, { name: r.s.project.name, skills: r.skills }, by.get(r.s.submittedById) ?? ''));
 }
 
-export const taskLabel = (t: Pick<TaskInstance, 'input'> & { slot?: { position: number } | null }) =>
-  (t.input as { slot?: { brief?: string } }).slot?.brief ?? (t.slot ? `Task ${t.slot.position + 1}` : 'Task');
+/** D-166 (R-14): a task written in a v2 form, by the title it was saved with (`header.title`); '' otherwise. Pure. */
+export function v2TaskTitle(output: unknown): string {
+  if (!output || typeof output !== 'object') return '';
+  const o = output as { profile?: { model?: unknown }; header?: { title?: unknown } };
+  return o.profile?.model === 'v2' && typeof o.header?.title === 'string' ? o.header.title.trim() : '';
+}
+
+/**
+ * The name a task is listed under (the SME's Home, Resource assignments, the Tasks list, the review page). A task in a
+ * v2 form goes by its own title once written; before that, and for KYC, by its slot's brief (D-166).
+ */
+export const taskLabel = (t: Pick<TaskInstance, 'input'> & { output?: unknown; slot?: { position: number } | null }) =>
+  v2TaskTitle(t.output) || ((t.input as { slot?: { brief?: string } }).slot?.brief ?? (t.slot ? `Task ${t.slot.position + 1}` : 'Task'));
 
 /** Resource assignments: the people assigned to the project, each with the tasks they author or review. */
 export async function projectPeople(tx: Db | Tx, projectId: string): Promise<ProjectPersonDto[]> {

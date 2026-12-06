@@ -1,4 +1,4 @@
-import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
+import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
 import type { Prisma, Template } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -51,7 +51,28 @@ async function staffingAdvice(db: Db | Tx, clientId: string, spec: { skills: { a
   return out;
 }
 
-type Checked = TemplateSpecCheck & { spec: TemplateSpec | null; joint: StoredJointParts | null; pack: TemplateSpecCheck['pack']; packBody: unknown };
+export type Checked = TemplateSpecCheck & { spec: TemplateSpec | null; joint: StoredJointParts | null; pack: TemplateSpecCheck['pack']; packBody: unknown };
+
+/**
+ * Stores a checked proposal as a DRAFT template version with its TemplateProposal row, audited
+ * (`template_proposal.received`). Shared by the proposals route and the KYC Judgment v1 test-project job, so both store
+ * a proposal exactly the same way. Nothing goes live: a Praxis Admin publishes the draft.
+ */
+export async function storeProposal(tx: Tx, c: { clientId: string; apiClientId: string }, r: Checked, body: unknown, audit: (a: AuditInput) => Promise<void>) {
+  // Joint proposals: the parts are stored exactly as received, so both sides hash the same object.
+  const anvilSpec = (r.joint ?? { requirement: r.spec!.requirement, execution: r.spec!.execution, skills: r.spec!.skills }) as unknown as Prisma.InputJsonValue;
+  const stored = await storePack(tx, { clientId: c.clientId, uploaderId: c.apiClientId, body: r.packBody, audit, anvilSpec, newVersionOfExisting: true, from: 'anvil_proposal' });
+  if (!stored.createdTemplateId) throw new AppError(500, 'NO_DRAFT', 'The proposal was stored but no draft template version was created.');
+  const authoringSkills = r.joint ? ((r.joint.skills.authoring as { mandatory: string[] }).mandatory ?? []) : r.spec!.skills.authoring.mandatory;
+  // The template's skills drive the generated JDs: the authoring skills from Anvil (reviewer JD adds experience).
+  const draft = await tx.template.update({ where: { id: stored.createdTemplateId }, data: { skills: [...new Set(authoringSkills)] } });
+  const requirementId = r.joint ? String((r.joint.requirement as { id?: unknown; reference?: unknown }).id ?? (r.joint.requirement as { reference?: unknown }).reference ?? r.joint.anvil_template_key) : r.spec!.requirement.id;
+  const proposal = await tx.templateProposal.create({
+    data: { clientId: c.clientId, apiClientId: c.apiClientId, requirementId: requirementId.slice(0, 200), profileId: stored.row.profileId, templateId: draft.id, spec: body as Prisma.InputJsonValue, specSha256: r.joint ? jcsSha256(body) : sha256(stableStringify(body)) },
+  });
+  await audit({ entityType: 'TemplateProposal', entityId: proposal.id, action: 'template_proposal.received', after: { requirementId: proposal.requirementId, profileId: proposal.profileId, templateId: draft.id, version: draft.version, specSha256: proposal.specSha256, ...(r.joint ? { anvilTemplateKey: r.joint.anvil_template_key, lineageId: draft.lineageId } : {}) } });
+  return { proposal, draft };
+}
 
 /**
  * Arrival check for case selectors (15 Nov 2026): a proposal whose selector Praxis cannot run as one task per value
@@ -89,12 +110,11 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
     const taken = await formIdTaken(db, j.pack, { clientId });
     const pack = checkGoldenPack(j.pack, () => taken);
     const errors = [...j.issues, ...packIssues(pack.problems, '/authoring')];
-    if (pack.profile) {
-      const s3 = pack.profile.sections.find((s) => s.key === 'S3');
-      const offered = (s3?.fields.find((f) => f.key === 'tools')?.options ?? []).map((o) => o.value);
-      const described = new Set(jointToolIds(j.parts));
-      for (const t of offered) if (!described.has(t)) errors.push({ code: 'TP_TOOL_SCHEMA_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: '/execution/tools', message: `Tool "${t}" is offered by the form but has no schemas in the execution part.`, fix: 'Add the tool (id, input_schema, output_schema, error_schema) to execution.tools.' });
-    }
+    // The tools the form offers: S3's tools list (S1–S8), or the template-level tools sections of a form with sections by
+    // kind (D20, D-148). Each must be described in the execution part, or a case naming it could never run.
+    const offered = pack.profile ? ((pack.profile.sections.find((s) => s.key === 'S3')?.fields.find((f) => f.key === 'tools')?.options ?? []).map((o) => o.value)) : pack.profileV2 ? (templateToolIds(pack.profileV2) ?? []) : [];
+    const described = new Set(jointToolIds(j.parts));
+    for (const t of offered) if (!described.has(t)) errors.push({ code: 'TP_TOOL_SCHEMA_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: '/execution/tools', message: `Tool "${t}" is offered by the form but has no schemas in the execution part.`, fix: 'Add the tool (id, input_schema, output_schema, error_schema) to execution.tools.' });
     r = { valid: errors.length === 0, errors, praxisRequirements: [], pack };
     joint = j.parts;
     packBody = j.pack;
@@ -109,11 +129,12 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
       skills = parsed.data.skills;
     }
   }
-  if (packBody && r.pack?.profile) {
+  const packForm = r.pack?.form ?? (r.pack?.profile ? { catalogWorkflowName: r.pack.profile.catalogWorkflowName } : null);
+  if (packBody && packForm) {
     // A new workflow needs its template in the pack; an existing one gets a new version.
-    const exists = await db.template.count({ where: { clientId, workflowName: { equals: r.pack.profile.catalogWorkflowName, mode: 'insensitive' } } });
+    const exists = await db.template.count({ where: { clientId, workflowName: { equals: packForm.catalogWorkflowName, mode: 'insensitive' } } });
     const hasTemplate = !!(packBody as { template?: unknown }).template;
-    if (!exists && !hasTemplate) r.errors.push({ code: 'TP_TEMPLATE_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: joint ? '/authoring/template' : '/pack/template', message: `The workflow "${r.pack.profile.catalogWorkflowName}" is new to Praxis and the proposal has no template block.`, fix: 'Add the template block (domain, primary work, verification criteria, human gate, TPT, coverage).' });
+    if (!exists && !hasTemplate) r.errors.push({ code: 'TP_TEMPLATE_MISSING', owner: 'anvil', file: 'template-spec.json', pointer: joint ? '/authoring/template' : '/pack/template', message: `The workflow "${packForm.catalogWorkflowName}" is new to Praxis and the proposal has no template block.`, fix: 'Add the template block (domain, primary work, verification criteria, human gate, TPT, coverage).' });
     r.valid = r.errors.length === 0;
   }
   if (skills) r.praxisRequirements = await staffingAdvice(db, clientId, { skills });
@@ -220,7 +241,7 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
       field_types: FIELD_TYPES,
       limits: { maximum_upload_bytes: MAX_BYTES, maximum_examples: 20 },
       revocation: { schema_version: 'anvil.template-revocation.v1', endpoint: 'POST /api/v1/integrations/anvil/templates/qualifications', acknowledgement: ['event_id', 'event_sha256', 'status', 'sequence'] },
-      error_codes: ['TP_SCHEMA_VERSION', 'TP_SPEC_SHAPE', 'TP_FORM_INVALID', 'TP_FORM_ID_TAKEN', 'TP_FIELD_TYPE_UNSUPPORTED', 'TP_CRITERIA_WEIGHTS', 'TP_EXAMPLE_INVALID', 'TP_SKILLS_MISSING', 'TP_EVALUATOR_KIND_UNKNOWN', 'TP_TOOL_SCHEMA_MISSING', 'TP_OUTPUT_SCHEMA', 'TP_TEMPLATE_MISSING', 'TP_CASE_SELECTOR_UNSUPPORTED'],
+      error_codes: ['TP_SCHEMA_VERSION', 'TP_SPEC_SHAPE', 'TP_FORM_INVALID', 'TP_FORM_ID_TAKEN', 'TP_FIELD_TYPE_UNSUPPORTED', 'TP_CRITERIA_WEIGHTS', 'TP_EXAMPLE_INVALID', 'TP_SKILLS_MISSING', 'TP_EVALUATOR_KIND_UNKNOWN', 'TP_TOOL_SCHEMA_MISSING', 'TP_OUTPUT_SCHEMA', 'TP_TEMPLATE_MISSING', 'TP_CASE_SELECTOR_UNSUPPORTED', 'TP_EDGE_CASE_INVALID', 'TP_VERIFIERS_INVALID', 'TP_PRIVATE_GRADING_DATA'],
       praxis_requirement_codes: ['PR_RECRUITMENT_NEEDED', 'PR_SUPPLY_INSUFFICIENT', 'PR_CERTIFICATION_NEEDED', 'PR_SUPPLY_OK'],
       paid_calls: false,
     }),
@@ -254,18 +275,7 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
         await audit({ entityType: 'TemplateProposal', entityId: req.id, action: 'template_proposal.refused', after: { errorCodes: [...new Set(r.errors.map((e) => e.code))], errorCount: r.errors.length } });
         return { status: 422, body: envelope(req.id, { schema_version: 'praxis.template-validation.v1', valid: false, status: 'template_invalid', errors: r.errors, error_count: r.errors.length, praxis_requirements: r.praxisRequirements, review_gates: [], paid_calls: false }) };
       }
-      // Joint proposals: the parts are stored exactly as received, so both sides hash the same object.
-      const anvilSpec = (r.joint ?? { requirement: r.spec!.requirement, execution: r.spec!.execution, skills: r.spec!.skills }) as unknown as Prisma.InputJsonValue;
-      const stored = await storePack(tx, { clientId: c.clientId, uploaderId: c.apiClientId, body: r.packBody, audit, anvilSpec, newVersionOfExisting: true, from: 'anvil_proposal' });
-      if (!stored.createdTemplateId) throw new AppError(500, 'NO_DRAFT', 'The proposal was stored but no draft template version was created.');
-      const authoringSkills = r.joint ? ((r.joint.skills.authoring as { mandatory: string[] }).mandatory ?? []) : r.spec!.skills.authoring.mandatory;
-      // The template's skills drive the generated JDs: the authoring skills from Anvil (reviewer JD adds experience).
-      const draft = await tx.template.update({ where: { id: stored.createdTemplateId }, data: { skills: [...new Set(authoringSkills)] } });
-      const requirementId = r.joint ? String((r.joint.requirement as { id?: unknown; reference?: unknown }).id ?? (r.joint.requirement as { reference?: unknown }).reference ?? r.joint.anvil_template_key) : r.spec!.requirement.id;
-      const proposal = await tx.templateProposal.create({
-        data: { clientId: c.clientId, apiClientId: c.apiClientId, requirementId: requirementId.slice(0, 200), profileId: stored.row.profileId, templateId: draft.id, spec: req.body as Prisma.InputJsonValue, specSha256: r.joint ? jcsSha256(req.body) : sha256(stableStringify(req.body)) },
-      });
-      await audit({ entityType: 'TemplateProposal', entityId: proposal.id, action: 'template_proposal.received', after: { requirementId: proposal.requirementId, profileId: proposal.profileId, templateId: draft.id, version: draft.version, specSha256: proposal.specSha256, ...(r.joint ? { anvilTemplateKey: r.joint.anvil_template_key, lineageId: draft.lineageId } : {}) } });
+      const { proposal, draft } = await storeProposal(tx, c, r, req.body, audit);
       const identity = r.joint ? { anvil_template_key: r.joint.anvil_template_key, template_id: draft.lineageId, version: draft.version, template_version_id: draft.id } : { template_id: draft.id };
       return { status: 201, body: envelope(req.id, { proposal_id: proposal.id, status: 'draft_created', ...identity, template_version: draft.version, workflow: draft.workflowName, profile_id: proposal.profileId, praxis_requirements: r.praxisRequirements, review_gates: [{ code: 'REVIEW_PRAXIS_PUBLISH', message: 'A Praxis Admin completes and publishes the draft; nothing goes live from the API.' }] }) };
     }));
@@ -406,5 +416,22 @@ const AUTHORING_SCHEMA = {
       type: 'object',
     },
     examples: { description: 'Synthetic worked examples: [{name, output}] where output is an authored record of this form. Reference answers stay private.', type: 'array', maxItems: 20 },
+    edge_cases: {
+      description: 'Studio S4 edge cases, public parts only (AUTHORING-SPEC 1.3). Never the recipe, the expected outcome or reference_answers.',
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['tag'],
+        additionalProperties: false,
+        properties: { tag: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$' }, name: { type: 'string' }, archetype: { type: 'string' }, complexity: { type: 'string' }, products: { type: 'array', items: { type: 'string' } }, context: { type: 'string' }, twist: { type: 'string' }, source: { type: 'string' } },
+      },
+    },
+    verifiers: {
+      description: 'Studio S7 verifier blocks, adi.verifier-blocks.v1 (AUTHORING-SPEC 2.2). slots and allowed_checks only when expected_values_from is "sme". No case-reference values. execution.verifier_blocks (per criterion) is also read when this is absent.',
+      type: 'object',
+      required: ['schema', 'expected_values_from', 'failure_taxonomy', 'blocks'],
+      additionalProperties: false,
+      properties: { schema: { const: 'adi.verifier-blocks.v1' }, expected_values_from: { enum: ['case_reference', 'sme'] }, failure_taxonomy: { type: 'array', items: { type: 'string' } }, slots: { type: 'array' }, allowed_checks: { type: 'array' }, blocks: { type: 'array' } },
+    },
   },
 } as const;

@@ -1,11 +1,13 @@
 'use client';
 
-import { getFieldValue, isArrayType, itemFieldsOf, PROFILE_SECTIONS, scoreKeysFor, type ForgeComment, type ItemField, type ProjectPersonDto, type RubricView, type SectionKey, type TemplateProfile, publicText } from '@praxis/shared';
+import { getFieldValue, isArrayType, itemFieldsOf, PROFILE_SECTIONS, scoreKeysFor, type ForgeComment, type ItemField, type ProjectPersonDto, type RubricView, type SectionKey, type TemplateProfile, type ValidationRunDto, publicText, ISSUE_OWNER_LABEL } from '@praxis/shared';
+import { SectionsReadView } from './sections-read-view';
 import { RubricReadOnly } from './rubric-readonly';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { ExportState } from '@/components/projects/export-panel';
+import { Req } from '@/components/required';
 import { mutate } from '@/lib/client-api';
 import {
   changeAuthorState,
@@ -13,6 +15,7 @@ import {
   decisionProblem,
   fmtWhen,
   fullName,
+  latestValidation,
   REJECT_REASONS,
   reviewersOf,
   reviewTrail,
@@ -39,7 +42,7 @@ export interface ForgeTaskView {
   project: { id: string; name: string };
   author: { name: string; email: string | null } | null;
   reviewer: { name: string; email: string | null } | null;
-  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null };
+  template: { workflow: string; profileId: string | null; profile: TemplateProfile | null; sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null; agentContext?: import('@praxis/shared/ui/sections-read-view').AgentViewContext | null };
   output: Record<string, unknown> | null;
   outputVersion: number | null;
   versions: { version: number; submittedAt: string }[];
@@ -47,6 +50,10 @@ export interface ForgeTaskView {
   reviews: { id: string; by: string; decision: string; stage: string | null; comments: ForgeComment[] | null; notes: string | null; rejectReason: string | null; version: number | null; at: string }[];
   date: string;
   canDecide: boolean;
+  /** PM/Admin: the task is approved and may be sent back to its author for a new revision. */
+  canSendBack?: boolean;
+  /** Owner, 24 Nov 2026: a PM or Admin may correct a small mistake in an approved task themselves. */
+  canCorrect?: boolean;
   waitingFor: 'REVIEWER' | 'PM' | null;
   expectedVersion: number | null;
   expectedRevision: number;
@@ -54,6 +61,49 @@ export interface ForgeTaskView {
   checklistRequired: boolean;
   flaggedDuplicate: boolean;
   confirmCoverage: boolean;
+  /** D-016: the procedure with each step's tool purpose, conditional follow-ups and the tool guide's warnings. */
+  procedure?: ProcedureView | null;
+}
+export interface ProcedureView {
+  steps: { action: string; tool: string; toolLabel: string | null; followUps: { if?: string; tools: string[] }[] }[];
+  warnings: { step: number; code: string; message: string; suggest?: string }[];
+}
+
+/** D-016: the reviewer's view of the procedure and the tool guide's warnings (they inform the decision; they do not block it). */
+export function ProcedureCard({ procedure }: { procedure: ProcedureView }) {
+  return (
+    <section aria-labelledby="procedure-h" className="card mb-4 p-5 text-sm" data-procedure>
+      <h2 id="procedure-h" className="font-semibold">
+        Procedure and tool guide
+      </h2>
+      <p className="text-xs text-fg-muted">Each step’s tool by its purpose, and what the agent does only when a check finds a problem. Warnings are for your review; they do not block a decision.</p>
+      <ol className="mt-3 space-y-2">
+        {procedure.steps.map((s, i) => (
+          <li key={i}>
+            <span className="font-medium">
+              {i + 1}. {s.action || '(no action written)'}
+            </span>
+            <span className="block text-xs text-fg-muted">Tool: {s.toolLabel ?? 'none'}</span>
+            {s.followUps.map((f, j) => (
+              <span key={j} className="block text-xs text-fg-muted">
+                {f.if ? `If ${f.if}: ` : 'Then: '}
+                {f.tools.join(' → ')}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ol>
+      {procedure.warnings.length > 0 ? (
+        <ul className="mt-3 space-y-1 rounded-md border border-warning/60 bg-warning/10 p-2 text-xs" aria-label="Tool guide warnings">
+          {procedure.warnings.map((w, i) => (
+            <li key={i}>{w.message}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 text-xs text-success">Every step’s tool fits its words, referral and findings are conditional, and the procedure ends with the recommendation.</p>
+      )}
+    </section>
+  );
 }
 
 const REVIEWABLE = ['ASSIGNED', 'IN_PROGRESS', 'SUBMITTED', 'REWORK'];
@@ -241,7 +291,14 @@ export function FieldValue({ field, value }: { field: ItemField; value: unknown 
         ))}
       </ul>
     );
-  if (value && typeof value === 'object') return <pre className="whitespace-pre-wrap break-words font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>;
+  // UI standard 3a: raw detail stays collapsed so the page stays short.
+  if (value && typeof value === 'object')
+    return (
+      <details className="text-xs">
+        <summary className="cursor-pointer text-link">Show the full value</summary>
+        <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{JSON.stringify(value, null, 2)}</pre>
+      </details>
+    );
   return <span className="whitespace-pre-wrap break-words">{scalar(field, value)}</span>;
 }
 
@@ -251,7 +308,10 @@ export function AuthoredForm({ profile, output, rubric = null }: { profile: Temp
     return output ? (
       <section className="card mb-4 p-5">
         <h3 className="mb-3 font-semibold">Authored task</h3>
-        <pre className="whitespace-pre-wrap break-words font-mono text-xs">{JSON.stringify(output, null, 2)}</pre>
+        <details>
+          <summary className="cursor-pointer text-sm text-link">Show the task as entered</summary>
+          <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-xs">{JSON.stringify(output, null, 2)}</pre>
+        </details>
       </section>
     ) : (
       <p className="card mb-4 p-5 text-sm text-fg-muted">Not authored yet.</p>
@@ -432,7 +492,7 @@ export function DecisionBox({ projectId, view }: { projectId: string; view: Forg
   const [f, setF] = useState<DecisionForm>(() => ({ ...emptyForm(), edgeCase: view.coverageTags?.edgeCase ?? '' }));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const sections = view.template.profile?.sections.map((s) => ({ key: s.key, title: s.title })) ?? PROFILE_SECTIONS.map((s) => ({ key: s.key, title: s.title }));
+  const sections = view.template.sectionsForm ? view.template.sectionsForm.sections.filter((s) => s.level === 'task').map((s) => ({ key: s.key, title: s.title })) : (view.template.profile?.sections.map((s) => ({ key: s.key, title: s.title })) ?? PROFILE_SECTIONS.map((s) => ({ key: s.key, title: s.title })));
   const needs = {
     checklistKeys: view.checklist.map((c) => c.key),
     checklistRequired: view.checklistRequired,
@@ -567,13 +627,245 @@ export function DecisionBox({ projectId, view }: { projectId: string; view: Forg
   );
 }
 
+/** The editable fields of a task's sections, as (section, field, kind) for the correction box. */
+export function correctableFields(output: unknown): { section: string; field: string; kind: 'text' | 'lines' | 'json'; value: unknown }[] {
+  const sections = (output && typeof output === 'object' ? (output as { sections?: unknown }).sections : null) as Record<string, Record<string, unknown>> | null;
+  if (!sections || typeof sections !== 'object') return [];
+  return Object.entries(sections)
+    .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
+    // S1–S8 in number order; a form with sections by kind keeps its own order (the template's).
+    .sort(([a], [b]) => (/^S\d+$/.test(a) && /^S\d+$/.test(b) ? Number(a.slice(1)) - Number(b.slice(1)) : 0))
+    .flatMap(([section, fields]) =>
+      Object.entries(fields).map(([field, value]) => ({ section, field, value, kind: typeof value === 'string' ? ('text' as const) : Array.isArray(value) && value.every((x) => typeof x === 'string') ? ('lines' as const) : ('json' as const) })),
+    );
+}
+const shownValue = (kind: 'text' | 'lines' | 'json', v: unknown) => (kind === 'text' ? String(v ?? '') : kind === 'lines' ? (v as string[]).join('\n') : JSON.stringify(v, null, 2));
+
+/**
+ * Owner, 24 Nov 2026: "as long as it's a small fix I can do it myself". A PM or Admin corrects one field of an approved
+ * task, without an SME. Every check runs on the corrected task first; the correction is the approval of a new revision,
+ * the earlier approved version is kept, and Re-export sends the corrected revision.
+ */
+export function CorrectBox({ projectId, view }: { projectId: string; view: ForgeTaskView }) {
+  const router = useRouter();
+  const fields = correctableFields(view.output);
+  const [open, setOpen] = useState(false);
+  const [pick, setPick] = useState(fields[0] ? `${fields[0].section}.${fields[0].field}` : '');
+  const chosen = fields.find((f) => `${f.section}.${f.field}` === pick) ?? null;
+  const [text, setText] = useState(chosen ? shownValue(chosen.kind, chosen.value) : '');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  function choose(key: string) {
+    setPick(key);
+    const f = fields.find((x) => `${x.section}.${x.field}` === key);
+    setText(f ? shownValue(f.kind, f.value) : '');
+    setError(null);
+  }
+  async function save() {
+    if (!chosen) return;
+    if (reason.trim().length < 10) return setError('Say what you corrected and why.');
+    let value: unknown;
+    if (chosen.kind === 'text') value = text;
+    else if (chosen.kind === 'lines') value = text.split('\n').map((x) => x.trim()).filter(Boolean);
+    else {
+      try {
+        value = JSON.parse(text);
+      } catch {
+        return setError('This field holds structured data: keep it as valid JSON.');
+      }
+    }
+    setPending(true);
+    setError(null);
+    const res = await mutate('POST', `/projects/${projectId}/tasks/${view.taskId}/correct`, { section: chosen.section, field: chosen.field, value, reason: reason.trim(), expectedRevision: view.expectedRevision });
+    setPending(false);
+    if (!res.ok) return setError(res.error);
+    setOpen(false);
+    setReason('');
+    router.refresh();
+  }
+  if (!fields.length) return null;
+  return (
+    <section aria-labelledby="correct-h" className="card mb-4 p-5" data-correct>
+      <h3 id="correct-h" className="font-semibold">
+        Correct this approved task
+      </h3>
+      <p className="mt-1 text-[13px] text-fg-muted">
+        For a small fix you can make yourself, without sending the task to its author. Every check runs on the corrected task first; if one fails, nothing changes. Saving approves the corrected version as a new revision: the earlier approved version is kept, and Re-export sends the correction to the benchmark.
+      </p>
+      {!open ? (
+        <button type="button" className="btn btn-secondary mt-3" onClick={() => setOpen(true)}>
+          Correct this approved task
+        </button>
+      ) : (
+        <div className="mt-3 space-y-3">
+          <div>
+            <label htmlFor="correct-field" className="text-sm font-medium">
+              Field <Req />
+            </label>
+            <select id="correct-field" className="input mt-1 block" value={pick} onChange={(e) => choose(e.target.value)}>
+              {fields.map((f) => (
+                <option key={`${f.section}.${f.field}`} value={`${f.section}.${f.field}`}>
+                  {f.section} · {f.field}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="correct-value" className="text-sm font-medium">
+              Corrected value <Req />
+            </label>
+            <p className="text-xs text-fg-muted">{chosen?.kind === 'lines' ? 'One item per line.' : chosen?.kind === 'json' ? 'Structured data, shown as JSON. Change only what is wrong.' : 'Text.'}</p>
+            <textarea id="correct-value" rows={chosen?.kind === 'text' ? 4 : 10} value={text} onChange={(e) => { setText(e.target.value); setError(null); }} className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 font-mono text-xs" />
+          </div>
+          <div>
+            <label htmlFor="correct-reason" className="text-sm font-medium">
+              What you corrected and why <Req />
+            </label>
+            <textarea id="correct-reason" rows={2} value={reason} onChange={(e) => { setReason(e.target.value); setError(null); }} className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm" placeholder="For example: added recommend to S3, because S5 step 15 uses it." />
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-error">
+              {error}
+            </p>
+          )}
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-primary disabled:opacity-60" disabled={pending} onClick={() => void save()}>
+              {pending ? 'Checking and saving…' : 'Save and approve the correction'}
+            </button>
+            <button type="button" className="btn btn-secondary" disabled={pending} onClick={() => { setOpen(false); setError(null); }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Owner, 23 Nov 2026: send an approved task back to its author for a new revision. The approved record is kept. */
+export function SendBackBox({ projectId, view }: { projectId: string; view: ForgeTaskView }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  async function send() {
+    if (notes.trim().length < 10) return setError('Say what the author must fix.');
+    setPending(true);
+    setError(null);
+    const res = await mutate('POST', `/projects/${projectId}/tasks/${view.taskId}/send-back`, { notes: notes.trim(), expectedRevision: view.expectedRevision });
+    setPending(false);
+    if (!res.ok) return setError(res.error);
+    setOpen(false);
+    setNotes('');
+    router.refresh();
+  }
+  return (
+    <section aria-labelledby="send-back-h" className="card mb-4 p-5" data-send-back>
+      <h3 id="send-back-h" className="font-semibold">
+        Send back for rework
+      </h3>
+      <p className="mt-1 text-[13px] text-fg-muted">
+        The author gets the task back in Rework with your notes, in their bell and on the task page. The approved version stays in the dataset as it is and is not sent to the benchmark while the task is in Rework. When you approve the new version, it replaces this one.
+      </p>
+      {!open ? (
+        <button type="button" className="btn btn-secondary mt-3" onClick={() => setOpen(true)}>
+          Send back for rework
+        </button>
+      ) : (
+        <div className="mt-3">
+          <label htmlFor="send-back-notes" className="text-sm font-medium">
+            What the author must fix <Req />
+          </label>
+          <textarea id="send-back-notes" rows={4} value={notes} onChange={(e) => { setNotes(e.target.value); setError(null); }} className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-sm" placeholder="For example: S5 step 4 reads document contents with documents.list; use document.read." />
+          {error && (
+            <p role="alert" className="mt-2 text-sm text-error">
+              {error}
+            </p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button type="button" className="btn btn-primary disabled:opacity-60" disabled={pending} onClick={() => void send()}>
+              {pending ? 'Sending…' : 'Send back to the author'}
+            </button>
+            <button type="button" className="btn btn-secondary" disabled={pending} onClick={() => { setOpen(false); setError(null); }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ValidateCard({ projectId, recordId, initial }: { projectId: string; recordId: string; initial: ValidationRunDto[] }) {
+  const [runs, setRuns] = useState(initial);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const latest = latestValidation(runs, recordId);
+  return (
+    <section className="card mb-4 p-5" data-validate>
+      <h3 className="mb-3 flex flex-wrap items-center gap-2.5 font-semibold">
+        RL Gym validation <span className="text-xs font-semibold text-fg-muted">checks this task against RL Gym&apos;s export contract; doesn&apos;t export it</span>
+      </h3>
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={pending}
+          className="btn btn-secondary disabled:opacity-60"
+          onClick={async () => {
+            setPending(true);
+            setError(null);
+            const res = await mutate<ValidationRunDto>('POST', `/projects/${projectId}/validate`, { recordIds: [recordId] });
+            setPending(false);
+            if (!res.ok) return setError(res.error);
+            setRuns((r) => [res.data!, ...r]);
+          }}
+        >
+          Validate
+        </button>
+        <span className="text-sm" role="status">
+          {latest ? (
+            <>
+              <span className={`pill ${latest.result.status === 'valid' ? 'pill-success' : latest.result.status === 'needs_fix' ? 'pill-warning' : ''}`}>
+                {latest.result.status === 'valid' ? 'Valid' : latest.result.status === 'needs_fix' ? 'Needs fixing' : 'Not validated'}
+              </span>{' '}
+              <span className="text-fg-muted">
+                {latest.run.createdAt.slice(0, 16).replace('T', ' ')} · {latest.result.issues.length} {latest.result.issues.length === 1 ? 'fix' : 'fixes'}
+              </span>
+            </>
+          ) : (
+            <span className="text-fg-muted">Not validated yet.</span>
+          )}
+        </span>
+      </div>
+      {latest && latest.result.issues.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-sm">
+          {latest.result.issues.map((x, i) => (
+            <li key={i} data-issue-code={x.code}>
+              <span className="font-mono text-xs">{x.code}</span> {x.message}
+              {x.owner && <> · to fix: {ISSUE_OWNER_LABEL[x.owner]}{x.retryHelps ? ' (trying again may help)' : ''}</>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-error">
+          {error}
+        </p>
+      )}
+      <p className="mt-2.5 text-xs text-fg-muted">PM or Admin. Fixes are listed per task; nothing changes automatically. &quot;Valid&quot; isn&apos;t approval or RL Gym readiness.</p>
+    </section>
+  );
+}
+
+/** MVP1 task page: the authored form read-only, the review trail, and the decision box when it is the viewer's turn. */
 export function ForgeTaskPage({ code, view, people, exportState, rubric = null }: { code: string; view: ForgeTaskView; people: ProjectPersonDto[]; exportState: ExportState | null; rubric?: RubricView | null }) {
   const projectId = view.project.id;
   const last = view.reviews.at(-1) ?? null;
   const decided = ['ACCEPTED', 'REWORK', 'REJECTED'].includes(view.status);
   const trail = reviewTrail(view);
-  // New RL Gym: whether this task's approved revision is in RL Gym (exported and not blocked).
-  const inRlGym = !!exportState?.tasks.find((t) => t.taskId === view.taskId)?.inRlGym;
+  const recordId = exportState?.tasks.find((t) => t.taskId === view.taskId)?.recordId ?? null;
   const canPickReviewer = view.reviewRoute === 'SME_EXPERT_PM' && !view.reviewer && !!view.author && REVIEWABLE.includes(view.status);
   const showReview = ['SUBMITTED', 'ACCEPTED', 'REWORK', 'REJECTED'].includes(view.status) || canPickReviewer;
   const meta = view.author ? `Authored by ${view.author.name} · ${fmtWhen(view.date)}` : 'No author assigned';
@@ -587,11 +879,6 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
           {code} · {taskName(view.label)}
         </h1>
         <span className={`pill ${taskStatusTone(view.status)}`}>{taskStatusLabel(view.status)}</span>
-        {inRlGym && (
-          <span className="pill pill-info" data-in-rlgym>
-            In RL Gym
-          </span>
-        )}
       </div>
       <p className="mb-3 text-sm text-fg-muted">
         {meta}
@@ -604,8 +891,9 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
 
       <ChangeAuthor projectId={projectId} view={view} people={people} />
 
-      <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />
+      {view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} ctx={view.template.agentContext} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
 
+      {view.status === 'ACCEPTED' && recordId && <ValidateCard projectId={projectId} recordId={recordId} initial={exportState?.runs ?? []} />}
 
       {showReview && (
         <section className="card mb-4 p-5" data-review-card>
@@ -634,7 +922,10 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
               : 'The PM or Admin reviews directly. Approve adds the task to the dataset.'}
           </p>
           {view.reviews.length > 0 && (
-            <ul className="mt-3 space-y-2 text-sm" data-decisions>
+            // UI standard 3a: the decision history is collapsed; the Review card above shows where the task is now.
+            <details className="mt-3">
+            <summary className="cursor-pointer text-sm font-medium text-link">Decision history ({view.reviews.length})</summary>
+            <ul className="mt-2 space-y-2 text-sm" data-decisions>
               {[...view.reviews].reverse().map((r) => (
                 <li key={r.id} className="rounded-lg border border-hairline p-3">
                   <p className="font-medium">
@@ -650,11 +941,15 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
                 </li>
               ))}
             </ul>
+            </details>
           )}
         </section>
       )}
 
+      {view.procedure && <ProcedureCard procedure={view.procedure} />}
       {view.canDecide && <DecisionBox projectId={projectId} view={view} />}
+      {view.canCorrect && <CorrectBox projectId={projectId} view={view} />}
+      {view.canSendBack && <SendBackBox projectId={projectId} view={view} />}
       {!view.canDecide && view.waitingFor === 'REVIEWER' && (
         <p className="card mb-4 p-5 text-sm" data-waiting>
           <strong>Waiting for the Reviewer.</strong> The decision box opens here once {view.reviewer?.name ?? 'the Reviewer'} passes the task to the PM/Admin.

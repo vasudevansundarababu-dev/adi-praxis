@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TrustedPilotEvidenceConfig } from './anvil/pilot-export';
 
 const flag = z.enum(['true', 'false', '1', '0', '']).default('false').transform((v) => v === 'true' || v === '1');
 
@@ -43,7 +44,7 @@ const Env = z.object({
   SMTP_PORT: z.coerce.number().int().default(1025),
   SMTP_USER: z.string().default(''),
   SMTP_PASSWORD: z.string().default(''),
-  EMAIL_FROM: z.string().default('ADI Forge <no-reply@praxis.local>'),
+  EMAIL_FROM: z.string().default('ADI Labs Forge Authoring <no-reply@praxis.local>'),
   /** Near-duplicate detection embeddings on Vertex AI (same project as Claude). Blank project = local hashing mock. */
   EMBEDDING_LOCATION: z.string().default('us-central1'),
   EMBEDDING_MODEL: z.string().default('text-embedding-005'),
@@ -80,6 +81,16 @@ const Env = z.object({
    * PROFILE_MODEL. Empty follows a Gemini AUTHORING_MODEL (QA), otherwise claude-sonnet-5-5. Suggests only; never decides.
    */
   POLICY_AI_MODEL: z.string().default(''),
+  /** D-092: "input,output" USD per million tokens for the policy model's cost estimate; empty = the list price by family. */
+  POLICY_AI_PRICE_USD_PER_MTOK: z.string().default(''),
+  // Owner, 27 Nov 2026: the rule page's two aids. "Field links" (To fix, hints, Next problem) is on unless set to false.
+  // "AI answer" (Fill from my answer) calls the policy model and is off unless set to true; the typed answer box
+  // itself costs nothing and is always there. The AI answers stop for the day at AI_ANSWER_DAILY_BUDGET_USD.
+  // Owner, 27 Nov 2026: the one-rule review screen ("Review rules one at a time"), on unless set to false.
+  RULE_SIMPLE_REVIEW_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('true').transform((v) => v !== 'false' && v !== '0'),
+  RULE_FIELD_LINKS_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('true').transform((v) => v !== 'false' && v !== '0'),
+  AI_ANSWER_ENABLED: z.enum(['true', 'false', '1', '0', '']).default('false').transform((v) => v === 'true' || v === '1'),
+  AI_ANSWER_DAILY_BUDGET_USD: z.coerce.number().min(0).default(0.5),
   /** Per-client daily cap on policy AI calls (suggestion runs + definitions). */
   POLICY_AI_DAILY_CALL_CAP: z.coerce.number().int().min(1).max(100_000).default(1000),
   /**
@@ -91,22 +102,29 @@ const Env = z.object({
   /** Audience of Praxis's identity token when calling Anvil. Blank = the origin of ANVIL_EXPORT_BASE_URL. */
   ANVIL_OUTBOUND_AUDIENCE: z.string().default(''),
   /**
-   * New RL Gym (docs/design/FORGE-RLGYM-V2-DESIGN.md part 2; AUTHORING-LOCAL-SETUP 4.3): its API address, workspace
-   * slug and its key for ADI Forge (server only, never logged or sent to a browser). Any of the three blank = not
-   * connected: the project page says so and Export is off (QA until the RL Gym is deployed).
+   * New RL Gym (AUTHORING-LOCAL-SETUP 4.3): its API address, workspace slug and its key for Authoring (server only, never
+   * logged or sent to a browser). Any of the three blank = not connected: the project page says so and Export is off.
    */
   RLGYM_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'RLGYM_API_URL must be https (or http on localhost)').default(''),
   RLGYM_WORKSPACE: z.string().regex(/^$|^[a-z0-9][a-z0-9-]{0,62}$/, 'RLGYM_WORKSPACE must be the RL Gym workspace slug').default(''),
+  /** E-021 step 6 (D-153): the other RL Gym workspaces a project may export to, comma-separated slugs (none by default). */
+  RLGYM_WORKSPACES: z.string().regex(/^$|^[a-z0-9][a-z0-9-]{0,62}(,[a-z0-9][a-z0-9-]{0,62})*$/, 'RLGYM_WORKSPACES must be RL Gym workspace slugs, comma-separated').default(''),
   RLGYM_FORGE_CLIENT_KEY: z.string().default(''),
-  /**
-   * Studio's next-version inbox (part 4; AUTHORING-LOCAL-SETUP 4.3). STUDIO_API_URL blank = not connected. The production
-   * key is not decided yet: STUDIO_INBOX_KEY (Bearer) is used when set; locally Studio accepts a service principal by
-   * its trusted headers (STUDIO_TENANT_ID and STUDIO_SERVICE_ACTOR_ID).
-   */
+  RLGYM_PILOT_EVIDENCE: TrustedPilotEvidenceConfig,
+  /** Studio's API (next-version inbox for SME needs) and Authoring's key for it. Either blank = Studio not connected. */
   STUDIO_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'STUDIO_API_URL must be https (or http on localhost)').default(''),
   STUDIO_INBOX_KEY: z.string().default(''),
-  STUDIO_TENANT_ID: z.string().regex(/^$|^[0-9a-f-]{36}$/i, 'STUDIO_TENANT_ID must be a UUID').default(''),
+  /** Local Studio only: it trusts service headers. Tenant and actor UUIDs of a Studio service principal. */
+  STUDIO_TENANT_ID: z.string().default(''),
   STUDIO_SERVICE_ACTOR_ID: z.string().regex(/^$|^[0-9a-f-]{36}$/i, 'STUDIO_SERVICE_ACTOR_ID must be a UUID').default(''),
+  STUDIO_ACTOR_ID: z.string().default(''),
+  STUDIO_ACTOR_ROLES: z.string().default('service'),
+  /** E-001: the data family Validate checks against (Studio resolves its newest qualified environment version). Empty: Validate is not connected. */
+  STUDIO_SEED_FAMILY: z.string().default(''),
+  /** JSON: template environment key → the environment version its coverage checks use (default: KYC Judgment → kyc-judgment-openenv-test@4). */
+  STUDIO_COVERAGE_ENVIRONMENTS: z.string().default(''),
+  /** D-024: the old in-Authoring template editor and builder. Off: templates are read-only (Studio releases only). */
+  TEMPLATE_EDITING_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /**
    * Keyless Anvil -> Praxis (K6, 12 Nov 2026): Anvil sends a raw Google-signed identity token. It is accepted only with
    * issuer https://accounts.google.com, exactly this audience (this API's URL), this numeric subject and this account.

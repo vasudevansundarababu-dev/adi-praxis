@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DemographicFilterInput, filterProblems, type DemographicType } from './taxonomy';
-import { CoverageDimensions, EdgeCaseCatalog, TASK_MODES, type TaskMode } from './templates';
+import { CoverageDimensions, EdgeCaseCatalog, SKILL_MAX_CHARS, TASK_MODES, type TaskMode } from './templates';
 import { JD_ROLES, JdProfileLine } from './jd-generator';
 
 export const PROJECT_STATUSES = [
@@ -28,7 +28,7 @@ export const LOCATION_TYPES = ['REMOTE', 'ONSITE', 'HYBRID'] as const;
 const JdFields = z.object({
   title: z.string().trim().min(1).max(200),
   responsibilities: z.string().trim().min(1).max(10_000),
-  skills: z.array(z.string().trim().min(1).max(100)).min(1).max(100),
+  skills: z.array(z.string().trim().min(1).max(SKILL_MAX_CHARS)).min(1).max(100),
   wagePerTask: z.number().positive().max(1_000_000).multipleOf(0.01),
   wageCurrency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a 3-letter ISO 4217 code'),
   locationType: z.enum(LOCATION_TYPES),
@@ -104,9 +104,14 @@ export const ProjectFields = z.object({
   autoLaunchCampaign: z.boolean().optional(),
 });
 
-export const CreateProjectRequest = ProjectFields;
+/**
+ * D-161: whether a project is a test project is chosen once, when it is created. A test project's exports carry
+ * test_only: true, so the RL Gym labels them TEST and never puts them on a leaderboard.
+ */
+export const CreateProjectRequest = ProjectFields.extend({ testOnly: z.boolean().optional() });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
-export const UpdateProjectRequest = ProjectFields.partial();
+/** D-161: an edit may resend the project's testOnly value but never change it (409 TEST_PROJECT_FIXED). */
+export const UpdateProjectRequest = ProjectFields.partial().extend({ testOnly: z.boolean().optional() });
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
 
 // ───────────────────────── Computed fields (SPEC FLOW 1) ─────────────────────────
@@ -318,6 +323,8 @@ export const ProjectDto = z.object({
   jdSnapshot: z.unknown(),
   demographicsSnapshot: z.unknown(),
   autoLaunchCampaign: z.boolean(),
+  /** D-161: a test project (set once, at creation); its exports carry test_only: true. */
+  testOnly: z.boolean().default(false),
   submittedAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

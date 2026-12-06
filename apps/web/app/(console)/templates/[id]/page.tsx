@@ -3,8 +3,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { BlueprintSummary } from '@/components/templates/compiler/blueprint-summary';
-import { MetaCompiler } from '@/components/templates/compiler/meta-compiler';
 import { AnvilReadinessBadge, type AnvilReadiness } from '@/components/templates/anvil-readiness';
+import { TemplateBenchmarkPanel, type TemplateBenchmarkDto } from '@/components/templates/benchmark-panel';
 import { McHeader } from '@/components/templates/mc-header';
 import { StatusBadge } from '@/components/templates/status-badge';
 import { TemplateActions, type FormOption } from '@/components/templates/template-actions';
@@ -25,13 +25,43 @@ function factoryOf(t: TemplateDto, versions: TemplateDto[], variantOfId: string 
   return earlier?.id ?? null;
 }
 
+/**
+ * D-179: the version's details could not be read (for example a value they may not hold). Says so in their place, with
+ * Create project as the details have it; for Admins, the actions above (Publish on a draft) still work.
+ */
+function DetailsUnavailable({ status, templateId, isAdmin }: { status: number; templateId: string; isAdmin: boolean }) {
+  return (
+    <div className="mt-6 max-w-3xl">
+      <p role="alert" data-details-error={status} className="text-error">
+        Could not load this version’s details ({status}). Try again in a moment.{isAdmin ? ' The actions above still work.' : ''}
+      </p>
+      <Link href={`/projects/new?templateId=${templateId}`} className="btn btn-primary mt-4">
+        Create project
+      </Link>
+    </div>
+  );
+}
+
 /** Screen 2 for Admins (PRD §5.2); read-only blueprint summary for PMs (S1-15). */
 export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = (await getCurrentUser())!;
   const isAdmin = user.roles.includes('ADMIN');
-  const [{ data: t }, { data: bp }, { data: anvil }] = await Promise.all([mcServer.template(id), mcServer.blueprint(id), apiGet<AnvilReadiness>(`/templates/${id}/anvil`)]);
-  if (!t || !bp) notFound();
+  const [{ data: t, status: templateStatus }, { data: bp, status: detailsStatus }, { data: anvil }, { data: benchmark }] = await Promise.all([mcServer.template(id), mcServer.blueprint(id), apiGet<AnvilReadiness>(`/templates/${id}/anvil`), apiGet<TemplateBenchmarkDto>(`/templates/${id}/benchmark`)]);
+  // D-179: "not found" only when the template is not there for this user (404). Any other failure says what failed, and
+  // details that cannot be read leave the rest of the page, Publish included, working.
+  if (!t) {
+    if (templateStatus === 404) notFound();
+    return (
+      <div>
+        <McHeader isAdmin={isAdmin} />
+        <p role="alert" data-template-error={templateStatus} className="mt-6 text-error">
+          Could not load this template ({templateStatus}). Try again in a moment.
+        </p>
+      </div>
+    );
+  }
+  const details = bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />;
 
   const heading = (
     <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -49,7 +79,8 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
         <McHeader isAdmin={false} active={{ workflowName: t.workflowName, version: t.version }} />
         {heading}
         <TutorialSettings template={t} canEdit={false} />
-        <BlueprintSummary bp={bp.blueprint} templateId={t.id} />
+        {details}
+        {benchmark && <TemplateBenchmarkPanel b={benchmark} />}
       </div>
     );
   }
@@ -90,19 +121,9 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
       )}
       <TutorialSettings key={`tutorial:${t.updatedAt}`} template={t} canEdit />
       {tutorialRuns && <TutorialVideoPanel templateId={t.id} initial={tutorialRuns} />}
-      <div className="mt-4">
-        <MetaCompiler
-          key={`${t.id}:${bp.blueprintRevision}`}
-          initial={bp}
-          template={{ id: t.id, workflowName: t.workflowName, domainName: t.domainName, version: t.version, status: t.status }}
-          switcher={switcher}
-          presets={presets}
-          jobDescriptions={jds.map((j) => ({ id: j.id, title: j.title }))}
-          factoryId={factoryOf(t, versions, bp.variantOfId)}
-          draftId={draft?.id ?? null}
-          anvil={anvil?.definition ?? null}
-        />
-      </div>
+      {benchmark && <TemplateBenchmarkPanel b={benchmark} />}
+      {/* D-024: templates are read-only in Authoring (Studio releases only); the builder is not shown. */}
+      {details}
     </div>
   );
 }

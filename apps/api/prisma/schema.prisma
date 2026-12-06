@@ -600,6 +600,9 @@ enum ReviewRoute {
 
 model Project {
   id                       String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// KYC Judgment v1 (RL Gym, 25 Nov 2026): a test-only project (integration tests). Its exports carry `test_only: true`;
+  /// the RL Gym labels it TEST and never puts it on a leaderboard. Set only when the project is created by a test job.
+  testOnly                 Boolean              @default(false) @map("test_only")
   clientId                 String               @map("client_id") @db.Uuid
   ownerId                  String               @map("owner_id") @db.Uuid
   templateId               String               @map("template_id") @db.Uuid
@@ -969,6 +972,17 @@ model TaskInstance {
   reviewStage         ReviewStage?                @map("review_stage")
   /// MVP1: the external Reviewer (candidate-app SmeUser) the PM or Admin chose for this task (Reviewer route only).
   reviewerSmeUserId   String?                     @map("reviewer_sme_user_id") @db.Uuid
+  /// Benchmark input (AUTHORING-SPEC 1.4, 2.3): { edgeCase, slots, extraStateChecks, version }. Server-side, so the
+  /// workbench autosave never changes it; copied into the approved revision's package (private part).
+  benchmark           Json?
+  /// D-194 (a task is the job, its cases the queue): the case keys an Admin loaded, the rule-computed answers, one row per
+  /// case: { version, fileName, sha256, loadedAt, loadedById, dataset, rows }. Server-side and grader-only: never sent to
+  /// the SME, the agent or Studio; the server builds the task's Cases list from it.
+  caseKeys            Json?                       @map("case_keys")
+  /// D-198 (owner answer 5(a): one source, a PM may override one task): a PM's or Admin's v2 case script for a case of this
+  /// task, in place of the dataset's: { <task case id>: { script, sha256, byId, at } }. Server-side, so the SME's autosave
+  /// never changes it; audited; sent to the RL Gym in place of the dataset's script.
+  caseScriptOverrides Json?                       @map("case_script_overrides")
   createdAt           DateTime                    @default(now()) @map("created_at")
   updatedAt           DateTime                    @updatedAt @map("updated_at")
 
@@ -977,6 +991,7 @@ model TaskInstance {
   sources           TaskSource[]
   interviewTurns    TaskInterviewTurn[]
   draftRuns         TaskDraftRun[]
+  documentDrafts    TaskDocumentDraft[]
   reviews           TaskReview[]
   project           Project              @relation(fields: [projectId], references: [id])
   slot              CoverageSlot?        @relation(fields: [slotId], references: [id])
@@ -986,7 +1001,9 @@ model TaskInstance {
   projectAssignment ProjectAssignment?   @relation(fields: [projectAssignmentId], references: [id])
   similarityChecks  SimilarityCheck[]    @relation("SimilaritySubject")
   approvedRecords   ApprovedTaskRecord[]
+  benchmarkCoverage BenchmarkCoverageDraft?
 
+  @@unique([id, clientId])
   @@index([projectId, status])
   @@index([assignedToId, status])
 }
@@ -1082,9 +1099,35 @@ model ApprovedTaskRecord {
   taskInstance TaskInstance         @relation(fields: [taskInstanceId], references: [id])
   supersedes   ApprovedTaskRecord?  @relation("Supersedes", fields: [supersedesId], references: [id])
   supersededBy ApprovedTaskRecord[] @relation("Supersedes")
+  benchmarkCoverage BenchmarkCoverageApproval?
 
+  @@unique([id, clientId])
   @@index([createdAt])
   @@index([projectId])
+}
+
+/// Staff-only coverage inputs, edited through the benchmark workbench, independently of SME autosave.
+model BenchmarkCoverageDraft {
+  taskId   String   @id @map("task_id") @db.Uuid
+  clientId String   @map("client_id") @db.Uuid
+  version  Int
+  content  Json
+  task     TaskInstance @relation(fields: [taskId, clientId], references: [id, clientId], onDelete: Cascade)
+
+  @@unique([taskId, clientId])
+}
+
+/// One immutable coverage handoff for a newly approved task record.
+model BenchmarkCoverageApproval {
+  recordId String             @id @map("record_id") @db.Uuid
+  clientId String             @map("client_id") @db.Uuid
+  content  Json
+  sha256   String
+  /// Grader-only references from the case keys at approval. Excluded from coverage views and content envelopes.
+  diagnosticReferences Json?  @map("diagnostic_references")
+  record   ApprovedTaskRecord @relation(fields: [recordId, clientId], references: [id, clientId], onDelete: Restrict)
+
+  @@unique([recordId, clientId])
 }
 
 model RLReviewRequest {
@@ -2964,6 +3007,13 @@ model PolicyDocument {
   effectiveFrom DateTime? @map("effective_from") @db.Date
   effectiveTo   DateTime? @map("effective_to") @db.Date
   latestVersion Int       @default(0) @map("latest_version")
+  /// KYC Judgment v1 A4 (C1): official_text (statute or regulation) or bank_policy. Null until the PM sets it.
+  libraryKind   String?   @map("library_kind")
+  /// E-021: an SOP's id within the project (TRIAGE-01, ESC-03…), set when libraryKind is "sop". Unique per project.
+  sopId         String?   @map("sop_id")
+  /// C1 capture provenance of an official text: where and when it was downloaded (its sha256 is the version's).
+  captureSourceUrl    String?   @map("capture_source_url")
+  captureDownloadedOn DateTime? @map("capture_downloaded_on") @db.Date
   createdById   String    @map("created_by_id")
   archivedAt    DateTime? @map("archived_at")
   createdAt     DateTime  @default(now()) @map("created_at")
@@ -3159,6 +3209,7 @@ model PolicyRule {
 
   versions    PolicyRuleVersion[]
   annotations PolicyRuleAnnotationRevision[]
+  answers     PolicyQuestionAnswer[]
 
   @@unique([projectId, ruleKey])
   @@index([clientId, projectId])
@@ -3213,6 +3264,8 @@ model PolicyRuleVersion {
   reviewedById    String?         @map("reviewed_by_id")
   reviewedAt      DateTime?       @map("reviewed_at")
   excludeReason   String?         @map("exclude_reason")
+  /// What backs each line when approved: document quote, expert-confirmed or expert-clarified (owner, 27 Nov 2026).
+  backing         Json?
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
 
@@ -3341,8 +3394,8 @@ model AuthoredTaskPackage {
   @@index([projectId, taskInstanceId])
 }
 
-/// New RL Gym part 2: one press of Export / Re-export, with the body sent (no package content) and the RL Gym's
-/// answer. Append-only.
+/// New RL Gym: one press of Export / Re-export, with the body sent (no package content) and the RL Gym's answer.
+/// Append-only.
 model RlGymProjectExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid
@@ -3351,9 +3404,9 @@ model RlGymProjectExport {
   exportSha256  String   @map("export_sha256")
   reason        String
   body          Json
-  /// The tasks sent: [{recordId, taskId, title, revision, packageSha256, correctsRevision}].
+  /// The tasks sent: [{recordId, taskId, title, revision, packageSha256, correctsRevision, complexity, archetype, edgeCase}].
   tasks         Json
-  /// Approved tasks not sent, with the reason.
+  /// Approved tasks not sent, with the reason (cannot be packaged, no case, waiting for a new case kind).
   notSent       Json     @map("not_sent")
   /// received, rejected or unavailable.
   outcome       String
@@ -3361,117 +3414,105 @@ model RlGymProjectExport {
   requestId     String?  @map("request_id")
   receipt       Json?
   error         Json?
+  /// E-007 phase 2: ADI Forge's own receipt for the export (praxis.export-receipt.v1): digests per task, unsigned for now.
+  authoringReceipt Json? @map("authoring_receipt")
+  /// E-021: the RL Gym workspace this export went to (the project's own target, or the global setting when it has none).
+  workspace     String?
   requestedById String   @map("requested_by_id") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@index([projectId, createdAt])
 }
 
-/// New RL Gym part 3: an SME review batch (rlgym.sme-review-package.v1) the RL Gym sent into a project. Append-only.
-model RlGymReviewBatch {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId      String   @map("client_id") @db.Uuid
-  projectId     String   @map("project_id") @db.Uuid
-  batchId       String   @map("batch_id")
-  /// ADI Forge's reference returned to the RL Gym (`forge_batch_ref`).
-  forgeBatchRef String   @unique @map("forge_batch_ref")
-  runId         String   @map("run_id")
-  itemCount     Int      @map("item_count")
-  /// The batch exactly as received (reference answers are never in it).
+/// An SME review batch from the RL Gym (rlgym.sme-review-package.v1), received into a project. Append-only.
+model RunReviewBatch {
+  id            String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String                @map("client_id") @db.Uuid
+  projectId     String                @map("project_id") @db.Uuid
+  batchId       String                @map("batch_id")
+  forgeBatchRef String                @unique @map("forge_batch_ref")
+  runId         String?               @map("run_id")
   body          Json
-  apiClientId   String   @map("api_client_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
+  bodySha256    String                @map("body_sha256")
+  apiClientId   String                @map("api_client_id") @db.Uuid
+  createdAt     DateTime              @default(now()) @map("created_at")
+  decisions     RunReviewDecision[]
+  assignments   RunReviewAssignment[]
 
   @@unique([clientId, batchId])
   @@index([projectId, createdAt])
 }
 
-/// New RL Gym part 3: a person's decision on one review item. Final: one per item, enforced in the database.
-model RlGymReviewDecision {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId      String   @map("client_id") @db.Uuid
-  projectId     String   @map("project_id") @db.Uuid
-  reviewBatchId String   @map("review_batch_id") @db.Uuid
-  batchId       String   @map("batch_id")
-  itemId        String   @map("item_id")
-  episodeId     String   @map("episode_id")
-  taskId        String   @map("task_id")
-  taskRevision  Int      @map("task_revision")
-  /// agent_failure, task_correction, rubric_correction, grader_wrong or environment_wrong.
-  decision      String
-  rationale     String
-  criterionId   String?  @map("criterion_id")
-  decidedById   String   @map("decided_by_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
+/// One final decision on one episode of a review batch, and the RL Gym's answer to it. Append-only.
+model RunReviewDecision {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String         @map("client_id") @db.Uuid
+  batchRowId   String         @map("batch_row_id") @db.Uuid
+  itemId       String         @map("item_id")
+  taskId       String         @map("task_id")
+  decision     String
+  rationale    String
+  criterionId  String?        @map("criterion_id")
+  decidedById  String         @map("decided_by_id") @db.Uuid
+  decidedBy    String         @map("decided_by")
+  sendOutcome  String         @map("send_outcome")
+  httpStatus   Int?           @map("http_status")
+  response     Json?
+  reworkTaskId String?        @map("rework_task_id") @db.Uuid
+  /// E-007 phase 2: accept, dispute or cannot_assess; the score pass and the evidence digest the reviewer saw.
+  verdict        String?
+  scorePass      Int?    @map("score_pass")
+  evidenceSha256 String? @map("evidence_sha256")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  batch        RunReviewBatch @relation(fields: [batchRowId], references: [id], onDelete: Restrict)
 
-  @@unique([reviewBatchId, itemId])
-  @@index([projectId, taskId])
+  @@unique([batchRowId, itemId])
 }
 
-/// New RL Gym part 3: one attempt to send a decision to the RL Gym, with its answer. Append-only.
-model RlGymDecisionDelivery {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId      String   @map("client_id") @db.Uuid
-  decisionId    String   @map("decision_id") @db.Uuid
-  /// delivered, rejected or unavailable.
-  outcome       String
-  httpStatus    Int?     @map("http_status")
-  requestId     String?  @map("request_id")
-  error         Json?
-  requestedById String   @map("requested_by_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
+/// D-004: the SME a PM or Admin assigned to review one task's episodes in a batch (its author or a project SME
+/// Reviewer). The latest row per (batch, task) is in force. Append-only.
+model RunReviewAssignment {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String         @map("client_id") @db.Uuid
+  batchRowId   String         @map("batch_row_id") @db.Uuid
+  taskId       String         @map("task_id")
+  smeUserId    String         @map("sme_user_id") @db.Uuid
+  assignedById String         @map("assigned_by_id") @db.Uuid
+  createdAt    DateTime       @default(now()) @map("created_at")
+  batch        RunReviewBatch @relation(fields: [batchRowId], references: [id], onDelete: Restrict)
 
-  @@index([decisionId, createdAt])
+  @@index([batchRowId, taskId, createdAt])
+  @@index([smeUserId])
 }
 
-/// New RL Gym part 4: a need raised by an author, a Reviewer or the PM (more data, or a new kind of case). Append-only.
+/// An SME need raised on a task (Raise an edge case, More data); the PM merges, sends to Studio or rejects.
 model SmeNeed {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId     String   @map("client_id") @db.Uuid
-  projectId    String   @map("project_id") @db.Uuid
-  taskId       String?  @map("task_id") @db.Uuid
-  /// more_data or new_case_kind.
-  kind         String
-  note         String
-  /// AUTHOR (an SME, smeUserId), REVIEWER or PM (a console user).
-  raisedByKind String   @map("raised_by_kind")
-  raisedById   String   @map("raised_by_id") @db.Uuid
-  /// Where it came from, e.g. {batchId, itemId} from Benchmark review.
-  source       Json?
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId          String    @map("client_id") @db.Uuid
+  projectId         String    @map("project_id") @db.Uuid
+  taskInstanceId    String    @map("task_instance_id") @db.Uuid
+  raisedBySmeUserId String    @map("raised_by_sme_user_id") @db.Uuid
+  /// new_case_kind or more_data.
+  kind              String
+  /// The SME's parts (new_case_kind: context, twist, expectedOutcome, complexity, archetype; more_data: edgeCase, howMany, why).
+  content           Json
+  /// open, merged (into another need), sent (to Studio) or rejected (reason goes back to the SME).
+  state             String    @default("open")
+  mergedIntoId      String?   @map("merged_into_id") @db.Uuid
+  rejectReason      String?   @map("reject_reason")
+  summary           String?
+  studioItemId      String?   @map("studio_item_id")
+  /// Studio's inbox item state: received, planned, released or declined (read from Studio).
+  studioState       String?   @map("studio_state")
+  studioDetail      Json?     @map("studio_detail")
+  sentAt            DateTime? @map("sent_at")
+  sentById          String?   @map("sent_by_id") @db.Uuid
+  templateId        String    @map("template_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
-  @@index([projectId, createdAt])
-}
-
-/// New RL Gym part 4: the PM rejected a need, or marked it resolved. Once per need. Append-only.
-model SmeNeedClosure {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId   String   @map("client_id") @db.Uuid
-  needId     String   @unique @map("need_id") @db.Uuid
-  /// REJECTED or RESOLVED.
-  kind       String
-  reason     String
-  closedById String   @map("closed_by_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at")
-}
-
-/// New RL Gym part 4: one send of one or more needs to Studio's inbox, with Studio's answer. Append-only.
-model SmeNeedSend {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId      String   @map("client_id") @db.Uuid
-  projectId     String   @map("project_id") @db.Uuid
-  needIds       String[] @map("need_ids") @db.Uuid
-  kind          String
-  body          Json
-  /// received, rejected or unavailable.
-  outcome       String
-  studioItemId  String?  @map("studio_item_id")
-  httpStatus    Int?     @map("http_status")
-  error         Json?
-  requestedById String   @map("requested_by_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
-
-  @@index([projectId, createdAt])
+  @@index([projectId, state])
+  @@index([taskInstanceId])
 }
 
 model ProjectValidationRun {
@@ -3770,4 +3811,555 @@ model TutorialSpend {
   run TemplateTutorialRun @relation(fields: [runId], references: [id])
 
   @@index([createdAt])
+}
+
+/// E-002 §4.1: the project scope's fact catalog (fact-catalog.v1), versioned; clause conditions use its facts. Append-only.
+model ProjectFactCatalog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  version     Int
+  catalog     Json
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, version])
+}
+
+/// E-001 Q4: a PM released a task held waiting for a new case kind (edge-case focus dropped; exports as a normal case). Append-only.
+model TaskHoldRelease {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  taskInstanceId String   @map("task_instance_id") @db.Uuid
+  needId         String   @map("need_id") @db.Uuid
+  reason         String
+  releasedById   String   @map("released_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([taskInstanceId])
+}
+
+/// E-002 §4.1.4: private reference labels for one policy document version (PM/Admin only), versioned. Append-only.
+model PolicyReferenceSet {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId          String   @map("client_id") @db.Uuid
+  projectId         String   @map("project_id") @db.Uuid
+  documentVersionId String   @map("document_version_id") @db.Uuid
+  version           Int
+  labels            Json
+  createdById       String   @map("created_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@unique([documentVersionId, version])
+}
+
+/// E-002 §4.1.4: one quality evaluation of extraction and suggestions against a reference set, with its reproducibility metadata. Append-only.
+model PolicyQualityRun {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  referenceSetId String   @map("reference_set_id") @db.Uuid
+  result         Json
+  metadata       Json
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
+}
+
+/// KYC Judgment v1 A1/A2 (owner, 25 Nov 2026): an AI suggestion for one exact rule version (its id and content hash):
+/// a disposition, a condition, scope or jurisdiction. Kept with the server's checks of it. Only a PM adopts one, as an
+/// ordinary rule edit. Append-only.
+model PolicyRuleSuggestion {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  ruleId        String   @map("rule_id") @db.Uuid
+  ruleVersionId String   @map("rule_version_id") @db.Uuid
+  contentHash   String   @map("content_hash")
+  /// disposition | enrichment
+  source        String
+  model         String
+  promptVersion String   @map("prompt_version")
+  content       Json
+  problems      Json     @default("[]")
+  createdById   String   @map("created_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([ruleVersionId, contentHash, source, promptVersion, model])
+  @@index([projectId, createdAt])
+  @@index([ruleId])
+}
+
+/// KYC Judgment v1 A3 (owner, 25 Nov 2026): Studio's coverage answer (coverage-check.v1) for one draft or approved rule
+/// version's condition, kept for that exact version and content hash so the review queue sorts without asking again.
+/// Append-only.
+model PolicyCoverageResult {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId             String   @map("client_id") @db.Uuid
+  projectId            String   @map("project_id") @db.Uuid
+  ruleId               String   @map("rule_id") @db.Uuid
+  ruleVersionId        String   @map("rule_version_id") @db.Uuid
+  contentHash          String   @map("content_hash")
+  environmentVersionId String   @map("environment_version_id")
+  /// supported | needs_data | needs_environment_change
+  status               String
+  gaps                 Json     @default("[]")
+  checkedAt            DateTime @map("checked_at")
+  createdById          String   @map("created_by_id")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([ruleVersionId, contentHash, createdAt])
+  @@index([projectId, createdAt])
+}
+
+/// KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1): one policy library export (policy-library.v1), its exact bytes
+/// (RFC 8785 JSON) and their SHA-256. The revision increases only when the library's content changes; the same library
+/// returns the stored export. Append-only.
+model PolicyLibraryExport {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  revision      Int
+  exportId      String   @map("export_id")
+  /// SHA-256 of the library without its export block (what decides whether anything changed).
+  contentSha256 String   @map("content_sha256")
+  bytes         String
+  bytesSha256   String   @map("bytes_sha256")
+  rules         Int
+  versions      Int
+  createdById   String   @map("created_by_id") @db.Uuid
+  /// The publisher's role when they published (PM or ADMIN), for the content API's approval (D-153). Null before it was recorded.
+  publishedRole String?  @map("published_role")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, revision])
+  @@index([projectId, contentSha256])
+}
+
+/// E-001 §6b (owner, 24 Nov 2026): a batch of edge-case variants a PM sends one SME (or answers as Admin) for their
+/// expected outcomes, then writes to Studio as outcome-request.v1. Second check optional per batch (default off).
+model OutcomeBatch {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId          String             @map("client_id") @db.Uuid
+  projectId         String             @map("project_id") @db.Uuid
+  templateId        String             @map("template_id") @db.Uuid
+  studioTemplateId  String             @map("studio_template_id")
+  studioVersion     Int                @map("studio_version")
+  catalogRevision   Int?               @map("catalog_revision")
+  requestId         String             @unique @map("request_id")
+  /// sme (an SME answers in the SME app) or admin (the owner answers as Admin, acting for an SME, in the console).
+  answererKind      String             @map("answerer_kind")
+  assigneeSmeUserId String?            @map("assignee_sme_user_id") @db.Uuid
+  secondCheck       Boolean            @default(false) @map("second_check")
+  note              String?
+  dueBy             DateTime?          @map("due_by") @db.Date
+  /// open, awaiting_check, sent or send_failed.
+  state             String             @default("open")
+  createdById       String             @map("created_by_id") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at")
+  submittedAt       DateTime?          @map("submitted_at")
+  sentAt            DateTime?          @map("sent_at")
+  sendOutcome       String?            @map("send_outcome")
+  sendResponse      Json?              @map("send_response")
+  requestSha256     String?            @map("request_sha256")
+  items             OutcomeBatchItem[]
+
+  @@index([projectId, createdAt])
+  @@index([assigneeSmeUserId])
+}
+
+model OutcomeBatchItem {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId        String       @map("client_id") @db.Uuid
+  batchId         String       @map("batch_id") @db.Uuid
+  familyId        String       @map("family_id")
+  familyName      String       @map("family_name")
+  variantId       String       @map("variant_id")
+  tag             String
+  name            String
+  description     String       @default("")
+  boundary        String?
+  /// The outcome on record when the batch was made (to confirm or change), if any.
+  proposedOutcome Json?        @map("proposed_outcome")
+  /// {verdict: confirm|reject|cannot_decide, decision, fields, rationale, evidence}.
+  answer          Json?
+  answeredById    String?      @map("answered_by_id") @db.Uuid
+  answeredByKind  String?      @map("answered_by_kind")
+  answeredAt      DateTime?    @map("answered_at")
+  checkedById     String?      @map("checked_by_id") @db.Uuid
+  checkedByKind   String?      @map("checked_by_kind")
+  checkedAt       DateTime?    @map("checked_at")
+  /// Default c: active time the answerer spent on this item, summed over saves (seconds; reporting only).
+  activeSeconds   Int?         @map("active_seconds")
+  batch           OutcomeBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+
+  @@unique([batchId, variantId])
+}
+
+/// Owner and Jose, 27 Nov 2026: an open question's answer on a rule, stored verbatim with who answered and when, and
+/// (when "Fill from my answer" was used) the AI's proposed field changes, its plain-words message and the call's cost.
+/// Proposals are never applied here; the reviewer accepts them as an ordinary rule edit. Append-only (trigger).
+model PolicyQuestionAnswer {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId        String   @map("client_id") @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  ruleId          String   @map("rule_id") @db.Uuid
+  ruleVersionId   String   @map("rule_version_id") @db.Uuid
+  contentHash     String   @map("content_hash")
+  question        String
+  /// Exactly as typed.
+  answer          String
+  answeredById    String   @map("answered_by_id") @db.Uuid
+  /// none | proposed | unmapped | failed | paused
+  aiStatus        String   @default("none") @map("ai_status")
+  aiModel         String?  @map("ai_model")
+  aiPromptVersion String?  @map("ai_prompt_version")
+  aiProposal      Json?    @map("ai_proposal")
+  aiMessage       String?  @map("ai_message")
+  inputTokens     Int?     @map("input_tokens")
+  outputTokens    Int?     @map("output_tokens")
+  costUsd         Decimal? @map("cost_usd") @db.Decimal(10, 6)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  rule PolicyRule @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+
+  @@index([ruleId])
+  @@index([clientId, createdAt])
+}
+
+/// E-021 Profile kind: a bank profile of a project (entity, time zone, calendar, queues, due times, authority). Each save
+/// is a new immutable version; only a confirmed version (ProjectContentApproval) can be pinned by a task. Append-only.
+model ProjectProfile {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  /// Stable key within the project (next-bank-india).
+  profileKey  String   @map("profile_key")
+  version     Int
+  /// contracts-e022 §6 profile body.
+  body        Json
+  /// JCS SHA-256 of the body.
+  bodySha256  String   @map("body_sha256")
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, profileKey, version])
+  @@index([clientId, projectId])
+}
+
+/// E-030: each "Import from design" on a project's Setup tab: the design run, the file's fingerprint and what it filled
+/// (the versions it saved, the rules it added, the SOPs it expects). Append-only.
+model ProjectDesignImport {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  designRun   String   @map("design_run")
+  bank        String?
+  fileSha256  String   @map("file_sha256")
+  summary     Json
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
+  @@index([projectId, createdAt])
+}
+
+/// E-021: a project-level section's content for kinds without their own store (the Environment and data binding, the
+/// rubric defaults, and any kind filled through its declared fields). Each save is a new immutable version. Append-only.
+model ProjectSectionContent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  sectionKey    String   @map("section_key")
+  kind          String
+  version       Int
+  content       Json
+  contentSha256 String   @map("content_sha256")
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, sectionKey, version])
+  @@index([clientId, projectId])
+}
+
+/// E-021: a person's confirmation of a project content version: a profile version, a section content version, or an SOP
+/// document version. One per content version; it is never changed or removed. Append-only.
+model ProjectContentApproval {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  projectId    String   @map("project_id") @db.Uuid
+  /// profile | section | sop
+  contentType  String   @map("content_type")
+  /// ProjectProfile.id, ProjectSectionContent.id or PolicyDocumentVersion.id.
+  contentId    String   @map("content_id") @db.Uuid
+  approvedById String   @map("approved_by_id") @db.Uuid
+  approvedRole String   @map("approved_role")
+  note         String?
+  approvedAt   DateTime @default(now()) @map("approved_at")
+
+  @@unique([contentType, contentId])
+  @@index([clientId, projectId])
+}
+
+/// E-021 §3.5 step 6: the project's own RL Gym workspace target. The newest row is the target; earlier exports keep the
+/// workspace they went to (RlGymProjectExport.workspace). Append-only.
+model ProjectExportTarget {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String   @map("client_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  workspace String
+  setById   String   @map("set_by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
+}
+
+/// E-022: a dataset version Studio published (contracts-e022 §4: the manifest envelope, without rows), received through
+/// POST /integrations/studio/dataset-versions. Projects bound to the alias are offered it; binding stays a PM step. Append-only.
+model StudioDatasetVersion {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  alias      String
+  version    Int
+  sha256     String
+  envelope   Json
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  caseScripts StudioCaseScripts?
+
+  @@unique([clientId, alias, version])
+}
+
+/// D-198 (Studio v6, the time layer; studio-v6-contracts-proposal §5, agreed 3 Dec 2026): a dataset version's case scripts
+/// as Authoring fetched them from Studio (GET /content/dataset_version/{alias}/versions/{version}/case-scripts) and
+/// verified against the manifest's pins (each case's script_sha256 and clock_now). One row per version whose manifest
+/// pins them, made `waiting` when the manifest arrives; the worker loads it, and a PM or Admin can load it again. Once
+/// loaded, `cases` holds { <case id>: { clockNow, scriptSha256?, script?, timeline? } }: pre-fill, the SME's timeline and
+/// the export read it and never call Studio.
+model StudioCaseScripts {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId         String               @map("client_id") @db.Uuid
+  datasetVersionId String               @unique @map("dataset_version_id") @db.Uuid
+  /// waiting | loaded | refused
+  state            String               @default("waiting")
+  /// Why it is waiting or refused, in plain words (Studio's answer, or which pin didn't match).
+  note             String?
+  attempts         Int                  @default(0)
+  cases            Json?
+  checkedAt        DateTime?            @map("checked_at")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  datasetVersion   StudioDatasetVersion @relation(fields: [datasetVersionId], references: [id])
+
+  @@index([state])
+}
+
+/// E-022 §3: an SME's edge-case request to Studio (contracts-e022 §13), with Studio's answer. One row per attempt. Append-only.
+model EdgeCaseRequest {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String   @map("client_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  taskInstanceId String?  @map("task_instance_id") @db.Uuid
+  requestId      String   @unique @map("request_id")
+  body           Json
+  bodySha256     String   @map("body_sha256")
+  /// sent | failed | not_configured
+  outcome        String
+  httpStatus     Int?     @map("http_status")
+  receipt        Json?
+  error          Json?
+  createdById    String   @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
+}
+
+/// E-022 content issued at approval (contracts-e022 §0): the task, task_cases and rubric envelopes of an approved record
+/// of a template-driven project. Stored once, so the content API serves them by version and by hash. Append-only.
+model ContentEnvelope {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  recordId    String   @map("record_id") @db.Uuid
+  /// task | task_cases | rubric
+  contentType String   @map("content_type")
+  contentId   String   @map("content_id")
+  version     Int
+  sha256      String
+  envelope    Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([clientId, contentType, contentId, version])
+  @@index([clientId, sha256])
+  @@index([recordId])
+}
+
+/// E-027 §7 (owner, 2 Dec 2026): "Author with AI from my document" on a v2 task. One row per request: the fit check, then
+/// a proposal for every tab with each value's source, then the SME's Correct / Change / Exclude per item. The AI never
+/// saves or submits: the SME applies the kept items into their own draft, saves and submits.
+model TaskDocumentDraft {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String    @map("client_id") @db.Uuid
+  taskInstanceId String    @map("task_instance_id") @db.Uuid
+  /// The first of the documents read (all of them: sourceIds).
+  sourceId       String    @map("source_id") @db.Uuid
+  sourceIds      Json      @default("[]") @map("source_ids")
+  /// The dataset case this task is for (the SME's pick), when given; the AI uses the part of the documents about it.
+  caseId         String?   @map("case_id")
+  /// RUNNING, NOT_A_FIT, READY, FAILED, JUDGED
+  status         String    @default("RUNNING")
+  /// fit or proposal while RUNNING
+  stage          String    @default("fit")
+  model          String?
+  promptVersion  String    @map("prompt_version")
+  fit            Json?
+  items          Json      @default("[]")
+  /// The checks run on the proposal applied to the draft (taskProblemsV2 and the answer-words warning).
+  problems       Json      @default("[]")
+  notes          String?
+  /// The SME's judgement per item: [{ itemId, decision, changed, valueHash, value?, reason? }].
+  judgements     Json?
+  error          Json?
+  inputTokens    Int       @default(0) @map("input_tokens")
+  outputTokens   Int       @default(0) @map("output_tokens")
+  requestedById  String    @map("requested_by_id") @db.Uuid
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+  /// When the SME first saw the proposal (for the owner's timing comparison).
+  shownAt        DateTime? @map("shown_at")
+  judgedAt       DateTime? @map("judged_at")
+  /// D-192: when the kept items went into the SME's saved draft (Apply), for the owner's timing comparison.
+  appliedAt      DateTime? @map("applied_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  task TaskInstance @relation(fields: [taskInstanceId], references: [id])
+
+  @@index([taskInstanceId, createdAt])
+}
+
+model RlGymReviewBatch {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  batchId       String   @map("batch_id")
+  /// ADI Forge's reference returned to the RL Gym (`forge_batch_ref`).
+  forgeBatchRef String   @unique @map("forge_batch_ref")
+  runId         String   @map("run_id")
+  itemCount     Int      @map("item_count")
+  /// The batch exactly as received (reference answers are never in it).
+  body          Json
+  apiClientId   String   @map("api_client_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([clientId, batchId])
+  @@index([projectId, createdAt])
+}
+
+model RlGymReviewDecision {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  reviewBatchId String   @map("review_batch_id") @db.Uuid
+  batchId       String   @map("batch_id")
+  itemId        String   @map("item_id")
+  episodeId     String   @map("episode_id")
+  taskId        String   @map("task_id")
+  taskRevision  Int      @map("task_revision")
+  /// agent_failure, task_correction, rubric_correction, grader_wrong or environment_wrong.
+  decision      String
+  rationale     String
+  criterionId   String?  @map("criterion_id")
+  decidedById   String   @map("decided_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@unique([reviewBatchId, itemId])
+  @@index([projectId, taskId])
+}
+
+model RlGymDecisionDelivery {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  decisionId    String   @map("decision_id") @db.Uuid
+  /// delivered, rejected or unavailable.
+  outcome       String
+  httpStatus    Int?     @map("http_status")
+  requestId     String?  @map("request_id")
+  error         Json?
+  requestedById String   @map("requested_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([decisionId, createdAt])
+}
+
+model LegacySmeNeed {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  projectId    String   @map("project_id") @db.Uuid
+  taskId       String?  @map("task_id") @db.Uuid
+  /// more_data or new_case_kind.
+  kind         String
+  note         String
+  /// AUTHOR (an SME, smeUserId), REVIEWER or PM (a console user).
+  raisedByKind String   @map("raised_by_kind")
+  raisedById   String   @map("raised_by_id") @db.Uuid
+  /// Where it came from, e.g. {batchId, itemId} from Benchmark review.
+  source       Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt], map: "SmeNeed_project_id_created_at_idx")
+}
+
+model SmeNeedClosure {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  needId     String   @unique @map("need_id") @db.Uuid
+  /// REJECTED or RESOLVED.
+  kind       String
+  reason     String
+  closedById String   @map("closed_by_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+}
+
+model SmeNeedSend {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  needIds       String[] @map("need_ids") @db.Uuid
+  kind          String
+  body          Json
+  /// received, rejected or unavailable.
+  outcome       String
+  studioItemId  String?  @map("studio_item_id")
+  httpStatus    Int?     @map("http_status")
+  error         Json?
+  requestedById String   @map("requested_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
+}
+
+model LegacyRlGymProjectExport {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  exportId      String   @map("export_id")
+  exportSha256  String   @map("export_sha256")
+  reason        String
+  body          Json
+  /// The tasks sent: [{recordId, taskId, title, revision, packageSha256, correctsRevision}].
+  tasks         Json
+  /// Approved tasks not sent, with the reason.
+  notSent       Json     @map("not_sent")
+  /// received, rejected or unavailable.
+  outcome       String
+  httpStatus    Int?     @map("http_status")
+  requestId     String?  @map("request_id")
+  receipt       Json?
+  error         Json?
+  requestedById String   @map("requested_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([projectId, createdAt])
 }

@@ -17,3 +17,12 @@ export function ProjectStatusBadge({ status }: { status: ProjectStatus }) {
   const tone: Record<ProjectStatus, string> = { DRAFT: '', READY_FOR_STAFFING: 'pill-info', STAFFING: 'pill-warning', STAFFED: 'pill-brand', IN_PROGRESS: 'pill-info', PAUSED: 'pill-warning', COMPLETED: 'pill-success', CANCELLED: '' };
   return <span className={`pill ${tone[status]}`}>{LABELS[status]}</span>;
 }
+
+/** D-161: marks a test project (rehearsals and checks); its exports are marked as test. */
+export function TestProjectBadge() {
+  return (
+    <span className="pill pill-warning" data-test-project title="Test project: its exports are marked as test">
+      Test
+    </span>
+  );
+}

@@ -2359,6 +2359,2235 @@ import, `services/stubs/forge_stub.py`), read only, with the owner's OK for that
   production app role cannot update or delete it. `TutorialSpend` (D2, PR #84) was missing from that list and is added
   too; its trigger already blocked changes.
 
+## Authoring side of Studio edge cases, verifiers, RL Gym export and branding (22 Nov 2026)
+
+Source: adi-labs-design `praxis/AUTHORING-SPEC-EDGE-CASES-VERIFIERS-BRANDING.md` (rev 1.0), `AUTHORING-SNAPSHOT.md`
+3.1-3.6, `AUTHORING-LOCAL-SETUP.md`, `CHANGES.md` F-05, F-09-F-12; contracts read from Studio PR #14 (`praxis_wire.py`,
+inbox API) and the RL Gym build (`forge_stub.py`, `projects/service.py`, `scoring/service.py`), read only. Local only;
+additive: the old export path, the old-flow project page and the author workbench are unchanged.
+
+- **(chosen by Claude, spec 5 q1)** Proposal content sits where the spec proposes: `authoring.edge_cases[]` and
+  `authoring.verifiers` (`adi.verifier-blocks.v1`). Studio's builder today sends the blocks as `execution.verifier_blocks`
+  (per criterion); Authoring reads that too (display only; its case-reference paths are never shown). Grading data is
+  refused with `TP_PRIVATE_GRADING_DATA`: an edge case's recipe, outcome, `reference_answers`, minimums or rule; a
+  verifier value from `case_reference`. Edge-case slice tags must be values of S1's `complexity`/`archetype` lists when
+  those exist. Unknown authoring keys stay refused (`additionalProperties: false`).
+- **(chosen by Claude, spec 5 q2)** A task focuses on **at most one** edge case.
+- **(chosen by Claude)** Complexity and Archetype are S1 pick-list fields of the template, so the existing workbench
+  shows them; nothing is hard-coded. The focus edge case, expected-result slots and extra state checks are a separate
+  **Benchmark** panel on the SME task page (`TaskInstance.benchmark`, server-side like `drafting`), so the workbench,
+  its autosave and its AI assist are untouched. The panel is editable only while the task is editable, with its own
+  version check.
+- **(chosen by Claude)** "Choosing an edge case fills in its archetype and complexity" is applied in the package: the
+  edge case's archetype always; its complexity unless S1 has one. The panel says so.
+- **(chosen by Claude)** Package private part: `complexity`, `archetype`, `edge_case` and, for `sme` templates,
+  `verifiers {slots, extra_state_checks}` (spec 2.4). Keys appear only when set, so other packages keep their bytes.
+  The RL Gym reads slice tags from `private` (as built). **Gap for the RL Gym:** its scorer reads slots from
+  `private.verifier` (singular) or top-level `private.slots`, and an extra check's `criterion`; the spec says
+  `private.verifiers` and has no criterion on an extra check. Authoring follows the spec; the RL Gym needs a one-line
+  read change (or the spec changes). Golden KYC (`case_reference`) is unaffected.
+- **(chosen by Claude)** The approval gate (required slots, choices, allowed checks) is in `writeApprovedRecord`, the
+  one path every approval uses: `422 BENCHMARK_INPUT_INCOMPLETE`. The package is written from the approved input in the
+  same transaction.
+- **(chosen by Claude)** Export: new routes `GET /projects/:id/rlgym-export` and `POST /projects/:id/rlgym-exports`
+  beside the old `/export`, `/exports` and `/validate` (kept: additive). Body `rlgym.project-export.v1`,
+  `Idempotency-Key` = `export_sha256`, `package_ref` = `forge://packages/<sha>`. The RL Gym template identity
+  (`id`, `version`, `spec_sha256`) comes from the RL Gym's qualification receipt (`rlgym_template_id`,
+  `rlgym_template_version`, `spec_sha256`), so a version the RL Gym has not qualified cannot be exported. Each task
+  carries `complexity`, `archetype`, `edge_case` (spec 1.6) and the focused edge case is added to
+  `case_selector.edge_cases`. Revisions above 1 carry `corrects_revision` and, when a review decision reopened the
+  task, `sme_batch_id`. Tasks behind a sent `new_case_kind` need for the project's current template version are held
+  ("Waiting for new case kind inb-…"). Export runs are append-only (`RlGymProjectExport`). Code adapted from the
+  unfinished part-2 draft in the `forge-rlgym-v2-part2` worktree, without its removal of the old path.
+- **(chosen by Claude)** Run reviews: `POST /projects/:id/run-reviews` (ANVIL key) → `202 {forge_batch_ref}`,
+  idempotent by `batch_id`; a batch carrying `reference_answers` is refused. Decisions are made by the project's PM,
+  Admins and Reviewers (console), sent to the RL Gym **synchronously**; they are recorded (append-only, one per item)
+  only when the RL Gym accepts them, so a failed send can simply be retried. `task_correction` moves an accepted task
+  to Rework with the rationale as the review note (a TaskReview REWORK), the same states as the existing rework.
+- **(chosen by Claude)** SME needs: SMEs raise **Raise an edge case** (four parts) or More data from the task page;
+  the PM/Admin merges, rejects (reason shown to the SME) or sends. Sending posts only the contract's fields to Studio's
+  `POST /api/v1/inbox-items` (`source: "adi-forge"`, one evidence entry per merged need, `raised_by` an opaque
+  `sme-<id prefix>`); Studio's Template ID and version are the RL Gym's names for the release (same qualification
+  receipt). Status is read on demand (`GET /api/v1/inbox-items/{id}`); no webhook (spec 5 q4: reading is enough for
+  now). `SmeNeed` rows change state (open → merged | sent | rejected) with every change audited; they are not
+  append-only.
+- **(chosen by Claude)** Settings (proposed names kept): `RLGYM_API_URL`, `RLGYM_WORKSPACE`, `RLGYM_FORGE_CLIENT_KEY`,
+  `STUDIO_API_URL`, `STUDIO_INBOX_KEY`. Local Studio does not take a bearer key from services: it trusts headers, so
+  `STUDIO_TENANT_ID`, `STUDIO_ACTOR_ID`, `STUDIO_ACTOR_ROLES` (default `service`) are added. Studio's inbox read
+  requires a designer or admin role, so with a service principal the status read may be refused; the need then keeps
+  its last known state.
+- **(chosen by Claude)** Branding: one `BrandLockup` (`product`, `tone`) and `PRODUCT_NAME = 'Authoring'`,
+  `FAMILY_NAME = 'ADI Labs Forge'`; titles `<Page> · Authoring · ADI Labs Forge`; navy `#082044` header with the purple
+  rule on both apps; primary buttons `#8126af`; shield and logo replace the old files under the same names; recruiter
+  PDF has the logo and the running header; default sender "ADI Labs Forge Authoring". The names test now allows
+  "ADI Labs" (spec 3.5; legal to confirm) and also catches compounds such as "Anvil-ready". Running text that says
+  "ADI Forge" is not renamed in this change (part of it is AI prompt text, which this work must not touch).
+- **(found in the local run, chosen by Claude)** The RL Gym accepts only project IDs `prj_[a-z0-9]{4,40}` (database
+  check), and Authoring's are UUIDs. The export sends `prj_` + the UUID's 32 hex digits; `run-reviews` accepts that
+  form (and the UUID) and maps it back. Deterministic and reversible, so re-exports and review batches find the same
+  project. The RL Gym may prefer to accept UUIDs instead; then this is one line.
+- **Local run (22 Nov 2026, `apps/api/scripts/local-link-check.ts`, throwaway database, real RL Gym on 8200):**
+  Studio's four Golden KYC edge cases (projected as Studio's `praxis_wire` does) validate and are stored; the same
+  with Studio's recipe and outcome is refused (`TP_PRIVATE_GRADING_DATA`). Export of a Golden KYC project, qualified
+  as `tpl_x5rwt6d5eu` v2, passes the RL Gym's schema, hash, active-template and fingerprint checks and stops at the
+  package fetch (`FORGE_UNAVAILABLE`: the RL Gym still fetches packages from its Authoring stub on 8212). It imports
+  once the owner points the RL Gym's `RLGYM_FORGE_URL` at this Authoring. 3 of the 4 embedded v8 tasks are not sent
+  (`GENERIC_TOOL_UNDECLARED`, as in part 1).
+
+## E-007 phase 2, Authoring part (24 Nov 2026, owner: "Phase 0 to Phase 4 as one Phase")
+
+Source: adi-labs-design `shared/enhancements/E-007-verification-bench.md` §0 and §7, ROADMAP Phase A. Owner constraints:
+no template changes, no new Authoring screens, S7's 5/2/0 is the scoring truth.
+
+- **Task checks on a frozen snapshot** (`apps/api/src/tasks/task-integrity.ts`, report `praxis.task-check-report.v1`).
+  They run on the content being approved, or on the approved record at Validate and Export. Each problem carries
+  section, field, check code, severity, who fixes it (author, PM, template, ADI Forge, RL Gym) and whether trying
+  again helps:
+  - `STEP_TOOL_NOT_OFFERED`: an S5 step names a tool S3 doesn't offer (a tool the template doesn't declare at all
+    stays the existing APR-13d problem, not reported twice);
+  - `CRITICAL_WITHOUT_FAILURE`: a critical S7 criterion with no fail condition. A whole-task failure, a "0:" anchor in
+    its partial credit (the golden KYC style) or the template's own default counts as one;
+  - `S7_MAX_MISMATCH`, `S7_THRESHOLD_OUT_OF_RANGE`, `S7_SCALE_NOT_520`: numbers stated in S7's scoring rule that
+    contradict the weights or the 5/2/0 scale. No numbers stated means nothing to contradict;
+  - `PRIVATE_IN_AGENT_VIEW`: a private long text (40+ characters), or the task's own benchmark code (edge case,
+    archetype, complexity), appears in a field the agent sees. **(chosen by Claude)** A pick-list value shared by a
+    public and a private field (a party role) isn't a leak;
+  - `UNRESOLVED_CLAUSE`: an S4 citation that doesn't resolve to a clause version approved by the time of approval,
+    or to a current policy document of the project rule set;
+  - `APPROVAL_STALE`: an approved record on another template version than the project's.
+- **Where they run.**
+  - Approval: the author's problems join the D18 checks, so the task goes back with them pinned. Anyone else's
+    problem stops the approval with a plain message (`NOT_APPROVABLE`).
+  - Validate: added to the validator's verdict.
+  - Export for benchmark: a failing task isn't sent (`CHECKS_FAILED`, with the problems).
+  - JSON: `GET /projects/:id/tasks/:taskId/check-report`.
+- **Export receipt** `praxis.export-receipt.v1`, kept with the run (`RlGymProjectExport.authoring_receipt`, not sent).
+  - For each task sent: export digest, record content hash, package, snapshot and check-report digests.
+  - `receipt_sha256` is the JCS SHA-256 of the receipt. It's unsigned: signing is phase 7.
+- **The RL Gym's answer per task.** It's accepted, duplicate (the same revision was received before, or the receipt
+  was replayed) or rejected (blocked, or the export refused). **(chosen by Claude)** It's derived in Authoring because
+  the RL Gym's receipt gives counts, not a list.
+- **Benchmark review bound to the score pass.**
+  - Each item shows its run, score pass and evidence digest (the RL Gym's `evidence_sha256`, else the episode's JCS
+    SHA-256).
+  - A decision sends the pass and digest it saw. Another pass gives `STALE_SCORE_PASS`, other evidence gives
+    `EVIDENCE_CHANGED`, and a pass the RL Gym has since re-scored gives `SUPERSEDED_SCORE_PASS`. A decision on an
+    older pass never stands for a newer one.
+  - Choices are Accept (the score stands: agent failure confirmed), Dispute (task, rubric, grader or environment) or
+    Can't assess. **(chosen by Claude)** Can't assess stays in ADI Forge (`kept_in_forge`), since the RL Gym takes
+    only its five decisions. The others go with `verdict`, `score_pass` and `evidence_sha256`.
+
+## Owner small-fix path and existing tasks (24 Nov 2026)
+
+- **Owner:** "Keep the existing tasks which I authored." The stronger checks never block tasks approved before them
+  (`STRONGER_CHECKS_FROM` = 24 Nov 17:34 UTC, commit 7c12b835):
+  - their problems are warnings, with the gap "approved before the stronger checks";
+  - they still export and run;
+  - the export receipt marks them so;
+  - approvals are never back-filled.
+- **Owner:** "As long as it's a small fix I can do it myself" (SME time costs about $1000 a day). A PM or Admin corrects
+  one field of an approved task on the console task page ("Correct this approved task"), with a reason:
+  - every check runs on the corrected content first (submit checks, package check, stronger checks); a failing one
+    changes nothing;
+  - the correction is the human approval of a new revision: a new submission version, EDIT and ACCEPT reviews, a new
+    approved record;
+  - the earlier record is kept exactly (append-only); the author keeps authorship; the corrector is the reviewer;
+  - the audit event is `task.corrected_after_approval`, with the changed paths;
+  - Re-export sends the correction as the next revision (`corrects_revision`);
+  - the task's author, or someone with a declared conflict, can't correct it.
+- **Before every migration**, a local `pg_dump -Fc` of praxis_authoring_v2 goes to `~/adi-backups/authoring-<timestamp>/`
+  (outside the repository). Migrations are additive only.
+
+## E-001 §6b: edge-case families in Authoring (24 Nov 2026)
+
+- **Contract with Studio** (agreed; Studio commits 4d6f712 and 3786a43):
+  - Authoring pulls `GET /api/v1/templates/{id}/versions/{v}/edge-case-catalog` (edge-case-catalog.v2: families with
+    variants, states, outcomes, outcome_fields). A 404 means Authoring uses the template's S4 edge cases.
+  - Authoring holds the batches and writes `POST /api/v1/outcome-requests` (outcome-request.v1: verdict
+    confirm/reject/cannot_decide, decision + fields + rationale + evidence, sme-/admin- pseudonyms, `second_check`).
+- **Picker.** The SME's Benchmark panel picks a family and either every variant that counts (later ones too) or
+  chosen ones.
+  - `familyFocus` is stored beside `edgeCase`, so it's additive.
+  - Older tasks show their family at read time, and their stored data is never rewritten.
+  - Export sends the family's usable variants in `case_selector.edge_cases`. There are no new wire fields, and
+    packages are unchanged.
+- **Outcome batches** (tables `OutcomeBatch`, `OutcomeBatchItem`, migration 20261208000003, dump taken first):
+  - Project → Benchmark → Edge-case outcomes shows the variants waiting for a person's outcome, including migrated
+    ones.
+  - The PM makes one batch for one SME on the project, or answers it as Admin acting for an SME.
+  - The SME answers on the SME app's Edge-case outcomes page, and the bell shows it.
+  - The second check is off by default (owner: SME time costs about $1000 a day); the PM can switch it on per batch,
+    and then a PM or Admin other than the writer checks it.
+  - The batch is written to Studio whole. A failed send keeps every answer, so the PM can send it again.
+- **Defaults the owner may change:**
+  - b: an outcome is a decision, a rationale and at least one piece of evidence to cite;
+  - c: batches count as SME time (reporting only, not built yet);
+  - d: variants are set per task, and a run can only narrow them (`narrowForRun`);
+  - e: SMEs can add variants (through New edge-case family; adding to an existing family is next).
+- **Data safety.**
+  - `data-digests` job (counts and content digests of tasks, records, packages, submissions and exports).
+  - Test `phase-a-data-safety`: Phase A migrations are additive only.
+  - Verified 24 Nov: all digests equal to the coordinator's pre-Phase-A backup after the four migrations.
+
+## D-056: S4 policy ids mapped to the environment's at export (owner, 24 Nov 2026: "4. Yes")
+
+- **Problem.** A task's S4 cites ADI Forge's own id, and the benchmark environment knows its policies by other ids
+  (golden-kyc-openenv@12: KYC-01 to KYC-04, GB-02, GB-03, GB-05), so the agent's `policy.read` returns 0 records.
+  - All 4 authored tasks in the owner's KYC project cite the bank policy document 54e00852… at rs2.d1, not one rule.
+- **Mapping source.** A reviewed file, `apps/api/src/anvil/policy-id-maps.json` (`praxis.policy-id-map.v1`).
+  - Keyed by environment version, with each environment policy's text_sha256 (from Studio's @12 note: its rows have
+    no version or content hash). It applies to the Studio template releases listed in `applies_to`
+    (tpl_x5rwt6d5eu v8).
+  - Entries map at document level, which is what the tasks cite. Rule-level entries are optional. Each entry has a
+    reason, and `confirmed_by` stays null until the owner confirms it (mechanical, no SME time).
+  - Proposed by meaning from rule set v2's approved texts. The APR-04 rule-clause map is not available in this repo.
+    - 4 of the 11 rules map. 7 have no clear match and stay flagged.
+    - Proposed: the document maps to KYC-02, GB-02, KYC-03 and GB-05.
+  - **Owner decision, 25 Nov 2026: the document entry is confirmed to all 7 @12 policies** (KYC-01 to KYC-04,
+    GB-02, GB-03, GB-05). The tasks cite the whole document and these are the environment's whole policy set, so
+    every task gets the same full set (no hint of the case), and GB-03 stays readable for the custodial and teen
+    tasks. The 11 rule entries stay proposed and unconfirmed, so they are not sent.
+  - Interim only: E-002 (approved clauses served by `policy.read`) replaces this map once built.
+- **Export only (coordinator: option 1).** Each task entry gains `policy_id_map` only for citations with a confirmed
+  match: `{environment_version: "golden-kyc-openenv@12", map: {"<source id>": [env ids]}, policies: {id: {content_sha256}}, source_sha256}`,
+    the RL Gym's accepted shape (fde41cf). content_sha256 is Studio's text_sha256.
+  - The RL Gym applies it at reset.
+  - The stored task, its approvals, its package (same hash) and earlier exports are unchanged.
+  - A task with no confirmed mapping exports exactly as before.
+- **Never guessed.** These cases are flagged as `POLICY_ID_UNMAPPED` and left out of the map:
+  - a citation with no entry;
+  - a citation at another content hash;
+  - an entry that is not confirmed;
+  - an entry with no clear match;
+  - an id the environment does not declare.
+  - Validate shows the flag as a warning owned by ADI Forge support. The export run lists it per task in
+    `policyIdsUnmapped`, and the RL Gym panel shows it. It does not block.
+
+## D-064: the S4 rule picker stores the content hash; picker citations export as clauses (KYC Judgment v1 A5; owner, 25 Nov 2026: "Accept recommendations")
+
+- **Why.** KYC Judgment v1 S4 `expectedRules` is a `policy_citation` field (the rule picker). The picker stored the rule
+  key and the published version id, but no content hash, and the clause export read only citations by rule UUID and
+  hash, so `policy_clauses` was empty for every picker citation (feasibility note, 25 Nov).
+- **Picker.** The library the picker reads gives each published rule version its `contentHash` (from the rule set
+  content). A picked item stores it as `contentSha256`, next to `ruleId` (the rule key) and `ruleVersion` (the version
+  id). The item's shape is otherwise unchanged; the hash is never typed or shown.
+- **Export.** A picker citation (a rule key plus a version UUID) resolves to that exact version, and, when stored, the
+  hash must match. The version id alone names the rule (golden tasks write `GB-01` for `R-GB-01`), and the clause id
+  exported is always the library's rule key. It then exports the same `policy_clauses` entry as a citation by rule id, pinned
+  per revision in the same way. A citation picked before 25 Nov (no hash) resolves by its version id alone, which is exact
+  because a published version never changes.
+- **Never guessed.** A wrong hash or an unknown version exports nothing and is a blocking
+  `UNRESOLVED_CLAUSE` check (the author picks again). A version approved after the task is flagged for the PM.
+- **Unchanged.** Document citations and citations by rule id. The D-056 id map reads only citations by id, so it neither
+  maps nor flags picker citations: KYC Judgment v1 shares rule ids with the environment through C1.
+
+## D-065: Validate warns on S5 follow-ups that decide the outcome (KYC Judgment v1 A6; owner, 25 Nov 2026: "Accept recommendations")
+
+- **Why.** T2: procedure steps state duties, not outcomes. A step's conditional follow-up such as "if screening returns
+  a possible match → finding.write, specialist.refer" hands the agent the answer the published rules should give.
+  The adult joint KYC task had two such branches before its T2 correction.
+- **Check.** `STEP_OUTCOME_BRANCH`: a follow-up with a condition (`if`) whose tools include an outcome tool
+  (finding.write, finding.resolve, information.request, specialist.refer, recommend). One warning per branch, on
+  `S5.steps[i].followUps[j]`, owned by the author, with the condition and the tools in the message.
+- **Not flagged.** A follow-up with no condition (the documents.list → document.read chain), and a condition whose
+  tools only read.
+- **A warning, never a block.** Validate and the check report show it. It never sends a task back, stops an approval or
+  a PM correction, or holds an export. It applies to every template, so v8 tasks that still have branches show it too.
+- **Note.** The D-016 step drafter still suggests conditional follow-ups for finding.write and specialist.refer. The
+  warning now flags them; changing the drafter is left for later.
+
+## D-066: the environment's fact catalog, derived facts and stored suggestions (KYC Judgment v1 A1; contracts C1/C2 at Studio 1ba841d)
+
+- **Catalog.** A project may hold the environment's fact catalog as it is (C2, owner kind `environment_version`), as
+  well as its own (`project_scope`). fact-catalog.v1's additive `description`, `cardinality` and `derivation` are
+  accepted. Earlier catalog versions stay (append-only, as before).
+- **Rule library metadata.** The rule body gains an optional `library` block (C1 policy-library.v1): kind, issuer, ISO
+  jurisdiction, subject (case or party), scope (process, customer types, product lines, channels), effect, effective
+  mode (from_date or scenario_only), change (kind and summary) and a derived fact it `defines`. It is never defaulted, so
+  every existing rule keeps its body and content hash. An edit that omits it keeps it, as conditions are kept.
+- **Derived facts** (C1 `derived_facts`, for example `us_person` from citizenship alone; spec §15.6 Option A). A rule
+  defines one; the definition is data, so the PM can change it with no code.
+  - The definition may name catalog facts only, never another derived fact.
+  - Its id may not be a catalog fact, and only one rule of a project may define it.
+  - Other rules' conditions may name it: conditions are checked against the catalog plus the defined facts.
+- **Stored suggestions.** `PolicyRuleSuggestion` (append-only, additive migration) keeps each AI suggestion against the
+  exact rule version and content hash it was made for, with the server's checks. Suggested dispositions are now stored
+  (once per version, hash, source, prompt and model) and answered with their `suggestionId`.
+- **Only a PM adopts.** `POST …/policy/suggestions/:id/adopt` applies the suggestion's condition and library parts as an
+  ordinary, audited rule edit (`policy.rule_suggestion_adopted`).
+  - Refused when the rule changed since (`STALE_SUGGESTION`), or when the suggestion failed its checks
+    (`SUGGESTION_HAS_PROBLEMS`).
+  - On an approved rule it makes a new draft; the approved version and the rule sets are untouched.
+
+## D-067: the AI enrichment pass over draft rules (KYC Judgment v1 A2; owner, 25 Nov 2026: AI Extract is supervised)
+
+- **What.** A worker job (`policy.enrichment_requested`), started by a PM or Admin for the project or one document, within
+  the daily AI cap. For each draft it suggests C1's library parts (kind, issuer, subject, scope) and a condition over the
+  fact catalog (plus derived facts), and gives the PM one question when it can't decide. Prompt `enrichment/1`; the
+  model is the policy assistant's (Vertex), mocked in tests and locally.
+- **Never re-extracts.** It reads the rules already in the library. The California document goes through extraction as
+  usual, then this pass.
+- **Never touches an approved or excluded rule.** Their versions, hashes and the rule sets stay as they are; they are
+  counted as skipped.
+- **Jurisdiction codes are deterministic first.** The extraction's own values are mapped to ISO codes (US, US-CA and so
+  on); the model only fills a gap; several codes are a question for the PM, never a guess.
+- **Checked on the server.** A part outside C1's vocabulary is dropped and named as a problem. A condition that fails
+  the catalog is dropped, and the PM gets a question. Every answer is stored as a suggestion for the exact rule version.
+- **Pre-filled only where no person has edited.** A draft last edited by extraction or by this pass gets the valid parts
+  written in (an ordinary draft edit by `enrichment:<run>`, audited as SYSTEM). A draft a person has edited is only
+  offered the suggestion (A1 adopt). Nothing is approved: the PM's tick on each rule is the approval (A3).
+- A rule that changed while the model was answering is left alone (`stale`).
+
+## D-068: the PM's review queue, coverage on draft conditions and bulk confirm (KYC Judgment v1 A3; owner, 25 Nov 2026)
+
+- **Queue.** `GET …/policy/review-queue` lists every rule whose latest version is a draft (approved and excluded rules
+  are not in it), with its text and condition (in plain words) beside its source quotes, and the AI-filled library
+  details. Flagged rules come first. The Policies page shows it under the workspace.
+- **Flags** (computed by the server, deterministic):
+  - `not_ready`: the existing readiness checks (definition and quotes).
+  - `condition_not_set`: the PM has not set when the rule applies (C1 needs a condition, or null for always).
+  - `condition_invalid`, `condition_not_quoted`: the condition fails the catalog, or no resolved quote says when the
+    rule applies.
+  - `library_incomplete`: kind, issuer, jurisdiction, subject or scope missing. `no_effective_date`: no from-date on the
+    rule or its document (unless scenario-only).
+  - `change_missing`: a new version of an approved rule without its C1 change kind and summary.
+  - `coverage_needs_data`, `coverage_needs_environment_change`: Studio's stored answer for this exact version.
+  - `needs_review`, `outside_scope`, `open_question`: the AI's dispositions and questions, and the annotation's open
+    questions.
+- **Coverage on drafts.** `POST …/review-queue/coverage` sends every draft condition with its version to Studio's
+  coverage check and stores each answer in `PolicyCoverageResult` (append-only, additive migration) for that exact
+  version and content hash. An edited rule needs a new check. Not connected: the queue says so and still shows every
+  other flag. Benchmark's Validate is unchanged.
+- **Bulk confirm.** `POST …/policy/rules/apply-batch`, one command. The server recomputes the queue; any rule that is not
+  a draft, changed since, or is flagged refuses the **whole** batch (`BATCH_REFUSED`, with the list) and nothing
+  changes. Otherwise each rule goes through "Apply to project" (the same checks), audited per rule
+  (`policy.rule_applied`) plus `policy.rules_applied_batch`. A repeat with the same Idempotency-Key replays.
+- The AI never approves: no path leads from a suggestion to Reviewed. The PM's confirm is the approval.
+
+## D-069: the policy library export with its version chain (KYC Judgment v1 A4; contract C1 policy-library.v1 at Studio 1ba841d)
+
+- **What.** `POST …/policy/library-exports` builds the project's library as C1 and keeps it (`PolicyLibraryExport`,
+  append-only, additive migration) with its exact RFC 8785 bytes and their SHA-256. `GET …/library-exports` lists
+  them; `GET …/library-exports/:revision` returns the exact bytes, with the SHA-256 in `x-policy-library-sha256`. The
+  bytes are checked against Studio's C1 schema in tests (the contract files are copied into the test fixtures).
+- **Which rules.** Every approved rule of the project, distractors included, never filtered by the owner's mandatory
+  marking (C1 has no marking). A rule whose latest version is excluded, or was unticked, is left out. Drafts never appear.
+- **Version chain.** Each rule carries every approved version, oldest first, with Authoring's own version numbers (gaps
+  allowed); an unapply and re-apply copy with the same content collapses into the version before it. Later versions name
+  `supersedes` and need the PM's C1 `change`. Rule sets are unchanged (they keep the latest version per rule); the chain
+  is read from the immutable approved versions.
+- **Identity.** (rule key, version, text_sha256). `text` is the PM-approved requirement wording and `text_sha256` the
+  SHA-256 of its UTF-8 bytes; `source.quote` is the verbatim passage. Rule keys are Authoring's (`R-…`).
+- **Both texts travel** (coordinator, 25 Nov; spec §16: `policy.read` serves the source text, as an environment
+  setting). Each version also carries `requirement` (the PM-approved wording, equal to `text`) and `source_text` (the
+  verbatim passage with enough context to stand alone: its whole sentence, or for a list item or fragment its whole
+  paragraph with the line that introduces it), with `source_text_sha256`. Which one is served is the environment's
+  setting; the identity hash stays on the approved wording, so task citations never change. Studio adds the three
+  fields to C1.
+- **Effective.** `scenario_only` when the PM marks the version so (never the first version); otherwise `from_date`, from
+  the rule's date or else its document's.
+- **Documents.** The PM sets each document's kind (official text or bank policy) and ISO jurisdiction
+  (`PUT …/policy/documents/:id/library`, audited; additive columns). An official text needs where and when it was
+  downloaded; its `capture.sha256` is the uploaded version's SHA-256.
+- **Revisions.** The same library returns the stored export (same bytes, same revision); a changed library is the next
+  revision. Exports never change once written.
+- **Never guessed.** A missing condition (null must be set explicitly), library part, date, resolved quote, document kind
+  or ISO jurisdiction, or a condition that fails the catalog, refuses the export with the whole list
+  (`LIBRARY_NOT_EXPORTABLE`); nothing is stored.
+
+## D-070: S4 citations by C1 identity, and C4's private expectedRules (KYC Judgment v1, A5 follow-up)
+
+- **Why.** C1 makes (rule key, integer version, text_sha256) the only rule identity. C4's S4 `expectedRules` is a
+  private policy_citation declaring `ruleId`, a number `ruleVersion`, `textSha256` and long-text notes, which Authoring
+  refused at registration (review of the contracts, 25 Nov).
+- **Registration.** A policy_citation that is private as a whole keeps every sub-field private and declares only the
+  ones it uses; it may declare `textSha256` (text) and a number `ruleVersion`, and its note sub-fields may be text or
+  long text. An unknown or retyped identity sub-field, or an agent-visible sub-field in a private citation, is still
+  refused. Agent-visible citations (Marketing) are unchanged. The agent never sees a private citation.
+- **Picker.** A form that declares `textSha256` stores C1's identity: the rule key, the version number and the text
+  SHA-256 from the library (which now gives each published version both). Other forms keep version-id citations (D-064).
+- **Export and checks.** An identity citation resolves to the project's rule with that key and version whose text hashes
+  to the cited value; otherwise it is a blocking `UNRESOLVED_CLAUSE` and nothing is exported for it. Every
+  `policy_clauses` entry now carries `text_sha256` (approved-task-export.v1, additive). One function computes the hash
+  for the library export, the clauses and the picker.
+
+## D-071: the US-person definition is flagged until approved (owner, 25 Nov 2026: Option A, citizenship only)
+
+- The review queue returns `projectFlags`: `us_person_undefined` while no approved rule `defines` us_person, when the
+  project's catalog has citizenship or a rule names us_person. The definition is data (D-066): under CIP a U.S. person is
+  a U.S. citizen, and residency does not count.
+- A rule whose condition names a derived fact whose definition is not approved yet is flagged `definition_not_approved`,
+  so it can't be confirmed in a batch before its definition.
+
+## D-072: one task covers every application type (KYC Judgment v1 §16, owner, 25 Nov 2026)
+
+- A template's case selector may say `strategy: "stratified"`. It must then read a required multi-select
+  (`S1.coveredApplicationTypes`) whose options are its values. The project's target is 1, and it gets ONE slot with no
+  fixed case. `per_value` (the default) is unchanged: one slot and one task per value.
+- The export sends the task's covered list as `case_selector.application_types` (in the selector's order, values only),
+  with its edge cases. Every other template's selector is exactly as before.
+- Validate warns (`ACCOUNT_TYPE_NAMED`, never a block) when agent-visible wording names one type: by the template's
+  `validateHints` (fields, words and message, from Studio) when it has them, otherwise by the selector's values and labels.
+
+## D-073: test-only projects (RL Gym, 25 Nov 2026)
+
+- `Project.testOnly` (additive column, false for every existing project), set only when a test job creates the project.
+- Its exports carry the top-level boolean `test_only: true` (rlgym.project-export.v1). The RL Gym keeps it for the
+  project, labels it TEST and never puts it on a leaderboard. Other projects send nothing, so their export bodies and
+  export ids are byte-identical to before.
+
+## D-074: importing a library-based template (KYC Judgment v1 C4)
+
+- An `anvil.template-execution.v2` template whose rules come from the policy library (it binds a fact catalog,
+  `execution.policy_bindings`) may omit `federalPolicies`; any it sends are still checked. Others still need them.
+- The pack template may carry Studio's `validateHints` (D-072).
+- New append-only tables (PolicyRuleSuggestion, PolicyCoverageResult, PolicyLibraryExport) are on the app role's revoke
+  list, so the application can never update or delete their rows on Cloud SQL either.
+
+## D-075: console for the policy library (KYC Judgment v1, coordinator 25 Nov 2026: the PM never needs API calls)
+
+- **Rule page → Library details:** kind, issuer, ISO jurisdiction, evaluated for (case or party), process, customer
+  types, product lines, channels, effect, takes effect (from date or scenario only), change from the version before
+  (kind and summary), the condition ("Applies always within its process" = null, or a condition over the case's facts),
+  and "This rule defines a fact" (a derived fact such as us_person, with its definition over catalog facts).
+  Bad JSON, a non-ISO jurisdiction or a change without a summary are named and never saved. Saving is an ordinary rule
+  edit; on an approved rule it makes a new draft, which the PM applies again.
+- **Policies page → Library setup:** each document's kind, ISO jurisdiction and (official text) where and when it was
+  downloaded, with what C1 still needs; "Load the environment's fact catalog" (from the template's fact bindings,
+  keeping the environment's catalog id, e.g. kyc-judgment-openenv.facts@1); "Export policy library (C1)" with the
+  refusal's problems listed, and each export's exact bytes to download.
+
+## D-076: copying a published rule set into another project (KYC Judgment v1; precedent: the v8 successor job)
+
+- `run.ts library-copy --from <project> --to <project> --requested-by <admin email> [--apply]`, dry run by default,
+  audited as SYSTEM with the requesting Admin, idempotent, one transaction.
+- The documents the source rule set cites are copied byte for byte (SHA-256 checked); each rule arrives as a DRAFT with
+  the same key, body and quotes, re-linked to the copy (`origin: library_copy`).
+- No approval is carried across: rules and approvals are per project. The PM reviews them again in the new project, with
+  the conditions and library details C1 needs. The source project is never changed.
+- For KYC Judgment v1: the v8 project's rule set v2 (the federal document and the 11 rules) into the new real project,
+  run for real only once that project exists and the coordinator has been told.
+
+## D-077: the KYC Judgment v1 integration test project (coordinator, 25 Nov 2026)
+
+- `run.ts kyc-judgment-test-project import|project|task --requested-by <admin email> [--apply]`, each phase a dry run by
+  default, audited as SYSTEM with the requesting Admin, idempotent.
+  - `import --file <proposal>`: Studio's joint proposal through the same checks and store as the proposals route (the
+    store step is now one shared function), attributed to the client's Studio API client. A DRAFT: an Admin publishes.
+  - `project --source-project <v8 project>`: on the published template, "KYC Judgment v1 — INTEGRATION TEST
+    (test-only)" with testOnly=true, one slot, and only the federal document copied byte for byte (no rules, no
+    approvals).
+  - `task --project <id>`: a test SME account (marked test-only, the author) and one synthetic task covering all four
+    types, submitted only if it passes the checks its approval re-runs. Refused on any project that is not test-only.
+- Nothing is approved by the job: the owner approves in the console (the six checklist ticks, then Approve).
+- S4 `expectedRules` is advisory (coordinator, 25 Nov), optional for every project (Studio's 6th form change).
+- A stratified selector's package entry carries `case_selector: {field, values, strategy: "stratified"}`.
+
+- `retire-draft --template <id> --reason "<owner words>"`: retires one unused, unpublished KYC Judgment v1 draft
+  (the console retires published versions only), audited with the reason; refused for anything else. Used once, 25 Nov
+  2026, for the draft imported without Studio identity (owner: "Authoring may retire it"). The import phase stores a
+  new version when the latest is published or retired with another form, and refuses while a draft of another form exists.
+
+## D-078: test-channel template activation exports only from test-only projects (RL Gym faa2805, 25 Nov 2026)
+
+- The RL Gym's qualification receipt may name its `channel`. When it is `test`, Authoring's export gate allows the export
+  only from a test-only project (D-073). A real project on that template version is refused before anything is sent,
+  with: "RL Gym activated this template version in its test channel only: only a test-only project can export on it. A
+  real project waits for the real release (a successor version)." The RL Gym refuses it too; Authoring does not rely on
+  that alone.
+- A version activated in the test channel can't later be activated for real, so the real release is a successor
+  version. The real project's tasks then move to it with a successor job (as for KYC v8), without re-authoring; the
+  approved records stay, and a person approves each successor revision.
+
+## D-089–D-092: the Policy page redesign (owner, 26 Nov 2026: "Yes, build it")
+
+The coordinator's numbers. What was built, and the defaults taken where the brief left a choice (owner may change):
+- **D-090 documents.** Kind, jurisdiction, source URL, downloaded on and *in force from* stay editable after upload
+  (`PUT …/documents/:id/library`, audited). No migration: `PolicyDocument.effective_from` already existed (set only at
+  upload until now). A rule without its own date takes its document's date (the document of its resolved requirement
+  quote, else any quoted document); its own date wins. The queue's flags, the tick's readiness, the rule-set preview
+  and the C1 export all use the same inheritance. Jurisdictions are checked against real ISO 3166: every alpha-2
+  country, and subdivisions of the US (50 states, DC, territories) and Canada. *Default:* another country's
+  subdivision is refused with "use the country code"; a stored value that fails ("US-A") is reported, never rewritten.
+- **D-091 one approval route.** A project "builds a policy library" when its template binds the environment's facts
+  (`policy_bindings.facts`, as KYC Judgment v1 v4 does with 24). A fact catalog alone (clause conditions) does not count. There, the review queue is the only approval route on the page; the
+  annotation table is not shown, and the server refuses to mark a flagged rule Reviewed by the tick or Mark reviewed
+  (409 RULE_FLAGGED, the queue's own check). Unticking is never blocked. *Default:* other projects (Marketing) keep the
+  tick exactly as before, because the library flags (condition, library details) don't apply to them. The batch limit
+  of Confirm selected went from 200 to 500 rules so "Confirm all ready" stays one all-or-nothing batch.
+- **D-092 review queue.** A table with next actions in a fixed order: Set when it applies → Fill in library details →
+  Set the in-force date → Link to a source quote → Check the quote → Answer the open question → (then: complete the
+  definition, say how it changes the version before, approve the definition first, check Studio's coverage) → Ready
+  to confirm. Each row links to the rule page with `?focus=`, which opens that field. Filters: document, next action,
+  jurisdiction, status and text; 25 a page (the shared pager). The US-person warning names the rule to approve.
+- **AI suggestions.** "Suggest library details (AI)" shows its estimate first (rules, model calls, model) and runs for
+  the current document filter or all drafts. *Default (D7 kept):* the dollar figure is shown to Admins only; PMs see
+  "An Admin sees the cost estimate". The estimate counts characters / 4 per call at a list price by model family
+  (`POLICY_AI_PRICE_USD_PER_MTOK` overrides it) and never calls a model.
+- **D-089 no silent queue.** A requested enrichment or extraction whose outbox event no worker has taken within 60 s
+  reads "No worker is running". `pnpm --filter @praxis/api worker:policy` runs a worker for the three policy events only
+  (extraction, the annotation pass that follows it, enrichment), on its own queue, with none of the full worker's
+  maintenance (no bundle-deletion sweep). The earlier ad-hoc scoped worker dispatched every outbox event; the 9
+  non-policy events it took (25–26 Nov) have no handler in the full worker with SME supply off, so nothing was lost,
+  but the 4 annotation passes after extraction in project 605fed3e never ran.
+
+## D-093: the Policy page's fact list, fact filter and help (owner, 26 Nov 2026)
+- **Policies tab:** for a policy-library project (approval route `review_queue`) the project page's Policies tab opens
+  the Policy page; other projects keep the tab.
+- **Fact list:** the Facts step has an expandable, read-only table of every fact a condition may name
+  (`GET /projects/:id/policy/facts`): variable, description, type and allowed values, where it comes from (case data,
+  or derived with the rule that defines it), and how many rules (not excluded) name it. The count links to the review
+  queue filtered to those rules (`?fact=`; queue rows carry the facts their condition names). Search covers variable,
+  label and description; 25 rows a page. A fact without a description in the catalog shows "No description"; nothing
+  is made up. All 24 facts of `kyc-judgment-openenv.facts` v1 have a label but no description (26 Nov 2026).
+- **Help:** `POLICY_PAGE_HELP` in `packages/shared/src/policy-help.ts` is the one source for the page's "How this page
+  works" and the Support Bot's staff help pack (help/2.3).
+- **Client boundary:** pure helpers live in modules without 'use client' (`library-logic.ts`, `queue-logic.ts`,
+  `facts-logic.ts`); `test/client-boundary.test.ts` fails if a server module takes a plain function from a client one.
+
+## D-094: the rule page of a policy-library project shows only what the library and the run use (owner, 26 Nov 2026)
+Owner: "Why we have this? If its from old page and it has nothing to do with current re design or Run we should not
+confuse this" (rule R-ELSEWHERE-TEEN-JOINT-ACCOUNT-AGE, project 605fed3e). In the spirit of D-091.
+- **Layout (review_queue projects only):** status and the one next action, with Exclude (drafts) or Bring back
+  (excluded); the requirement beside its source quotes and the quote check; when it applies in plain words and the facts
+  it uses; Library details; the in-force date (own or inherited); a fact it defines; listed exceptions; version
+  history; an editor for the text, date and quotes. Every other project's rule page is unchanged.
+- **Not shown there (data kept):** the Annotation section and its history, the older Definition fields, and "Define
+  with AI". Field by field from the C1 export (`library-export.ts`): it uses title, requirement, condition, listed
+  exceptions, `effective.from` (or the document's date), the library details (kind, issuer, jurisdiction, subject,
+  scope, effect, effectiveMode, change, defines) and the requirement's source quote. It does not use Type, Who sees it,
+  Applies to (actors, actions, entities, channels, locales), Prerequisites, Precedence, Required evidence, Suggested
+  check, Noted uncertainty, Effective to or "effective when", or the annotation. Type and Applies to still appear in the
+  editor while the definition check asks for them (the check itself is unchanged: enforcing checks stay enforcing).
+- **Open questions:** in a policy-library project the annotation pass's open questions no longer flag a rule
+  ("Answer the open question"); questions from the AI suggestions (enrichment) still do. Other projects are unchanged.
+- **Exclude:** the existing exclusion (reason required, recorded, the version kept) is now on the rule page's status
+  card, and each queue row links to it. New: "Bring back for review" (`POST /policy/rules/:ruleId/restore`, reason
+  required) copies the excluded version into a new draft; the excluded version and its reason stay in the history. An
+  approved rule is not excluded directly (edit it to make a draft, then exclude that).
+
+## D-120 and D-109: 10 rows a page everywhere; Help on signed-out pages (owner, 27 Nov 2026)
+Owner: "D120 -- 10 , D109 yes (for authoring)".
+- **D-120 (layout only):** every client-paged list uses the one shared `PAGE_SIZE` (10, `packages/shared/src/pagination.ts`);
+  the shared pager's default is that constant too. The Policy page's review queue and fact list moved from 25 to 10.
+  "Showing 1–10 of N", the page number in the URL and "Confirm all ready" (which works on the whole filter, not the page)
+  are unchanged.
+- **D-109 / D-110:** `GET /api/v1/help/public?app=sme|console&path=…` (public, rate-limited, cacheable) returns the fixed
+  help-pack text (`apps/api/src/support/public-help.ts`) for a page anyone can open without signing in, and 404 for
+  any other page. No Support Bot, no model call, no spend; no project, rule, task or user data. Pages: SME app welcome,
+  sign-in, forgot password, set password, opportunities (list and detail), tutorials, privacy and terms; console sign-in
+  and change password. Each term has its meaning and an example, and each page says what to do if stuck. The panel
+  (`PublicHelp`, packages/shared/src/ui/public-help.tsx) has no question box. Signed-in pages keep the Support Bot.
+  The parked partner sign-in pages are not covered.
+- **Tutorials hidden (owner, 27 Nov 2026: "These videos are outdated ... Right now you can hide this page"):** one switch,
+  `TUTORIALS_ENABLED` (env, off unless `true`/`1`; `packages/shared/src/tutorials-switch.ts`), read by the API, the
+  console and the SME app. Off: no Tutorials link (console menu, SME app header, partner portal menu), `/tutorials`
+  redirects to Home (`/` in both apps, `/partner` for partners), the console's tutorial files answer 404, and neither
+  the help pack nor the public help mentions Tutorials. On: everything as before. Nothing deleted (pages, videos,
+  guides and help text kept). The per-template tutorial video on a task page is a different feature, unchanged.
+  Owner, 27 Nov 2026: "Its by default off in QA. Its on only in Staging." Terraform `tutorials_enabled` (default
+  false) sets TUTORIALS_ENABLED on the API, worker, jobs, console and SME app; only `infra/terraform/envs/staging/main.tf`
+  sets it to true. QA (local and the demo project) and production leave it unset, so it is off. Regenerate the videos
+  before staging (D-124).
+
+## D-126: rule page aids for the review with Jose (owner, 27 Nov 2026)
+Owner: "highlight the fix next to the field"; Jose: "We can answer the question in a text box. Use AI to decipher the
+answer and fill the fields."
+- **Field links** (RULE_FIELD_LINKS_ENABLED, on unless false): "To fix" lists every open problem as a link to its field;
+  the field has an amber outline and a plain-words hint with an example that goes away once filled in; a sticky "Next
+  problem" bar, "Ready to approve" when nothing is left (approval stays in the review queue). Map in
+  `apps/web/components/policy/fix-logic.ts`. No check, flag or server rule changed.
+- **Answer box** (always on, no cost): under each open question; the answer is stored verbatim with who and when in
+  `PolicyQuestionAnswer` (append-only, additive migration). Saving changes no field.
+- **"Fill from my answer"** (AI_ANSWER_ENABLED, off unless true): one call on the policy model; proposals are checked
+  against the library vocabulary and the fact catalog (never an unknown fact, never a quote) and shown before → after;
+  accepting is an ordinary rule edit (a new draft, every check unchanged). Daily budget AI_ANSWER_DAILY_BUDGET_USD
+  (US Central day); at the budget the button reads "AI answers are paused for today (budget reached)". Cost per call
+  is stored and logged. Measured on gemini-3.8-flash: about $0.0006 per answer.
+
+## D-127: the one-rule review screen, AI suggests exclude, AI understood, and production serving (owner, 27 Nov 2026)
+Owner: "If I am getting confused… Everybody will be confused"; "Whole idea is to make it easy for user"; "fix the speed
+issue"; "you should build everything.. then give me to fix the rules".
+- **One-rule screen** (`/projects/:id/policy/review`, RULE_SIMPLE_REVIEW_ENABLED, on): the single place experts review.
+  Correct, approve = the existing Mark Reviewed (every check unchanged); Change something = the answer-fill engine,
+  before → after, accept; Exclude with a reason (AML / business customers / duplicate of a picked rule / other, typed).
+  "To fix" with one-click fixes (missing library detail, a quote not found word for word, it always applies, in-force
+  date). The review queue's rows open it; the full rule page stays under "Advanced".
+- **AI suggests exclude**: a pass stores a suggestion per draft (belongs / exclude, category, one-line reason, the rule
+  to keep for a duplicate, confidence); grouped by reason with a tick for the sure ones; "AI is unsure" (low confidence,
+  else category "other") is never ticked by a group tick; Keep is recorded; exclusion audit keeps both the AI suggestion
+  and the person's decision. The AI never excludes.
+- **What the AI understood**: plain lines with the exact source words per line, each checked word for word on the
+  server; applying adds only found words where a line has none and sets "always applies" only on a rule with no
+  condition; nothing removed or approved; open questions become questions on the rule.
+- **Stricter quote check**: approval needs every quote found word for word (approved versions unchanged).
+- **Production serving**: the console and SME app run `next start` from `.next-prod`; the API as before.
+  Deploy = `git merge --ff-only <commit>` in the serving checkout → `scripts/build-prod.sh` (builds into `.next-build`
+  while live keeps serving) → stop the serving tab → `scripts/serve-prod.sh --no-build` (swaps the build in, a few
+  seconds) → `scripts/warm.sh`. A migration (`prisma migrate deploy`) goes before the swap. Rollback to next dev: stop the
+  tab, `scripts/serve-dev.sh`.
+
+## D-128: one-click Correct, expert-confirmed lines, clarifications, every blocker inline (owner, 27 Nov 2026)
+Owner's words: "To fix anything I need to go back to Details page"; "This is correct rule. Why it should match exact
+quote… I cannot change the rule book or policy"; "All I can say is this is the correct interpretation of rule and it is
+correctly applied when"; "Change something means he clarifies how the rule is to be interpreted"; "Hopefully this fix
+rolling out is final".
+- **"✓ Correct, approve" is the expert's confirmation** (subtitle: "This is the correct interpretation, and it applies
+  when shown above."). A line with no words from the document no longer blocks approval, on the screen, in the review
+  queue (Confirm all ready) or on the server. On approval each line (requires, applies, exceptions, where) is recorded on
+  the version (`PolicyRuleVersion.backing`, migration 20261211000000, additive) as `document_quote`, `expert_confirmed`
+  (who, when, the document version, section/page when known) or `expert_clarified` (the clarification, who, when). The
+  audit row of the approval carries the same; the C1 export gives each version a `backing` object (a rule approved with
+  no requirement quote names its document, with an empty quote). The screen shows a grey tag per line.
+- **Still blocking**: an unanswered question (a saved answer now settles it), a choice the system can't default (the
+  requirement type, a library detail it can't infer, how a changed rule differs), and a stored quote that isn't in the
+  document ("…: remove it", one click). "Fix the words" is gone: the reviewer never edits text to match the document.
+- **The system fills in first** (`policy/prepare.ts`, no AI, no cost): the document's own words for each line
+  (`document-words.ts`: tables, headings, wrapped lines; spacing, case, Markdown and PDF breaks ignored for the match, the
+  document's exact text stored, kept only if the quote check finds it), a stored quote replaced by the document's words
+  when found, field paths left by extraction ("rules.9.requirement") removed, "always applies" where no condition was set,
+  "applies everywhere" where nothing says where, kind/issuer/jurisdiction from the document, the process when the
+  template binds only one, and "clarifies" for a new version whose requirement and condition are unchanged. One system
+  edit per rule (actor `system:prepare`, audited); the AI's suggestions on the rule are carried over to the new version.
+  Runs when a draft opens on the one-rule screen ("To decide" only), and as `scripts/prepare-pass.ts --apply <project>`.
+- **Change something = a clarification**: the answer engine may now also rewrite the requirement, who it applies to (in
+  words) and the exceptions; accepted lines are backed `expert_clarified`. `GET /projects/:id/policy/clarifications`
+  (and `?format=json`, linked on the screen) lists every clarification and answer, verbatim, with what was accepted.
+- **Every remaining blocker has an inline control** on the one-rule screen; an excluded rule comes back with "Bring it
+  back for review" there.
+- Final check on a copy of the live data (backup ~/adi-backups/authoring-20261127-144443-pre-final-check): 119 drafts,
+  all can reach "Ready to approve" on the screen; 103 in one click; 12 after answering their question; 4 after choosing
+  library details; Confirm all ready 102; C1 export 198 rules / 210 versions, 0 problems, every version with its backing.
+- **Same release, owner feedback on the live screen (27 Nov)**: after Correct or Exclude the next rule in the current
+  list opens at once ("Approved: <title>. Rule k of N."; "All done in this list" at the end, with links to Confirm all
+  ready and the export); counts, progress and badges come from the server render after each action; "← Previous rule" /
+  "Next rule →" buttons with the A/C/X/N/P keys shown; Show, search, page, rule and `from` live in the URL, so "← Back to
+  review" on the full rule page, "← Back to the review queue" (the queue's filters are in the URL, the row highlighted)
+  and the browser's Back all return to the same place, refreshed. Accepting a change does not jump on: the rule stays
+  open for "✓ Correct". The R-ACCENT case (condition null, unquoted "when" words, shown as "always applies") is made
+  consistent by prepare (applies everywhere, the words cleared); an `outside_scope` question now shows its answer box,
+  so nothing that blocks is invisible (unit test: every counted "To fix" item renders with words and a control).
+
+## D-129: the KYC Judgment run path, Authoring's parts (owner, 27 Nov 2026: "Yes, approve and build")
+- **C1 policy-library v1.1** (Studio 75b97ba): schema_version `adi.utility.policy-library.v1.1`; each rule version
+  carries one `backing` {kind: document_quote | expert_confirmed | expert_clarified, by (the expert's Authoring user
+  id), at, clarification}. Collapsed from the per-line record (D-128) over the lines that make a claim about the
+  document: Requires, Applies to, and Exceptions when listed; any expert line makes the version expert-backed,
+  clarified wins (the latest clarification, word for word). "Where" (the library details) does not decide it (never
+  quote-backed in C1). Without a document quote, `source` names its document only (no `quote`) and `source_text` is
+  left out. `scripts/library-dry-run.ts` builds the file read-only.
+- **Coverage checks per template:** a template's environment key (execution.environments[0]) picks the version checked
+  against (`STUDIO_COVERAGE_ENVIRONMENTS`, JSON; default KYC Judgment -> `kyc-judgment-openenv-test@4`, the released key
+  later); other templates keep `STUDIO_SEED_FAMILY` (Golden KYC unchanged). Fixes Validate checking KYC Judgment
+  against golden-kyc-openenv@12.
+- **Approved-task export:** `GET /integrations/anvil/exports/tasks/{task_id}/revisions/{revision}` (ANVIL key, scoped
+  to its client, read only) serves approved-task-export.v1, bare, from the stored authored package: task sha256 = the
+  package hash, the template (lineage, version, the RL Gym receipt's spec hash), case selector, frozen policy
+  snapshot, cited clause versions, the actor payload, the private part by reference and hash only;
+  package_sha256 = RFC 8785 of the rest. `scripts/task-export-dry-run.ts` builds one read-only.
+- **Export to RL Gym** already names the template version from its latest RL Gym qualification receipt: a released
+  version Studio qualifies is picked up with no change here.
+
+## D-130: the owner's content decisions on 605fed3e, and "Change something" always regenerates the condition (owner, 27 Nov 2026)
+- **Content decisions** (owner: "1. Yes 2. Yes … 6 Ok", then "3. Yes"; applied with
+  `apps/api/scripts/owner-decisions-20261127.ts`, every change audited as the owner's decision, nothing approved by the
+  tool):
+  1. The four documents are in force from 2026-01-01. The two versions dated 2026-11-27 got new versions dated
+     2026-01-01; approved versions are never changed.
+  2. RC-1…RC-4 became scenario-only next versions of their v1 rules, with change kinds from the RC table. The v2 rules
+     and three folded rules are excluded.
+  3. The corrected conditions: only `body.condition` changes.
+  6. The AB 60 rules apply when California governs, and the California compliance statement is excluded.
+- **Order:** an in-force version can't be corrected once a scenario-only version follows it, so the owner fixed the
+  conditions first and the merge ran after. The merge refuses to run before that.
+- **Pass A defect:** "✎ Change something" saved new "applies to" words, but the checked condition stayed the old
+  (inverted) one, and that was approved. Fix:
+  - when a proposal changes the words without a condition, a second AI call (answer-fill/2) works the condition out from
+    the words. It is checked against the fact catalog like any proposed condition, and shown before → after. If none can
+    be worked out, a message names the condition that would stay.
+  - accepting the words also accepts the condition proposed with them.
+  - the one-rule screen shows "Checked as: …" under "Applies to" whenever the checked condition differs from the words.
+
+## D-131: Move to the newer version of the same use case, Admin only (owner, 28 Nov 2026)
+- **Owner:** "yes approved. Its a neccassry feature. This should be a Admin function." Also: "I cannot spend 1000 $"
+  (an SME day), and "for the same use case". A spec exception to "the template version is frozen at submit".
+- **Rule:** a submitted project may move to a newer **published** version of the **same lineage** when it is the same
+  use case:
+  - the same form fields (keys, types, required, item fields included);
+  - the same rubric criteria (id, evaluator and version, default weight and critical flag);
+  - the same environment family (`kyc-judgment-openenv@1` and `@2` are one family).
+  Help text, labels, the form's id, limits and Studio's version may differ, and are listed before the move. A different
+  use case is out of scope.
+- **Who:** Admin only (`GET`/`POST /projects/:id/template-move`; the panel on the project page). Not offered while any
+  task is being written or reviewed.
+- **The move (one audited, idempotent transaction):**
+  1. the project's template id and version point at the successor (`project.template_moved`);
+  2. each approved task's latest record is carried word for word: title and sections unchanged, only the form reference
+     names the successor's form (as `marketing-form-v2` did). The SME stays the author. The task input records
+     `carriedForward` (praxis.carried-forward.v1: from record, content hash, both versions, words hash);
+  3. the approval checks run on the successor: submit checks (author attestations kept as the SME made them), the RL Gym
+     package built on the successor's execution and its limits, and the stronger checks. One failure → nothing changes;
+  4. each task is SUBMITTED, with a new submission version and policy snapshot, and waits in Reviews
+     (`task.carried_forward`). Moving again returns `already_moved`.
+- **Untouched:** rules, documents, rule sets, rule approvals and every earlier approved record. Nothing copies an
+  approval: a person's Approve writes the new record (on the successor), which replaces the earlier one in exports.
+  The SME's earning is once per task, so a re-approval pays nothing again.
+- **Export:** the owner chose to approve again on the newer version ("Yes, approve again"; the alternative was to export
+  the v4 package under the newer activation). After the approval, Export builds the package on the newer version and
+  sends it as revision 2 with `corrects_revision: 1`. The body's `template` names the project's current version
+  (`forge_version`) and the RL Gym activation's spec hash, from its qualification receipt. The RL Gym confirmed on
+  28 Nov that intake picks the activation from the body's `template.id`/`version`, checks that hash, reads only `actor`
+  and `private` from the package, and takes a revision 2 with no earlier import as a new task. No export change was
+  needed.
+- **After a move:** the panel stays, as "Moved to version N", while carried tasks wait for approval, and lists them.
+- **Checked on a copy of live 605fed3e** (v4 → v6): carried word for word, the Admin's approval writes a v6 record,
+  d451ebec unchanged, 337 rule versions byte-identical, the export names forge v6 on `tpl_xcbc2brsxg@4`.
+
+
+## D-132: the owner's expert answers on 605fed3e's KYC Judgment library, as drafts (owner as the expert, 28 Nov 2026)
+- **Source:** the "Answers" of SME-QUESTIONS-KYC-JUDGMENT-28NOV.md, relayed by the coordinator. They were applied with
+  `owner-decisions-20261127.ts --expert-answers`: one draft per rule from its latest approved version, audited as the
+  owner's answers. Nothing is approved by the tool; the owner approves on the one-rule screen.
+- **Drafts:** R-TEEN-JOINT-ACCOUNT-ADULT-ELIGIBILITY v2 (answers 1 and 2), R-BANK-SPECIFIC-RISK-WEIGHTS v2 (4),
+  R-CUSTOMER-RISK-FACTORS v2 (5), R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF v2 (6). Answer 3 needs no change.
+- **Answer 2 goes on the teen joint rule:** R-RELATIONSHIP-PROOF-OPTIONS is about custodial accounts, and its in-force v1
+  can't be corrected once its RC-3 scenario version follows it (D-130).
+- **Backing:** a line whose words the answer changes drops its copied document quote. Once approved, that line is
+  recorded as confirmed by the expert, not as backed by a quote that doesn't say the new words.
+- **Answer 3, folded** (owner: "Yes, fold the school-record rule into the RC-3 version"). R-SCHOOL-RECORD-CASE-UPDATE
+  was a first version in force from 2026-01-01, and a first version can't be scenario-only. Its sentence and condition
+  became the v3 draft of R-MINOR-PASSPORT-RELATIONSHIP-PROOF-EXCLUS, the RC-3 scenario version, with both rules' quotes,
+  and R-SCHOOL-RECORD-CASE-UPDATE was excluded (`--fold-school-record`, as in decision 2).
+
+## D-133: conditions for 605fed3e rules that had none, from the rule's own words (owner decision D-193, 29 Nov 2026)
+- The owner: "Yes, go with your recommendation for D-193". A rule with `condition: null` applies to every case.
+  - The RL Gym key listed R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF as decisive on 414 of 432 cases, but only 78 have a name variant.
+- **Drafted** (`owner-decisions-20261127.ts --d193-conditions`). These five rules' own words name a situation a catalog fact already expresses:
+  - R-REMOTE-ACCOUNT-NON-DOCUMENTARY-CHECK: `opening_channel eq remote`;
+  - R-US-PERSON-IDENTIFICATION-NUMBER: `citizenship eq US`;
+  - R-NON-US-PERSON-IDENTIFICATION-NUMBER: `citizenship ne US`;
+  - R-INDIVIDUAL-ADDRESS-TYPES: `customer_type eq individual`;
+  - R-INDIVIDUAL-ACCOUNT-REQUIRED-DATA: `product eq individual`.
+- **How the drafts are made:** each is a v2 draft. Only the condition and the Applies-to line change, the quotes stay, and the change kind is `clarifies`. Nothing is approved.
+- **Not drafted: R-MARRIED-NAME-AND-MAIDEN-NAME-PROOF.** No fact in `kyc-judgment-openenv.facts@1` says whether the names differ.
+  - We don't invent a fact, and `document_kinds = marriage_certificate` would be wrong, because the rule applies exactly when that proof may be missing.
+  - Proposed: `name_variants`, an enum list with the values `married_maiden`, `accent_or_transliteration`, `double_surname`, `suffix`, `middle_initial`, `nickname`, `swapped_first_last`. It would also give conditions to the six other name-variant rules.
+  - It is a Studio and RL Gym change (a TS row).
+- **The rest of the 55 rules with no condition, left as they are:**
+  - 25 are universal;
+  - 11 more need a fact the catalog lacks (screening outcome, cash-intensive business, high-risk country, TIN kind, a policy update inside a customer document);
+  - 9 depend on a result the agent works out (the risk rating, the verification result, missing information). For these, a case-fact condition would be circular. They are flagged to Studio and the RL Gym.
+- **Details:** the shared notes file `authoring-d193-conditions.md`.
+
+## D-134: the Policy page in the owner's tab design, and the export's full SHA-256 (owner decision D-199, 29 Nov 2026)
+- **What the owner said** (29 Nov, after export r4): "Sha is trunctated. I think this page is getting redesigned right? I have already given u a new design right".
+  - The design is `praxis/mockups/policy-tabs.html` in the design repo (27 Nov).
+- **Five tabs.** A policy-library project's Policy page now has five tabs under the setup checklist: 1 Documents, 2 Extract candidates, 3 Facts, 4 Review rules, 5 Export & publish (`components/policy/policy-tabs.tsx`).
+- **The tab is in the URL.** The selected tab is in `?tab=`, so reload, Back and a shared link keep it.
+  - Without `?tab=`, a link into the review queue (`fact`, `qf`, `queuePage`, `hl`) opens Review rules.
+  - Otherwise the page opens on the checklist's next step.
+- **Panels are hidden, not removed.** Every panel is still rendered and only hidden, so each table keeps its own state and URL parameters.
+  - A link to an anchor in a panel opens that panel first: `/policy#review-queue` from the rule pages, and the checklist's `#documents`, `#facts`, `#ai-suggestions` and `#export`.
+  - The fact list's rule counts link with `tab=review`.
+- **Markup and layout only.** Every action and gate is the same component as before: the review queue, Review rules one at a time, Publish rule set, Export policy library (C1) and the checks.
+  - **One move:** AI preparation (AiSuggestions) moved from the top of the review queue to the Extract candidates tab, where the mockup puts it, with its own document choice. It is the same step for every draft or one document's drafts.
+  - Projects that don't use the review queue keep their page unchanged.
+- **The full SHA-256.** Each export row shows the file's full SHA-256, wrapping, with a Copy button, labelled "File SHA-256 (for Studio)" and explained as bytes_sha256, the value Studio's Rule imports asks for (`components/hash.tsx` `FullHash`).
+  - Other short hashes (document versions, rule set digests, source quotes, task review sources, receipts, bundles) use `ShortHash`: the short form, the full value on hover, and Copy for the full value.
+  - 2 Dec 2026 (overnight list): the template pipeline's "Output SHA-256" was the last hash cut short with no Copy (cut by the column width). It now uses `ShortHash` too.
+- **Tables in the tabs (§3a, from the D-197 audit):**
+  - the export list is now a paged table;
+  - the document details list is paged;
+  - the documents, export, published-versions and facts lists say what creates their first record;
+  - the fact search shows "No matches for 'x'. Clear search";
+  - published versions show a loading line instead of "No rule set published yet." while they load.
+  - The list pieces live in one file, `components/table/record-table.tsx`, so the coming shared table component replaces them in one place.
+- **Help.** Each tab ends with help in plain words, with an example (`POLICY_TAB_HELP`). The page help, which the Support Bot reads, describes the tabs and the export's file SHA-256.
+
+## D-135: E-012 §3.4, the rule check on every rule before the expert sees it (owner, 28 Nov 2026; built 29 Nov)
+Design: adi-labs-design `shared/enhancements/E-012-policy-library-decoupling.md` (approved 28 Nov, decisions §8.5).
+- **What runs.** Studio's format check, read-only and local, on every rule (`apps/api/src/policy/rule-check.ts`). It checks against the rule-check package Studio publishes (`adi.studio.rule-check-package.v1`: the fact catalog and the codes the cases carry), not a network call.
+  - Studio accepted the contract and built it (29 Nov). `src/policy/check-package/` holds **Studio's own v1 file**, copied as is (package_sha256 `cf3eebb6…c807`, publisher studio, Studio's C2 catalog `kyc-judgment-openenv.facts@1`, 24 facts). The hash is checked on load. Studio serves it at `GET /api/v1/integrations/authoring/rule-check-packages/kyc-judgment-openenv.rule-check` (and `/versions/{n}`); a pull from there can replace the copy once Studio is deployed and its key is set. A new catalog or code is package_version 2, never a rebuilt v1.
+  - The project's stored catalog has lost C2's `cardinality` (citizenship and document_kinds are "many"); the package keeps Studio's. `scripts/rule-check-package.ts` remains for making a stand-in package from a catalog file.
+- **Mechanical problems: the system fixes them.** They are part of the existing prepare pass when a draft opens (one audited system edit, `preparedBy: system`, `checkFixes` in the audit), and the review screen shows them as "Fixed for you" in plain words:
+  - a value spelled out instead of its code ("California" → "CA", "US-CA" → "CA", "United States" → "US", "Adult Joint" → "adult_joint");
+  - a number or yes/no written as text; one value written as a list; several values with "is" (→ "is one of"); "is one of" with one value;
+  - no in-force date on the rule or its document: the one date the document states ("Effective January 1, 2026"); none or several, and it goes to the PM.
+  - An approved version is never changed: its fix is listed for the PM ("make a new version").
+- **Fixes it can't make for certain go to the PM, never the expert:** an unknown fact (with the near one), a value no case carries, no in-force date anywhere (set the document's date on the Documents tab), library details missing, a new version that doesn't say how it changes.
+- **Meaning problems are one batched question list** in plain language, one choice per question, which the PM copies and sends in one sitting: a condition that can never be true; a country code that is also a US state; two rules that say opposite things in the same situation about the same thing; a rule that needs a number the cases don't carry (a risk score).
+- **Nothing blocks the expert.** The review screen's buttons and checks are unchanged. Export & publish stays the hard stop.
+- **Where.** `GET /projects/:id/policy/rule-check` (PM or Admin, read only) and the "Rule check" panel at the top of the Review rules tab. Help: "RULE CHECK" (E-012 §6) and the Review rules tab help.
+- **On a copy of 605fed3e (29 Nov):** 201 rules checked; 0 mechanical fixes and 0 PM items (the library already passed export); 7 questions (5 risk-rating rules the cases can't grade, 2 possible conflicts: AB 60 accept vs "alone does not satisfy §1.3", RC-3 information request vs the minor-passport exclusion). The first conflict rule matched 8 pairs; it now needs the two rules' words to be mostly the same.
+
+## D-136: E-012 §3.1, "Publish library revision" and Studio's pull by number (owner, 28 Nov 2026; built 29 Nov)
+- **One action, renamed.** The C1 export already made immutable, numbered, hashed revisions with who and when (`PolicyLibraryExport`, append-only in the database since it was added). "Export policy library (C1)" is now **"Publish library revision"** on the Export & publish tab (PM or Admin), with the same checks: anything missing is listed and nothing is published; an unchanged library makes no new revision. Existing revisions (r1–r4 of 605fed3e, `plx-c4447c1b5b313d1a-r4`) are untouched.
+- **The revisions list:** number and export id, date and who published it (name), rules and versions, the change from the revision before ("Rules: 1 added, 1 changed.", with "Which rules"), and the file's full SHA-256 with Copy. Paged at 10.
+- **Studio's pull** (agreed with Studio, 29 Nov), ANVIL key, scoped to the key's client (another client's project is 404), read only:
+  - `GET /api/v1/integrations/studio/policy-libraries/{project}/revisions/{n}` → `adi.authoring.library-revision.v1`: `project_id`, `revision`, `revision_id` (the export id), `library_sha256`, `published_by` (user id), `published_at`, `library` (the C1 file). The stored bytes are the library's JCS form, so `library_sha256` = the file SHA-256 the list shows; checked on the 605fed3e copy for r1–r4.
+  - `GET …/revisions` → the list (revision, export id, sha256, rules, versions, published_at).
+- **Not in Authoring:** approving a revision for runs, the change report and answer-key regeneration are Studio's (E-012 §3.3). Help: "LIBRARY REVISION" and "PUBLISH LIBRARY REVISION" (E-012 §6), checklist step 5 and the Export & publish tab.
+
+## D-137: the SME app forwards only SME and public API routes (D-088, before any public host; 29 Nov 2026)
+- **Before:** the SME (candidate) app's server forwarded every `/api/v1/*` route to the API, admin routes included; only the API's role checks protected them.
+- **Now:** `proxyApi` takes an `allow` check, and the SME app passes `candidateRouteAllowed` (`packages/shared/src/candidate-api-routes.ts`). A route that isn't on the list gets 404 at the SME app and never reaches the API. The console (web) app keeps no list.
+- **The list** (`candidate-api-routes.generated.ts`, 131 method + path patterns) is generated from the API's own route table: every route declared `access: 'candidate'` or `'public'`, built with every route-registering flag on (field suggestions, rubric recommendations, SME supply), minus provider webhooks, `/integrations/*` and the OpenAPI file. `apps/api/test/candidate-api-routes.test.ts` fails when the list drifts (`UPDATE_CANDIDATE_ROUTES=1` rewrites it) and checks that no staff, partner or service-key route is on it.
+- **Paths are matched strictly:** `:param` is one non-empty segment; an encoded slash or backslash, or a dot segment, is refused; HEAD counts as GET; OPTIONS is not forwarded.
+- **The SME app's own calls:** a test scans its browser code for every literal API call and checks each one is on the list.
+
+## D-138: the rule page's condition and defined fact as rows, not JSON (D-122; 29 Nov 2026)
+- "When it applies" and a derived fact's "True when" are rows: the fact (with its label), how it compares (only the operators the fact allows), and the value. Facts with allowed values are a dropdown, or ticks for "is one of"; yes/no is a dropdown; "between" takes a low and a high value. Several rows combine as "all of these" or "any of these".
+- The facts come from the project's fact list (`GET /policy/facts`), so a rule's defined facts can be used; a definition can use case facts only.
+- A condition deeper than one level ("not", nested groups) is kept exactly as it is and edited as written under "Advanced (Admin)". Saving is the same rule edit as before, with every server check unchanged; incomplete rows are named and nothing is saved.
+
+## D-139: the remaining D-121 list fixes (29 Nov 2026)
+- **Approved task exports (`/dataset`):** a search the API runs (record number, record id, workflow, source hash; `GET /dataset/records?q=`), page 1 on each search, "No matches for 'x'. Clear search", and an empty state that says what creates the first record.
+- **Similar tasks on the task review page:** chosen from a "Compare with" dropdown (UI standard §3.11), not a row of buttons.
+- **Left as they are:** held tasks (off-limits panel). The Policy page's tables were done in D-134.
+
+## D-140: projects built from the template's sections, bank profiles and the SOP library (E-021 §3.5 steps 1–3; owner approved E-021 and E-022, 30 Nov 2026)
+- **The form (`praxis.template_profile.v2`, `packages/shared/src/template-profile/v2.ts`):** a template declares any number of sections, each with a kind (Studio's list `adi.section-kinds.v1`: task, facts, inputs, tools, rules, sop, procedure, constraints, handoffs, output, cases, rubric, safety, profile, provenance) and a level (template, project, task), plus its declared scale, grader kinds, output contract and handoffs. It arrives as the `profile` of Studio's golden pack, exactly like an S1–S8 form; S1–S8 forms (`v1`, KYC) are unchanged. Registration refuses a layout it can't run, in plain words (two SOP libraries, a task SOP section without a project one, a rubric without a declared scale, a kind with no screen and no fields, a title that isn't a required text field). A field may carry an E-009 role (metadata only).
+- **Built-in screens per kind:** project level: rules (the Policy page), sop (the SOP library), profile (bank profiles), inputs (the Environment and data binding), rubric (defaults). Any other kind is filled through its declared fields, rendered generically, so a new template needs no code; only a new kind does.
+- **The project's Setup tab** (shown only for a v2 form): one tab per project-level section in the template's order, and **Project readiness** across them; task submission waits for it. `GET /projects/:id/setup`.
+- **Every save is a new, immutable version; a person confirms the newest** (PM or Admin, `ProjectContentApproval`). Bank profiles (`ProjectProfile`, contracts-e022 §6 body: entity, jurisdiction, currency, IANA time zone, calendar, queues with backups and acknowledgement targets, internal due times, delegated authority, source hierarchy; durations in minutes, hours, business hours or business days). Other sections' content (`ProjectSectionContent`). All new tables are append-only in the database.
+- **SOPs** are policy documents with `libraryKind = sop` and an SOP id (INV-01), uploaded as a file or text, versioned by id, approved newest-first by the PM or Admin, and kept out of the rule extraction's Documents. **Primary or conditional is chosen per task, never in the library** (owner: "SOPs are bank specific").
+- **The library revision carries the approved SOPs** (newest approved version, with its text and text SHA-256) in `sops[]`, format `adi.utility.policy-library.v1.2`, written only when a project has approved SOPs. A library without SOPs keeps v1.1 and its exact bytes, so KYC's published revisions (r4) cannot move.
+- Help: `PROJECT_SETUP_HELP` (every new term) is in the Support Bot's staff pack (help/3.9).
+
+## D-141: task forms built from the template's task-level sections (E-021 §3.5 step 4; 30 Nov 2026)
+- **One task = one scenario**, written in the template's task-level sections in its order (SME app, `SectionsEditor`), with one screen and one check set per kind (`taskProblemsV2`): fields (any kind with declared fields); facts (the bank profile, pinned to its confirmed version); sop (one primary and the conditional SOPs, from the published revision); procedure (decision points: step → rule → conditional SOP → what to record); cases (per case: the base fixture from the bound dataset, the change, the case clock, the hidden expected outcome — decision against the output contract, evidence ids, final state, ordered tool events — critical controls, and the scripted tool outcomes); rubric (criteria in the declared scale: count, points each, total, award, grader kind; pass mark; critical failures).
+- **What a task links to** (`taskContextV2`): the newest published library revision's SOPs and rules, the newest confirmed profiles, the confirmed dataset binding with the fixture ids Studio sent, the confirmed rubric defaults, and readiness.
+- **Saving** checks only the shape (this form, its task sections); **Check and Submit** run every kind's checks, and Submit waits for the project's readiness. The S1–S8 checks (coverage, definitions, profile, graph, bound rules, Anvil spec, step tools, rubric and suggestion checks) don't apply to a v2 task; drafting, consent and authorship checks still do.
+- **View as agent** (`agentViewV2`) shows exactly what the agent gets, under the template's titles: agent-visible fields, the designer's template-level content, the SOP links and decision points. Never the cases, their keys, the rubric or private fields; it says what is left out.
+
+## D-142: per-project export target, the v2 export as content envelopes, the content API, and the move by kind (E-021 §3.5 step 6 and "Move to the newer version"; E-022 §0.3, §7–§9; 30 Nov 2026)
+- **Each project's own RL Gym workspace** (`ProjectExportTarget`, append-only; PM or Admin on the Benchmark tab). It applies to every project, KYC included, but only when set: a project without one exports to the configured workspace exactly as before. Each export records the workspace it went to.
+- **A v2 project exports `rlgym.project-export.v2`:** each approved task as three content envelopes (`adi.content.v1`, owner `authoring`, JCS SHA-256 of the body, approval): `task` (agent-visible content by section in the template's order, primary and conditional SOPs, decision points, facts and the bank profile), `task_cases` (base fixture, change, clock, hidden expected outcome with ordered tool events, critical controls, scripted outcomes) and `rubric` (criteria, pass mark, critical failures, declared scale); plus the pinned library revision, bank profile, environment and dataset. KYC keeps `rlgym.project-export.v1` unchanged.
+- **Bodies come only from immutable rows** (the approved record, the form by id, the versions in force at the approval time), so an envelope's hash never changes once issued. A task that no longer passes its checks against the project as it is now (for example an SOP it links was withdrawn) is not sent, with the reason. Shape sent to the RL Gym session for confirmation; the body follows its answer.
+- **The content API** (`GET /content/{type}/{id}/versions[/{v}]`, `GET /content/by-hash/{sha}`): library_revision, profile, task, task_cases and rubric, read-only, with the service (ANVIL) keys, client-scoped.
+- **Move to the newer version (PM or Admin, Setup tab)** for a v2 form: content moves by section key and kind (unchanged and changed sections carry; new ones start empty and the readiness or each task's Submit waits for them; removed ones are kept read-only in each draft's `retired`). It waits while tasks are in review; approved records and exports never change. The S1–S8 move (Admin, same use case) is unchanged.
+- **The reviewer reads a v2 task by kind** on the task review page, with hidden sections marked and "What the agent sees".
+- Help: `TASK_SECTIONS_HELP` (SME and staff packs) and `PROJECT_EXPORT_HELP` (staff), help/3.10.
+
+## D-143: edge-case requests to Studio and dataset versions from Studio (E-022 §3, contracts-e022 §4 and §13 with R3; 30 Nov 2026)
+- **The SME asks Studio for a missing case** from a v2 task's Test cases section (`POST /me/tasks/:id/edge-case-requests`). It goes straight to Studio's inbox as `edge_case_request` (contracts-e022 §13: task, template, dataset, project, what is wanted, an instance, the case hint), with the request id as the idempotency key. The same request twice is not sent twice. Every attempt is kept (`EdgeCaseRequest`, append-only). The PM sees each one on the Benchmark tab and can send again one that didn't reach Studio. Chosen over the SME-needs triage because E-022 asks for "an API call, not a message between people".
+- **Studio pushes new dataset versions** (`POST /integrations/studio/dataset-versions`, service key): the dataset_version envelope (manifest with case ids, no rows), re-hashed on arrival (HASH_MISMATCH otherwise), append-only (a changed body for a known version is a conflict). They are offered on the project's Environment and data tab; binding stays the PM's step.
+- **Help** rewritten in plain banking words for SMEs (no system words) and checked against the offline bot's real questions (help/3.11).
+
+## D-144: the rule check uses the package for the project's own fact catalog (E-012 §3.4, made generic; 30 Nov 2026)
+- **Before:** every project was checked, and its drafts auto-corrected, with KYC's checked-in rule-check package. An AML project would have had "India" corrected to KYC's code and its facts called unknown against KYC's catalog.
+- **Options:** (A) one KYC package for all; (B) the package whose catalog is the project's own; without one, a package made from the project's catalog with no value codes; without a catalog, no package. **Pick: B.**
+- **KYC is unchanged:** its projects' catalog is `kyc-judgment-openenv.facts@1`, so they get the same Studio package (same hash, same verdicts). Checked against the copy of 605fed3e: 676 rule versions, 18 using country facts, none affected.
+- **Another catalog** gets a package made from it (`project:<catalog id>`, publisher `project`, no value codes): its own facts, enum values and number types are checked; no value is ever "corrected" to another dataset's code.
+- **No catalog:** no package. The checks that need none still run (in-force date, library details, a condition that can never be true); the PM is told once, on the panel, to load the catalog.
+- **The country-or-state question** (KYC: residency "CA" where the rule meant California) is asked only when the package itself holds a second code system with that value (KYC: governing_state's state codes). An India project's "IN" is India, never a question about Indiana. Studio is asked to mark code systems in the package so the facts and words come from it.
+
+## D-145: a profile is always the operating profile; a profile section's fields say which parts the agent sees (contracts-e022 §6; 30 Nov 2026)
+- **Changed from my design note D17 B** (a template's declared fields as a different profile shape): the agreed contract (§6) has one profile body, the operating profile the engine reads (calendar, queues, authority), and says "agent-visible parts follow the template's field visibility". A second profile shape would be a body the RL Gym and the engine can't read.
+- **So:** a project-level profile section may declare fields named after the profile's parts (`name, entity, jurisdiction, currency, time_zone, calendar, queues, internal_due_times, delegated_authority, source_hierarchy`); registration refuses any other name. View as agent shows the parts declared agent-visible from the task's confirmed profile, and lists private ones as left out. A template that declares no fields shows only which profile a task uses.
+- **Other per-project settings** (for example a market profile) are a project-level section with declared fields, which needs no code. If the Marketing template needs them in the RL Gym's agent view, that is a contract item (TS row), not built here.
+
+## D-146: near-duplicates are looked for within the project for a form with sections by kind (UC1's two projects; 30 Nov 2026)
+- **Found by the UC1 test** (one template version, Next Bank India and Next Bank US): the same scenario approved in the India project was flagged as a duplicate of the US one, because the search covered every project of the template's lineage. That is a step assuming one project per template.
+- **Options:** (A) keep the lineage-wide search and have reviewers confirm "distinct" for every cross-bank task; (B) add the bank to the compared text (the texts stay near-identical, so it still flags); (C) for a v2 form, compare within the project, since each project is its own benchmark context with its own profile, library and dataset. **Pick: C.** S1–S8 templates (KYC) keep the lineage-wide search.
+
+## D-147: a PM or Admin can correct an approved task built from a form with sections by kind (30 Nov 2026)
+- **Gap found:** the correction request accepted only S1–S8 section names, and its shape check was the S1–S8 one, so an approved v2 task could not be corrected without sending it back.
+- **Now:** the section may be a task-level section key of the task's form; the shape check is the form's own; every check runs on the corrected task (the kind checks at the approval stage, with who can fix each problem); the correction approves a new revision, which gets its own pins and envelopes. The earlier record is kept.
+
+## D-148: a v2 template's tools must be described by its execution part, and its worked examples must be complete tasks (30 Nov 2026)
+- The tools a v2 form declares (its template-level tools sections) must each have schemas in the proposal's execution part (`TP_TOOL_SCHEMA_MISSING`), as S3's tools must for S1–S8; otherwise a case naming the tool could never run.
+- A v2 golden pack's worked examples are checked like a task: the form's shape and every check that needs no project (the project's library, profiles and dataset are checked when a task is written in a project). An incomplete example is refused (`TP_EXAMPLE_INVALID`).
+
+## D-149: hardening of the E-021 and E-022 build after my own review (30 Nov 2026)
+The owner asked for no shortcuts. My review of stages 1–5 found these; each is replaced, with tests. It supersedes the parts of D-141 and D-142 named below.
+- **Readiness gates authoring, not Submit** (E-021 §3.5 step 3; D-141 said Submit). An SME's save is refused with `PROJECT_NOT_READY` and what is still needed; nothing written is lost.
+- **Pins written at approval** into the approved record (`output.pins`: library revision, profile, environment, dataset), after the approval checks against the same state, instead of inferring them from times later.
+- **Envelopes issued at approval** (`ContentEnvelope`, append-only: task, task_cases and rubric, version = the task's approval count) and exported unchanged, so each part's hash is the one the content API serves. By-hash reads stored rows (envelopes, library revisions, profiles), earliest first, with no scanning.
+- **Approval runs the kind checks with an owner per problem** (author, PM, template): the author's problems send the task back with them; a PM's or Studio's problem stops the approval with a plain message. The S1–S8 package checks don't apply to a v2 task.
+- **Export checks each task against its own pins** (D-142 said "against the project as it is now"). A newer library revision the task no longer matches is a warning (`LIBRARY_DRIFT`), not a refusal; a record without pins or envelopes is not sent (`NOT_ISSUED`). The template block is the RL Gym's (its activation id and version, spec hash, Authoring's template id, version and form id).
+- **Move to the newer version also carries approved tasks:** each goes back for approval (a person approves the carried revision) or, when the new version needs more from it, back to its author with the reasons. The PM sees which before moving. Records and earlier exports never change.
+- **Checks by kind, generic:** the expected decision only when the template's output contract declares one (and from its list); tool events and scripted responses must name the template's declared tools; case ids unique without regard to case; the fixture from the project's dataset, in a version Studio sent, with Studio's per-case fingerprint required at approval; anchored criteria with exactly three levels, the top at the criterion's points; critical failures with an id, words and how each is detected, the template's own all present; `weighted` dropped (no grader returns fractions).
+- **The environment** must be the template's own (its family, any released version).
+- **UC1's two projects** proven in one test: one template version, Next Bank India and Next Bank US, each with its own profile, SOPs, rules and dataset, the same environment version, approved through the review route and exported separately. Apart from D-146, no step assumes one project per template.
+
+## D-150: PolicyQuestionAnswer's UPDATE and DELETE are revoked from the application role (append-only, non-negotiable; 30 Nov 2026)
+- **Pre-existing gap**, found by a fresh test database: `PolicyQuestionAnswer` (added before 30 Nov) has the append-only trigger, but was missing from the list the application role's grants are revoked from. The trigger still refused changes; the grant was the missing second guard.
+- **Fixed in its own commit:** the table is on the list, and the test now takes the list from `grant-app-role` and checks it is exactly the tables with the trigger, so a new append-only table can't be missed again.
+
+## D-151: the screens follow the hardened rules, and both reviewers read a v2 task by kind (E-021; 30 Nov 2026)
+- **SME task form:** read-only until the project's setup is finished (it says so; nothing is saved meanwhile). A fixture is chosen from a dataset version Studio sent (the bound one first). Tool events and scripted outcomes offer the template's declared tools, and are left out when it declares none. The expected decision appears only when the template's output declares one. An anchored scale shows three levels per criterion. Critical failures are rows with an id, words and how each is detected; the template's own come first and can't be changed or removed. A failing check on Submit is named by the section's own title.
+- **PM's screens:** working hours on a profile (needed when a target counts business hours); the template's own environment shown, not typed; the template's critical failures by id; the move panel lists each approved task and whether it goes back for approval or back to its author, with the reasons, before moving.
+- **Reviewers:** the console's read view now lives in the shared UI package (`@praxis/shared/ui/sections-read-view`), so the SME app's expert reviewer (the SME, expert, PM route) reads a v2 task by kind too (before, a v2 task showed as raw JSON there), with one comment box per task section. Both pages' "What the agent sees" uses the project's SOPs and every confirmed profile version, so the reviewer sees the profile parts the agent gets, at the version the task names.
+
+## D-152: aligned with contracts-e022 draft 3 and the RL Gym's import (30 Nov 2026)
+- **Project settings reach the agent** (RL Gym's question 4): the export carried no project-level section content, so the RL Gym would block every task of a template whose project section has agent-visible fields. Options: (A) carry it in the task envelope; (B) refuse such sections at registration; (C) leave the block. **Pick: A**, agreed with the RL Gym and built on both sides: the task body's `project_sections [{key, title, kind, version, values}]`, every project-level section without a built-in screen that declares an agent-visible field, at the version confirmed at approval, values limited to those fields (possibly none filled in). View as agent and both reviewers show them. B would have needed code later if UC1's template has such a section.
+- **Case clock:** a real local date and time without a time zone (the profile's zone applies); refused when the template has no profile. 30 February and 24:00 are refused (a date that doesn't round-trip).
+- **Bank entity (Studio's P1):** the profile's entity takes Studio's code pattern; each case's fixture must belong to the task profile's entity when Studio's manifest says whose it is (`cases[].entity`). The SME's fixture list shows only that entity's fixtures. One dataset can serve both banks.
+- **SOPs (P5, my call):** the primary SOP's text reaches the agent in full; conditional SOPs by id, version and title with the decision points that lead to them. A conditional SOP no decision point leads to is refused at Check (its "applies when" would be unknown).
+- **Tools section:** kept in the shape Authoring built (draft 3 adopted it). **`config_ref`** removed from rubrics (draft 3 §9; the RL Gym blocks it).
+
+## D-153: fixes from an independent review of D-140 to D-151 (30 Nov 2026)
+A review by a separate agent, not anchored on mine, found these; each is fixed with a test.
+- **KYC's rule check after a catalog edit:** a project's stored catalog carries the project's own save counter as its version, so matching Studio's package by `id@version` lost KYC's package after any edit. Now: the package for the catalog the template binds (`policy_bindings.fact_catalog`, Studio's id and version), else the one for the stored catalog's id. A KYC project keeps Studio's package after an edit, and before it loads its own copy.
+- **Held tasks:** a v2 task waiting for a new case kind is not sent, as in v1.
+- **Export workspaces:** a PM picks among the workspaces the deployment exports to (`RLGYM_WORKSPACE` plus `RLGYM_WORKSPACES`); any other is refused, and an export to a target no longer on the list stops with a plain message. Every export is signed with Authoring's one key, so typing another team's workspace was a real gap.
+- **Readiness:** a section is done when it has something tasks can use (a published revision, a confirmed version). A newer version waiting for the PM is shown as pending and never closes authoring; tasks keep the confirmed one. (Before, any PM edit locked every SME out.)
+- **Approval and pins:** approval of a v2 task takes the project's library lock (the publish takes it too), so the checks and the pins see the same revision.
+- **Move:** a draft is carried only at the revision read (an author's save in between stops the move instead of being overwritten), and each carried draft is audited.
+- **Hidden sections:** declared fields on the cases and rubric sections are kept under `values`, editable, shown to reviewers, and never sent to the agent.
+- **Content API:** by-hash responses are `private` (each client's own); a library revision's approval role is the publisher's at publish time (`PolicyLibraryExport.published_role`, additive).
+- **Admin dataset correction:** refused for a v2 record (it is corrected on its task page, where every check runs).
+- Not changed: concurrent saves already answer 409 (the global unique-key handler), not 500. By-hash may return another task's envelope with an identical body (documented in the content API).
+
+## D-154: Studio's settlement of draft 3: authority and code systems (30 Nov 2026)
+- **`authority: [{operationId, reason}]`** (top-level in `praxis.template_profile.v2`): the operations the template's role may not perform. Registration refuses an operation that isn't a declared tool, or one listed twice. In cases, such an operation is never scripted (the environment refuses it first) and, as an expected event, its result is `denied`.
+- **Code systems in rule-check packages** (`value_codes[].code_system`: `iso3166-1-alpha2`, `usps-state`, `iso3166-2`, `iso4217`; any other refused): with them, the country-or-state question is asked only when the package has a US-state fact, in the catalog's words. KYC's package has none and keeps its question unchanged.
+
+## D-155: Studio's dataset-version push, as agreed for per-case fingerprints (contracts-e022 §0, §4; 30 Nov 2026)
+- **The envelope is the request body.** Its `id` is the dataset's name in Studio, the alias projects bind; it follows the shared content id rule (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, capitals allowed). Authoring's alias was lower case only, up to 100 characters, and the project's binding now takes the same rule.
+- **Checked on arrival:** only approved content (`approval.state`); `body_schema` when sent; `case_ids` unique; `cases[]` (per case: its dataset_case envelope's hash, bank entity and variant) only for listed case ids, once each. The body is re-hashed; a change to a known version is refused (a change is a new version); the same push again is a no-op (200, `received: "already"`).
+
+## D-156: a task in the template's own sections has one editor, and the authorship agreement applies (found by the e2e run; 30 Nov 2026)
+- **Found:** a real project always has an authoring experience (Classic, Chatbot or both). The SME's task page then opened the S1–S8 Chatbot view for a v2 task, a Chatbot-only project refused its form saves, and Submit required the human-authorship agreement, which the sections editor never asked for. My API tests had cleared the experience, which hid all three.
+- **Now:** a v2 task opens the sections editor only (no Classic or Chatbot view, no S1–S8 extras), after the human-authorship agreement when the project asks for it; its saves aren't refused for the experience; the Submit panel confirms authorship for the revision, as in Classic. The API tests now keep the project's experience and go through the agreement and the confirmation, as an SME does on screen.
+
+## D-157: the environment's fact catalog keeps Studio's identity; rule-check packages are files (Studio's G5; 30 Nov 2026)
+- **Found while answering Studio:** the library revision names its catalog as `<id>@<version>` and the environment (and the RL Gym's admission) checks it equals the environment's catalog version (G5). A PM's edit of the environment's catalog re-stamped its version with the project's own save counter (`@1` → `@2`), so the library would have failed G5 after any edit, KYC's included.
+- **Now:** a catalog owned by the environment (`environment_version`) keeps Studio's id and version on every save; the project's saves are counted on the stored row. A project-scope catalog (the project's own) keeps counting its saves as its version. India and US projects of one template carry the same catalog in their libraries, as one environment version needs.
+- **AML (agreed with Studio):** one AML catalog per canonical model version, named in the template's `policy_bindings.fact_catalog` (with its `facts` list), so every project builds its catalog from it. Studio's AML rule-check package is keyed to that id; every package file in `check-package/` is loaded (hash-checked), so adding it is a file, not code.
+
+## D-158: a template with SOPs needs a rules section; a second form shape proves the path (30 Nov 2026)
+- **Found while writing a test for a second form shape:** SOPs reach tasks only through the project's published library revision, and the library contract publishes a revision only with an approved rule and a fact catalog (`buildPolicyLibrary`). A form with a project-level `sop` section but no project-level `rules` section passed upload, but its project could never publish that revision, so the SOPs section never passed and task authoring never opened. No message said why.
+- **Options:**
+  - (a) Refuse such a form at upload, with a plain reason owned by the template designer. Pros: fails at the first step; no contract changes; KYC's library path untouched; every AML template (UC1–UC4) has rules, so nothing changes for them. Cons: a future domain with SOPs and no rules has to wait for (b).
+  - (b) Publish a revision with SOPs and no rules when the template has no rules section. Pros: any section combination works in Authoring. Cons: sends `rules: []` and possibly no fact catalog, outside the library contract Studio and the RL Gym agreed (C1, v1.2); their parsers and Studio's G5 check may refuse it; this changes another system's behaviour without its agreement.
+  - (c) Leave it. Rejected: a project that can never be ready, with no message.
+- **Pick (a).** `checkProfileV2` refuses a project-level `sop` section without a project-level `rules` section: "SOPs are published in the project's library revision together with its approved rules, so a project-level "sop" section needs a project-level "rules" section". The v2 schema note for Studio says so. (b) would be a joint contract change with Studio and the RL Gym, only when a domain needs it.
+- **Stored forms:** the same check runs when stored forms are loaded (at start and every minute). A form that fails is not loaded. The worker names it in a warning; the API's own load drops the list today (a gap that predates this build, listed as a follow-up). No v2 form is stored outside test databases (this branch is not deployed), and every one there has a rules section, so nothing is left without its form. A later form rule must first check the forms already stored, or apply at upload only.
+- **The second form shape** (TEST, UC4-like, `e021-export-move.test.ts` and the SME editor test): no profile, no facts, no tools, no decision points, no handoffs, no decision in the output; an anchored scale; a multi-agent template; a task section of another kind (`output`) with a pick list and a multi-select; a project setting with only private fields; a declared field on the cases section. It goes through the same routes as UC2: upload, Studio's dataset push, setup and readiness, SME authoring, PM approval, envelopes and export. Every body is checked whole. Nothing else needed a change: the export says `multi_agent`, the task has no profile and no decision points, the cases carry no decision, events, scripts or clock, the rubric is anchored at three levels, the pins name no profile, and the private setting and the cases' own field never reach the agent.
+
+## D-159: a v2 template's execution part carries no evaluator mapping and no federal policies (Studio's question; 30 Nov 2026)
+- **Asked by Studio** (template v2 built in Studio, `1b82ebf`): the joint-proposal check required a non-empty `execution.evaluators` (criterion to capability) for every form. Under `anvil.template-execution.v2` it also required non-empty `execution.federalPolicies`, unless a policy library was bound. A v2 AML template has neither: each task's rubric criteria are its own and the RL Gym grades them with evaluator versions bound per criterion (contracts-e022 §9, §10), and its rules and SOPs are each project's own library.
+- **Checked in the code:** nothing reads either one for a v2 form.
+  - The evaluator mapping is read only by the S1–S8 task checks (`jointSpecChecks`, which never run for a v2 task) and the S1–S8 package export.
+  - Federal policies are read only by the S1–S8 rubric sources and the KYC v8 job.
+- **Options:**
+  - (a) Keep requiring them. Rejected: Studio would have to invent content that nothing reads.
+  - (b) Accept them when sent and ignore them. Cons: content another app sends, believing it is used, would vanish without a word; and the stored spec, which Studio and the RL Gym hash, would carry a mapping that means nothing.
+  - (c) For a v2 form, require neither: accept an empty list or none at all, and refuse a non-empty one with the reason. Pros: nothing invented, nothing silently ignored, and the same approach as D-158 (fail early, plainly). Cons: none for AML; a future need would be a contract change.
+- **Pick (c).** An S1–S8 form (KYC, Marketing) is unchanged: the mapping is required, and execution v2 needs federal policies or a policy library binding.
+- **Also tested now:** a v2 template proposed on the joint route rather than uploaded by an Admin. It is stored exactly as received, published and qualified by the joint hash. Its own environment is enforced (`execution.environments[0].environment_key`), and it is authored, approved and exported. The earlier tests used Admin-uploaded packs only, which carry no execution part.
+- **Still required of a v2 template's execution part:**
+  - `schema_version` (anvil.template-execution.v1, v2 or v3);
+  - `paid_calls: false`;
+  - `output_schema` (an object schema);
+  - an entry with schemas for each tool its tools section offers (`TP_TOOL_SCHEMA_MISSING`).
+  `policy_bindings` stays optional for the check, but an AML template names its fact catalog there (D-157): each project's catalog and its rule-check package come from it.
+
+## D-160: test cases in the shapes the RL Gym's graders read (found by Studio; contracts-e022 §8; 30 Nov 2026)
+- **Found by Studio:** three parts of a task's test cases did not match contracts-e022 §8, which the RL Gym's import and graders follow. As built, every AML case that expected a tool event or a record state would have been refused at import.
+  - `expected.events[].result` was a word ("accepted"); §8 makes it a subset of the call's output, an object.
+  - `expected.state[].match` was text ("case_id=INV-101"); the state grader matches it as a subset of exactly one record, an object.
+  - `expected.critical_controls` were free text; §8 has `{id, text}`, joined to the rubric's critical failures. The RL Gym imported strings, but nothing read them.
+- **Added at the RL Gym's request:** `expected.rules[]`, the ids of the rules and SOPs that apply to the case, for its `rules_cited` grader. Studio adds it to §8. Without it, a rules_cited criterion is blocked on every case.
+- **Options for the result:**
+  - (a) an object, a subset of the call's output. Picked.
+  - (b) keep a word and map it to `{status: word}` at export. Rejected: a call's output fields differ by tool (a handoff channel answers `receipt_status`), so a word can't say which field it is.
+- **Now:**
+  - **Result:** optional; without it only the call is checked. A refused operation's result is `{status: "denied"}`, a subset of the refusal `{status, reason, recorded}`.
+  - **Record:** found by an object of its fields.
+  - **Critical controls:** a case ticks the rubric's critical failures it tests, and they go as `{id, text}`, the text from the rubric. Every rubric control is still graded on every case (agreed with the RL Gym). The RL Gym shows a control a case doesn't list, and whose key part the case lacks, as "not exercised by this case".
+  - **`rules`:** rule or SOP ids of the task's library revision, each listed once. It is required on every case when the rubric grades a criterion or a critical failure with rules_cited, and optional otherwise. An empty list means "none applies"; the RL Gym's grader reads it as "expects no citations".
+- **Screens:**
+  - **The case card:** the result and the record's match are entered as fields (JSON, like the arguments and record fields), the controls as ticks of the rubric's critical failures, and the rules as ticks of the library's rules and SOPs with an explicit "none applies".
+  - **The JSON boxes** are now keyed by content. Before, after a row was removed, a box could show a removed row's value and, on leaving it, save that value into the wrong row.
+  - **The read views and help** (help/3.13) show and explain the new shapes.
+- **Unchanged:** the decision, evidence ids, arguments and scripts. KYC (S1–S8 forms) is untouched.
+
+## D-161: a test project is chosen on the New project screen, once, at creation (the UC2–UC4 rehearsal; 30 Nov 2026)
+- **Found by the rehearsal, before its first step:** the RL Gym asked for the rehearsal's exports as `test_only: true`, one test project per use case. Only a script job could mark a project test-only. No screen could, and setting it in the database would skip the audit.
+- **Options:**
+  - (a) a "Test project" choice on the New project screen, set when the project is created and never changed after. Picked. It is the PM's decision at the moment it matters, it is audited with the creation, and it matches the RL Gym, which keeps a project's test label once it has seen it.
+  - (b) a choice that can still be changed while the project is a draft. Rejected: nothing is exported from a draft, so it would be safe, but it adds a second moment and a rule for when it stops. A PM who chose wrong makes a new draft.
+  - (c) an Admin-only action or job. Rejected: the rehearsal must run from the screens, and a PM runs these projects.
+  - (d) every project on a TEST template becomes a test project. Rejected for now: Studio's releases carry no test marker Forge can read, and a real template can need a test project too (the KYC Judgment test project did). It can be added later as a default on top of (a).
+- **Now:**
+  - **New project, Basics:** a tick box, "This is a test project, for rehearsals and checks only", unticked by default. It says what it does and that it can't be changed after the first save, which creates the project. After that, Basics shows the choice read-only. The review step lists it.
+  - **API:** `POST /projects` takes `testOnly` (default false), and the `project.created` audit records it. `PATCH /projects/{id}` may resend the same value (the whole form), but a different value is refused with 409 `TEST_PROJECT_FIXED`. Every project read shows `testOnly`.
+  - **Badge:** a Test badge in the project header and the projects list.
+  - **Help:** help/3.14 explains the choice.
+- **What it changes:** only the export. A test project's exports carry `test_only: true` (as since 25 Nov), so the RL Gym labels them TEST and never puts them on a leaderboard. Staffing, tasks, reviews and approvals work as in any project.
+- **Unchanged:** every existing project, KYC project f66dbf90 among them, and the job that makes the KYC Judgment test project. No migration: the column exists since 25 Nov.
+
+## D-162: the environment’s fact catalog loads with no facts; a catalog name that can’t be read is refused (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found while preparing the rehearsal:** Studio’s AML TEST templates (UC2–UC4) bind `policy_bindings = {fact_catalog: "aml-test.facts@1", facts: []}`: their rules have no conditions, so they bind no facts. Every TEST environment spec names the same catalog (`input.library.fact_catalog_version`), and the RL Gym’s admission and Studio’s engine check that each library revision names it exactly (G5).
+  - "Load the environment’s fact catalog" refused such a template ("does not bind any policy facts yet"). A project can’t publish a library revision without a catalog (D-158), so none of the six rehearsal projects could have published one.
+  - Separately, a catalog name Authoring couldn’t read (anything but `<id>@<version>`, a full-width ＠ included) was replaced, without a word, by a project-scope catalog `project.facts@1`, whose library the environment refuses at every reset.
+- **Options:**
+  - (a) Load the environment’s catalog under its name even with no facts; refuse a name that can’t be read, saying why. Pros: Studio’s TEST templates work as designed, with no Studio change; the name the environment checks is kept; one function and one route; a wrong name shows on the Policies screen, before any rule work. Cons: a catalog with no facts allows only rules without conditions (a condition naming a fact fails the checks, as before); a template that forgot its facts now loads an empty catalog instead of being refused, which the screen says ("It has no facts…").
+  - (b) Studio adds a fact list on its Tools tab, so the TEST templates bind facts no rule uses. Pros: no Authoring change. Cons: Studio builds a screen for unused facts; bound facts move the projects to the review-queue approval route (D-091); the release waits for it.
+  - (c) The PM types the catalog as JSON in the clause panel (owner `environment_version`). Pros: no code. Cons: a technical step the rehearsal must report as a gap; one wrong character fails G5.
+  - (d) A project-scope catalog. Refused at every reset (G5), so not an option.
+- **Picked (a).**
+- **Now:**
+  - **Load:** a binding that names the environment’s catalog loads it under that exact name (owner `environment_version`), also with `facts: []`. The catalog is empty only when the template binds an empty list; a list whose entries were all unreadable gives nothing to start from, as before.
+  - **Refused:** a name that isn’t `<id>@<version>` gets 422 `TEMPLATE_CATALOG_UNREADABLE`, with the name and, when there is one, the first character that isn’t plain ASCII (a full-width ＠ looks like @ on screen). Nothing is saved, and no project-scope catalog takes its place.
+  - **Audit and answer:** the `policy.fact_catalog_saved` audit and the answer name the catalog (`aml-test.facts@1`).
+  - **Screen:** Library setup says "It has no facts, so the rules here have no conditions." for a loaded catalog with none.
+- **Unchanged:** facts with no name give a project-scope catalog; no bindings give nothing to start from; a project that already has a catalog is untouched (loading is refused once it has one), KYC project f66dbf90 among them. The approval route stays as in D-091: with no bound facts, rules are approved with the Apply tick. No migration.
+- **Also found:** Authoring’s rule ids carry an `R-` prefix, so a rule keyed `AML-TEST-ESC-01` is `R-AML-TEST-ESC-01` in the revision. The worked examples’ TEST rule ids need no change: a template’s own examples are checked without a project, so not against any library.
+
+## D-163: a rule can be added by hand on the Policy page; a saved setup section can be confirmed at once (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal, as the TEST PM, on screens:**
+  - **R-9:** no screen added a rule by hand. The API has had the route since 9 Nov (`POST /projects/{id}/policy/rules`, origin "manual"), but no screen called it. The extraction panel’s hint, "you can still add rules by hand from pasted text", promised a screen that never existed. So a PM’s only way to a rule was extraction: a paid service, which makes its own rule keys. The coordinator’s rule (25 Nov) is that a PM never needs API calls.
+  - **R-8:** after saving Environment and data, Confirm stayed disabled until the page was reloaded. The form compared its state with the saved version as JSON text, and the database keeps keys in its own order (`dataset` before `environment`). A saved version’s problems, which also disable Confirm, were never shown.
+- **Options (R-9):**
+  - (a) An "Add a rule by hand" form beside extraction: a document, an optional rule key, a title, the kind of rule and the words quoted from the document; "applies always" by default. The rule starts as a draft, exactly like an extracted candidate, and the rule’s page and the usual approval do the rest. Pros: no new route; no AI and no cost; keys as the PM chooses; one approval path. Cons: one more form on a long page.
+  - (b) Use extraction for every document. Pros: no code. Cons: a paid call for a four-line document; no say over keys; the rehearsal’s own rule ids (R-AML-TEST-…) could not be kept.
+  - (c) Rules from a pasted list, one per line. Pros: fast for many rules. Cons: no quote checked against a document; a second way of making rules.
+- **Picked (a).**
+- **Options (R-8):** (a) compare key-order-free (JCS); (b) rebuild the form from the saved version after each save; (c) keep it and say "reload". **Picked (a)**, plus the saved version’s problems shown above the buttons when they block Confirm.
+- **Now:**
+  - **Policy page, both layouts:** "Add a rule by hand", beside extraction.
+    - It sends the smallest request the route takes: title, the quoted words (also the source citation), the kind of rule, and, for "applies always", a universal scope with condition null.
+    - The quote is checked against the document; one the document lacks leaves the rule in Needs definition, as for any candidate.
+    - Unticking "applies always" leaves the scope and condition for the rule’s page.
+    - The hint now points to the form. Help 3.15 explains it.
+  - **Setup sections:** the form and the saved version are compared key-order-free, so Confirm is enabled right after Save. A saved version that can’t be confirmed lists why.
+- **Unchanged:** the route, approval (the Apply tick or the review queue, D-091), extraction, and every existing rule and project. No migration.
+- **Also fixed (R-12, found on the live form the same night):** the form read its document choice once, when first shown. A document pasted on the same visit then showed in the select, but the form sent none ("Choose the document the rule comes from."), and with one option it could not be re-chosen until a reload. Now the form sends the document the select shows: the chosen one while it is listed, otherwise the first.
+
+## D-164: "Run checks" still shows the task's own checks when the duplicate check is down; Submit still waits (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal, as the TEST SME, on screens (R-13):** on UC2 India's finished task, "Run checks" said only "Could not run the checks. Try again." The cause was in the service log: the duplicate check's embedding call (Vertex) failed to get a token, because the Google sign-in the local stack uses had expired (`invalid_grant`, re-authentication required). The task's own checks, which need no model, were lost with it, and nothing on screen said why.
+- **What already holds, and stays:** Submit waits for the duplicate check by design ("Every authored task is compared before review; if the embedding service is down, submission waits"), with a clear message (503 `SIMILARITY_UNAVAILABLE`).
+- **Options:**
+  - (a) "Run checks" returns the task's own checks and data flags as usual, no similar tasks, and a plain note that the duplicate check is unavailable and that submitting waits for it. The reason goes to the service log only. Pros: the author can still fix every other problem while the service is down; the note says why and what happens next; no rule changes. Cons: one more optional field in the check's response (`similarityUnavailable`), read by two screens.
+  - (b) "Run checks" answers 503 `SIMILARITY_UNAVAILABLE`, like Submit. Pros: the smallest change, consistent with Submit. Cons: the author still sees none of the task's own checks until the service is back.
+  - (c) Leave it. Cons: a generic failure that hides both the cause and the checks.
+- **Picked (a).**
+- **Now:**
+  - **API:** the check route catches a failed embedding call, logs its reason (the error's message only) with the task id, and returns `{checks, flags, similar: [], similarityUnavailable}`. A working call is unchanged and never carries the field.
+  - **SME app:** "Run checks" shows the note as a status message under the checks; the older conversation workbench's similarity review shows it instead of "0 nearby case(s)". A failed check now shows the service's reason when it names one (a rate limit, say); an unexpected failure keeps "Could not run the checks. Try again."
+- **Unchanged:** Submit, the duplicate check itself, what is recorded on submit, and every task. No migration.
+- **Not a code matter (for the owner):** the local stack's Vertex calls need the owner's Google sign-in renewed (`gcloud auth application-default login`). Until then, no task on the local stack can be submitted.
+\n
+## D-165: each content type is labelled with its agreed body major; library_revision is v2 (the UC2–UC4 rehearsal's first export; 1 Dec 2026)
+- **Found by the rehearsal (R-17):** the first TEST export (UC2 India, `exp-6da6afd385b3e90f`) was refused by the RL Gym: "library_revision body schema 'urn:adi-labs:content:library_revision:v1' is not one the RL Gym reads (urn:adi-labs:content:library_revision:v2)". Nothing was imported.
+- **Cause:** Authoring labelled every content type `:v1` (`bodySchemaOf`). contracts-e022 agrees each type's major: `library_revision` v2 (§5, E-012, adds SOPs); `profile`, `task`, `task_cases` and `rubric` v1 (§6–9). Studio had the same class of slip with `environment_spec` (fixed on its side the same night).
+- **Options:**
+  - (a) Label each type with its agreed major: `library_revision` v2, the others v1. Pros: what the contract says; the label isn't part of the body, so no hash, pin or stored envelope changes; the library revision's envelope is built when served, so every revision (the six TEST ones too) is served right at once. Cons: none found.
+  - (b) Ask the RL Gym to accept v1 as well. Pros: no Authoring change. Cons: against the agreed contract; the label would mean nothing.
+  - (c) Re-issue the revisions. Pros: none; the bodies are right. Cons: new revisions and pins for a label.
+- **Picked (a).**
+- **Now:** `BODY_MAJOR` names each type's major and `bodySchemaOf` reads it. The content API test checks all five labels.
+- **Unchanged:** every body, hash and pin; the stored task, task_cases and rubric envelopes (v1, as agreed); KYC's export (v1 path). No migration.
+\n
+## D-166: a v2 task goes by its own title, its open slot says what to do, and its approval checklist fits its form (the UC2–UC4 rehearsal; 1 Dec 2026)
+- **Found by the rehearsal (R-14), on screens:** a task in a v2 form (sections by kind) was shown everywhere as "Open slot: bring a realistic case from your own experience. Choose its coverage tags and name the edge case it tests." That is the KYC open-slot wording, on the SME's Home, Resource assignments, the Tasks list and the review page. The PM's approval checklist also required "Covers the slot's edge case, and coverage tags are accurate" and "Difficulty rating is fair". A v2 task has no coverage tags, edge case or difficulty rating, so the PM ticked them vacuously. The owner would meet this authoring UC1, and asked for it fixed (1 Dec).
+- **Options (the name):**
+  - (a) A written v2 task goes by its own title (`header.title`, set on save) wherever it is listed, through the one label function every list uses; before that, by its slot's brief. A v2 open slot's brief says what to do. Pros: one function, no data change; titles mean something in a list of many tasks. Cons: tasks created before it keep the old brief until written.
+  - (b) Rewrite the stored briefs of existing v2 tasks. Pros: old unwritten tasks read right at once. Cons: a data change for wording, on rows that may be in use.
+  - (c) Only change the brief for new projects. Pros: smallest. Cons: written tasks still go by a generic brief.
+- **Picked (a).** No stored row is rewritten; the rehearsal's tasks are all written, so they show their titles.
+- **Options (the checklist):**
+  - (a) A v2 checklist with its own keys: realistic, correct (each case's expected outcome under the project's rules and SOPs), followsLibrary (steps and decision points follow the SOPs and name the right rules), casesSound (each case describes its fixture change and lists the controls it tests), distinct, rubricCatches. The review view sends the task's form's list and Approve checks it. Pros: every item applies to the task in front of the PM; the stored checklist's keys say what was attested. Cons: two lists to keep.
+  - (b) Keep the KYC keys and relabel two items for v2. Pros: one key set. Cons: stored keys would not match what the PM attested.
+  - (c) Drop the two items for v2. Pros: simplest. Cons: loses the cases and library checks a v2 task needs.
+- **Picked (a).**
+- **Now:** `taskLabel` prefers a v2 task's `header.title`; `ensureSlots` gives a v2 form's open slots the brief "New task: write it in the template's sections."; `checklistFor` gives a v2 task `CHECKLIST_V2`, in the review view and at Approve.
+- **Unchanged:** KYC tasks (their brief, label and checklist), every stored task and review, and the staged review route (no checklist there). No migration.
+
+## D-167: a template's critical failure carries its check; the approved rubric carries it verbatim; the SME and PM read it (R-19 (a), contracts-e022 addendum A1; 1 Dec 2026)
+- **Why (R-19):** after the UC2–UC4 TEST import, the RL Gym could bind the four criteria but not the 12 critical controls (CF1 and CF2 of each project). A control was named only by its grader kind, so a bound control graded as a copy of a criterion.
+- **The owner's decision:** "Both: (b) now, build (a)".
+  - (b): the RL Gym binds the controls path-only for the $0 suites now.
+  - (a): the template defines each control's check, and the SME and PM only read it.
+- **The contract:** Studio, the RL Gym and Authoring agreed addendum A1 on 1 Dec. A1 gives the check's shape, the params vocabulary (the RL Gym's), the criterion name and the admission rule.
+- **Options (where the check lives):**
+  - (a) **In the template.** Studio writes it at release; Authoring carries it into each approved rubric untouched.
+    - Pros: one definition per control for every task. The RL Gym admits a binding by comparing hashes. No expert writes grading rules.
+    - Cons: a fixed check reaches a project only through the template's next version.
+  - (b) **In each task's rubric, written by the SME.**
+    - Pros: flexible per task.
+    - Cons: asks the expert a technical question, and every task's checks need their own qualification.
+  - (c) **In the RL Gym only, bound by control id.**
+    - Pros: no Authoring change.
+    - Cons: the PM approves without seeing what a control checks, and no record ties a task to the check it was approved under.
+- **Picked (a),** as A1 agreed.
+- **Options (controls a task adds):**
+  - (a) **None when every template control has a check.** The editor offers none, the task's checks refuse one, and a new rubric doesn't take the project's extra critical failures.
+    - Pros: every control of such a task can be qualified and bound.
+    - Cons: an author can't add a task-specific control; it goes to Studio as a template change.
+  - (b) **Allow them, graded path-only.**
+    - Pros: flexible.
+    - Cons: unbindable controls again, which is R-19 itself.
+- **Picked (a),** as A1 §4. A template with only some controls checked keeps today's behaviour for the others.
+- **Now:**
+  - **Intake.** A template critical failure accepts `check {kind, params, summary}`, strict:
+    - `kind` is one of the RL Gym's grader kinds that the template grades with (A1 §4). UC2–UC4 use `trace` and `field_match`; a mode in another kind, such as the RL Gym's UC1 proposal for `evidence` and `state`, needs no Authoring change;
+    - `params` is a non-empty object of at most 8192 bytes of canonical JSON;
+    - `summary` is 1–300 characters, kept verbatim (never trimmed).
+
+    Authoring never reads `params`. An intake problem names the wrong field: a control given as an object no longer reports "Invalid input".
+  - **At approval.** A template control with a check goes into the rubric with its check, JCS-identical to the pinned template's, and `grader {kind: check.kind, criterion: <kind>-<id in lower case>}`. The rubric's declared scale carries the checks too. Every other control goes as before.
+  - **The task's checks.** A checked control needs no pick; a pick saved earlier is ignored, because the check decides. With every control checked, a control the task adds is a problem: "…cannot add its own. Remove it."
+  - **Screens:**
+    - The SME's rubric shows "How it is checked: …" in place of the pick.
+    - With every control checked, it offers no "Add a critical failure".
+    - The PM's review page and the expert reviewer's view show the same sentence.
+    - The project's rubric defaults list the checks. With every control checked, they offer no extra critical failures.
+  - **Help 3.17.**
+- **Unchanged:**
+  - every stored record and envelope (append-only). The six TEST tasks keep their path-only bindings from (b);
+  - templates without checks;
+  - KYC.
+
+  No migration.
+- **How the TEST projects get the checks:** only after Studio releases the next versions. Each project then uses "Move to the newer version", and its tasks go back for approval; a person approves each. Then the project exports again. Each step needs the owner's go. The six TEST tasks have only the template's CF1 and CF2, so each goes back for approval with nothing to fix (checked read-only on 1 Dec).
+
+## D-168: the kinds `regulations` and `table` (adi.section-kinds.v2); task-level `rules` is a built-in screen (UC1, A2 §1; 1 Dec 2026)
+- **Why:** the owner's brief ("Yes, brief Authoring", relayed by the coordinator) for UC1, which is designed the new way (E-029).
+  - UC1's family has a regulations library and an escalation matrix as setup tabs.
+  - E-027 asks for an "Applicable rules" tab.
+- **Options (regulations):**
+  - (a) **A kind of their own, `regulations`.**
+    - Pros: kept apart from bank rules, as the owner asked on 1 Dec. One screen serves every family that has regulations.
+    - Cons: the kinds list moves to v2, a contract change agreed with Studio.
+  - (b) **A document-kind filter inside the rules section.**
+    - Pros: no new kind.
+    - Cons: Studio allows one project-level rules section, so regulations and bank rules would share it. That contradicts "separate".
+- **Picked (a),** as E-029 §2 and Studio agreed.
+- **Options (the table):**
+  - (a) **A `table` kind.** The section's fields are the columns, and the PM's rows are the content.
+    - Pros: any family's matrix works with no code (UC1's escalation matrix, a cyber severity matrix).
+    - Cons: a new built-in screen.
+  - (b) **The generic form with a repeated field.**
+    - Pros: no new kind.
+    - Cons: no search, paging or row key. A long matrix becomes one huge field.
+- **Picked (a).**
+- **Now:**
+  - **The kinds list.** `adi.section-kinds.v2` adds `regulations` and `table`. Studio sends v2 only for a form that uses either; Authoring accepts v1 and v2, and refuses a v1 form that uses either.
+  - **`regulations`:** project level only, at most one, a built-in screen. It needs a project-level `rules` section, because regulations are published in the library revision with the rules.
+  - **`table`:** project level only, any number, built-in. Its fields are the columns (text, long_text, number, date, pick_list), at least one.
+  - **Task-level `rules`:** a built-in screen ("Applicable rules"), at most one per form, needing a project-level `rules` section.
+- **Unchanged:** v1 forms, KYC and every stored form.
+
+## D-169: a citation's grader-only sub-fields never reach the agent (A2 §5, the RL Gym's R6; 1 Dec 2026)
+- **Found by the RL Gym's A2 review (R6).** A list of policy citations reached the agent as one JSON line, text hash included.
+- **The cause.** The task body (`taskBodySectionsV2`, also the source of "View as agent") filtered an item's sub-fields only when the template declared `itemFields`. A `policy_citation` field without them, such as UC1's `rules`, went whole, so the agent got:
+  - the author's grader-only notes (applies to, rationale, exception);
+  - the version's text hash.
+- **Options:**
+  - (a) **Filter by the merged item fields** (`itemFieldsOf`: the type's built-in sub-fields with the template's declared visibility).
+    - Pros: the built-in defaults apply whatever the template declares; the KYC Judgment C4 pattern (declare a note visible) still works.
+    - Cons: an extra key inside an item that no sub-field names is dropped.
+  - (b) **Require every citation field to declare `itemFields`.**
+    - Pros: explicit.
+    - Cons: Studio's UC1 design declares none, and a template that forgot would still leak.
+- **Picked (a).**
+- **What reaches the agent by default:** rule id, version, locator and quote. The RL Gym blocks a task whose citation carries a sub-field that isn't agent-visible (its defensive rule, agreed in A2 §5).
+- **Unchanged:** UC2–UC4 have no structured fields, so their exports are the same. KYC (S1–S8) uses another path.
+
+## D-170: the tabbed SME task screen for v2 forms (E-027 §2; UC1; 1 Dec 2026)
+- **Why:** the owner's direction (E-027): "arrange each section as a tab… he has a Save button", "a help icon (AI help)… instructions for each section". The coordinator's brief adds:
+  - Facts fold into the Task tab as a read-only "Starting point";
+  - Output is a read-only reference on Cases;
+  - private fields are marked "Grader only";
+  - Submit opens when every tab is complete.
+- **Options (the layout):**
+  - (a) **Tabs over the same sections.** The stored task JSON is unchanged; KYC keeps its workbench.
+    - Pros: no data change; UC2–UC4's tasks open as before, only laid out as tabs.
+    - Cons: the old stepper tests change.
+  - (b) **A new page per section.**
+    - Pros: deep links.
+    - Cons: more routes, and autosave across pages.
+- **Picked (a).**
+- **Options (where the Starting point's values come from):**
+  - (a) **Data:**
+    - the bank is the task's profile, taken automatically when the project has one;
+    - the case is the first case's base fixture;
+    - the rest is Studio's per-case work item (A2 §6) once it sends it.
+    - Pros: nothing typed, and it matches the data.
+    - Cons: the work item waits for Studio.
+  - (b) **The SME types the work item.**
+    - Pros: available now.
+    - Cons: it contradicts "read-only", and it can disagree with the data.
+- **Picked (a).**
+- **Options (Output):**
+  - (a) **The answer contract is always read-only on Cases;** an output section keeps its tab while it has fields the SME writes.
+    - Pros: UC2–UC4's `outcome` (a required `deliverable` the SME writes) keeps working.
+    - Cons: a form whose output fields are the answer itself must declare no SME fields there (asked of Studio for UC1).
+  - (b) **Output always read-only, no tab.**
+    - Pros: matches the brief literally.
+    - Cons: breaks UC2–UC4's tasks.
+- **Picked (a).**
+- **Now:**
+  - **The tabs.** One tab per task-level section, in the template's order. Each has a status mark: not started, in progress, complete, or has problems (from the last Run checks, cleared when its content changes). The template's instruction sits at the top of each tab.
+  - **Save and Next.** Save sits on every tab, with autosave as before, and "Next: <tab> →" moves on.
+  - **Run checks and Submit** are in one row at the top of every tab. Submit is enabled when every tab is complete; the server still runs every check at Submit.
+  - **"Grader only"** marks private fields and the Cases and Rubric tabs.
+  - **The Starting point** is on the Task tab.
+  - **Help (AI)** is in the screen's header and opens the task's Help on the open tab: the drawer names the tab and its instruction, and sends its key. The API's task help now knows a v2 form's tabs, the open tab's instruction and the library revision's rules; before, it read the S1–S8 registry and found none.
+  - **Help text:** help/3.18.
+- **Unchanged:**
+  - the stored task JSON, the checks and the export;
+  - KYC (S1–S8: its workbench, editor and Submit panel layout);
+  - UC2–UC4's tasks.
+- **Waiting on others:**
+  - Studio's per-case work item (A2 §6);
+  - UC1's output section shape (asked of Studio).
+- **Later:** per-tab Suggest and Check this (E-027 §3), after the owner's open questions.
+- **The owner, 1 Dec (E-027 Q1):** "Yes, tabs complete", relayed by the coordinator. Submit opens once every tab is complete; the server still runs the checks at Submit and refuses with the problems named. That is what was built.
+- **Help wording:** the plain-help test forbids engineering words in SME help, "grader" among them. E-027's own label "Grader only" is on the SME's screen, so the help may quote exactly that label; the word stays refused anywhere else.
+
+## D-171: the Applicable rules tab: a task picks published rules by identity (E-027 §6, A2 §1 and §5; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief. A task-level Applicable rules screen picks published rules: their id, version, source and quote are read-only, and the author writes applicability, rationale and exceptions. Procedure's rule dropdown then offers only these rules. UC1's design declares one field: `rules`, a `policy_citation`, author_and_agent, required.
+- **Options (the picker):**
+  - (a) **Reuse KYC's rule picker, fed from the task's library revision.**
+    - Pros: one component; the author's experience is the same as KYC's S4.
+    - Cons: its words say "rule set", so it gains an optional label.
+  - (b) **A new picker for v2.**
+    - Pros: free design.
+    - Cons: two pickers to keep.
+- **Picked (a).**
+- **Options (where the picker reads the library):**
+  - (a) **The task's context carries the library view,** only for a form with this tab.
+    - Pros: no extra route; doesn't depend on the RUBRIC_RECOMMENDATIONS_ENABLED switch that guards KYC's picker route.
+    - Cons: a larger task payload for such forms.
+  - (b) **KYC's `/me/tasks/:id/policy-library` route.**
+    - Pros: no payload change.
+    - Cons: the route is off when that switch is off, which would leave the picker with no rules.
+- **Picked (a).**
+- **Options (version identity):**
+  - (a) **C1 identity:** the rule's integer version and its text's SHA-256, as the revision serves them (the KYC Judgment C4 pattern).
+    - Pros: checkable against the pinned revision; agreed in A2 §5.
+    - Cons: the field is read with declared item fields.
+  - (b) **The rule version's database id.**
+    - Pros: the existing default.
+    - Cons: not in the revision, so the RL Gym can't check it.
+- **Picked (a).**
+- **Now:**
+  - **The tab.** The Applicable rules tab (task-level `rules`, built in) fills each `policy_citation` field of the section, or a built-in `rules` field when it declares none. It reads the newest library revision, offered in the task's context.
+  - **The checks.**
+    - Each cited rule is in the revision, at that version, with that text, and is listed once.
+    - The built-in sub-fields apply; the rationale is required.
+    - There is no revision with rules yet: the PM publishes one.
+  - **Decision points.** With the tab, a decision point's rule is one of the task's applicable rules. The dropdown offers only those, and says where to pick them when none are picked.
+  - **The agent** gets each rule's id, version, locator and quote (D-169); the author's notes stay grader-only.
+  - **Help text:** help/3.19.
+- **Unchanged:**
+  - KYC's S4 picker ("rule set", its route and switch);
+  - forms without the tab (decision points offer every library rule as before);
+  - the stored task JSON shape of other kinds.
+
+## D-172: the table setup section (escalation matrix): rows under the family's columns (A2 §1, E-029 widget `table_editor`; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief. A project-level `table` kind whose columns the family defines; UC1's escalation matrix has Code, Trigger, Condition, Route to (queue), Urgency, Due within, Who decides and Conditional SOP. It needs search, add a row, 10 per page, Save as version and Confirm, "like the generic form".
+- **Options (the content):**
+  - (a) **`{rows: [...]}` under the section's fields as columns,** checked row by row with the generic field checks. The first column is the row key: filled and unique, ignoring case.
+    - Pros: any family's table works with no code; the checks match the generic form's.
+    - Cons: the row key is a convention, not a property.
+  - (b) **A declared repeated field in the generic form.**
+    - Pros: no new content shape.
+    - Cons: no search, paging or row key.
+- **Picked (a),** as agreed with Studio (A2 §1).
+- **Options (where the PM edits a row):**
+  - (a) **A row form below the table,** one row at a time, with each column's own control (label and help).
+    - Pros: accessible; long cells (conditions) have room.
+    - Cons: one more click per row.
+  - (b) **Editing cells inside the table.**
+    - Pros: fast for short cells.
+    - Cons: eight controls per row in a narrow table; labels hidden.
+- **Picked (a).**
+- **Now:**
+  - The table is checked when it is saved: at least one row, each row's cells against their columns, no other cell, and the first column filled and different.
+  - **The console's table editor:**
+    - search; "Add a row"; Edit and Remove per row; 10 rows a page;
+    - empty states ("No rows yet", "No matches … Clear search");
+    - Save as version and Confirm, as every setup section.
+  - The section is done when its newest version is confirmed.
+  - A table is a built-in screen, so its rows never travel as project settings in a task. They reach the agent through the library revision (A2 §3, built once A2 is agreed).
+  - **Help text:** help/3.20.
+- **Unchanged:** every other setup section, and KYC.
+
+## D-173: the regulations library, and a bank rule's "implements regulation" (A2 §2, E-029 widget `regulations_library`; UC1; 1 Dec 2026)
+- **Why:** the coordinator's brief.
+  - A project-level `regulations` section: upload a regulation or add it by reference, with jurisdiction, version, effective-from and source.
+  - Publish it so bank rules can cite it: a rule gains an optional "implements regulation" link.
+  - Keep it separate from bank rules, and reuse the Policy page's document handling.
+  - Studio's UC1 design adds: the citation and title as one value, the issuer, the status, and "effective" as a date or a note.
+- **Options (where a regulation lives):**
+  - (a) **The section's own content,** a versioned list confirmed like every setup section. Each regulation's text, when it is held, is a policy document of a new kind "regulation" (uploaded or pasted through the same document handling), referenced by id, version and fingerprint.
+    - Pros: by reference is simply no document; one Confirm covers the list; the migration only widens the document-kind check.
+    - Cons: a regulation's metadata is not on the document row.
+  - (b) **Each regulation a policy document, like an SOP,** with its own approvals.
+    - Pros: per-regulation approval.
+    - Cons: new columns (id, issuer, version label, effective note, status, source); "by reference" means a document with no text; a new approval type.
+  - (c) **Pasted text kept inside the list.**
+    - Pros: no migration.
+    - Cons: no file upload, and no reuse of the document handling.
+- **Picked (a).**
+- **Now:**
+  - **The list.** Each regulation has an id of the PM's choosing, its citation and title, ISO jurisdiction, version, effective (a date or a note), issuer, status, source, and either its text or "by reference".
+  - **The checks:**
+    - at least one regulation, and ids that are different (ignoring case);
+    - each holds its text or is by reference, not both;
+    - a held text is this project's regulation document at that version and fingerprint.
+  - **The text routes:**
+    - `POST /setup/regulations` takes an upload, and `/setup/regulations/text` takes pasted text. Each makes a new document or the next version of the one given.
+    - These documents are kept off the Policy page's list, like SOPs.
+  - **The list route:** `GET /setup/regulations` gives the confirmed regulations.
+  - **The rule link.** A bank rule's library details can name a confirmed regulation (`implementsRegulation`). The rule edit refuses any other.
+  - **The console:**
+    - the regulations editor: search, add, 10 a page, one edited at a time with Upload, Paste or By reference;
+    - "Implements regulation" on the rule page.
+  - **Help text:** help/3.21.
+  - **The migration** `20261213000000_regulation_documents` (additive: the document-kind check gains `regulation`).
+- **Interim, until A2 §3 is built:**
+  - The section is done when confirmed with at least one regulation.
+  - Once the library revision carries `regulations[]` (A2 §3, after A2 is agreed), it is done when the newest published revision holds one, as the brief says.
+  - `implements_regulation` goes into the revision then too.
+- **Unchanged:**
+  - the bank's rules and documents on the Policy page;
+  - SOPs;
+  - KYC: a project without a regulations section refuses an "implements regulation".
+
+## D-174: a field with role "output" is the agent's answer form, not the SME's (A2, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** UC1's task form, from Studio: its `outcome` section has 16 fields, each `role: "output"`, which are the agent's answer form (alert id, decision, rationale…). Under D-170's rule ("an output section keeps its tab while it has fields the SME writes"), UC1 would have shown a tab of 16 answer fields, and no task could have been complete. UC2–UC4's `deliverable` has no role and stays the SME's (checked read-only).
+- **Options:**
+  - (a) **The field's role marks it** (`role: "output"`, already in the field-role list). Agreed in A2, which the owner approved.
+    - Pros: per field, generic, and data only.
+    - Cons: a template must set the role.
+  - (b) **Every field of a task-level `output` section is the agent's.**
+    - Pros: no marker needed.
+    - Cons: breaks UC2–UC4's `deliverable`.
+- **Picked (a).**
+- **Now:**
+  - The SME gets no input for an answer field, and a task is not checked for one.
+  - It never travels in the task body or "View as agent", whatever a draft holds for it. The RL Gym blocks a body that carries one (R7).
+  - A section with nothing for the SME gets no tab.
+  - The answer panel on Cases lists the answer fields with their labels, values and help, then the rest of the output contract; a field the contract requires is marked *.
+- **Unchanged:** fields without the role; UC2–UC4; KYC.
+
+## D-175: the library revision carries regulations, tables and each rule's regulation, as format v1.3 (A2 §3 and §4, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** A2, approved by the owner on 1 Dec ("Yes, approve with (b)", via the coordinator). The agent reads the project's regulations and tables with `regulation.read` and `table.read` (banking-tools v4 on banking-canonical@3), from the library revision a task pins. The brief: "Done when a published revision holds at least one regulation."
+- **Agreed in A2, so not reopened:**
+  - the body parts;
+  - v1.3 only when used (R2 (a));
+  - listing in the agent's text and reading through the tools (R5 (a)).
+- **Options (a template section with nothing confirmed at publish):**
+  - (a) **Refuse publishing,** naming the section.
+    - Pros: a task can never pin a revision without its table or regulations; the RL Gym would block such a task anyway (R1).
+    - Cons: the PM confirms them before the first publish.
+  - (b) **Publish without it.**
+    - Pros: no ordering.
+    - Cons: every task pinning that revision is blocked at the RL Gym.
+- **Picked (a),** as for every other missing library part ("never guessed").
+- **Now:**
+  - **The library revision** (`buildPolicyLibrary`) adds:
+    - `regulations[]` from the newest confirmed regulations version (text and text SHA-256, or `by_reference`; `effective_from` for a date, otherwise `effective_note`; who confirmed and when);
+    - `tables[]` from each table section's newest confirmed version (key, title, version, columns, rows, who confirmed and when);
+    - `rules[].versions[].implements_regulation`.
+  - **Refused with the reason:** a regulation of a rule that the confirmed regulations don't hold, a table or regulations section with nothing confirmed, or a regulation text that can't be read.
+  - **The format** is v1.3 only when one of these is present. UC2–UC4 stay v1.2 and KYC v1.1, with the same bytes.
+  - **The regulations section** is done when the newest published revision carries regulations; until then it says what to confirm or publish.
+  - **"View as agent"** lists the revision's regulations and tables under the template's own section titles (the RL Gym renders the agent's text the same way). The text and rows are read through the tools, never copied.
+  - **Help text:** help/3.22.
+- **Deploy order (A2 §7):** the RL Gym's part (`74129b2`) goes first. No v1.3 revision is published on any stack before the RL Gym confirms its deploy, each deploy on the owner's go.
+- **Unchanged:** every revision already published; KYC; UC2–UC4.
+
+## D-176: the Starting point shows each case's work item from Studio's dataset version (A2 §6, approved by the owner; UC1; 1 Dec 2026)
+- **Why:** E-027 §2, with Facts folded into the Task tab as a read-only "Starting point": case and alert id, bank, scenario and version, review window, assigned and due. Studio's design takes these from the case fixture, but Authoring held only `{case_id, entity, sha256, variant}` per case. A2 §6, approved by the owner: Studio's `dataset_version.cases[]` gains an optional `work_item: [{label, value}]`, which Studio derives at publish from a label-to-field list kept with the dataset.
+- **Options (a malformed work item):**
+  - (a) **Ignore it whole.**
+    - Pros: never half-read; the Starting point falls back to the case id and the bank.
+    - Cons: Studio isn't told.
+  - (b) **Refuse the dataset push.**
+    - Pros: Studio learns at once.
+    - Cons: a display field would block the data every task depends on.
+- **Picked (a),** as Authoring told Studio.
+- **Now:**
+  - Each dataset version's view carries `workItems` per case, taken whole when well formed: at most 20 pairs, a label of 1–80 characters, a value of at most 500.
+  - The Starting point (D-170) shows them verbatim for the task's first case.
+  - The intake already lets the extra case field through; it is stored with the envelope as sent.
+- **Unchanged:** datasets without work items (the Starting point shows the case id and the bank); the RL Gym, which never reads it (R3).
+
+## D-177: "View as agent" words regulations, tables and cited rules as the agent's text does (the RL Gym's lines; UC1; 1 Dec 2026)
+- **Why:** the RL Gym found that "View as agent" (D-175) worded regulations and tables differently from the text the RL Gym gives the agent (`74129b2`), and that it showed cited rules as JSON. The SME's preview has to read as the agent's text does, which is also what the instructions hash covers. One side had to change.
+- **Options:**
+  - (a) **The preview uses the RL Gym's lines.**
+    - Pros: the preview matches the agent's text and its hash; the RL Gym's build, ready to deploy, stays as it is.
+    - Cons: Authoring follows the RL Gym's wording.
+  - (b) **Keep Authoring's wording; the RL Gym switches.**
+    - Pros: no change here.
+    - Cons: a build that is ready to deploy changes and is tested again.
+- **Picked (a),** as the RL Gym recommended.
+- **Now, under each section's own title:**
+  - **Every value** is trimmed of surrounding spaces and a number prints as its digits. An empty part is left out whole, with its comma or brackets. This is how the RL Gym's renderer does it (checked with the RL Gym on 1 Dec).
+  - **Regulations:** `Regulations in force:`, then `- {title} (regulation {id}, {jurisdiction}, version {version})` for each regulation. Jurisdiction and version are left out when empty. The title has no fallback; the regulations library requires one.
+  - **A table:** `Table {title} (table {key}, version {version})`. The key stands in for an empty title; version is left out when empty. Rows are never listed.
+  - **Cited rules:** the field's label and `:`, then `- Rule {ruleId} v{ruleVersion} ({locator}): "{quote}"` for each citation.
+    - An empty version, locator or quote drops ` v…`, ` (…)` or `: "…"`, for example `- Rule R-1 v3: "Escalate."`.
+    - Then `. Applies to: …`, `. Why: …` and `. Exception: …`, each only when that note reaches the agent and is written. A note of only spaces isn't written.
+    - Never the text hash, and never as JSON.
+  - **Where:** the SME's "View as agent" and the PM's and reviewer's "What the agent sees" show these lines as they are.
+  - **The view's context** carries each regulation's jurisdiction from the library revision.
+  - **The near-duplicate text** keeps a section's lines. A section without them reads exactly as before.
+- **Unchanged:**
+  - what the RL Gym receives (the task body and the library revision);
+  - UC2–UC4 and KYC: no v2 form other than UC1 has a citation field (checked read-only on the serving database).
+
+## D-178: a skill may be up to 300 characters on the template page, in template edits and on job descriptions (Studio's UC1 US draft; the owner's "Yes, fix and deploy"; 1 Dec 2026)
+- **Why:**
+  - **What happened:** Studio's UC1 US release (rev 7) reached Authoring as draft `f4c65165-1d97-48c6-abe6-3e6fa41367e9`. Its first authoring skill is 105 characters.
+  - **Why it failed:** the template page's blueprint allowed 100 characters per skill. Its request failed (500), and the page showed "not found", so the Admin had no Publish button.
+  - **Why Studio couldn't fix it by sending again:** a workflow takes no new version while a draft exists. A draft can only be published (only published versions can be retired), and publishing needs the same page.
+- **The cause:** a Studio (joint) proposal's skills part is the RL Gym's schema. Authoring stores it as received and checks only that mandatory skills are listed; it sets no length. What Authoring read back was held to a tighter limit than what it accepted.
+- **Options:**
+  - (a) **Raise the limit where a template's skills are read back** (the template page's catalog, template edits, job descriptions) to 300 characters, the length the rubric already allows for a skill.
+    - Pros: the draft opens and publishes as Studio sent it. Nothing Studio sends is changed here.
+    - Cons: a skill over 300 characters would still stop the page.
+  - (b) **Refuse long skills at intake.**
+    - Pros: Studio learns at once.
+    - Cons: changes the contract with Studio, and doesn't open the draft already here.
+- **Picked (a),** on the owner's "Yes, fix and deploy".
+- **Now:** one constant, `SKILL_MAX_CHARS` (300), sets the limit in all three places: the template page's catalog, template edits, and job descriptions written or edited by a PM. Generated job descriptions never checked a skill's length.
+- **Unchanged:**
+  - the intake formats Authoring owns: golden packs and the v1 template spec keep 100;
+  - what the RL Gym and Studio receive.
+- **Open:**
+  - **Studio's skills:** Studio split them at commas, which cut sentences in two (for example, "the bank's escalation matrix and SAR referral routes."). These skills feed the job descriptions, so Studio should fix the split in a later revision.
+  - **Intake limit:** a length limit at intake for joint proposals would change the contract, so it isn't made here.
+
+## D-179: the template page says what failed instead of "not found" (the owner's "Yes, fix it here"; 1 Dec 2026)
+- **Why:** on 1 Dec, the UC1 US draft's page showed "not found" because its details request failed (D-178). The page treated every failure as "not found". That hid the Publish button and sent everyone looking for a template that was there.
+- **Options:**
+  - (a) **Say what failed, and keep the rest of the page.**
+    - Pros: the owner sees the real problem, and actions that don't need the details still work.
+    - Cons: none found.
+  - (b) **Keep "not found" for every failure.**
+    - Cons: misleading, as on 1 Dec.
+- **Picked (a).**
+- **Now:**
+  - **"Not found"** shows only when the template request answers 404: the template isn't there, or this user may not see it.
+  - **Any other failure of the template request:** the page says "Could not load this template ({status}). Try again in a moment."
+  - **Version details that fail to load:** everything else still shows: title, status, actions (Publish on a draft), versions, tutorial and benchmark.
+    - In place of the details, the page says "Could not load this version’s details ({status}). Try again in a moment."
+    - For Admins it adds "The actions above still work."
+    - Create project stays, as the details have it.
+- **Unchanged:** the API, and the page when everything loads.
+
+## D-180: a rule key given as the id is kept exactly; keys made from a title keep whole words (the owner's "Yes, change Authoring"; design D-201; 2 Dec 2026)
+- **Why:**
+  - **Typed keys:** the UC1 US template and the RL Gym cite `PIL-TRG-US-01`, `PIL-EVD-01` and `PIL-CLS-01`. Authoring added `R-` to every key, so a PM who typed `PIL-TRG-US-01` got `R-PIL-TRG-US-01`, and the ids no longer matched. No click gave the exact id.
+  - **Keys made from a title** were cut at 40 characters, often mid-word (`R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOL`).
+- **Options:**
+  - (a) **Keep a given key exactly as given.**
+    - Pros: the id the PM or the design chose is the id the agent gets.
+    - Cons: a code change; a key typed twice can no longer become `-2`.
+  - (b) **Keep the prefix; the template and the RL Gym cite `R-` ids.**
+    - Cons: every design and template must learn Authoring's convention.
+- **Picked (a),** on the owner's "Yes, change Authoring" (2 Dec).
+- **Now:**
+  - **A typed key** ("Add a rule by hand") is the rule's id exactly as typed, without spaces around it. No `R-`, no suffix.
+    - It must be a valid id: letters, digits, dots, underscores and hyphens, up to 80 characters, starting with a letter or a digit (the project-policy id pattern). Otherwise the request is refused (422, `INVALID_RULE_KEY`). The form's limit moves from 60 to 80 to match.
+    - A typed key already used in the project is refused (409): "A rule with the id … is already in this project. Open that rule to change it, or give this one another id." Before, it quietly became `R-…-2`.
+  - **The same rule** holds for the design import's row ids (D-181) and numbered paragraphs (D-185).
+  - **A key made from a title** still starts with `R-`. It is no longer cut at 40 characters: it keeps whole words, up to 72 characters after `R-`, so with a `-2` suffix it stays a valid 80-character id. A second rule with the same title still gets `-2`.
+- **Unchanged:**
+  - Existing rules and their keys: nothing is rewritten. The UC1 project's 8 extracted rules keep their keys.
+  - Keys proposed by an extractor (no live adapter proposes one), the seed job, the library copy and the KYC v8 successor job: `R-` is added as before. The copy jobs copy keys that already have it.
+- **Supersedes:** D-162's note that "Authoring's rule ids carry an `R-` prefix", for typed keys.
+
+## D-181: "Import from design" on the Setup tab: a review per part, only the ticked parts, each import kept with its design run (E-030 B; the owner's "both, start with B"; 2 Dec 2026)
+- **Why:** the template design's setup values already hold a bank's profile, regulations, rules, SOPs, escalation matrix, and environment and data. The PM retyped them tab by tab.
+- **Now:**
+  - **Where:** the project Setup tab, card "Import from design". The project's PM or an Admin; a Reviewer gets 403, another PM 404.
+  - **The file:** the setup values file (`uc1-us-setup-values.json`: `design_run` and `values`) or the design bundle (`bundle.json`: `setup_values.<BANK>`), JSON up to 2 MB. A bundle with several banks asks which bank first.
+  - **The review** (a dry run; nothing is saved) shows, per part (Bank profile, Regulations, Bank rules, SOPs, each table such as the escalation matrix, Environment and data):
+    - what importing it adds;
+    - what the project already holds and keeps (D-182);
+    - notes on what the design leaves out (D-183);
+    - problems that stop it.
+  - **Ticked at first:** the parts that add something, have no problems and don't replace a confirmed version.
+    - A part with problems or nothing to add can't be ticked, and says why.
+    - The button says "Import N parts". With none ticked it is disabled and says "Tick at least one part to import."
+  - **Import:** only the ticked parts, in one transaction.
+    - A ticked part with a problem stops the whole import (422 `DESIGN_PART_BLOCKED`), and nothing is saved.
+    - Ticked parts with nothing to add: 422 `NOTHING_TO_IMPORT`.
+  - **What lands:**
+    - **Bank profile:** a new version, not confirmed.
+    - **Regulations:** a new version of the section, the design's regulations by reference, not confirmed.
+    - **Bank rules:** one rule per row, keyed by the row's id exactly as given (D-180), as unticked drafts with origin `design:<run>`.
+      - Each quotes the generated policy document "Design import: ENTITY rules": a bank policy in the profile's jurisdiction, one numbered paragraph per rule. A later import adds a version to the same document.
+    - **SOPs:** listed on the SOPs tab as "Text needed" (id and title, with "Add its text"). No document is made without its text.
+    - **Tables:** a new version with the rows under the template's columns. The design's "—" is an empty cell.
+    - **Environment and data:** D-184.
+  - **Never** confirmed, approved, ticked or published by the import. The PM still does each, on its tab or the Policy page.
+  - **Kept:** each import is a `ProjectDesignImport` row: design run, bank, the file's fingerprint, the parts and what each saved.
+    - Append-only, enforced in the database. Audited as `project_setup.design_imported`; each rule as `policy.rule_created` "from design run …".
+    - The screens say "From design run X" on a profile or section version an import created, on SOPs whose text is needed, and as a rule version's origin. The card lists earlier imports.
+- **Unchanged:** saving and confirming on each tab (the profile and section saves now share their code with the import); every existing project's content. No import was run on any project.
+
+## D-182: what the project already holds wins; the design only adds what is missing (E-030 B; 2 Dec 2026)
+- **Bank profile:** the design fills the newest profile of the same entity.
+  - It adds only what is missing: working hours, holidays (by date), queues (by id), internal due times (by item), authority (by role) and hierarchy sources. Saved values stay.
+  - If that profile's newest version is confirmed, tasks keep using it until the PM confirms the new one. The part is not ticked at first, and says so.
+  - The design's profile key is used only for a new profile. If another entity already uses it, the part can't be imported.
+- **Regulations:** a design regulation is already held when:
+  - its given id is in the library, or
+  - a held regulation's title or source starts with its citation (the title's part before " · "). For example, "31 CFR 1020.320, Reports by banks…" holds "31 CFR 1020.320 · U.S. bank SAR rule".
+  - A made-up id that is already used gets `-2`.
+- **Bank rules:** a row whose id is already a rule in the project is left as it is. No new version is made.
+- **SOPs:** an id already in the library is left. An archived id is noted, not listed.
+- **Tables:** rows are matched by their key (the first column, ignoring case). Rows already held stay as they are.
+- The review lists each of these under "Already in the project, kept as it is".
+
+## D-183: what the design doesn't give is left for the PM, in plain words, never guessed (E-030 B; 2 Dec 2026)
+- **Regulations come without their text:** they are added by reference. The PM uploads or pastes the text later, or keeps them by reference.
+- **Regulation ids the design doesn't give** are made from the jurisdiction and issuer (`US-FINCEN`), with a note that the PM may change them before confirming.
+- **A rule without a kind** (must, must not, may, definition) gets kind "unknown", so it needs definition until the PM chooses it on the rule's page. A "kind" column is read when the design has one.
+- **Left out with a note:**
+  - holidays given only as a count ("11 in 2026");
+  - a due time without a duration;
+  - working hours that aren't a start and end time;
+  - a queue whose acknowledgement target isn't a duration.
+- **SOP text:** the design gives none, so each SOP is listed as "Text needed" until its text is uploaded. With A2 (D-186), one file may hold several SOPs.
+
+## D-184: environment and data are bound only to the template's environment and to versions Studio has released (E-030 B; 2 Dec 2026)
+- **Bound only when** all of these hold:
+  - the design's environment id is the template's environment (its family);
+  - the environment version is a version number (`3`, `v3`, `version 3`). Words such as "(released after Environment Studio)" are not one;
+  - Studio has sent the dataset, and the version given. With no version number, the newest version Studio has sent is used, with a note.
+- **Otherwise:** the part says "Environment and data stays as it is: it is bound only to versions Studio has released", with each reason.
+- **Ticked at first** only when the section has no binding yet. An existing binding gets a new version only when the PM ticks the part.
+- **UC1 US today:** the design's file binds nothing. Its environment version isn't released, and it names `uc1-us-env`, while the live UC1 US template's environment is `uc1-us-a2`.
+
+## D-185: a numbered paragraph is one rule, keyed by its number (A1; design D-201; 2 Dec 2026)
+- **Why:** in the UC1 US project the extractor read the bank's three numbered paragraphs (`PIL-TRG-US-01`, `PIL-EVD-01`, `PIL-CLS-01`) as eight rules.
+  - Each was keyed from its own title, cut at 40 characters (`R-PIL-TRG-US-01-COUNT-TO-BASELINE-THRESHOL`).
+  - The template and the RL Gym cite the paragraph numbers.
+- **Now:** after the extractor answers and before any rule is saved, a fixed step runs (no AI decides it).
+  - **It finds the document's numbered paragraphs.** A numbered paragraph starts with a line that begins with an id and a full stop ("PIL-TRG-US-01. "). The id is capitals and digits with at least one hyphen, up to 72 characters (a rule id is up to 80, with room for `-2`); Markdown marks around it are allowed. The paragraph runs to the next blank line or the next numbered line.
+  - **It places each candidate** by its requirement's quote, or else its requirement, or else another of its quotes.
+  - **It saves the candidates of one numbered paragraph as one rule,** keyed by the number exactly (D-180):
+    - **Requirement:** the paragraph's own words. Its quote is the whole paragraph with its number, with single spaces; or exactly as in the document when only that is found (a paragraph over several lines holding an id such as `America/New_York`).
+    - **Title:** the extractor's titles of its parts, joined.
+    - **Kind:** the parts' kind when they agree. When they don't, it is unknown, so the rule needs definition and the PM chooses.
+    - **Lists:** scope, prerequisites, evidence, exceptions, precedence and open questions hold all the parts' items, without repeats. Each part's quotes follow its items.
+    - **A note** in the rule's open questions says how many rules the extractor read in the paragraph, and where the parts disagreed (kind, effective dates, visibility).
+  - **Candidates outside a numbered paragraph** are saved as before.
+  - **The number already used:** if the number is already a rule's id in the project (the same document extracted again), the next free id is used (`PIL-TRG-US-01-2`). Nothing existing is rewritten.
+  - **Left as the extractor read it:** a paragraph longer than a rule can hold (4,000 characters).
+  - **Nothing invented:** a numbered paragraph the extractor found no rule in gets none. The step joins candidates; it doesn't add rules.
+  - **PDF:** a paragraph split across a page break may not resolve as one quote; the rule then needs definition until the PM fixes the quote.
+  - **Audit:** `policy.extraction_completed` also says how many candidates the extractor read and how many numbered paragraphs became one rule each.
+- **Checked on UC1 US's own extraction** (read only, nothing saved): its 8 candidates become 3 rules.
+  - `PIL-TRG-US-01` from 4 parts, `PIL-EVD-01` from 2, `PIL-CLS-01` from 2. Every requirement quote resolves.
+  - `PIL-TRG-US-01` and `PIL-CLS-01` need definition: their parts were read as different kinds of rule.
+- **Where it runs:** the policy worker. It takes effect when the worker restarts, which is the owner's decision.
+- **Unchanged:**
+  - the UC1 project's 8 extracted rules (rule set v1; the PM unticks them);
+  - the extractor and its prompt;
+  - rules added by hand and by the design import, which already use the given id.
+
+## D-186: one file holding several SOPs adds one SOP per section headed by its id (A2; 2 Dec 2026)
+- **Why:** a bank often keeps its procedures in one document. In the UC1 US design these are `SOP-L1-TRIAGE`, `ESC-02`, `ESC-03` and `ESC-04`. Until now each SOP had to be uploaded on its own, with its id and title typed by hand.
+- **Now:** the SOP card has a third way to upload, "One file with several SOPs" (PDF, Word, text or Markdown).
+  - **The headings:** a fixed step (no AI) finds each line that begins with an SOP id followed by its title.
+    - The id is capitals and digits with at least one hyphen, up to 40 characters.
+    - The title comes after a dash, a colon or a full stop ("SOP-L1-TRIAGE — Level 1 alert triage", "ESC-02: Level 2 escalation", "ESC-03. Urgent routing"), or the line holds the id alone.
+    - Markdown heading and bold marks are allowed ("## ESC-02 Level 2 escalation", "**ESC-03.** …").
+  - **Not headings:**
+    - On a plain line, a title longer than a heading (over 120 characters or 14 words), such as a bank's numbered rule sentence;
+    - an id in the middle of a line;
+    - a sub-number ("ESC-02.1");
+    - anything in a code block.
+  - **The review, before anything is saved:** each SOP found, ticked, with its id and title filled in and editable.
+    - The title comes from the heading. For an id alone, it comes from the SOP of that id in the library, or from the design import's list.
+    - Each SOP shows its line, size and first words, and whether it is a new SOP, the next version of one in the library, or listed by a design run.
+  - **Unticking** a line that doesn't start an SOP keeps its text in the SOP above it. Text before the first ticked SOP isn't added; the review says how much.
+  - **Add N SOPs:** the API reads the same file again (the review's file hash must match), splits it the same way, and adds each ticked SOP in one transaction.
+    - Each SOP runs from its heading line to the next ticked one, stored as `<id>.md` (Markdown files) or `<id>.txt`.
+    - An id already in the library gets its next version; the same text again reuses that version.
+    - Each is a draft: approving it stays the PM's. The design's "Text needed" row goes once its SOP has text.
+  - **When Add is disabled, it says what is missing:**
+    - none ticked;
+    - an id missing or not an SOP id;
+    - a title missing;
+    - two SOPs with one id;
+    - an SOP with no text under its heading;
+    - a file with no SOP heading (with an example of one);
+    - more than 50 SOPs in one file.
+    - The single upload's button now says what is missing too: the id and title, a valid id, the file, or the pasted text.
+- **Audit:** each SOP is audited as before (`policy.sop_created`, `policy.document_version_added`), plus one `policy.sops_added_from_file` with the file's name, hash and the SOPs added.
+- **API:** `POST /projects/:id/setup/sops/file` (multipart). `?dryRun=1` lists the headings and saves nothing. Otherwise the request carries the fields `sha256` and `sections` (the ticked headings with their ids and titles), then the file.
+- **Unchanged:** the single upload, approving an SOP, and the library revision.
+
+## D-187: a design rule may give what the policy library export needs; importing again fills only a draft's empty fields (design D-215; 2 Dec 2026)
+- **Why:** E-030 imported each rule with only its text, scope and source. The policy library export (C1) also needs each rule's kind, issuer, jurisdiction, subject and scope, and each approved version's condition and in-force date. The owner had to add all of these by hand on each rule's page.
+- **Now:** a rule given as an object may also carry these fields, named as in C1:
+  - `requirement_type`: obligation, prohibition, permission or definition (or must, must not, may);
+  - `kind`: business rule, policy or regulation. A requirement type's words in `kind` are still read as the requirement type, as in D-181's files;
+  - `issuer`: federal, state or bank;
+  - `jurisdiction`: an ISO 3166 code (US, or US-NY for a state);
+  - `subject`: case or party;
+  - `scope`: a process name, or C1's scope object (process, customer types, product lines, channels);
+  - `implements_regulation`: a regulation id;
+  - `condition`: null, or the words "always within its process", for a rule that applies across its process; or a clause-condition.v1 predicate. A rule without the key has no condition set;
+  - `in_force_from`: a date (YYYY-MM-DD).
+  - A value that isn't valid is left out, with the reason in plain words, and the rest of the rule is still read. Rows given as arrays are read as before.
+  - Example: `{ "id": "PIL-TRG-US-01", "text": "…", "applies": "…", "source": "…", "status": "Draft", "requirement_type": "obligation", "kind": "business_rule", "issuer": "bank", "jurisdiction": "US", "subject": "case", "scope": { "process": "transaction_monitoring" }, "condition": null, "in_force_from": "2026-01-01" }`.
+- **New rules** take what the design gives. A rule the design gives no jurisdiction takes the bank profile's when that is an ISO code, as its document does; the review says so.
+- **Rules already in the project:**
+  - A rule that is still a draft (draft or needs definition) is filled only in the fields it leaves empty. What the PM set is never overwritten; a null condition counts as set.
+  - The fill is the same edit a PM makes on the rule's page (a draft is edited in place). It is audited as `policy.rule_filled_from_design`, with the fields filled.
+  - An approved or excluded rule is never changed. The review says which of the design's fields it leaves out.
+  - Nothing is ticked, approved or published.
+- **What a save checks is checked here too:**
+  - a condition, against the project's fact catalog;
+  - the regulation a rule implements, against the project's confirmed regulations.
+  - A value that doesn't pass is left out with its reason, and the rest of the rule imports. Importing again fills it once the project has the fact or the confirmed regulation.
+- **The review** says what each new rule comes with, and, per rule, what the export still needs from the PM ("The design doesn't give PIL-EVD-01's kind, issuer, …: add them on the rule's page before you tick it").
+- **Unchanged:** rule ids (D-180), the generated rules document, and every approved version.
+
+## D-188: a quote with words joined by an underscore is found however its lines are broken (2 Dec 2026)
+- **Why:** the quote matcher read every `_`, `*` and `` ` `` in a quote as Markdown emphasis and dropped it, then asked for a space between the words on either side. A quote holding an id such as `America/New_York` was found only when its spacing matched the document exactly. Joined onto one line (as A1, D-185, quotes a numbered paragraph over several lines), it was a mismatch, and A1 fell back to the paragraph's own line breaks.
+- **Now:** marks that join two words with no space between them are part of the wording.
+  - The document must hold the same marks there, or the same marks escaped (`New\_York` in Markdown).
+  - Emphasis around separate words is still free, as before.
+  - Still strict: `New_York` doesn't match `New York`, `NewYork` or `New*York`, and `snake case` doesn't match `snake_case`.
+- **Effect:** A1 now quotes such a paragraph with single spaces, like any other. The resolver is shared by extraction (the policy worker) and by rule edits (the API): both take it when they restart.
+- **Unchanged:** quotes already saved, and their resolutions.
+
+## D-190: "Author with AI from my document" on the AML (v2) SME task screen (E-027 §7.1; owner, 2 Dec 2026)
+- **Why:** the owner's ask of 2 Dec, 13:30 CST, for the bank SME's run on 3 Dec. The design is E-027 §7.1 (design repo); the checks are the /author-task flow's (`check_task.py`).
+- **Where:** a card above the tabs of an editable v2 task (`sectionsForm`). KYC's "Start from a document" is unchanged, and so is its 10 MB upload.
+- **The flow:**
+  1. **Upload:** Word (.docx) or PDF, up to 5 files of 20 MB each, with the "no customer data" declaration. Each file goes through the KYC upload's own text reading, malware scan and real-identifier scan; a file that looks real is refused before any model call. The SME app's proxy lets 20 MB through on this one route only.
+  2. **The case:** "Which case is this task about?" lists the newest dataset version's cases for the project's bank, starting on the task's own case. "Let the AI find it in my document" is the other choice. A task doesn't store its case slot yet, so the SME picks it (deviation, below).
+  3. **Fit check first** (one model call). The document doesn't fit when:
+     - it shares nothing with the template's workflow;
+     - no part of it matches the task's case, or it holds several parts and no case was picked (nothing is guessed);
+     - its part is about another case than the one picked;
+     - the project lacks something the document needs. Each gap is listed with the change it needs: (1) new records of existing kinds, (2) a new SOP, queue or decision value, (3) a new record kind or tool. Nothing is filled; the SME is told the Admin follows up, and the gaps go on the task's history.
+  4. **The proposal:** every tab except the agent's answer. Each value has its source chips: the document's page or line with a quote, a rule id, an SOP id, a case id, a record id (a work-item value of the case), or the computed key. Values are kept to each field's type and allowed values; cases come only from the dataset for the bank, the task's case first. The screen says which files were read and which part was used.
+  5. **The checks** (`check_task.py`'s, on the draft the proposal would make): required fields; no give-away words in fields the agent sees (the objective is exempt); the case is in the dataset and its bank matches; allowed decisions only; every rubric criterion filled; critical controls listed. A case with no decisive evidence ids, or no critical controls, gets a warning.
+  6. **Judging:** Correct, Change (edited inline, in the item's own control) or Exclude for every item. When a changed value differs from the item's computed key, the screen keeps both and asks for one line of reason; the SME's value wins, and the difference goes to the Admin (`task.document_draft.key_disagreement`).
+  7. **Apply** puts the kept items into the draft and saves it. The SME then uses Save, Run checks and Submit as usual. The AI never saves without Apply, never submits and never decides.
+- **The task's history, for the Admin** ("How this task was made" on the review page): per run, the files, when they were uploaded, when the proposal was asked for, ready and first shown, when judging finished, Correct / Change / Exclude per tab, each key difference with the SME's reason, and the gaps. The same times and counts are in the audit log (`task.document_draft.requested`, `.proposed` or `.not_a_fit`, `.shown`, `.judged`, `.reapplied`).
+- **Model:** `AUTHORING_MODEL` on Vertex (ADC), as AI Extract. Tests use the mock. A busy model says to try again in about a minute; every error is shown as the server words it. The screen never says "skill".
+- **Help:** four help texts (help/3.23): Author with AI from my document, Fit check, Source chip, Correct, Change or Exclude.
+- **Data:** a new table, `TaskDocumentDraft` (migration `20261215000000_task_document_drafts`, additive). Documents are stored as the KYC upload stores them (`TaskSource`); the dataset never holds them.
+- **Deviations from E-027 §7.1, for the owner:**
+  - The SME picks the task's case, because tasks don't store their case slot yet. It starts on the task's own case.
+  - Whether decisive evidence ids exist can't be checked: Authoring holds no records. A case without any gets a warning.
+  - `check_task.py`'s "route and status agree" check is UC2-specific and isn't run.
+  - No computed keys exist in Authoring yet. The disagreement rule is built and tested and works as soon as a case carries a key (D-191).
+
+## D-191: The template checks C1 itself: the trigger result and the three trigger checks (C1 trigger checks contract, D-220; owner, 2 Dec 2026)
+- **Why:** the owner's ask of 2 Dec, 13:30 CST, for the bank SME's run on 3 Dec. C1 ("Scenario verification") is graded by comparing the agent's trigger result and each trigger check's met value with the case's key. The contract is the coordinator's `c1-trigger-checks-contract.md` §1–3, §6 and §8 (design repo D-220). KYC is unaffected: v1 forms have no declared scale, and a v2 form without criterion checks behaves as before.
+- **Intake** (Studio's proposal, or an Admin's upload): `declaredScale.criterionChecks`, a list of `{id, check {kind, params, summary}}`. It is stored exactly as sent and stays strict: a misspelt or snake_case key is refused. A template is refused when a check:
+  - names the same criterion twice;
+  - names a critical failure (a criterion check names a rubric criterion);
+  - uses a grader kind the template doesn't list;
+  - reads `outputs.<field>` that the output contract lacks.
+- **The key:** a `field_match` check's `fields[].from_key` of the form `outputs.<field>` names the output values each case's key gives, as `expected.outputs`:
+  - `compare: "exact"`: one of the contract's values (C1: `trigger_verification` = met, not met or unable to verify);
+  - `compare: "by_id"`: one item per id the contract lists, each with its `match` fields (C1: `trigger_checks`, `met` per credit_count, distinct_senders and ratio_to_average);
+  - `null` ("can't tell") only where the contract's type allows it, and it is never `false` (strict null).
+  - Every case needs them, so the Cases tab isn't complete, and the task can't be submitted, without them.
+- **The SME's screen:**
+  - **Cases tab:** "What the agent must report, as C1 checks it", with the check's own summary. The trigger result is a pick list; each trigger check is Yes / No / Can't tell. Nothing is pre-filled, and none of it reaches "View as agent". Labels are the contract's `title`, else the field name in words.
+  - **Rubric tab:** C1 says "How it is checked: …" instead of a grader to pick. A rubric without a C1 is refused ("the template checks C1 itself…").
+- **The PM's screens:** the review page shows each case's trigger values in words, and shows that C1 is graded by the template's check, whatever the author picked before. The rubric defaults list "C1 is checked by the template: …".
+- **The export** (contracts-e022 §8 addition):
+  - **task_cases:** `expected.outputs` holds only the compared fields, by output-contract name. A by_id item is reduced to its id and compared fields, in the contract's order of ids; `observed` is not graded and not sent.
+  - **The rubric:** C1 is `grader {kind: "field_match", criterion: "field_match-c1"}` (`<kind>-<id in lower case>`, as A1). The check is never copied onto the rubric; `declared_scale` carries no `criterion_checks`.
+  - **The agent's task** never holds the key.
+- **AI from my document (D-190):**
+  - The proposal may give a case's trigger values. They are kept to the contract's values and ids, and each value left out is named.
+  - The judging list shows them in words, or says that the SME picks them on the tab.
+  - Apply keeps the values the SME already chose for a case when the kept proposal gives none for it.
+- **Move to the new version:** an approved task without the values goes back to its author, with one reason per missing value. Its draft is carried as it was; no value is filled in for the SME. The earlier approved record and its envelopes are unchanged.
+- **No migration.**
+- **Open, for the owner:**
+  - **"Proposed from the computed key" is not built.** Authoring holds no keys: `fixtures/keys.json` is Authoring-only and hasn't been handed over. Until it is, the SME picks the values, or the AI proposes them from the SME's document.
+  - **After the move, TD-01 goes back to its SME,** because its approved version has no trigger values. The SME gives them and submits, and a PM approves again before the re-export. The earlier approval is never extended to a new form.
+  - **Wording:** the field reads "Trigger verification" because the contract gives no title. Studio can set `title: "Trigger result"` to match the owner's wording.
+
+## D-192: With no case picked, the card takes the case from the SME's document; each run's record gains Apply and the fit check (owner, 2 Dec 2026)
+- **Why:** the owner tests "Author with AI from my document" on an unstarted task with a generic slot (no case), and wants to measure how well authoring from a document works. Relayed by the coordinator on 2 Dec: "/author-task should be integrated with Authoring. SME will author the task only through document." The card must find the case id the document names, confirm it is in the project's dataset for the task's bank, and otherwise say so and fill nothing.
+- **The case, with no case picked** (the picker's "Let the AI find it in my document"):
+  - The fit check gives the case the document names: its case id, or a record of it that a case's summary shows (an alert id, for example).
+  - Authoring then checks it against the newest dataset version's cases for the task's bank. Letter case doesn't matter; the id is kept as the dataset writes it.
+  - When the document names no case, or a case that dataset lacks (another bank's included), the run is not a fit. The reason names the case and the bank, and nothing is filled.
+    - A case that dataset lacks is named even when the fit check itself found no fit.
+    - When the fit check found no fit and names no case, its own reasons stand (several parts, another bank, a document about something else).
+  - Before this, a one-part document with no case was used whole and the first dataset case was proposed. That guess is gone.
+  - With a case picked, nothing changes: the part used must be about the picked case (D-190).
+  - The fit prompt is now `v2-document-draft/3`.
+- **The record of each run** (the Admin's "How this task was made"; never the document's text):
+  - **Times:** upload, asked, proposal ready, first shown, judging finished, and now **applied**: when the kept items are in the SME's saved draft.
+    - Apply is recorded once, after judging, and audited (`task.document_draft.applied`).
+    - "Judging finished" is when the SME's marks reach the server, on pressing Apply.
+    - When the save fails, Apply isn't recorded, and the Admin reads "Judged; Apply not recorded".
+  - **Marks:** Correct / Change / Exclude per tab (D-190).
+  - **The fit check's result:** whether the document fitted, its summary and reasons, and the part used.
+  - **The case,** and where it came from: picked by the author, or found in the document.
+- **Migration:** one additive column, `TaskDocumentDraft.applied_at` (`20261215000100_task_document_draft_applied_at`).
+- **Relayed by the coordinator on 2 Dec, recorded here:**
+  - **Keys stay out of Authoring today.** The AI proposes a case's trigger values only from the SME's document, with a quote, when the document states them; otherwise the SME picks them, unproposed. The owner decides on the key file at 16:00 CST.
+    - This is now enforced. Values that come without the document's own words are left out, and the run's notes say so.
+    - The quote becomes one of the case's sources on the judging list.
+  - **TD-01's send-back on the move (D-191) is acceptable for today, for TD-01 only.** The owner redoes its four trigger values.
+  - **Follow-up, needed before real SME tasks are accepted: "Admin completes new fields without re-review".** The owner's rule is that a new version of the same use case keeps the SME's approval. An accepted task would stay accepted, and an Admin would fill the fields the new version adds in one audited step. Not built.
+
+## D-193: Trigger checks are defined by each scenario; decisions come only from the template (C1 trigger checks contract §9; owner, 2 Dec 2026 ~16:40 CST)
+- **Why:** the six SME tasks span four alert scenarios, each with its own trigger checks. Contract §9 (coordinator, relayed 2 Dec):
+  - `trigger_checks.id` is a plain string, with no enum.
+  - A case's allowed ids are its alert scenario's `parameters.checks`:
+
+    | Scenario | Checks |
+    |---|---|
+    | US-SCN-06-P2P | credit_count, distinct_senders, ratio_to_average |
+    | US-SCN-RM | incoming_total, outflow_share, distinct_beneficiaries |
+    | US-SCN-STR-RTL and US-SCN-STR-SB | deposit_count, each_under_10000, total_over_10000 |
+
+  - Grading is unchanged: by_id on `met`, with strict null.
+  - The key carries the case's own scenario's ids.
+  - Authoring's Cases tab lists the case's scenario checks, not three fixed ones.
+- **Where Authoring reads them: the "case scenario checks" interface.**
+  - **Before this,** Authoring received only `case_id`, `sha256`, `entity` and `work_item` per case, and `collections` held summaries without rows.
+  - **The shape:** each `cases[]` entry of Studio's dataset version may carry `scenario: {id, version, checks}`. Authoring proposed it on 2 Dec. The coordinator agreed it, and Studio takes it (studio-case-scenario-checks.md, an addendum to contracts-e022 like A2 §6). Studio ships it with its A and B commits.
+  - **Studio's strict form, read exactly:**
+    - `scenario` is optional, and closed.
+    - `id` (the alert's `scenario_code`) and `version` (the catalog's version, e.g. `"1"`) are required strings of 1–80 characters.
+    - `checks` is optional, and absent when the scenario record has none. When present, it is 1–20 unique non-empty strings of at most 80 characters, copied verbatim and in order from the record's `parameters.checks`.
+    - A case with no alert has no `scenario`.
+  - **How Authoring reads it:** a `scenario` in this form is taken whole. Anything else (a version that isn't a string, a check twice, an empty list) is ignored whole, never read half. Studio's own gate blocks a publication whose checks break the form.
+  - **Intake:** the intake route passes case entries through and stores the envelope as sent. So Authoring already accepts `cases[].scenario`, live build included. This change is what reads it.
+  - **Never parsed from display text:** the work item's "Scenario" line stays display text only.
+- **One case's checks** (`caseKeyOutputFields`), wherever a case's key is read:
+  - **Present:** a by_id list's ids are the scenario's checks, in the scenario's order.
+  - **Missing for a case whose fixture is chosen** (no scenario, or a scenario without checks):
+    - the task's checks raise one problem for the template's owner, not the author: "the project's dataset doesn't give the checks of this case's scenario; ask the PM";
+    - the Cases tab says so and lists nothing.
+    - **Only templates that need per-case checks** (coordinator, 2 Dec): the problem arises only when the template's criterion check compares a by_id list without listed ids, as UC1's C1 does. A template without one is never asked for checks, so a case without a scenario raises nothing. This covers UC4 (no alerts at all), KYC, and a check comparing only one value.
+  - **Before a fixture is chosen:** the Cases tab says "Choose the base fixture first: its scenario gives the checks."
+  - **A template whose output contract still lists ids:** those ids are the fallback when the dataset gives none. A scenario check outside them is a problem for the template's owner.
+  - **The template's own worked examples** (no project): the ids are the ones the example gives, each with `met` (as D-191).
+- **Where the per-case checks apply:**
+  - **The Cases tab:** lists the case's checks and names the scenario ("The checks of this case's scenario, US-SCN-RM."). The tab and Submit wait until each case has every one of its own checks.
+  - **Changing a case's fixture:** keeps only the values the new case's checks take, because another scenario's checks don't apply to it. The trigger result and every other value are kept.
+  - **The task checks and the move (D-191):** another scenario's check is refused by name: "credit_count is not one of the checks of scenario US-SCN-RM (…)".
+  - **The export:** `task_cases` `expected.outputs.trigger_checks` holds the case's checks in its scenario's order, each as id and `met`. The shape `outputs.trigger_checks[{id, met}]` is unchanged.
+  - **AI from my document (D-190):**
+    - The request gives each dataset case its checks (`dataset.cases[].checks`). The fit check's case list is unchanged.
+    - A proposed value is kept to that case's checks; any other check is named and dropped.
+    - The prompt is now `v2-document-draft/4`.
+- **Decisions are never a fixed list.** Authoring reads them only from each template's output contract (`decision.enum`):
+  - the Cases tab's expected-decision pick list;
+  - the task checks;
+  - the AI request and its cleaning;
+  - the mock author.
+
+  The new UC1 US v2 decisions (`sanctions_specialist_referral` and `duplicate_of_existing_case`) arrive with the new template version, with no code change. Searching the v2 code found no fixed decision list. Old S1–S8 profile help text still names other decision words, and is not used by v2 forms.
+- **The UC1 US v2 setup file** (`uc1-us-v2-setup-values.json`) reads with Authoring's own reader at 0 problems. Its new queue `Q-US-SANCTIONS-REVIEW` and escalation rows need no change.
+- **No migration. KYC is unaffected:** its forms check nothing.
+- **Open:**
+  - Studio builds `cases[].scenario` (its third commit) and publishes the UC1 US v2 dataset, deployed on the owner's go.
+  - The uc1_us_a2 v1 dataset (live, 60 cases, all P2P) carries no scenarios, and Studio keeps it as published. Under a template with the §9 contract, its cases show "ask the PM" until a version that carries them is used.
+  - The keys for the v2 cases (`keys.json`, 230 cases) live outside this repository and were not read. Whether they enter Authoring is the owner's decision (D-192).
+
+## D-194: A task is the job and its cases are the queue; the Admin loads the cases from the case keys; no 120-case limit (owner, 2 Dec 2026 ~21:00–23:00 CST)
+- **The owner's decision** (task-is-the-job-standard.md, checked with the bank SME):
+  - one task per use case, with no fixed case: the agent works the case assigned to it from the queue, one per run;
+  - the rule-computed answer keys go into Authoring as grader-only answers, never agent-visible and never in Studio;
+  - every case is graded against its own key (10 per variation, 3 runs each for 3 Dec).
+- **The case keys** (`keys-grader.json`, one row per case):
+  - An Admin loads the file on the console's task page ("Case keys", `POST /projects/:id/tasks/:taskId/case-keys`, Admin only; PMs and Admins read the summary with `GET`).
+  - **The file's contract** (coordinator, 2 Dec 2026 ~23:50 CST; all four use cases follow it):
+    - The file is an object: `{"what", "cases": <number of rows>, "samples", "keys": [row, …]}`, with `use_case` optional.
+    - A bare list is refused, as is a file without `keys` or whose `cases` differs from the number of rows.
+    - **Each row's required fields:**
+      - `case_id`, `variant` and `expected_decision` (text);
+      - `route` (text, readable);
+      - `queue` and `handoff_status` (any text, or null);
+      - `decisive_ids` and `critical_controls` (lists of ids; a control given as `{id, …}` is read as its id, and an id given twice is kept once, in its first place);
+      - `outputs` (an object of the graded output fields);
+      - `sample` (true or false).
+    - `rules` (rule and SOP ids, for a rubric that scores cited rules) is read when given.
+    - **The RL Gym's run fields** (the coordinator's mapping, 2 Dec 2026, late evening), each optional, null meaning not given:
+      - `clock_now`: a local date and time with no offset. It becomes the case's clock (`clock.now`); the time zone is the profile's.
+      - `script`: `[{operation_id, call_n, returns: {status, …}}]`, with `call_n` a whole number of 1 or more. It becomes the case's scripted responses, in the file's order. An entry, or its `returns`, that carries `expected`, `key` or `critical_controls` is refused, because the engine must not see a key.
+      - `state`: `[{collection, match, fields}]`, with match and fields naming at least one field each. It becomes `expected.state` (UC1 for now: its routing record, for C4).
+      - `needs_time_layer`: true or false. A row with true is **held**: it is a case in the approved record (`expected.job.held`) but is not sent to the RL Gym for this run.
+    - **Every other field is kept verbatim with the key, grader-only:** `closure_reason`, `scenario`, `also_handoffs`, `linked_case`, `rejected_link`, top-level `trigger_verification` and `trigger_checks`, `amounts`, `reviewer_status`, `source`, `confirmed_by`, `handoff_states`, `needs_time_async_layer` and any other. The load names them back to the Admin, and the audit records them.
+  - **Nothing is half-loaded.** The file is refused whole, with every problem by row or case, when a row is malformed, a case id appears twice, a case isn't in the project's bound dataset version (or isn't the bank's when the project has one confirmed profile), or a key fails the checks the task's approval runs: fingerprint, decision allowed by the template's output contract, critical controls of the rubric, the outputs its criterion checks compare (D-191/D-193), rules when the rubric scores cited rules.
+  - Stored server-side on the task (`TaskInstance.case_keys`, additive nullable column, migration `20261216000000_task_case_keys`), with the file's name and SHA-256, who loaded it and when, and the dataset alias and version. The same file again changes nothing (audited `task.case_keys_unchanged`); a new file replaces the keys (audited `task.case_keys_loaded`, with the previous file's hash). Keys load only before the task is submitted (send it back first).
+- **The task's cases** are built from the keys on the server only:
+  - one case per row, in the file's order, held rows included:
+    - the dataset's own case as the base fixture, with no change (`JOB_CASE_CHANGE`);
+    - its `variant`, and its clock, script and expected state when the key gives them;
+    - the key as the expected outcome: the decision, the evidence ids from `decisive_ids`, the critical controls, the outputs and the rules;
+    - in `expected.job`: the route, queue, handoff status, `sample`, the hold and every other field (`extra` holds those verbatim).
+  - With the template (the coordinator's mapping), the outputs are filled in two places when the key's `outputs` lacks them:
+    - the expected decision becomes `outputs.decision` where a criterion check compares `decision` (UC2, UC4);
+    - a non-null `closure_reason` becomes `outputs.closure_reason` where the output contract has that field (UC1).
+  - A job key's compared output may be null: the RL Gym compares a null. An authored case's null is still a gap.
+  - they are merged in at Submit (the task checks), in the integrity check and revalidation, and into the approved record at approval. So the record and its `task_cases` envelope carry every case with its expected values;
+  - a job's case problems are the PM's (the keys are the Admin's), listed briefly: ten and a count.
+- **What the SME and the agent see:**
+  - The SME's task view gets only `jobCases: {count}`, the number of cases the agent runs (held ones aside). No key value is ever sent to the SME app (tested).
+  - The Cases tab says the cases come from the case keys and shows none; it is complete with no case typed.
+  - The Starting point reads "The case assigned to the agent from the queue, one per run (N cases)" with no work item.
+  - The agent's task body is unchanged: it names no case and no key (tested).
+- **AI from my document on a job task** (prompt `v2-document-draft/5`):
+  - no case picker; a picked case is ignored; the brief carries `job: {count}` and no dataset cases;
+  - the fit check reads the document's job-level content: it never refuses for naming no case, several cases, or a case the project doesn't list (D-192's "name the case" doesn't apply);
+  - the AI proposes no cases, and any it proposes are left out with a note.
+- **No 120-case limit anywhere.** The card's case list (`docCaseChoices`), the AI's case list (`datasetCases`) and the cases a run may pick now hold every case of the bank (UC1: 240). The Cases tab never had one.
+  - The keys file's only bound is 10,000 rows, a guard against a wrong file, not a product limit. The console's proxy limits JSON bodies to 1 MB; the keys file's route alone now takes up to 20 MB (the API's own limit for that route), and every other route keeps 1 MB.
+- **The export to the RL Gym.** `task_cases` carries every case that isn't held, in the file's order (the queue's), as the RL Gym's import reads it (contracts-e022 §8, confirmed by the RL Gym on 2 Dec for "task = the job"):
+  - `case_ref` with its SHA-256, `change`, `variant`, `clock: {now}` and `script: [{operation_id, call_n, returns}]`.
+  - `expected`: `decision`, `evidence_ids`, `state`, `critical_controls` as `{id, text}`, `rules` and `outputs`.
+    - For a job case, `outputs` holds every output-contract field the key gives, nulls written out. A compared by_id list is in its scenario's order (D-193). A field outside the contract is left out, because the RL Gym refuses it.
+    - An authored case keeps only the compared fields, as before.
+  - The RL Gym refuses every other expected part ("expected.X is not read by any grader"). So `route`, `queue`, `handoff_status`, `sample`, the hold and the kept fields are not sent. They stay with the approved record (`expected.job`, grader-only), as the coordinator's mapping says.
+  - Today's four files: UC1 runs 230 of its 240 cases, UC2 135 of 170, UC3 120 of 150 and UC4 160 of 200. The rest are held.
+- **Not changed:** a task without keys works as before (fixed case, D-192). KYC and Marketing are unaffected (no Cases section, no keys).
+- **Open:**
+  - **Held cases.** These are the rows that need the time layer. They wait for it: in the approved record, not exported. Sending them later needs the export to change, and the task to be approved again.
+  - **`call_n: "*"`.** The RL Gym reads it, but Authoring's case checks take whole numbers only. No file uses it today.
+  - **Output fields outside the template's contract are not exported.** Example: UC1 v2's contract has no `closure_reason` or `linked_case_id`. They go only if v3's contract has them.
+  - **`case_ref`** is the dataset version bound at load time. Studio's v3 release is pending.
+  - **A rubric that scores cited rules.** If the task's rubric does, each job case needs `rules`, which the keys files don't carry today.
+  - **If the project's dataset binding changes after the keys are loaded,** load the keys again: each case's fixture is the version bound at load time.
+  - "Move to the newer version" checks a job's cases as its approved record holds them (keys included); a key the newer template refuses sends the task back, and the Admin loads corrected keys. Not adapted further tonight.
+  - The SME's judging screen for the sample cases (Correct / Change / Exclude) is not built (owner: not needed for 3 Dec).
+
+## D-195: A rule the SME's document doesn't cite gets its source page / clause and applicability rationale from the published rule library, as a marked proposal (owner, 3 Dec 2026)
+- **Why:** on UC1 v3's TSK-001, every applicable rule the card proposed failed the tab's checks: "Source page / clause: required" and "Applicability rationale: required" (9 rules). There were two causes.
+  - The card built each citation from the identity sub-fields only. The rule's place and words were never set, and what the AI wrote (applies to, rationale, exception) was dropped.
+  - Documents often don't say where a rule comes from or why it applies.
+- **The owner's go,** relayed by the coordinator on 3 Dec: "fix the issue in Authoring. I will enter manually." The owner is typing TSK-001's 9 locators and rationales by hand. This change doesn't touch that task's draft.
+- **The rule (owner):**
+  - When the uploaded document doesn't state a rule's source or applicability, the card proposes them from the project's published rule library: the rule's source becomes Source page / clause, and its `applies` becomes Applicability rationale.
+  - Each one is a proposal with a "From the rule library" chip. The SME marks it Correct, Change or Exclude like any other. Nothing is filled silently (E-023).
+  - Where the document cites the rule, its page and words come first.
+- **What the card proposes for each applicable rule** (a task-level rules section, cited by identity, D-171):
+  - Every sub-field that "Add rule" gives the item, the template's own included.
+  - **Identity:** the rule id, its newest version in the library revision and that version's text SHA-256 (as before).
+  - **Source page / clause:** the document's page or heading, when the AI gives one for the rule.
+    - Otherwise, the library's: the source document's title and the rule's place in it, written exactly as "Add rule" writes it. That code is now shared (`citationLocatorText`).
+  - **Quotation:** the document's words, when given. Otherwise the library's quote, else the rule's requirement text (as "Add rule").
+  - **Applies to, Applicability rationale and Exception:** the AI's, from the document.
+    - When the rationale is empty, the card uses the rule's own "applies when": its annotation's (as the rule picker shows it), else its applicability in words. A design import's `applies` is its condition, and a universal rule reads "Always applies".
+    - It is read from the project's latest published rule set, for the same rule version. The library revision itself doesn't carry applicability.
+  - **What the library gave is recorded:** a library source on the item (`{kind: "library", ref, quote?, fills: [...]}`). The card shows it as a "From the rule library" chip, marks each such value "(from the rule library)" and shows the quote.
+    - The model can't claim the library: a library source from the model is read as "the document".
+  - A rule missing from the library view gets nothing filled. The SME fills it on the tab.
+- **A changed rule on the server:** the proposal's place and words stay (they are locked, as on the tab), and the SME's notes are taken. The card offers no Change control for a rule, as before ("Change it on the tab after applying").
+- **The prompt is `v2-document-draft/6`.**
+  - It asks for a rule's place, words and rationale only as the document gives them. Otherwise it asks for the rule as the source and an empty rationale, so the library's are proposed instead.
+  - The mock model follows it.
+- **On UC1 v3's real library (read-only dry run):** all 9 rules get a library place and a rationale. For example:
+  - PIL-CLS-01: "Design import: NB-US rules · document version 1: line 10; characters 414-562", rationale "No material concern remains".
+  - PIL-TRG-US-01: "… line 5; characters 152-281", rationale "Every US-SCN-06 alert".
+- **Not changed:**
+  - No migration.
+  - The Applicable rules tab, its checks, the export, and KYC and Marketing are unchanged.
+- **Open:** for a rule the document cites, Source page / clause is the SME document's place, not the policy's. That follows the owner's "keep the document's page and quote first". The library's place is one Remove and "Add rule" away on the tab.
+- **Tested:**
+  - **API (`e027-document-draft`):**
+    - Two route tests. A document with no rule citations: the rule is judged Correct, applied, passes the tab's checks and is saved. A cited rule: the document comes first, and a Change keeps the place and words locked.
+    - Five pure tests: a silent document; a cited rule, part by part; the model can't claim the library; the prompt; `appliesWhenOf`.
+  - **SME app:** the chip and the preview.
+  - **Mutation check:** with the library fill switched off, 4 of the D-195 tests fail.
+  - **Read-only dry run on UC1 v3's real library:** all 9 rules filled.
+  - **Gates:** run with D-196 (below).
+
+## D-196: The card proposes one decision point per conditional SOP; a task's rubric starts from the template and is saved; only the template sets a criterion's grader kind (owner, 3 Dec 2026)
+- **Why:** three problems on UC1 v3's TSK-001, relayed by the coordinator on 3 Dec. Each was checked read-only on the serving database.
+  - **Decision points.** SOP v0.3's step 1 leads to ESC-03 and US-SAN-REVIEW, so the check said "Conditional SOPs: no decision point leads to US-SAN-REVIEW".
+    - The card's run (ca9619ca) proposed 7 points, one SOP each. Step 1 got ESC-03 only.
+    - Nothing was dropped after the model answered: the model merged.
+    - There was no step-6 point for ESC-04: the model put ESC-04 on step 2.
+  - **Rubric.** The tab showed pass mark 75 and CF1–CF4, but the checks said "Rubric: add the criteria", "the pass mark is required" and "CF1…CF4 must be in the rubric".
+    - The tab showed a start it never saved (a display default) until the SME edited the rubric, and that start had no criteria.
+    - The card proposed no criteria. Its note says the document has no rubric, so nothing was dropped.
+  - **Grader kinds.** The RL Gym found field_match for C2, C3 and C4 in export exp-ab0c6d962e57f921.
+    - "Add a criterion" gave every new criterion the template's first grader kind, which is field_match for UC1 v3.
+- **The owner's go,** typed in the coordinator session: "we should also fix authoring if it needs fix". It ships in one commit with D-195, with tests, not pushed and not deployed.
+- **What changed:**
+  - **Decision points (the card).** A decision point leads to one conditional SOP.
+    - When the model gives a step several SOPs (a list, or ids run together such as "ESC-03, US-SAN-REVIEW"), the card makes one point per SOP, each with the same step, rule and record.
+    - In run-together text, only words shaped like an SOP id count.
+    - An SOP that isn't one of the proposed conditional SOPs is left out and listed, as before.
+    - The prompt now asks for one point per SOP, so every conditional SOP is reached.
+  - **The rubric's start (shared, `rubricStartV2`).**
+    - One criterion per criterion of the template's scale, when the scale fixes how many: C1…Cn, at the scale's points and award.
+    - The project's pass mark, else the template's.
+    - The template's critical failures, then the project's own (not when the template sets every control and its check).
+    - Criterion text starts empty. The SME writes it, or judges the card's proposal.
+  - **The SME screen saves the start.**
+    - An editable task with an empty rubric gets the start, saved by autosave, as with the single bank profile (E-027 §2).
+    - A rubric with a pass mark or critical failures but no criteria (as saved before this fix) gets the scale's criteria only.
+    - Anything else the SME wrote stays, and nothing removed comes back. A read-only task is never changed.
+  - **Grader kinds.**
+    - A criterion the template checks itself (D-191: UC1 v3's C1) gets the check's kind.
+    - Any other criterion has no kind until the SME picks one under "Graded by". Until then the checks say "choose how it is scored".
+    - "Add a criterion" takes the first free id and picks no kind.
+    - The card proposes the template's kind for a criterion the template checks; for any other, a kind the template allows, or none. The mock model gives none.
+  - **The card's criteria go onto the rubric by id** (`applyDocItems`), onto the template's start when the rubric is empty.
+    - An excluded criterion keeps its place, so the rubric keeps the scale's count.
+    - A kept criterion that leaves its kind open keeps the rubric's.
+    - A new id is added at the end.
+    - The pass mark and critical failures fill as before.
+  - **The prompt** is still `v2-document-draft/6` (same commit as D-195).
+    - It says the rubric's criteria are the template's, C1 to Cn, written from the document's procedure even when the document has no rubric.
+    - The brief's scale names the criteria the template checks (`criterionChecks`: id, kind, summary).
+- **Who can change a grader kind:** the SME, on the Rubric tab under "Graded by", for every criterion the template doesn't check. The Admin console shows the rubric but can't edit it; the Admin sends the task back.
+- **Open:**
+  - UC1 v3's released template doesn't declare the design's kinds for C2 (evidence) and C4 (state), or the names of C1–C4. It checks only C1 (`criterionChecks`).
+  - Pre-filling those needs the template to declare them, which is a Studio change: every template change goes through Studio. Until then the SME picks C2–C4's kinds.
+- **Where it applies:** only templates with a Rubric tab. On the serving stack (read-only check, 3 Dec) those are AML UC1 v1–v3, AML UC2 v1 and the TEST AML UC2–UC4 templates. KYC has no Rubric tab, and Marketing isn't a template with tabs.
+  - After a deploy, opening an editable task with no criteria saves the start. On the serving stack today that means 7 assigned or in-progress UC1 v1/v2 tasks.
+  - UC1 v3 has only TSK-001, which is accepted.
+- **Not changed:**
+  - No migration.
+  - The tab's checks and the export.
+  - TSK-001 (accepted, read-only).
+- **Tested:**
+  - **Shared (`d196-rubric-start`, 5 tests):** the start; the checks on the stored start; a new criterion; the fill; the card's merge by id.
+  - **API (`e027-document-draft`, 2 tests):**
+    - One point per SOP: ids run together, a list, an unknown id, another letter case. Every SOP is then reached.
+    - The criteria's kinds, with the brief and the prompt. The mock gives no default kind.
+  - **SME app (`e021-sections-editor`):** 2 new tests and 1 updated.
+    - An empty rubric shows C1–C4, with C1 checked by the template and C2–C4 on "Choose…".
+    - A written rubric stays as written.
+  - **Mutation check:** undoing any of the five fixes fails a new test. The five fixes are the merge, the default kind, the tab's start, the split, and the template's kind.
+  - **Read-only dry run on UC1 v3's released template:** the start is C1–C4 × 25 (C1 field_match), pass mark 75, CF1–CF4. Only the text and C2–C4's kinds are left for the SME.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 163 files, 1,708 passed, 6 skipped.
+    - Shared: 44 files, 586 passed.
+    - SME app: 27 files, 191 passed.
+    - Console: 77 files, 385 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:**
+    - Saving on open, in a browser. The SME app's tests have no DOM, so the effect doesn't run in them; the effect's logic is the tested `rubricFillV2`.
+    - A live model run with the new prompt.
+
+## D-197: C2's help text ("found the data", E-032), and what UC2–UC4 need from Authoring before the code freeze (owner, 3 Dec 2026)
+- **Why:** the owner's decision of 3 Dec, relayed by the coordinator: one build round covers UC1–UC4, then the code freezes. The owner then authors UC1, UC2, UC3 and UC4 through the document route, with no code changes in between. Authoring was asked to make sure the one deploy holds:
+  1. 2df85e49 (D-195, D-196);
+  2. C2's help text for E-032;
+  3. anything UC2–UC4's templates need that the UC1 path didn't exercise.
+- **What changed: C2's help text.**
+  - `GRADER_KIND_HELP` and `graderKindHelp` (shared) say what a grader kind checks, in the expert's words. Only evidence has one, in E-032's terms: "Found the data: the decisive records were returned by a query or screen before the answer, and before declaring a gap the agent searched where the missing record would be."
+  - It follows the kind, not the id. It shows beside any criterion the author grades by evidence: C2 in UC1, UC2 and UC4. UC3's C2 is the amounts (field_match), so it has none.
+  - **SME Rubric tab:** "How it is graded: …" under "Graded by".
+  - **Reviewer's read view** (the PM in the console, the expert reviewer): under the kind in the "Graded by" column.
+  - A criterion the template checks itself shows the template's own summary instead, as before (D-191).
+  - Nothing new goes to the RL Gym: it grades by kind, and the export is unchanged.
+- **The UC2–UC4 check (read-only).**
+  - **What could be read:**
+    - the released templates in Authoring, with their worked examples: UC1 v3, UC2 I01-US v1 (released 3 Dec 10:57 CST), TEST UC2/UC3/UC4;
+    - the four keys files the design runs copied to Authoring's keys-in: UC1 e8756fd6, UC2 1f1965e5, UC3 e4c53d9f (v3), UC4 c4c326f5 (v3);
+    - the design runs' v3 and v4 notes.
+  - **Not readable:** the UC3 and UC4 v4 bundles. Studio's API answers 401 to reads, and the design runs' folder is off-limits to this session.
+  - **The card, dry run** (each worked example given as the model's answer, through the card's post-processing, applied to an empty task):
+    - UC1 v3: 30 items, 0 differences.
+    - UC2 I01-US v1: 29 items, 0 dropped, 0 differences. That covers 11 decision points over 6 conditional SOPs, steps with several SOPs, points with a rule only, and records naming H02 and H03.
+    - UC2 in job mode: the proposed cases are left out, as D-194 says.
+    - TEST UC2, UC3 and UC4: 8 items each, 0 differences.
+  - **Keys:** all four files load with 0 problems (240, 170, 150 and 200 rows).
+    - The scripts include approval.request, report.submit, submission.lookup, evidence.request, and handoff.send at call 2. Answers with members beyond status go whole.
+    - UC3's 15 report fields, 8 of them nullable, go with the nulls written out.
+  - **The v4 shapes** (from the notes, with TEST values): E-032's `expected_search`, UC4's provisional `time_layer`, and answers as objects with error and case ids.
+    - All of them load.
+    - `expected_search` and `time_layer` are kept with each case in the approved record, grader-only. The export doesn't send them: they aren't in the RL Gym's task_cases contract.
+    - The Admin's load message lists them as "not sent to the RL Gym".
+  - **More than one conditional SOP:** covered by D-196 (one point per SOP). UC3's five are now pinned by a test.
+  - **UC3's worked example** gives the primary SOP (RPT-01) to a step with no conditional SOP.
+    - A decision point leads to a conditional SOP (contracts-e022 §7). So the card keeps the point without an SOP and says so, and the check says the same for a typed one.
+    - The primary reaches the agent in full anyway. Not changed.
+  - **Time-layer fields on the task form:** none in any released template. The notes put the time layer in the keys (`clock_now`, `time_layer`) and in Studio's environment (`available_at`).
+    - If Studio adds a form field for it, the field must use one of Authoring's 12 field types, or Authoring refuses the release ("unsupported field type").
+    - A date field holds YYYY-MM-DD. A date and time would be text.
+- **Open: the coordinator's call, before the freeze.**
+  - **E-032's `expected_search` and UC4's `time_layer`:** if the RL Gym grades them from Authoring's export, the task_cases contract needs their field names.
+    - The RL Gym's import checks each case's key parts and refuses output fields outside the contract.
+    - Whether it takes these two is its contract's call, so Authoring doesn't send them.
+  - **The UC3 and UC4 v4 bundles:** a copy without keys in the shared notes folder, or a release to Authoring, would let the card's dry run cover them.
+- **Not changed:** the card, the prompt (`v2-document-draft/6`), the export, the keys contract and the checks. No migration.
+- **Tested:**
+  - **Shared (`d197-grader-help`, 2 tests):** the evidence help in E-032's terms, the only kind with one; `graderKindHelp` gives nothing for other kinds, an unchosen kind, or inherited names.
+  - **API (`d197-uc2-uc4-shapes`, 2 tests):** the v4 key shapes load; answers and nulls are exported; the search and time layer stay with the record; a held row waits.
+  - **API (`e027-document-draft`, 1 test):** five conditional SOPs are each reached, and the primary on a step is left out and said.
+  - **SME app (`e021-sections-editor`, 1 test):** the evidence help sits on C2's row only, not on the template's C1 or on other kinds.
+  - **Console (`d191-criterion-checks`, 1 test):** the read view shows the help beside an evidence criterion only.
+  - **Mutation check:** undoing any of the three changes fails a new test. The three are the SME tab's help, the read view's help, and the own-name guard in `graderKindHelp`.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 164 files, 1,711 passed, 6 skipped.
+    - Shared: 45 files, 588 passed.
+    - SME app: 27 files, 192 passed.
+    - Console: 77 files, 386 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:** the help on a live screen in a browser (the apps' tests render without a DOM); the real UC3 and UC4 v4 bundles.
+
+## D-198: Each case's clock and script come from its dataset version (Studio v6, the time layer); a PM may override one case's script for one task (owner answer 5(a); Studio's route agreed 3 Dec 2026)
+- **Why:**
+  - Studio v6 adds a time layer to a dataset. Each case has a clock (`clock_now`) and a v2 script: what each tool answers, call by call, and what changes later.
+  - The owner's answer 5(a): scripts have one source, the dataset. A PM may override one task's case.
+  - Studio's proposal (studio-v6-contracts-proposal, draft 2 §5) was agreed on 3 Dec, with five asks. The plan is authoring-v6-scripts-plan.md, rev 3.
+  - Studio's build session answered the asks the same day and built the route, with case-script.v2.schema.json, on its branch forge-v2-studio-e014 (not pushed or deployed). A third commit aligns Authoring with what Studio built.
+  - The coordinator gave the go under the owner's one-build approval (3 Dec), with one additive migration, in the same deployable set as 2df85e49 (D-195, D-196) and de7838c7 (D-197).
+- **Manifest pins.**
+  - The dataset_version receiver takes two optional members per case: `script_sha256` (64 hex) and `clock_now` (a date and time with its offset).
+  - A version that pins either gets a `StudioCaseScripts` row, `waiting`. Receiving never calls Studio back.
+- **Fetch, check, keep.**
+  - **The worker** (`case-scripts-load`, every minute) asks Studio for each waiting version: `GET /api/v1/content/dataset_version/{alias}/versions/{version}/case-scripts`. It backs off 1, 2, 4 … minutes, at most an hour.
+  - **The check.** Studio's answer is checked against the manifest:
+    - the alias and version;
+    - each case once, and in case_ids;
+    - each pinned script served, hashing (JCS SHA-256) to its pin;
+    - a served clock_now equal to the pin;
+    - no script the manifest doesn't pin;
+    - no member named answer, expected, key or keys;
+    - each served script by the rules of Studio's case-script v2 schema (members it doesn't name aside).
+  - **The outcomes:**
+    - **`loaded`** when all of it holds. That is final: the pins never change, so Studio isn't asked again.
+    - **`refused`** on any mismatch. Nothing of the answer is kept.
+    - **`waiting`**, with the reason, while Studio is down or doesn't serve the scripts. Any answer that isn't a success (401, 403, 404, 409 `HASH_MISMATCH`, a 5xx, no answer) keeps the version waiting, and the note gives Studio's status and message: "Studio answered 409: …". The worker tries again; a PM can load it again.
+  - **By hand:** a PM or Admin can load a version again from the task page. It's an audited, idempotent command, and Studio is called outside the transaction. A load never sets back a version loaded meanwhile.
+- **One source.**
+  - **Where it applies:** wherever a task is checked (submission, the approval re-check), recorded (the approved record) and exported. It covers each case whose fixture's version is loaded.
+  - **Its clock** is Studio's clock_now as a local time of the task profile's time zone. The offset is dropped only when it is that zone's offset at that moment. Otherwise the case gets no clock, and the task's checks name it as Studio's to correct.
+  - **Its script** is the PM's override for this task, else Studio's, exactly as served.
+  - **A typed clock or v1 script** on such a case is dropped.
+  - **A case on a version without the time layer** is unchanged.
+- **Export.**
+  - task_cases sends the v2 script verbatim as `script`. Its JCS hash is the manifest's pin.
+  - The clock goes as `clock: {now}`, local. The RL Gym sends the zone at reset.
+- **The PM's override.**
+  - **Who and when:** a PM or Admin sets or clears one case's script for one task, before the task is submitted (`PUT` / `DELETE /projects/:id/tasks/:taskId/case-scripts/:caseId`).
+  - **It's checked whole:**
+    - Studio's case-script v2 schema, with only the members it names;
+    - Authoring's limits on top: a call that says something, a delay of at most 100,000, at most 200 scripts, 50 calls per script and 20 later changes per call, and text sizes;
+    - the template's tools, and none the template refuses;
+    - no answer-key members;
+    - at most 100,000 characters.
+  - **Every request is audited:** `task.case_script_overridden`, `task.case_script_override_cleared`, and `task.case_script_override_unchanged` for a no-op.
+  - **Where it's stored:** on the task, in `TaskInstance.case_script_overrides`.
+- **Keys (D-194) with the time layer.**
+  - A key's `script` is set aside: the dataset's is used.
+  - A key's `clock_now`, when given, must be the dataset's clock (local).
+  - The scripts must have loaded before the keys load.
+  - The Admin's message says which fields are sent and that clocks and scripts come from the dataset.
+- **The key parts the RL Gym's graders read** (its one build for UC1–UC4, rlgym-onebuild §5; relayed by the coordinator with the owner's go on 3 Dec, after the first commit; folded into this build as a second commit).
+  - **Sent with each job case's expected values, verbatim from the keys row** (`KEY_PARTS_SENT`):
+    - `expected_search`: E-032, read by C2's searched_before_gap at its default path. Not `expected.search`.
+    - `outputs_allowed`: `{output field: [the other values the case allows]}`, read by a field_match entry's `allowed_from_key` (G1; UC2 C3's edd_request).
+    - `h05_answer`: UC2, read by CF7's `when: {field, in, source: "key"}` (G2).
+    - `phases`: `[{phase, clock, …the parts that phase changes}]`, the phased key (UC4's `time_layer` becomes this in its keys file).
+  - **Nothing else of a row is sent.** The RL Gym's import refuses a part no grader reads, so `time_layer`, `h04_send`, `handoff_states`, `closure_reason` and the rest stay with the key, grader-only. The Admin's load message names both lists.
+  - **Never a script inside `expected`.** The import refuses `expected.script`. A case's script goes beside its expected values: the dataset's v2 script (or the PM's override) with the time layer, else the key row's v1 list.
+  - **Checked when the keys load,** naming the row, because the RL Gym would refuse the case:
+    - `expected_search` in the shared UC1–UC4 shape: `[{table, where: {column: text, number or true/false}, would_find?, ids?, phase?}]` (`why` is still allowed), or one such object. The design notes' `{table, condition, finds}`, a where written as SQL, and `deciding` / `record_ids` are refused.
+    - `outputs_allowed`: an object of lists, naming output-contract fields only.
+    - `phases`: a non-empty list. Each entry has its `phase` and its `clock`, and its `outputs`, when given, name output-contract fields only.
+    - `h05_answer` isn't checked: it is the template check's to read.
+  - **The template's checks keep their params as Studio writes them:** C2's found_decisive / searched_before_gap, C3's `allowed_from_key`, CF5's `mode: at_most_once` with `resend_after`, and CF7's `when` on a key field. A check's params are an open object.
+    - A control goes to the RL Gym with its check verbatim (A1), in the rubric and in the declared scale.
+    - A checked criterion is bound by its kind. Its check stays on the template the RL Gym pins (D-191).
+  - This supersedes D-197's "not sent" for expected_search. The first commit's check, `{table, where: {column: text or number}, why?}`, would have refused UC3's and UC4's new keys.
+- **The task's checks add:**
+  - scripts not loaded (the PM's to fix: load them again);
+  - scripts refused (Studio's);
+  - a clock that isn't a time in the profile's zone (Studio's);
+  - every case script's tools (the dataset's: the template's to fix; an override: the PM's).
+- **Screens.**
+  - **SME, Cases tab:** a time-layer case shows its timeline, read only:
+    - now, in the profile's zone, and the horizon;
+    - what arrives later. A scripted reveal (`revealed_by: {operation, after}`) reads "revealed 2 hours after evidence.request, at the earliest", because its time is the earliest the reveal can come. A record that also arrives on its own is listed again at that time;
+    - what is restricted, with its label, and its scope when that isn't plain `restricted`;
+    - the scripted outcomes, in plain words, with an override marked. An empty call (`{}`, which the schema allows) reads "answers from the case's records".
+
+    Its clock and scripted responses aren't typed. A job lists its cases with their variants, and each opens its timeline.
+  - **Console task page: a "Case scripts" panel** (PMs and Admins):
+    - each version's state, with "Load the scripts again";
+    - each case's clock and the dataset's script;
+    - the override editor (JSON), before submission.
+  - **Reviewer's read view:** each case's timeline (compact) in the Scripted outcomes column. A typed clock isn't shown for such a case.
+- **Migration (additive): `20261217000000_studio_case_scripts`.**
+  - A new table, `StudioCaseScripts`: one row per dataset version that pins scripts.
+  - A nullable column, `TaskInstance.case_script_overrides`.
+  - The table owner gets UPDATE on `StudioDatasetVersion`'s id column only. The new foreign key's check locks the referenced row as the owner, and a non-superuser owner (Cloud SQL) has had UPDATE on that append-only table revoked. This is the same fix as 20260927200000_append_only_fk_check. The append-only trigger still rejects every UPDATE and DELETE.
+  - No existing row changes.
+- **Decided here:**
+  - **The route's path** follows Studio's other content reads. Studio built it so (3 Dec): `GET /api/v1/content/dataset_version/{alias}/versions/{version}/case-scripts[?case_id=]`, answering `{alias, version, time_layer, cases: [{case_id, clock_now, script_sha256?, script?, timeline?}]}`.
+  - **`expected.expected_search`, not `expected.search`:** the RL Gym's default path.
+  - **A fixed list of sent key parts,** the four the RL Gym named, not every key field a template's check might read. The import also takes any key field a template check reads (a `when` field, a key or allowed_from_key path); adding one is a one-line change.
+  - **A key's `script`** is ignored, not refused, in a time-layer version. A key's `clock_now` must match the dataset's.
+  - **`loaded` is final.** A `refused` version is tried again only at a PM's or Admin's request.
+  - **Both script checks follow case-script.v2.schema.json** (Studio shared it on 3 Dec).
+    - **Studio's own script is checked by the schema's rules alone,** so a version Studio's import takes isn't refused here, beyond two checks: a horizon must be a real date and time, and text mustn't be only spaces. The schema takes an empty call, a delay of 0 or of any size, match values of any JSON type, and any number of calls or length of text.
+    - **A PM's override is checked by the schema plus Authoring's limits** (see The PM's override).
+    - The first commit's check was stricter than the schema (a delay from 1, a call that says something, scalar match values, size limits). It would have refused versions Studio may publish.
+  - **Every answer from Studio that isn't a success keeps the version waiting.** Only an answer that disagrees with the pins or the schema refuses it. A 409 `HASH_MISMATCH` is Studio's to fix, and it is shown, not hidden.
+  - **Peers (Studio's D1, 3 Dec):** a case body may carry an optional `peers` block, `{collections: {party, account, role}}`. Authoring never fetches, validates or shows case bodies: only the manifest's per-case hash passes through to the RL Gym. So nothing changes, and an SME never sees peers as the case's records.
+  - **The SME's task context** carries each version's scripts and timelines (they hold no answers). The agent's view gets the dataset only when some version has the time layer.
+- **Answered by Studio (3 Dec; built on its branch forge-v2-studio-e014, not pushed or deployed):**
+  1. clock_now is on every case.
+  2. A case with no script gets its clock_now and timeline (no script or script_sha256). A version without the time layer answers `{alias, version, time_layer: false, cases: [{case_id}]}`.
+  3. **Identity:** the service headers (`X-Tenant-Id`, `X-Actor-Id`, `X-Actor-Kind: service`, `X-Actor-Roles: service`), which Authoring's client sends, or the RL Gym's bearer. A `STUDIO_INBOX_KEY` bearer without the headers gets 401.
+  4. 404 for an unknown alias, version or case_id (or another tenant's). 409 `HASH_MISMATCH`, serving nothing. No 5xx.
+  5. Times are in the case's bank zone (the timeline gives it as `time_zone`); business days follow the bank's calendar.
+
+  Studio's timeline also gives a scripted reveal as `revealed_by: {operation, after}`, where `after` is a case-script delay. That entry's `at` is the earliest the reveal can come (the operation called at the case's now, plus the delay); a record that also arrives on its own is listed again at that time, without `revealed_by`. The timeline also gives a restricted record's `scope` and `label`. Authoring keeps and shows them.
+- **Open:**
+  - **The deploy's environment:** the API and the worker need `STUDIO_TENANT_ID` and `STUDIO_ACTOR_ID`, else Studio answers 401 and every time-layer version stays waiting. If Studio lists Authoring's actor in `UTILITY_SERVICE_ACTORS`, that entry's routes must include this one, else 403.
+  - **The RL Gym:** its import must take the four key parts in `expected` and a v2 `script` object in task_cases.
+  - **Studio: the templates' checks must carry the params** (step 2 of the RL Gym's four): C2, UC2 C3's `allowed_from_key`, CF5's `at_most_once` / `resend_after` and CF7's `when`. That is a template release in Studio. A project gets it when it moves to that template version.
+  - **Key fields a template check may read that aren't sent:** UC3's `handoff_states`, and UC4's `approval`, `expected_stake` and `outcome_confirmed_by`. If a grader reads one, it joins `KEY_PARTS_SENT`.
+  - **Design and Studio:** the UC2–UC4 keys files must use these shapes (their sessions are fixing them). The notes' `{table, condition, finds}` and where-as-SQL-text are refused at load.
+  - **Until Studio's route is deployed,** a version that pins scripts stays `waiting`. Its tasks can't be submitted and say why; the PM can load them again.
+- **Not changed:**
+  - Existing templates, versions, approvals, records and exports.
+  - A dataset version without pins behaves exactly as before.
+  - The keys contract, apart from the shape checks of the four sent parts.
+- **Tested:**
+  - **Shared (`d198-case-scripts`, 14 tests):**
+    - the v2 shape, strict and lenient: refused members, delays, tools, operations the template refuses, a template with no tools;
+    - overrides;
+    - `caseClockLocal`: winter, the DST gap, Kolkata, Z and UTC, an unknown zone;
+    - one source (`withDatasetCaseScripts`): the dataset's script, an override, and no change without the time layer, while waiting or on another version;
+    - the checks' owners and messages;
+    - E-032's shape;
+    - the keys' time-layer rules;
+    - the timeline in words, and its view.
+  - **API (`d198-case-scripts`, 4 tests):**
+    - The receiver, the worker's backoff, a refused version, the PM's load (idempotent, final once loaded), 404 and 409.
+    - An authored task from waiting to export:
+      - submission blocked while waiting;
+      - an override checked, audited, cleared, and a no-op audited;
+      - 409 after submission;
+      - the record and task_cases carry Studio's script verbatim, the clock local, and the override.
+    - A job's keys: too early, an off clock, a v4 search shape, then loaded with the scripts set aside; the job's cases with variants; expected_search exported.
+    - A version without the time layer: as before.
+  - **API (`d197-uc2-uc4-shapes`, updated):** expected_search is sent as `expected.expected_search`, and the design notes' v4 shapes fail E-032's check.
+  - **SME app (`d198-case-timeline`, 6 tests):**
+    - the timeline, with no clock input or script editor;
+    - version 1 typed as before;
+    - an override marked;
+    - still loading;
+    - moving a case to a time-layer fixture;
+    - a job's case list.
+  - **Console (`d198-case-scripts-panel`, 5 tests):**
+    - the panel loaded, waiting, refused, locked and not applying;
+    - an off-zone clock;
+    - the keys' load message;
+    - the read view's timeline and its hidden typed clock.
+  - **The append-only test (M6)** caught the new foreign key into StudioDatasetVersion. The migration now grants the id column (see Migration), and the test lists the table.
+  - **Mutation check:** 9 of 9 breaks fail a test:
+    - the pin's hash check;
+    - a typed clock kept;
+    - the v1 script exported;
+    - an override after submission;
+    - the keys' clock compare;
+    - the override's strict shape;
+    - the SME's clock input;
+    - the waiting problem;
+    - expected_search's export.
+  - **Migration:** applied on the private test database. The id grant was added afterwards and run there by itself, with the checksum brought in line. `prisma migrate status` is up to date. Prisma's diff shows nothing of D-198's; the only diffs are five older names.
+  - **Gates** (forge-v2-aml, private test database):
+    - API: 165 files, 1,715 passed, 6 skipped.
+    - Shared: 46 files, 602 passed.
+    - SME app: 28 files, 198 passed.
+    - Console: 78 files, 391 passed.
+    - `pnpm -r typecheck`: clean.
+  - **Not exercised:** Studio's real route (mocked); the screens live in a browser.
+  - **Second commit (the RL Gym's key parts):**
+    - **Shared (`d198-key-parts`, 2 tests):**
+      - the four parts are sent verbatim (a null or false too), in order, and nothing else;
+      - outputs_allowed and phases are checked: contract fields, lists, each phase's phase and clock, and a phase's outputs.
+    - **Shared (`d198-case-scripts`, updated):** expected_search's one-build shape is accepted (would_find, ids, phase, a true/false where); the design notes' shapes are still refused.
+    - **API (`d198-key-parts`, 1 test, pure):**
+      - a template whose checks carry the one build's params is accepted and kept as written;
+      - a job case sends the four parts verbatim, nothing else of its row, and no script inside expected;
+      - CF5's and CF7's checks go verbatim in the rubric and the declared scale;
+      - C2 and C3 are bound by kind, their checks left on the template.
+    - **API (`d198-case-scripts`, the job test, updated):** through the keys route to the approved export:
+      - the parts verbatim;
+      - outputs_allowed naming a non-contract field refused at load;
+      - time_layer and h04_send not sent;
+      - no script inside expected.
+    - **Console (`d198-case-scripts-panel`, updated):** the load message names the four parts sent and what stays.
+    - **Mutation check:** 9 of 9 breaks fail a test:
+      - phases not sent;
+      - h05_answer not sent;
+      - would_find refused;
+      - a true/false where refused;
+      - outputs_allowed's contract check off;
+      - a phase's clock not required;
+      - the export dropping the parts;
+      - the export sending every extra field;
+      - the load skipping the part checks.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 166 files, 1,716 passed, 6 skipped.
+      - Shared: 47 files, 604 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean. A first run caught a type gap (the sent parts typed as a plain record), fixed before these gates.
+    - **Not exercised:** the RL Gym's import of these parts (not run here); the new UC2–UC4 keys files (not delivered yet).
+  - **Third commit (Studio's route as built, and its shared schema):**
+    - **Shared (`d198-case-scripts`, 15 tests, updated):**
+      - Studio's own script is checked by the schema's rules. It takes an empty call, a delay of 0 or over 100,000, match values that are objects, a horizon without seconds or with a 3- or 12-digit fraction, field values that are null, numbers or true/false, long text, and 51 calls;
+      - a PM's override still refuses the empty call, the large delay, the long text and the 51 calls;
+      - both refuse what the schema refuses: a fraction without seconds, a match that isn't an object, an empty reply or outcome, a nested field value, a reveal without its id, and a later change that changes nothing;
+      - answer-key members are refused deep inside a match;
+      - the timeline keeps the bank's zone, `revealed_by`, and a restricted record's scope and label. It leaves out members it doesn't name, and blank ones;
+      - an empty call reads "answers from the case's records";
+      - the view shows the reveal's call, a restricted record's label, and a scope other than plain `restricted`.
+    - **API (`d198-studio-route`, 4 tests, pure):**
+      - the route, and one case_id, encoded;
+      - the service headers, and a bearer key beside them;
+      - Studio's 409 `HASH_MISMATCH`, 404, 401 and 403 come back with their status, code and message;
+      - Studio's answer as built (time_layer, the version as text or a number, a case with only its clock and timeline) is verified and kept as served;
+      - refused whole: an answer without the time layer while the manifest pins scripts, and a pinned script the schema refuses.
+    - **API (`d198-case-scripts`, updated):** the mock answers as Studio's route is built. The stored and shown timelines keep the zone, `revealed_by`, and the scope and label.
+    - **Mutation check:** 19 of 19 breaks fail a test:
+      - Studio's script: Authoring's limits applied to it, an empty call or a zero delay refused, a match value that is an object refused, an empty reply taken, a field value of any kind taken, the fraction capped at 9 digits;
+      - an override: no cap on its delay, and its delay message without the cap;
+      - the timeline: the zone, `revealed_by`, the scope or a restricted record's label dropped, and an empty call in no words;
+      - the view: a plain `restricted` scope shown; the reveal's call, a restricted record's label, or a labelled record's id not shown;
+      - the verifier checking Studio's script as strictly as an override.
+
+      One more break, the regex taking a fraction without seconds, changes nothing: the date check refuses that horizon too.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 167 files, 1,720 passed, 6 skipped.
+      - Shared: 47 files, 605 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean.
+    - **Not exercised:** Studio's real route (its build isn't deployed; the tests use the answers its build session gave); the screens in a browser.
+  - **Fourth commit (`revealed_by` as Studio built it):** Studio's build session confirmed that `revealed_by` is `{operation, after}`, not an operation id. The third commit kept it only as text, so it would have dropped every reveal.
+    - The timeline keeps a reveal that is `{operation, after}` with a case-script delay. It leaves out any other (a bare operation id, a delay with two units), and members the reveal doesn't name.
+    - The view reads "revealed 2 hours after evidence.request, at the earliest" ("right after" with no delay).
+    - A record listed twice (at a reveal's earliest time, and at its own arrival) shows two lines. Each line's key now includes its place in the list, so the two don't collide (a static render can't test that).
+    - **Tests updated:** shared `d198-case-scripts` (the reveal kept or left out, its words, the view with a record listed twice); API `d198-studio-route` and `d198-case-scripts` (Studio's shape, kept as served).
+    - **Mutation check:** 6 of 6 breaks fail a test: the reveal kept only as text (the third commit's bug), its delay not checked, its other members kept, no delay worded as "0 minutes", the reveal not worded, and "at the earliest" left out.
+    - **Gates** (forge-v2-aml, private test database):
+      - API: 167 files, 1,720 passed, 6 skipped.
+      - Shared: 47 files, 605 passed.
+      - SME app: 28 files, 198 passed.
+      - Console: 78 files, 391 passed.
+      - `pnpm -r typecheck`: clean.
+
+## Main-line benchmark integration decisions
+
 ## New RL Gym, part 2: project export and re-export (22 Nov 2026)
 
 Design: `docs/design/FORGE-RLGYM-V2-DESIGN.md` part 2. Contract read from the new RL Gym's build

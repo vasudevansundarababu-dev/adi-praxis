@@ -39,7 +39,7 @@ export async function storeTaskPackage(tx: Db | Tx, record: ApprovedTaskRecord, 
   const template = await tx.template.findUnique({ where: { id: record.templateId } });
   if (!template) return { status: 'problem', problem: { recordId: record.id, taskId: record.taskInstanceId, code: 'GENERIC_TEMPLATE_MISSING', message: 'The task’s template version was not found.' } };
   const revision = await revisionOf(tx, record);
-  const coverage = await tx.benchmarkCoverageApproval.findUnique({ where: { recordId: record.id }, select: { content: true } });
+  const coverage = await tx.benchmarkCoverageApproval.findUnique({ where: { recordId: record.id, clientId: record.clientId }, select: { content: true } });
   const approved = coverage?.content as { bindings?: unknown } | undefined;
   const bindings = approved ? BenchmarkCoverageDraft.parse(approved.bindings) : null;
   const built = buildTaskPackage({ record, template }, revision, benchmark === undefined ? await benchmarkFor(tx, record) : benchmark, await clausesFor(tx, record, template.anvilSpec), bindings?.diagnostic_checks);

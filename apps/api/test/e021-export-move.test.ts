@@ -208,7 +208,16 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(protocol.json()).not.toHaveProperty('skill_tags');
     const rubric = (await asGym(`/content/rubric/${taskId}.rubric/versions/1`)).json().body;
     const baselineProject = await readyProject(t.id);
-    const { taskId: baselineId } = await authorAndApprove(baselineProject);
+    const { taskId: baselineId, record: baselineRecord } = await authorAndApprove(baselineProject);
+    expect(await db.benchmarkCoverageDraft.findUnique({ where: { taskId } })).toMatchObject({ clientId });
+    expect(await db.benchmarkCoverageApproval.findUnique({ where: { recordId: record.id } })).toMatchObject({ clientId });
+    const otherClient = await db.client.create({ data: { name: 'Coverage tenant control' } });
+    await expect(db.benchmarkCoverageDraft.create({
+      data: { taskId: baselineId, clientId: otherClient.id, version: 1, content: {} },
+    })).rejects.toMatchObject({ code: 'P2003' });
+    await expect(db.benchmarkCoverageApproval.create({
+      data: { recordId: baselineRecord.id, clientId: otherClient.id, content: {}, sha256: 'b'.repeat(64) },
+    })).rejects.toMatchObject({ code: 'P2003' });
     const baseline = (await asGym(`/content/rubric/${baselineId}.rubric/versions/1`)).json().body;
     const { diagnostic_checks: _, criteria, critical_failures, ...rest } = rubric;
     expect({ ...rest, criteria: criteria.map(({ skill: _skill, ...row }: Record<string, unknown>) => row),

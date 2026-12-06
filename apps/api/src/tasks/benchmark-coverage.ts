@@ -150,7 +150,11 @@ export async function saveBenchmarkCoverage(tx: Tx, scope: Scope, actor: Actor, 
     return { version, sha256 };
   }
   const next = { version: version + 1, content: draft as Json };
-  await tx.benchmarkCoverageDraft.upsert({ where: { taskId: scope.taskId }, create: { taskId: scope.taskId, ...next }, update: next });
+  await tx.benchmarkCoverageDraft.upsert({
+    where: { taskId: scope.taskId, clientId: scope.clientId },
+    create: { taskId: scope.taskId, clientId: scope.clientId, ...next },
+    update: next,
+  });
   await audit({
     entityType: 'TaskInstance',
     entityId: scope.taskId,
@@ -214,7 +218,7 @@ export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskReco
     bindings: draft,
   };
   await tx.benchmarkCoverageApproval.create({
-    data: { recordId: record.id, content: content as Json, sha256: jcsSha256(content),
+    data: { recordId: record.id, clientId: record.clientId, content: content as Json, sha256: jcsSha256(content),
       ...(privateInputs.success && Object.keys(privateInputs.data).length ? { diagnosticReferences: privateInputs.data as Json } : {}),
     },
   });

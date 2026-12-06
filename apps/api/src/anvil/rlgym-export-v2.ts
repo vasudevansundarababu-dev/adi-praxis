@@ -72,7 +72,7 @@ export async function buildRlGymExportV2(
       continue;
     }
     const saved = await db.benchmarkCoverageApproval.findUnique({
-      where: { recordId: r.id },
+      where: { recordId: r.id, clientId: p.clientId },
       select: { content: true, sha256: true, diagnosticReferences: true },
     });
     const refs = CaseDiagnosticReferences.safeParse(saved?.diagnosticReferences ?? {});

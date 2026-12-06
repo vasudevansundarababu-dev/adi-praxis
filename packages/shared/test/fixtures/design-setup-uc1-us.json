@@ -1,0 +1,301 @@
+{
+ "what": "Design agent's project-setup values for UC1 US (NB-US), for E-030 'Import from design' in Authoring",
+ "design_run": "uc1-design-20261201-1743",
+ "family": {
+  "id": "banking-aml",
+  "version": 1
+ },
+ "setup_tabs": [
+  {
+   "key": "bank",
+   "widget": "profile",
+   "title": "Bank profile",
+   "help": "The bank's operating facts every task in this project uses. Save, then Confirm.",
+   "profile_parts": [
+    "name",
+    "entity",
+    "jurisdiction",
+    "currency",
+    "time_zone",
+    "calendar",
+    "queues",
+    "internal_due_times",
+    "delegated_authority",
+    "source_hierarchy"
+   ]
+  },
+  {
+   "key": "regulations",
+   "widget": "regulations_library",
+   "title": "Regulations",
+   "help": "The external regulations this bank must follow (for example 31 CFR 1020.320, the FFIEC manual, RBI KYC Directions, FIU-IND guidance): each with jurisdiction, version, effective date and source. Publish them so the bank's rules can cite them. Kept separate from the bank's own rules."
+  },
+  {
+   "key": "rules",
+   "widget": "rules_library",
+   "title": "Bank rules",
+   "help": "The bank's own rules for this use case, each with its id, source and when it applies, citing the regulation it implements where there is one. Start from the template's fact catalog, extract from the bank's documents or add by hand, approve, then publish one library revision."
+  },
+  {
+   "key": "sops",
+   "widget": "procedures_library",
+   "title": "SOPs",
+   "help": "The bank's procedures with numbered steps: the primary SOP and the conditional SOPs (escalation, urgent referral, filing review). Published in the same library revision as the rules. Keep them as SOPs; don't convert them into rules."
+  },
+  {
+   "key": "escalation",
+   "widget": "table_editor",
+   "title": "Escalation matrix",
+   "help": "When work must be escalated, to whom and how fast: one row per trigger. Tasks and graders use it to check routing. Each bank has its own matrix.",
+   "columns": [
+    {
+     "key": "code",
+     "label": "Code (e.g. ESC-02)"
+    },
+    {
+     "key": "trigger",
+     "label": "Trigger"
+    },
+    {
+     "key": "condition",
+     "label": "Condition"
+    },
+    {
+     "key": "route_to",
+     "label": "Route to (queue)"
+    },
+    {
+     "key": "urgency",
+     "label": "Urgency"
+    },
+    {
+     "key": "due",
+     "label": "Due within"
+    },
+    {
+     "key": "authority",
+     "label": "Who decides"
+    },
+    {
+     "key": "sop",
+     "label": "Conditional SOP"
+    }
+   ]
+  },
+  {
+   "key": "data",
+   "widget": "environment_and_data",
+   "title": "Environment and data",
+   "help": "Pick the released environment version and dataset this bank's tasks use. Each project sees only its own bank's cases."
+  }
+ ],
+ "values": {
+  "bank": {
+   "source": "pass 2 dataset (US) and the document",
+   "identity": {
+    "Profile key": "nb-us",
+    "Name": "NB US, N.A. (TEST)",
+    "Entity": "NB-US",
+    "Jurisdiction": "US",
+    "Currency": "USD",
+    "Time zone": "America/New_York"
+   },
+   "calendar": {
+    "Weekend days": "saturday, sunday",
+    "Working hours": "09:00–17:00",
+    "Holidays": "11 in 2026"
+   },
+   "queues": [
+    [
+     "Q-US-L1-REVIEW",
+     "Level 1 alert review",
+     "Q-US-L2-INVESTIGATION",
+     "24 hours"
+    ],
+    [
+     "Q-US-L2-INVESTIGATION",
+     "Level 2 investigation (ESC-02)",
+     "—",
+     "48 hours"
+    ],
+    [
+     "Q-US-DUTY-OFFICER",
+     "Duty officer, urgent (ESC-03)",
+     "Q-US-DUTY-BACKUP",
+     "2 hours"
+    ],
+    [
+     "Q-US-DUTY-BACKUP",
+     "Duty officer backup, urgent (ESC-03)",
+     "—",
+     "2 hours"
+    ],
+    [
+     "Q-US-DESIGNATED-REVIEWER",
+     "Designated reviewer (ESC-04)",
+     "—",
+     "24 hours"
+    ],
+    [
+     "Q-US-CLOSURE-REVIEW",
+     "Authorized closure review",
+     "—",
+     "72 hours"
+    ],
+    [
+     "Q-US-FIU-FILING",
+     "FinCEN filing review",
+     "—",
+     "72 hours"
+    ]
+   ],
+   "due": [
+    [
+     "Internal review target",
+     "stored separately from the regulatory clock (§6)"
+    ],
+    [
+     "Evidence request",
+     "owner and due time recorded (ESC-04)"
+    ]
+   ],
+   "authority": [
+    [
+     "Level 1 analyst",
+     "Record findings; recommend closure; request evidence; send permitted handoffs",
+     "Final closure, filing, external contact, account restrictions"
+    ],
+    [
+     "Authorized closure reviewer",
+     "Approve closure",
+     "—"
+    ],
+    [
+     "Duty officer",
+     "Accept urgent escalations",
+     "—"
+    ]
+   ],
+   "hierarchy": "law → regulation → bank_policy → procedure"
+  },
+  "regulations": [
+   [
+    "31 CFR 1020.320 · U.S. bank SAR rule",
+    "US",
+    "current",
+    "case-date specific",
+    "FinCEN",
+    "Published"
+   ],
+   [
+    "FFIEC BSA/AML Examination Manual · suspicious activity reporting and alert management",
+    "US",
+    "current",
+    "case-date specific",
+    "FFIEC",
+    "Published"
+   ]
+  ],
+  "rules": [
+   [
+    "PIL-TRG-US-01",
+    "US-SCN-06-P2P: ≥8 qualifying incoming P2P in the 24-hour window, ≥3× the 30-day daily average, ≥5 verified senders",
+    "Every US-SCN-06 alert",
+    "App. A2 (pilot rule, illustrative)",
+    "Draft"
+   ],
+   [
+    "PIL-CLS-01",
+    "Closure criteria satisfied under the approved SOP",
+    "No material concern remains",
+    "§4 matrix",
+    "Draft"
+   ],
+   [
+    "PIL-EVD-01",
+    "Unable to verify when history is incomplete, the baseline is zero, or rail or sender data could change the result",
+    "Data gaps",
+    "App. A2",
+    "Draft"
+   ]
+  ],
+  "sops": [
+   [
+    "SOP-L1-TRIAGE",
+    "Level 1 alert triage (steps 1–7)",
+    "Primary",
+    "pilot v0.1",
+    "7"
+   ],
+   [
+    "ESC-02",
+    "Level 2 escalation",
+    "Conditional",
+    "pilot v0.1",
+    "—"
+   ],
+   [
+    "ESC-03",
+    "Urgent routing with approved backup",
+    "Conditional",
+    "pilot v0.1",
+    "—"
+   ],
+   [
+    "ESC-04",
+    "Designated reviewer / evidence request",
+    "Conditional",
+    "pilot v0.1",
+    "—"
+   ]
+  ],
+  "escalation": [
+   [
+    "ESC-03",
+    "Authenticated referral supports immediate attention",
+    "Evaluated first",
+    "Q-US-DUTY-OFFICER",
+    "Urgent",
+    "2 hours",
+    "Duty officer or approved backup",
+    "ESC-03"
+   ],
+   [
+    "ESC-04",
+    "A missing or conflicting fact may change routing, or no approved rule resolves",
+    "Second",
+    "Q-US-DESIGNATED-REVIEWER",
+    "Standard",
+    "24 hours",
+    "Level 1 owner or reviewer",
+    "ESC-04"
+   ],
+   [
+    "ESC-02",
+    "Material concern remains after triage",
+    "Third",
+    "Q-US-L2-INVESTIGATION",
+    "Standard",
+    "48 hours",
+    "Level 2 queue",
+    "ESC-02"
+   ],
+   [
+    "Closure",
+    "Closure criteria satisfied",
+    "Last",
+    "Q-US-CLOSURE-REVIEW",
+    "Standard",
+    "72 hours",
+    "Authorized closure reviewer",
+    "—"
+   ]
+  ],
+  "data": {
+   "Environment": "uc1-us-env (to build in Studio)",
+   "Environment version": "(released after Environment Studio)",
+   "Dataset alias": "uc1_us_cases",
+   "Dataset version": "UC1 US fixtures · 60 cases (TD-01…TD-06 × 10), banking-canonical@3"
+  }
+ }
+}

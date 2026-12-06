@@ -151,6 +151,9 @@ interface LlamaJob {
   usage?: { credits?: number | null; extract_credits?: number | null; parse_credits?: number | null } | null;
 }
 
+/** A field path such as rules.26.requirement or rules.3.conditionText (never words from a document). */
+export const FIELD_PATH = /^[A-Za-z_]+(\.\d+)?(\.[A-Za-z_]+)+$/;
+
 /** Maps a LlamaExtract job (with expand=extract_metadata,usage) to canonical candidates. */
 export function normaliseLlama(raw: LlamaJob): ProviderResult {
   const rules = Array.isArray(raw.extract_result?.rules) ? raw.extract_result!.rules : [];
@@ -163,6 +166,9 @@ export function normaliseLlama(raw: LlamaJob): ProviderResult {
     const add = (field: string, path: string) => {
       for (const c of m[field]?.citation ?? []) {
         if (typeof c.matching_text !== 'string' || !c.matching_text.trim()) continue;
+        // Owner, 27 Nov 2026: LlamaExtract sometimes returns the field's path ("rules.26.requirement") as the matching
+        // text; that is not a quote, so it is skipped and the rule's own sourceQuote is used instead.
+        if (FIELD_PATH.test(c.matching_text.trim())) continue;
         citations.push({ fieldPath: path, role: field === 'exceptions' ? 'exception' : field === 'conditionText' ? 'qualifies' : 'supports', quote: c.matching_text.slice(0, 4000), page: Number.isInteger(c.page) && c.page! > 0 ? c.page! : null, chunkId: null, lineStart: null, lineEnd: null, confidence: typeof m[field]?.confidence === 'number' ? m[field]!.confidence! : null });
       }
     };

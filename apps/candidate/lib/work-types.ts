@@ -54,6 +54,8 @@ export interface TaskView extends TaskSummary {
     workflow: string;
     /** The template version's chosen form (null = the workflow default). */
     profileId?: string | null;
+    /** The tools a procedure step (S5) may name: the step Tool is a dropdown of these. Null when none are declared. */
+    stepTools?: { id: string; label: string }[] | null;
     /** The chosen form, sent by the server (uploaded forms are not built into the app). */
     profile?: import('@praxis/shared').TemplateProfile | null;
     domain: string;
@@ -71,10 +73,17 @@ export interface TaskView extends TaskSummary {
   /** Anvil export readiness of a template-profile task, compiled at submission. */
   exportStatus?: ExportStatusView | null;
   readOnly: boolean;
+  /** D-194: a job task (its cases are the queue): how many cases the Admin's case keys hold. Null: a task with a fixed case. */
+  jobCases?: { count: number; cases?: { caseId: string; variant?: string }[] } | null;
+  /** D-198: a PM's script for a case of this task (by task case id), which the agent gets in place of the dataset's. */
+  caseScriptOverrides?: Record<string, { script: unknown; at: string }> | null;
   /** Rubric editor, S4 policy picker and SME form wording (RUBRIC_RECOMMENDATIONS_ENABLED; off by default). */
   formV2?: boolean;
   /** FIELD_SUGGESTIONS_ENABLED: suggested text, field origin and section confirmation. */
   fieldSuggestions?: boolean;
+  /** E-021: the template's form when it declares sections by kind, and what the project offers the task to link to. */
+  sectionsForm?: import('@praxis/shared').TemplateProfileV2 | null;
+  taskContext?: import('@praxis/shared').TaskContextV2 | null;
   review: { decision: string; comments: { section: string; text: string }[]; notes: string | null; rejectReason: string | null; at: string } | null;
 }
 
@@ -89,6 +98,8 @@ export interface CheckResult {
   checks: TaskCheck[];
   flags: DataFlag[];
   similar: { brief: string | null; score: number; flagged: boolean }[];
+  /** D-164: present when the duplicate check could not run; the other checks still did. */
+  similarityUnavailable?: string;
 }
 
 export const TASK_STATUS: Record<TaskSummary['status'], string> = {

@@ -84,9 +84,9 @@ export async function runCandidateCommandPrepared<P, T>(
 }
 
 /**
- * A staff command with a slow step outside the database transaction (new RL Gym export: the RL Gym fetches packages
- * from ADI Forge during the call, so they must be committed first). `prepare` runs after the idempotency check (a
- * replay never repeats it); the handler then records the outcome in a short transaction, with the same guarantees.
+ * A staff command with a slow step outside the database transaction (RL Gym export and decisions, Studio inbox: the
+ * other product is called after the idempotency check, so a replay never repeats it). The handler then records the
+ * outcome in a short transaction, with the same guarantees.
  */
 export async function runCommandPrepared<P, T>(
   db: Db,

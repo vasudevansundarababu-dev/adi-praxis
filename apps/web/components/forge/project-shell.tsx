@@ -2,7 +2,7 @@ import { CANCELLABLE_STATUSES, type ProjectDto } from '@praxis/shared';
 import Link from 'next/link';
 import { CancelProjectButton } from '@/components/projects/cancel-button';
 import { PauseResumeButton } from '@/components/projects/pause-resume';
-import { ProjectStatusBadge } from '@/components/projects/project-status';
+import { ProjectStatusBadge, TestProjectBadge } from '@/components/projects/project-status';
 import { PROJECT_TABS, tabHref, type ProjectTab } from '@/lib/forge-console';
 
 export const TH = 'px-4 py-2.5 text-xs font-semibold text-fg-muted';
@@ -33,6 +33,11 @@ export function ForgeProjectShell({
         <span className="mt-1.5">
           <ProjectStatusBadge status={p.status} />
         </span>
+        {p.testOnly && (
+          <span className="mt-1.5">
+            <TestProjectBadge />
+          </span>
+        )}
         <div className="ml-auto flex flex-wrap items-start gap-2 [&>div]:mt-0">
           {(p.status === 'IN_PROGRESS' || p.status === 'PAUSED') && <PauseResumeButton projectId={p.id} paused={p.status === 'PAUSED'} />}
           {CANCELLABLE_STATUSES.includes(p.status) && <CancelProjectButton projectId={p.id} />}
@@ -40,7 +45,7 @@ export function ForgeProjectShell({
       </div>
       {p.description && <p className="mt-1.5 max-w-3xl text-fg-muted">{p.description}</p>}
       <nav aria-label="Project" className="mt-7 mb-6 flex gap-1 overflow-x-auto border-b border-hairline">
-        {PROJECT_TABS.map((t) => {
+        {PROJECT_TABS.filter((t) => t.key !== 'setup' || counts.setup !== undefined).map((t) => {
           const on = t.key === tab;
           return (
             <Link

@@ -86,13 +86,24 @@ export function resolveCitation(c: CandidateCitation, doc: { text: string; pages
  * Finds a quote in text and returns its exact [start, end) offsets in the original text. Tolerant only of spacing
  * (runs of whitespace, spaces a provider adds around punctuation), typographic quotes and dashes, letter case, and
  * Markdown emphasis or code marks (*, _, `) around words. Every word and punctuation mark must still be there, in order:
- * a quote that is not in the document stays a mismatch (PR-R02).
+ * a quote that is not in the document stays a mismatch (PR-R02). Marks that join two words with no space between them
+ * (America/New_York, snake_case) are part of the wording: the document must hold the same marks there, or the same
+ * marks escaped (New\_York in Markdown), so the quote is found however its lines are broken (D-188).
  */
 export function findSpan(text: string, quote: string): [number, number] | null {
   const exact = text.indexOf(quote);
   if (exact >= 0) return [exact, exact + quote.length];
   const parts = quote.normalize('NFKC').trim().match(/\s+|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) ?? [];
-  const tokens = parts.filter((p) => !/^\s+$/.test(p) && !/^[*_`]$/.test(p)).map((t) => ({ t, word: /[\p{L}\p{N}]/u.test(t) }));
+  // Each word or punctuation mark, with what the quote has between it and the one before: spacing and Markdown marks.
+  const tokens: { t: string; word: boolean; gap: string }[] = [];
+  let gap = '';
+  for (const p of parts) {
+    if (/^\s+$/.test(p) || /^[*_`]$/.test(p)) gap += p;
+    else {
+      tokens.push({ t: p, word: /[\p{L}\p{N}]/u.test(p), gap });
+      gap = '';
+    }
+  }
   if (!tokens.length || tokens.length > 800) return null;
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['\u2018\u2019]/g, "['\u2018\u2019]").replace(/["\u201C\u201D]/g, '["\u201C\u201D]').replace(/[-\u2013\u2014]/g, '[-\u2013\u2014]');
   const MARKS = '[*_`]*';
@@ -100,8 +111,10 @@ export function findSpan(text: string, quote: string): [number, number] | null {
   for (let i = 1; i < tokens.length; i++) {
     const a = tokens[i - 1]!;
     const b = tokens[i]!;
-    // Two words the quote separates must stay separate words; next to punctuation, spacing is free.
-    re += (a.word && b.word ? `${MARKS}\\s+${MARKS}` : '[\\s*_`]*') + esc(b.t);
+    // Next to punctuation, spacing is free. Two words the quote separates must stay separate words; two words it joins
+    // with marks only (New_York) stay joined by the same marks.
+    const join = !(a.word && b.word) ? '[\\s*_`]*' : /\s/.test(b.gap) ? `${MARKS}\\s+${MARKS}` : [...b.gap].map((m) => `\\\\?${esc(m)}`).join('');
+    re += join + esc(b.t);
   }
   const m = new RegExp(re, 'iu').exec(text.normalize('NFKC'));
   return m ? [m.index, m.index + m[0].length] : null;

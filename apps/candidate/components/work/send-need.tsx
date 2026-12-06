@@ -1,6 +1,6 @@
 'use client';
 
-import { NEED_KIND_LABEL, NEED_KINDS, type NeedDto, type NeedKind } from '@praxis/shared';
+import { NEED_KIND_LABEL, LEGACY_NEED_KINDS, type NeedDto, type NeedKind } from '@praxis/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { call } from '@/lib/client';
 
@@ -24,7 +24,7 @@ export function SendNeed({ taskId, readOnly }: { taskId: string; readOnly: boole
   const [message, setMessage] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
 
   const load = useCallback(async () => {
-    const r = await call<{ items: NeedDto[] }>('GET', `/me/tasks/${taskId}/needs`);
+    const r = await call<{ items: NeedDto[] }>('GET', `/me/tasks/${taskId}/legacy-needs`);
     if (r.ok && r.data) setItems(r.data.items);
   }, [taskId]);
   useEffect(() => void load(), [load]);
@@ -33,7 +33,7 @@ export function SendNeed({ taskId, readOnly }: { taskId: string; readOnly: boole
     e.preventDefault();
     setPending(true);
     setMessage(null);
-    const r = await call<NeedDto>('POST', `/me/tasks/${taskId}/needs`, { kind, note });
+    const r = await call<NeedDto>('POST', `/me/tasks/${taskId}/legacy-needs`, { kind, note });
     setPending(false);
     if (!r.ok) return setMessage({ kind: 'error', text: r.error ?? 'Could not send it.' });
     setMessage({ kind: 'ok', text: 'Sent to your project manager. You can keep working on your task.' });
@@ -66,7 +66,7 @@ export function SendNeed({ taskId, readOnly }: { taskId: string; readOnly: boole
             <fieldset>
               <legend className="font-medium">What does the task need?</legend>
               <div className="mt-1 flex flex-wrap gap-4">
-                {NEED_KINDS.map((k) => (
+                {LEGACY_NEED_KINDS.map((k) => (
                   <label key={k} className="inline-flex items-center gap-1.5">
                     <input type="radio" name="need-kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
                     {NEED_KIND_LABEL[k]}

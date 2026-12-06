@@ -8,15 +8,15 @@ import { z } from 'zod';
  * sends the request.
  */
 
-export const NEED_KINDS = ['more_data', 'new_case_kind'] as const;
-export type NeedKind = (typeof NEED_KINDS)[number];
+export const LEGACY_NEED_KINDS = ['more_data', 'new_case_kind'] as const;
+export type NeedKind = (typeof LEGACY_NEED_KINDS)[number];
 export const NEED_KIND_LABEL: Record<NeedKind, string> = { more_data: 'More data', new_case_kind: 'New edge case' };
 
-export const RaiseNeedRequest = z.object({ kind: z.enum(NEED_KINDS), note: z.string().trim().min(1, 'Say what is needed.').max(2000) }).strict();
-export type RaiseNeedRequest = z.infer<typeof RaiseNeedRequest>;
+export const LegacyRaiseNeedRequest = z.object({ kind: z.enum(LEGACY_NEED_KINDS), note: z.string().trim().min(1, 'Say what is needed.').max(2000) }).strict();
+export type LegacyRaiseNeedRequest = z.infer<typeof LegacyRaiseNeedRequest>;
 
 /** Console: the same, optionally about one task and from a Benchmark review item. */
-export const StaffNeedRequest = RaiseNeedRequest.extend({ taskId: z.string().uuid().optional(), source: z.object({ batchId: z.string().max(200), itemId: z.string().max(200) }).strict().optional() }).strict();
+export const StaffNeedRequest = LegacyRaiseNeedRequest.extend({ taskId: z.string().uuid().optional(), source: z.object({ batchId: z.string().max(200), itemId: z.string().max(200) }).strict().optional() }).strict();
 export type StaffNeedRequest = z.infer<typeof StaffNeedRequest>;
 
 export const SendNeedsRequest = z
@@ -30,19 +30,19 @@ export type SendNeedsRequest = z.infer<typeof SendNeedsRequest>;
 
 export const CloseNeedRequest = z.object({ reason: z.string().trim().min(1, 'Say why.').max(2000) }).strict();
 
-export const NEED_STATES = ['open', 'sent', 'rejected', 'resolved'] as const;
-export type NeedState = (typeof NEED_STATES)[number];
+export const LEGACY_NEED_STATES = ['open', 'sent', 'rejected', 'resolved'] as const;
+export type NeedState = (typeof LEGACY_NEED_STATES)[number];
 
 export const NeedDto = z.object({
   id: z.string().uuid(),
   projectId: z.string().uuid(),
   taskId: z.string().uuid().nullable(),
-  kind: z.enum(NEED_KINDS),
+  kind: z.enum(LEGACY_NEED_KINDS),
   note: z.string(),
   raisedBy: z.enum(['AUTHOR', 'REVIEWER', 'PM']),
   raisedByName: z.string().nullable(),
   createdAt: z.string(),
-  state: z.enum(NEED_STATES),
+  state: z.enum(LEGACY_NEED_STATES),
   /** Studio's inbox item, once sent. Its later status is not visible here yet. */
   studioItemId: z.string().nullable(),
   closedReason: z.string().nullable(),

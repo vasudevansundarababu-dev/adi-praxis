@@ -3,6 +3,7 @@
 import { ACTOR_LABEL, CLASSIFICATION_LABEL, MARKING_LABEL, annotationText, type AnnotationFlag, type PolicyRuleBody, type RuleAnnotation, type ScopeList } from '@praxis/shared';
 import { usePagedRows } from '@praxis/shared/ui/use-page';
 import { useRouter } from 'next/navigation';
+import { originLabel } from './origin-logic';
 import { useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
@@ -10,7 +11,10 @@ import { setRuleApplied, type ApplyTarget } from './apply-rule';
 import { locatorText } from './locator';
 import { RuleReview } from './rule-review';
 import { AnnotationEditor } from './annotation-editor';
+import { LibraryRuleDetail } from './rule-library-view';
+import type { LibraryRuleView } from './rule-library-logic';
 import { sourceLabel, type AnnotationSource, type PendingSuggestion } from './annotation-logic';
+import { ShortHash } from '@/components/hash';
 
 export interface AnnotationRevision {
   id: string;
@@ -51,6 +55,22 @@ export interface RuleDetailData {
   annotationHistory?: AnnotationRevision[];
   applicationTypeOptions?: string[];
   projectRuleKeys?: string[];
+  /** D-091: 'review_queue' projects approve in the review queue only (no tick here). */
+  approvalRoute?: 'review_queue' | 'apply_tick';
+  /** The review queue's flags and next action for the current version (review_queue projects). */
+  queueFlags?: Array<{ code: string; message: string }>;
+  nextAction?: { code: string; label: string; focus: string | null } | null;
+  /** D-094: what the policy library uses (review_queue projects only): the condition in plain words, its facts, the in-force date. */
+  library?: LibraryRuleView | null;
+  /** Owner, 27 Nov 2026: the rule page's aids (switches) and the answers to its open questions (review_queue projects). */
+  aids?: import('./answer-logic').RuleAids;
+  answers?: import('./answer-logic').AnswerDto[];
+  /** What backs each line of an approved version (owner, 27 Nov 2026). */
+  backing?: Record<string, { basis: string; byName?: string; at?: string; clarification?: string }> | null;
+  /** Owner, 27 Nov 2026: "What the AI understood" for this exact version (one-rule review screen), when the AI pass ran. */
+  /** E-012 §3.4: what the rule check fixed on this version, in plain words ("Fixed for you"). */
+  checkFixes?: string[];
+  understanding?: { lines: { appliesTo: string; requires: string; exceptions: string; where: string }; spans: { field: string; quote: string; found: boolean }[]; always: boolean; questions: string[]; model: string; at: string } | null;
 }
 
 const scope = (s: ScopeList) => (s.kind === 'all' ? 'All' : s.kind === 'listed' ? s.items.join(', ') || 'None listed' : 'Unknown');
@@ -122,6 +142,13 @@ const List = ({ items }: { items: string[] }) => (
 
 /** The rule page (PRD PR-M07): every field, formatted; evidence; history; Apply to project and Define with AI. */
 export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailData }) {
+  // D-094: a KYC Judgment (policy-library) project shows only what the library and the run use.
+  if (d.approvalRoute === 'review_queue') return <LibraryRuleDetail projectId={projectId} d={d} />;
+  return <LegacyRuleDetail projectId={projectId} d={d} />;
+}
+
+/** The rule page of every other project, unchanged. */
+function LegacyRuleDetail({ projectId, d }: { projectId: string; d: RuleDetailData }) {
   const router = useRouter();
   const [stage, setStage] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ target: ApplyTarget; problems: string[] } | null>(null);
@@ -131,6 +158,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
   const b = d.body;
   const a = b.applicability;
   const target: ApplyTarget = { ruleId: d.ruleId, contentHash: d.contentHash, definitionProblems: d.definitionProblems, evidenceProblems: d.evidenceProblems };
+  const queueRoute = d.approvalRoute === 'review_queue';
 
   async function apply(applied: boolean, accept = false, t: ApplyTarget = target) {
     setMsg(null);
@@ -161,18 +189,52 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
         </h2>
         <div className="flex flex-wrap items-center gap-4">
           <span className={`rounded px-2 py-0.5 ${d.applied ? 'bg-success/15 text-success' : d.state === 'EXCLUDED' ? 'bg-bg text-fg-muted' : 'bg-warning/15 text-warning'}`}>{STATE[d.state]}</span>
-          <span>
+          <span hidden={queueRoute}>
             Mandatory marking: <strong>{d.annotation ? MARKING_LABEL[d.annotation.marking] : 'Not annotated'}</strong> <span className="text-xs text-fg-muted">({sourceLabel({ ruleKey: d.ruleKey, annotation: d.annotation, annotationSource: d.annotationSource })})</span>
           </span>
           <span className="text-fg-muted">
-            Version {d.version} · {ORIGIN[d.origin] ?? d.origin}
+            Version {d.version} · {originLabel(d.origin, ORIGIN)}
             {d.reviewedAt && ` · applied ${day(d.reviewedAt)}`}
           </span>
         </div>
+        {queueRoute && (
+          <div className="mt-3" data-queue-status>
+            {d.applied ? (
+              <p>Approved in the review queue{d.reviewedAt ? ` on ${day(d.reviewedAt)}` : ''}. Editing it makes a new draft that goes back to the queue.</p>
+            ) : d.nextAction?.code === 'ready' ? (
+              <p className="text-success">
+                Ready to confirm.{' '}
+                <a className="text-link hover:underline" href={`/projects/${projectId}/policy#review-queue`}>
+                  Confirm it in the review queue
+                </a>
+                .
+              </p>
+            ) : (
+              <>
+                <p>
+                  Next action: <strong>{d.nextAction?.label ?? 'Review this rule'}</strong>. When nothing is left below, the rule reads “Ready to confirm” and you approve it in the{' '}
+                  <a className="text-link hover:underline" href={`/projects/${projectId}/policy#review-queue`}>
+                    review queue
+                  </a>
+                  .
+                </p>
+                {(d.queueFlags ?? []).length > 0 && (
+                  <ul className="mt-1 list-disc pl-5 text-xs text-warning" aria-label="Still to do" data-focus="question" tabIndex={-1}>
+                    {d.queueFlags!.map((f) => (
+                      <li key={f.code}>{f.message}</li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-2 font-medium">
-            <input type="checkbox" checked={d.applied} disabled={!!stage} onChange={(e) => void apply(e.target.checked)} /> Apply to project
-          </label>
+          {!queueRoute && (
+            <label className="inline-flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={d.applied} disabled={!!stage} onChange={(e) => void apply(e.target.checked)} /> Apply to project
+            </label>
+          )}
           {!d.applied && (
             <button type="button" className="btn btn-secondary disabled:opacity-50" disabled={!!stage} onClick={define}>
               Define with AI
@@ -184,7 +246,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
             </span>
           )}
         </div>
-        <p className="mt-1 text-xs text-fg-muted">Your tick is the review; no further approval is needed. The assistant only drafts fields and never ticks a rule.</p>
+        <p className="mt-1 text-xs text-fg-muted">{queueRoute ? 'Your confirm in the review queue is the approval. The assistant only drafts fields and never approves a rule.' : 'Your tick is the review; no further approval is needed. The assistant only drafts fields and never ticks a rule.'}</p>
         {d.excludeReason && <p className="mt-1 text-fg-muted">Excluded: {d.excludeReason}</p>}
         {confirm && (
           <div role="alertdialog" aria-labelledby="rd-confirm" className="mt-3 rounded border border-warning/40 bg-warning/10 p-3">
@@ -225,7 +287,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
           Annotation
         </h2>
         <p className="text-xs text-fg-muted">
-          {d.annotation ? `${sourceLabel({ ruleKey: d.ruleKey, annotation: d.annotation, annotationSource: d.annotationSource })}. ` : ''}AI annotations are suggestions; your edit and your Apply tick are the decision. Extraction is not approval or legal validation.
+          {d.annotation ? `${sourceLabel({ ruleKey: d.ruleKey, annotation: d.annotation, annotationSource: d.annotationSource })}. ` : ''}AI annotations are suggestions; {queueRoute ? 'your edit and your confirm in the review queue are the decision' : 'your edit and your Apply tick are the decision'}. Extraction is not approval or legal validation.
         </p>
         {(d.flags ?? []).length > 0 && (
           <ul className="mt-2 space-y-0.5 text-xs text-warning" aria-label="Flags">
@@ -369,7 +431,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
               <li key={c.id} className="rounded bg-bg p-3">
                 <blockquote className="border-l-2 border-line pl-2">{c.quote}</blockquote>
                 <p className="mt-1 text-xs text-fg-muted">
-                  Supports <code>{c.fieldPath}</code> · {c.document} v{c.documentVersion} · {locatorText(c.locator)} · <span title={c.sha256}>sha {c.sha256.slice(0, 8)}</span> ·{' '}
+                  Supports <code>{c.fieldPath}</code> · {c.document} v{c.documentVersion} · {locatorText(c.locator)} · <ShortHash value={c.sha256} length={8} label="document SHA-256" /> ·{' '}
                   <a className="text-link hover:underline" href={`/api/v1/projects/${projectId}/policy/document-versions/${c.documentVersionId}/file`}>
                     open document
                   </a>
@@ -401,7 +463,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
               <tr key={h.id} className="border-t border-line">
                 <td className="py-1">v{h.version}</td>
                 <td>{STATE[h.state as RuleDetailData['state']] ?? h.state}</td>
-                <td>{(h.origin && ORIGIN[h.origin]) ?? h.origin ?? '—'}</td>
+                <td>{originLabel(h.origin, ORIGIN)}</td>
                 <td>{day(h.createdAt)}</td>
               </tr>
             ))}
@@ -446,7 +508,7 @@ export function RuleDetail({ projectId, d }: { projectId: string; d: RuleDetailD
 
       <details className="card p-4">
         <summary className="cursor-pointer font-semibold">Edit fields and quotes</summary>
-        <p className="mt-1 text-xs text-fg-muted">{d.applied ? 'This rule is applied; saving an edit creates a new draft version that you tick again.' : 'Save your changes, then tick Apply to project.'}</p>
+        <p className="mt-1 text-xs text-fg-muted">{queueRoute ? (d.applied ? 'This rule is approved; saving an edit creates a new draft that goes back to the review queue.' : 'Save your changes; the review queue then shows what is left, or “Ready to confirm”.') : d.applied ? 'This rule is applied; saving an edit creates a new draft version that you tick again.' : 'Save your changes, then tick Apply to project.'}</p>
         <div className="mt-3">
           <RuleReview key={d.versionId} projectId={projectId} versionId={d.versionId} editOnly />
         </div>

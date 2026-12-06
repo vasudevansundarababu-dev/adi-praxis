@@ -33,7 +33,6 @@ import {
 import { navGroupsFor } from '@/lib/nav';
 import { a11yProblems } from './a11y';
 import { project, text } from './helpers';
-import type { ExportState } from '@/components/projects/export-panel';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }), notFound: () => { throw new Error('NOT_FOUND'); } }));
 
@@ -76,7 +75,7 @@ const PEOPLE: ProjectPersonDto[] = [
   person({ tasks: [{ taskId: T(1), label: TASKS[0]!.label, status: 'ACCEPTED' }, { taskId: T(2), label: TASKS[1]!.label, status: 'SUBMITTED' }] }),
   person({ sourcedPersonId: '00000000-0000-4000-8000-000000000202', firstName: 'Jamie', lastName: 'Okafor', email: 'jamie@gmail.test', role: 'REVIEWER' }),
 ];
-const EXPORT: ExportState = { canExport: false, reason: 'RL Gym isn’t connected yet.', connected: false, rlgymTemplate: null, exported: false, tasks: [{ recordId: '00000000-0000-4000-8000-000000000301', taskId: T(1), title: 'CA', approvedAt: '2026-11-15T11:00:00.000Z', revision: 1, inRlGym: false }], runs: [] };
+const EXPORT = { canValidate: true, canExport: false, reason: 'Export opens when all 5 tasks are approved (1 of 5 now).', validator: { name: 'praxis-precheck', version: '1', isAnvil: false }, tasks: [{ recordId: '00000000-0000-4000-8000-000000000301', taskId: T(1), title: 'CA', approvedAt: '2026-11-15T10:00:00.000Z' }], runs: [] };
 const P = project({ id: PID, name: 'KYC-Of US bank Chicago', status: 'IN_PROGRESS', description: 'KYC workflow for a Chicago bank.', requiredWorkers: 2 });
 
 beforeEach(() => {
@@ -159,8 +158,8 @@ describe('Tasks tab', () => {
     expect(text(m)).not.toMatch(/Assign SME…[^]*Jamie Okafor/);
     expect(m).toContain(`href="/projects/${PID}/tasks/${T(2)}/review"`);
     expect(text(m)).toContain('Your decision');
-    expect(text(m)).toContain('Export for benchmark');
-    expect(text(m)).toContain('RL Gym isn’t connected yet, so export is off.');
+    expect(text(m)).toContain('Export to RL Gym');
+    expect(text(m)).toContain('Export opens when all 5 tasks are approved (1 of 5 now).');
     expect(a11yProblems(m)).toEqual([]);
   });
 });
@@ -182,7 +181,7 @@ describe('Dashboard and Resource assignments tabs', () => {
     expect(nextStep({ ...base, smesAssigned: 1, tasks: noDecision })).toMatchObject({ text: '1 more expert is needed (1 of 2 assigned).', href: `/projects/${PID}/assign` });
     expect(nextStep({ ...base, tasks: noDecision }).text).toBe('2 tasks have no author yet.');
     expect(nextStep({ ...base, tasks: TASKS.map((t) => ({ ...t, status: 'ACCEPTED', canDecide: false })) }).text).toBe('All 5 tasks are approved.');
-    expect(exportStatusLine(EXPORT)).toBe('Not connected · RL Gym isn’t connected yet');
+    expect(exportStatusLine(EXPORT)).toBe('Not exported · opens when all 5 tasks are approved (1 of 5 now)');
   });
 
   it('Dashboard: summary cards, Next step, coverage by state and project details with route, reviewers and export', () => {
@@ -211,7 +210,7 @@ describe('Dashboard and Resource assignments tabs', () => {
     expect(m.match(/data-coverage-row/g)).toHaveLength(5);
     expect(t).toContain('Review route Author → PM/Admin · chosen at project creation, read-only');
     expect(t).toContain('Reviewers Not used: this project&#x27;s review route has no Reviewer step');
-    expect(t).toContain('Export to RL Gym Not connected · RL Gym isn’t connected yet');
+    expect(t).toContain('Export to RL Gym Not exported · opens when all 5 tasks are approved (1 of 5 now)');
     expect(t).toContain('Required workers 2');
     expect(t.indexOf('Export to RL Gym')).toBeLessThan(t.indexOf('Submitted —'));
     const two = text(renderToStaticMarkup(<ForgeDashboardTab project={P} reviewRoute="SME_EXPERT_PM" requiredWorkers={2} tasks={TASKS} people={PEOPLE} dashboard={null} ruleSet={null} exportState={null} attributes={[]} jobDescriptions={[]} />));
@@ -384,18 +383,41 @@ describe('Task page decision box', () => {
     expect(open).not.toContain('Joint checking');
   });
 
-  it('an approved task shows the decision and, once exported and not blocked, In RL Gym (no Validate card)', () => {
+  it('an approved task shows the decision and the Validate card with the latest result', () => {
     const reviews = [{ id: 'r1', by: 'Platform Admin', decision: 'ACCEPT', stage: null, comments: [], notes: null, rejectReason: null, version: 1, at: '2026-11-15T11:00:00.000Z' }];
-    const m = renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, reviews })} people={PEOPLE} exportState={EXPORT} />);
+    const run = { id: 'v1', projectId: PID, kind: 'VALIDATE' as const, validator: 'praxis-precheck', validatorVersion: '1', results: [{ recordId: EXPORT.tasks[0]!.recordId, taskId: T(1), title: 'CA', status: 'valid' as const, issues: [] }], counts: { valid: 1, needsFix: 0, notValidated: 0 }, requestedById: 'u1', createdAt: '2026-11-15T11:02:00.000Z', downloadPath: null, anvil: null };
+    const m = renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, reviews })} people={PEOPLE} exportState={{ ...EXPORT, runs: [run] }} />);
     const t = text(m);
     expect(t).toContain('Approved on 15 Nov 2026 by Platform Admin. Added to the approved dataset.');
-    expect(m).not.toContain('data-validate');
-    expect(m).not.toContain('data-in-rlgym');
+    expect(m).toContain('data-validate');
+    expect(t).toContain('Validate Valid 2026-11-15 11:02 · 0 fixes');
     expect(t).toContain('PM/Admin Platform Admin Approved 15 Nov 2026');
     expect(m).not.toContain('data-decision-box');
-    const sent = renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, reviews })} people={PEOPLE} exportState={{ ...EXPORT, connected: true, exported: true, tasks: [{ ...EXPORT.tasks[0]!, inRlGym: true }] }} />);
-    expect(sent).toContain('data-in-rlgym');
-    expect(text(sent)).toContain('In RL Gym');
+  });
+
+  it('Send back for rework (owner, 23 Nov 2026): an approved task offers it to the PM/Admin, with what happens to the approved version', () => {
+    const m = renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, canSendBack: true })} people={PEOPLE} exportState={EXPORT} />);
+    const t = text(m);
+    expect(m).toContain('data-send-back');
+    expect(t).toContain('Send back for rework');
+    expect(t).toContain('The approved version stays in the dataset as it is');
+    expect(a11yProblems(m)).toEqual([]);
+    // Not offered on a task that is not approved, or to its author.
+    expect(renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, canSendBack: false })} people={PEOPLE} exportState={EXPORT} />)).not.toContain('data-send-back');
+    expect(renderToStaticMarkup(<ForgeTaskPage code="TSK-002" view={view()} people={PEOPLE} exportState={EXPORT} />)).not.toContain('data-send-back');
+  });
+
+  it('Correct this approved task (owner, 24 Nov 2026): a PM/Admin small fix without an SME; fields listed by section; lines for lists', async () => {
+    const { correctableFields } = await import('@/components/forge/task-page');
+    const out = { sections: { S3: { tools: ['application.read'], environment: 'golden_kyc_openenv' }, S1: { title: 'Custodial KYC' }, S5: { steps: [{ tool: 'recommend' }] } } };
+    expect(correctableFields(out).map((f) => [f.section, f.field, f.kind])).toEqual([['S1', 'title', 'text'], ['S3', 'tools', 'lines'], ['S3', 'environment', 'text'], ['S5', 'steps', 'json']]);
+    const m = renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, canCorrect: true, output: out })} people={PEOPLE} exportState={EXPORT} />);
+    const t = text(m);
+    expect(m).toContain('data-correct');
+    expect(t).toContain('Correct this approved task');
+    expect(t).toContain('the earlier approved version is kept');
+    expect(a11yProblems(m)).toEqual([]);
+    expect(renderToStaticMarkup(<ForgeTaskPage code="TSK-001" view={view({ taskId: T(1), status: 'ACCEPTED', canDecide: false, canCorrect: false, output: out })} people={PEOPLE} exportState={EXPORT} />)).not.toContain('data-correct');
   });
 
   it('trail on the Reviewer route: Author → Reviewer → PM/Admin', () => {
@@ -419,18 +441,30 @@ describe('Task page decision box', () => {
 
 describe('Menus and Admin → Candidate app sign-in', () => {
   const keys = (g: ReturnType<typeof navGroupsFor>) => g.map((x) => x.key);
-  it('with the new flow on the menu is Home, Projects, Sourcing, Admin, Tutorials; Certification, Partners and Payments are always hidden', () => {
-    expect(keys(navGroupsFor(['ADMIN'], true, true))).toEqual(['home', 'projects', 'sourcing', 'admin', 'tutorials']);
+  it('Tutorials is in the menu only while TUTORIALS_ENABLED is on (owner, 27 Nov 2026)', () => {
+    vi.stubEnv('TUTORIALS_ENABLED', '');
+    expect(keys(navGroupsFor(['ADMIN'], true, true))).toEqual(['home', 'projects', 'templates', 'sourcing', 'admin']);
+    expect(keys(navGroupsFor(['REVIEWER'], false, true))).toEqual(['home']);
+    vi.stubEnv('TUTORIALS_ENABLED', 'true');
+    expect(keys(navGroupsFor(['ADMIN'], true, true))).toContain('tutorials');
+    vi.unstubAllEnvs();
+  });
+
+  it('with the new flow on the menu is Home, Projects, Templates (D-024), Sourcing, Admin, Tutorials; Certification, Partners and Payments are always hidden', () => {
+    vi.stubEnv('TUTORIALS_ENABLED', 'true');
+    expect(keys(navGroupsFor(['ADMIN'], true, true))).toEqual(['home', 'projects', 'templates', 'sourcing', 'admin', 'tutorials']);
     const projects = navGroupsFor(['ADMIN', 'PM'], true, true).find((g) => g.key === 'projects')!;
-    expect(projects.items.map((i) => i.label)).toEqual(['Projects', 'Templates', 'Approved exports']);
+    expect(projects.items.map((i) => i.label)).toEqual(['Projects', 'Approved exports']);
+    expect(navGroupsFor(['PM'], true, true).find((g) => g.key === 'templates')!.items.map((i) => i.href)).toEqual(['/templates']);
     // Owner, 15 Nov: Certification, Partners and Payments are hidden from the menu with the flow on or off.
-    expect(keys(navGroupsFor(['ADMIN'], true, false))).toEqual(['home', 'projects', 'sourcing', 'reviews', 'admin', 'tutorials']);
+    expect(keys(navGroupsFor(['ADMIN'], true, false))).toEqual(['home', 'projects', 'templates', 'sourcing', 'reviews', 'admin', 'tutorials']);
     for (const flow of [true, false]) for (const k of ['certification', 'partners', 'payments']) expect(keys(navGroupsFor(['FINANCE', 'ADMIN', 'PM', 'REVIEWER'], true, flow))).not.toContain(k);
     expect(navGroupsFor(['ADMIN'], false, false).find((g) => g.key === 'admin')!.items.map((i) => i.label)).toEqual(['Users', 'Taxonomy', 'Terms', 'Failure codes', 'API clients', 'Candidate app sign-in']);
     // PMs read the setting only with the new flow on; Reviewers lose the Reviews menu with it.
     expect(keys(navGroupsFor(['PM'], false, false))).not.toContain('admin');
     expect(navGroupsFor(['PM'], false, true).find((g) => g.key === 'admin')!.items.map((i) => i.href)).toEqual(['/admin/candidate-sign-in']);
     expect(keys(navGroupsFor(['REVIEWER'], false, true))).toEqual(['home', 'tutorials']);
+    vi.unstubAllEnvs();
   });
 
   it('Offline is disabled with an explanation when the server refuses it; PMs see it read-only; Save sends only changes', () => {

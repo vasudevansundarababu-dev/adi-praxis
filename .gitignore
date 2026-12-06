@@ -6,6 +6,10 @@ dist/
 .next-verify-dev/
 .next-e2e/
 .next-video/
+.next-prod/
+.next-prod.old/
+.next-build/
+.next-clickthrough/
 test-results/
 playwright-report/
 out/

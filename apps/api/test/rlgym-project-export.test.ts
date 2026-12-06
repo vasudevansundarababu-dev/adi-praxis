@@ -17,7 +17,7 @@ import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { fakeRlGym, qualifyForRlGym, RLGYM_CONFIG } from './rlgym-helpers';
-import { forgeProjectId, rlgymProjectId } from '../src/anvil/rlgym-export';
+import { forgeProjectId, rlgymProjectId } from '../src/anvil/rlgym-legacy-export';
 
 /**
  * New RL Gym part 2 (docs/design/FORGE-RLGYM-V2-DESIGN.md; AUTHORING-SNAPSHOT §3.2 a): the PM exports the approved tasks
@@ -58,7 +58,7 @@ describe('project export to the new RL Gym', () => {
   const { setFlow } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
-  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
+  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
   let pid: string;
 
   beforeAll(async () => {
@@ -140,13 +140,13 @@ describe('project export to the new RL Gym', () => {
 
   it('first export: the approved tasks so far, the exact RL Gym contract, packages fetchable by hash, receipt kept', async () => {
     const v8 = await v8Project();
-    expect((await get(pm, `/projects/${pid}/export`)).json()).toMatchObject({ canExport: false, connected: true, reason: 'RL Gym hasn’t qualified this template version yet.', rlgymTemplate: null });
+    expect((await get(pm, `/legacy/projects/${pid}/export`)).json()).toMatchObject({ canExport: false, connected: true, reason: 'RL Gym hasn’t qualified this template version yet.', rlgymTemplate: null });
     await qualifyForRlGym(v8.id, REF);
-    expect((await get(pm, `/projects/${pid}/export`)).json()).toMatchObject({ canExport: false, reason: 'Export needs at least one approved task.' });
+    expect((await get(pm, `/legacy/projects/${pid}/export`)).json()).toMatchObject({ canExport: false, reason: 'Export needs at least one approved task.' });
 
     const a = await approve('individual');
     const b = await approve('adult_joint');
-    const before = (await get(pm, `/projects/${pid}/export`)).json();
+    const before = (await get(pm, `/legacy/projects/${pid}/export`)).json();
     expect(before).toMatchObject({ canExport: true, reason: null, exported: false, rlgymTemplate: { id: REF.id, version: REF.version, specSha256: REF.spec } });
     expect(before.tasks.map((t: { recordId: string; inRlGym: boolean }) => [t.recordId, t.inRlGym]).sort()).toEqual([[a.id, false], [b.id, false]].sort());
 
@@ -182,7 +182,7 @@ describe('project export to the new RL Gym', () => {
       expect(createHash('sha256').update(pkg.rawPayload).digest('hex')).toBe(t.package_sha256);
     }
 
-    const after = (await get(pm, `/projects/${pid}/export`)).json();
+    const after = (await get(pm, `/legacy/projects/${pid}/export`)).json();
     expect(after).toMatchObject({ exported: true, runs: [{ id: run.id, outcome: 'received' }] });
     expect(after.tasks.every((t: { inRlGym: boolean }) => t.inRlGym)).toBe(true);
     expect(await db.auditEvent.count({ where: { entityId: pid, action: 'project.exported_to_rlgym' } })).toBe(1);
@@ -230,7 +230,7 @@ describe('project export to the new RL Gym', () => {
     rlgym.state.mode = 'down';
     const down = await exportNow();
     expect(down.json()).toMatchObject({ outcome: 'unavailable', httpStatus: null, error: { code: 'NETWORK' } });
-    const st = (await get(pm, `/projects/${pid}/export`)).json();
+    const st = (await get(pm, `/legacy/projects/${pid}/export`)).json();
     expect(st).toMatchObject({ exported: false, canExport: true });
     expect(st.tasks.every((t: { inRlGym: boolean }) => !t.inRlGym)).toBe(true);
     expect(st.runs.map((r: { outcome: string }) => r.outcome)).toEqual(['unavailable', 'rejected']);
@@ -251,17 +251,17 @@ describe('project export to the new RL Gym', () => {
     rlgym.state.answer = (body) => ({ project_id: body.project_id, export_id: body.export_id, new: 1, superseding: 0, unchanged: 0, blocked: [{ task_id: a.taskInstanceId, reason: 'BINDING_UNRESOLVED', alias: 'kyc' }], receipt_sha256: 'b'.repeat(64) });
     const res = await exportNow();
     expect(res.json().receipt.blocked).toEqual([{ taskId: a.taskInstanceId, reason: 'BINDING_UNRESOLVED' }]);
-    expect((await get(pm, `/projects/${pid}/export`)).json().tasks[0]).toMatchObject({ recordId: a.id, inRlGym: false });
+    expect((await get(pm, `/legacy/projects/${pid}/export`)).json().tasks[0]).toMatchObject({ recordId: a.id, inRlGym: false });
 
-    const row = await db.rlGymProjectExport.findFirstOrThrow({ where: { projectId: pid } });
-    await expect(db.$executeRaw`UPDATE "RlGymProjectExport" SET "outcome" = 'received' WHERE "id" = ${row.id}::uuid`).rejects.toThrow();
-    await expect(db.$executeRaw`DELETE FROM "RlGymProjectExport" WHERE "id" = ${row.id}::uuid`).rejects.toThrow();
+    const row = await db.legacyRlGymProjectExport.findFirstOrThrow({ where: { projectId: pid } });
+    await expect(db.$executeRaw`UPDATE "LegacyRlGymProjectExport" SET "outcome" = 'received' WHERE "id" = ${row.id}::uuid`).rejects.toThrow();
+    await expect(db.$executeRaw`DELETE FROM "LegacyRlGymProjectExport" WHERE "id" = ${row.id}::uuid`).rejects.toThrow();
 
     const otherPm = await login(app, (await createUser(clientId, ['PM'])).email);
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: otherPm, ...idem() }, payload: {} })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: otherPm, ...idem() }, payload: {} })).statusCode).toBe(404);
     const reviewer = await login(app, (await createUser(clientId, ['REVIEWER'])).email);
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: reviewer, ...idem() }, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: reviewer, ...idem() }, payload: {} })).statusCode).toBe(403);
     // A body is not accepted: Export always sends the approved tasks as they stand.
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: pm, ...idem() }, payload: { recordIds: [a.id] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: pm, ...idem() }, payload: { recordIds: [a.id] } })).statusCode).toBe(400);
   });
 });

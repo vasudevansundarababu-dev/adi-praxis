@@ -25,10 +25,11 @@ export const formSha256 = (profile: unknown) => jcsSha256(JSON.parse(JSON.string
  */
 export async function successorFormMatch(db: Db | Tx, clientId: string, body: unknown) {
   const probe = checkGoldenPack(body, () => false);
-  if (!probe.profile) return null;
-  const row = await db.uploadedProfile.findUnique({ where: { profileId: probe.profile.profileId } });
-  if (!row || row.clientId !== clientId || row.workflowName.toLowerCase() !== probe.profile.catalogWorkflowName.toLowerCase()) return null;
-  if (formSha256(row.profile) !== formSha256(probe.profile)) return null;
+  const form = probe.profile ?? probe.profileV2 ?? null;
+  if (!form) return null;
+  const row = await db.uploadedProfile.findUnique({ where: { profileId: form.profileId } });
+  if (!row || row.clientId !== clientId || row.workflowName.toLowerCase() !== form.catalogWorkflowName.toLowerCase()) return null;
+  if (formSha256(row.profile) !== formSha256(form)) return null;
   const published = await db.template.count({ where: { clientId, profileId: row.profileId, status: 'PUBLISHED' } });
   return published ? row : null;
 }
@@ -62,7 +63,9 @@ export async function storePack(
 ) {
   const successorOf = input.newVersionOfExisting ? { clientId: input.clientId } : undefined;
   const r = await checkPack(tx, input.body, successorOf);
-  if (!r.ok || !r.profile) throw new AppError(422, 'INVALID_GOLDEN_PACK', 'The pack has problems; nothing was stored.', { problems: r.problems, examples: r.examples });
+  // E-021: the form is either S1–S8 (v1) or sections by kind (v2); storing works the same for both.
+  const form = r.profile ?? r.profileV2 ?? null;
+  if (!r.ok || !form) throw new AppError(422, 'INVALID_GOLDEN_PACK', 'The pack has problems; nothing was stored.', { problems: r.problems, examples: r.examples });
   const pack = GoldenPack.parse(input.body);
   const hash = sha256(stableStringify(input.body));
   // TS-24: a successor version with the identical registered form keeps it (the form registry is append-only by ID).
@@ -70,12 +73,12 @@ export async function storePack(
   const row =
     reused ??
     (await tx.uploadedProfile.create({
-      data: { clientId: input.clientId, profileId: r.profile.profileId, workflowName: r.profile.catalogWorkflowName, source: pack.source, profile: r.profile as object, examples: pack.examples as object[], contentHash: hash, uploadedById: input.uploaderId },
+      data: { clientId: input.clientId, profileId: form.profileId, workflowName: form.catalogWorkflowName, source: pack.source, profile: form as object, examples: pack.examples as object[], contentHash: hash, uploadedById: input.uploaderId },
     }));
   if (reused) await input.audit({ entityType: 'UploadedProfile', entityId: row.id, action: 'template_profile.reused', after: { profileId: row.profileId, workflowName: row.workflowName, formSha256: formSha256(row.profile), from: input.from } });
   else await input.audit({ entityType: 'UploadedProfile', entityId: row.id, action: 'template_profile.uploaded', after: { profileId: row.profileId, workflowName: row.workflowName, source: row.source, examples: r.examples.length, contentHash: hash, from: input.from } });
 
-  const latest = await tx.template.findFirst({ where: { clientId: input.clientId, workflowName: { equals: r.profile.catalogWorkflowName, mode: 'insensitive' } }, orderBy: { version: 'desc' } });
+  const latest = await tx.template.findFirst({ where: { clientId: input.clientId, workflowName: { equals: form.catalogWorkflowName, mode: 'insensitive' } }, orderBy: { version: 'desc' } });
   let createdTemplateId: string | null = null;
   if (reused && !(latest && input.newVersionOfExisting)) throw new AppError(409, 'FORM_REUSE_NEEDS_SUCCESSOR', 'An existing form can be kept only by a new version of its published template.');
   if (!latest && pack.template) {
@@ -86,7 +89,7 @@ export async function storePack(
     if (domain.status !== 'ACTIVE') throw new AppError(409, 'DOMAIN_RETIRED', `The domain ${domain.name} is retired.`);
     const t = await tx.template.create({
       data: {
-        clientId: input.clientId, domainId: domain.id, workflowName: r.profile.catalogWorkflowName, lineageId: randomUUID(), version: 1, status: 'DRAFT', profileId: r.profile.profileId, agentMode: r.profile.agentMode,
+        clientId: input.clientId, domainId: domain.id, workflowName: form.catalogWorkflowName, lineageId: randomUUID(), version: 1, status: 'DRAFT', profileId: form.profileId, agentMode: form.agentMode,
         primaryWork: tpl.primaryWork, verificationCriteria: tpl.verificationCriteria, humanGate: tpl.humanGate, skills: [...new Set(tpl.skills)], defaultTptMinutes: tpl.defaultTptMinutes, taskModes: [...new Set(tpl.taskModes)],
         ...(tpl.coverageDimensions ? { coverageDimensions: tpl.coverageDimensions as object } : {}),
         ...(tpl.edgeCaseCatalog ? { edgeCaseCatalog: tpl.edgeCaseCatalog as object[] } : {}),
@@ -112,9 +115,9 @@ export async function storePack(
         edgeCaseCatalog: copy.edgeCaseCatalog as Prisma.InputJsonValue,
         version: latest.version + 1,
         status: 'DRAFT',
-        profileId: r.profile.profileId,
+        profileId: form.profileId,
         // The version's agent mode follows its form (a multi-agent form makes it multi-agent).
-        agentMode: r.profile.agentMode,
+        agentMode: form.agentMode,
         anvilSpec: input.anvilSpec ?? (copy.anvilSpec as Prisma.InputJsonValue),
         caseSelector: copy.caseSelector === null ? Prisma.DbNull : (copy.caseSelector as Prisma.InputJsonValue),
         // A proposal's template block that states the cardinality replaces the copied one: a corrected template must

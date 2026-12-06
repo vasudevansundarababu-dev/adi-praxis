@@ -1,4 +1,4 @@
-import type { InternalRole } from '@praxis/shared';
+import { tutorialsEnabled, type InternalRole } from '@praxis/shared';
 
 export interface NavItem {
   label: string;
@@ -31,11 +31,12 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Projects',
     items: [
       { label: 'Projects', href: '/projects', roles: ['ADMIN', 'PM'] },
-      { label: 'Templates', href: '/templates', roles: ['ADMIN', 'PM'] },
       { label: 'Approved exports', href: '/dataset', roles: ['ADMIN'] },
       { label: 'Requisitions', href: '/requisitions', roles: ['ADMIN', 'PM', 'REVIEWER'], smeSupply: true, oldFlowOnly: true },
     ],
   },
+  // D-024 (owner, 23 Nov 2026): Templates is its own top-level item, right after Projects (view and publish only).
+  { key: 'templates', label: 'Templates', items: [{ label: 'Templates', href: '/templates', roles: ['ADMIN', 'PM'] }] },
   // MVP1 (owner, 15 Nov): Sourcing is its own top-level item, right after Projects.
   { key: 'sourcing', label: 'Sourcing', items: [{ label: 'Sourcing', href: '/sourcing', roles: ['ADMIN', 'PM'] }] },
   {
@@ -81,8 +82,9 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 const smeSupplyOn = () => ['true', '1'].includes(process.env.SME_SUPPLY_ENABLED ?? '');
 
+// Owner, 27 Nov 2026: Tutorials is hidden while TUTORIALS_ENABLED is off (the videos are being regenerated).
 const visible = (i: NavItem, roles: InternalRole[], smeSupply: boolean, newFlow: boolean) =>
-  !i.hidden && (smeSupply || !i.smeSupply) && !(newFlow && i.oldFlowOnly) && [...i.roles, ...(newFlow ? (i.newFlowRoles ?? []) : [])].some((r) => roles.includes(r));
+  !i.hidden && (i.href !== '/tutorials' || tutorialsEnabled()) && (smeSupply || !i.smeSupply) && !(newFlow && i.oldFlowOnly) && [...i.roles, ...(newFlow ? (i.newFlowRoles ?? []) : [])].some((r) => roles.includes(r));
 
 export const navFor = (roles: InternalRole[], smeSupply = smeSupplyOn(), newFlow = false) => NAV_ITEMS.filter((i) => visible(i, roles, smeSupply, newFlow));
 

@@ -1,5 +1,6 @@
 import { graphContentHash, graphOf } from '../tasks/workflow-graph';
 import type { ApprovedTaskRecord, Prisma } from '@prisma/client';
+import { formV2Of } from '../projects/setup';
 import { checkWorkflowGraph, KYC_MCP_CATALOG_VERSION, KYC_MCP_TOOLS, replayBundle, type KycTask } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -23,10 +24,20 @@ const ListQuery = z.object({
   /** Records after this sequence number (cursor). */
   after: z.string().regex(/^(0|[1-9]\d{0,18})$/, 'Use a non-negative integer cursor.').transform((v) => BigInt(v)).refine((v) => v <= 9223372036854775807n, 'Cursor is out of range.').optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  /** D-121: search by record number, record id, workflow (contains) or source hash (starts with). */
+  q: z.string().trim().max(200).optional(),
 });
 
 export function toRecordDto(r: ApprovedTaskRecord) {
   return { ...r, seq: String(r.seq), nearestDuplicateScore: r.nearestDuplicateScore === null ? null : Number(r.nearestDuplicateScore), createdAt: r.createdAt.toISOString(), submittedAt: r.submittedAt.toISOString(), reviewDecisionAt: r.reviewDecisionAt.toISOString() };
+}
+
+/** D-121: what a dataset search matches (all read only). */
+function searchOr(t: string) {
+  const or: object[] = [{ workflow: { contains: t, mode: 'insensitive' } }, { contentHash: { startsWith: t.toLowerCase() } }];
+  if (/^\d{1,18}$/.test(t)) or.push({ seq: BigInt(t) });
+  if (/^[0-9a-f-]{36}$/i.test(t)) or.push({ id: t.toLowerCase() });
+  return or;
 }
 
 async function findRecord(tx: Db | Tx, clientId: string, id: string) {
@@ -40,7 +51,7 @@ export const datasetRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
   app.get('/dataset/records', { config: { access: READ }, schema: { tags: ['dataset'], querystring: ListQuery } }, async (req) => {
     const q = req.query;
     const rows = await db.approvedTaskRecord.findMany({
-      where: { clientId: clientOf(req), ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.workflow ? { workflow: q.workflow } : {}), ...(q.after !== undefined ? { seq: { gt: q.after } } : {}) },
+      where: { clientId: clientOf(req), ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.workflow ? { workflow: q.workflow } : {}), ...(q.after !== undefined ? { seq: { gt: q.after } } : {}), ...(q.q ? { OR: searchOr(q.q) } : {}) },
       orderBy: { seq: 'asc' },
       take: q.limit,
     });
@@ -149,6 +160,9 @@ export const datasetRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const r = await findRecord(tx, actor.clientId, req.params.id);
         if (await tx.approvedTaskRecord.count({ where: { supersedesId: r.id } })) throw new AppError(409, 'ALREADY_SUPERSEDED', 'This record was already corrected; correct the latest version.');
+        // D-153: a task built from a template with sections by kind is corrected on its task page, where every check runs and its versions are pinned again.
+        const owner = await tx.project.findUnique({ where: { id: r.projectId }, select: { template: { select: { workflowName: true, profileId: true } } } });
+        if (owner && (await formV2Of(tx, owner.template))) throw new AppError(409, 'CORRECT_ON_TASK_PAGE', 'This task was written in a template with sections by kind. Correct it on its task page (Correct this approved task), where every check runs.');
         const previous = r.output as Record<string, unknown>;
         if (previous && Object.hasOwn(previous, 'praxisContract') && req.body.output && !Object.hasOwn(req.body.output, 'praxisContract')) throw new AppError(422, 'CONTRACT_REQUIRED', 'A correction must retain the executable contract.');
         if (previous?.praxisContract && req.body.output?.praxisContract && stableStringify(previous.praxisContract) !== stableStringify(req.body.output.praxisContract)) {

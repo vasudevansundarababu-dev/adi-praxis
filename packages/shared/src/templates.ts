@@ -90,6 +90,14 @@ export type EdgeCaseCatalog = z.infer<typeof EdgeCaseCatalog>;
 /** Opaque in v1 (separate task-definition spec), but must be a JSON object. */
 const JsonObject = z.record(z.string(), z.unknown());
 
+/**
+ * D-178: the longest single skill Authoring shows, edits and puts on a job description. A Studio (joint) proposal's skills
+ * part is the RL Gym's schema and is stored as received, with no length limit at intake, so what Authoring reads back must
+ * leave room for it (the rubric already allows 300 for a skill). The intake formats Authoring owns (golden packs, the v1
+ * template spec) keep 100.
+ */
+export const SKILL_MAX_CHARS = 300;
+
 /** Editable template fields. All optional so drafts can be saved incomplete; publish enforces the core set. */
 export const TemplateFields = z.object({
   workflowName: z.string().trim().min(1).max(200),
@@ -99,7 +107,7 @@ export const TemplateFields = z.object({
   taskDefinitionSchema: JsonObject.optional(),
   collectionSchema: JsonObject.optional(),
   defaultTptMinutes: z.number().int().min(1).max(480).nullable().optional(),
-  skills: z.array(z.string().trim().min(1).max(100)).max(100).optional(),
+  skills: z.array(z.string().trim().min(1).max(SKILL_MAX_CHARS)).max(100).optional(),
   taskModes: z.array(z.enum(TASK_MODES)).max(2).optional(),
   coverageDimensions: CoverageDimensions.optional(),
   edgeCaseCatalog: EdgeCaseCatalog.optional(),

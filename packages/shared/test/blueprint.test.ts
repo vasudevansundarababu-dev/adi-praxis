@@ -7,6 +7,7 @@ import {
   isPathUnder,
   normaliseWeights,
   sectionProblems,
+  SKILL_MAX_CHARS,
   slugify,
   validSectionCount,
   type HarborBlueprintInput,
@@ -244,5 +245,15 @@ describe('Admin-fixed dropzone content', () => {
     const bp = await bpWith('# Exhibit 10');
     expect(studioAnswerProblems(bp, answers({ exhibits: 'edited' })).data_oracle.join()).toMatch(/fixed by the template/);
     expect(studioAnswerProblems(bp, answers({ exhibits: '# Exhibit 10' })).data_oracle.join()).not.toMatch(/fixed by the template/);
+  });
+});
+
+describe('D-178: the catalog keeps a skill of up to 300 characters (Studio sends skills as received)', () => {
+  it('a 105-character skill (the UC1 US draft) parses; one over the limit does not', () => {
+    const long = 'AML Level 1 alert triage or investigation experience at a US bank; knows transaction-monitoring scenarios';
+    expect(long).toHaveLength(105);
+    expect(HarborBlueprint.parse({ catalog: { skills: [long] } }).catalog.skills).toEqual([long]);
+    expect(HarborBlueprint.safeParse({ catalog: { skills: ['x'.repeat(SKILL_MAX_CHARS)] } }).success).toBe(true);
+    expect(HarborBlueprint.safeParse({ catalog: { skills: ['x'.repeat(SKILL_MAX_CHARS + 1)] } }).success).toBe(false);
   });
 });

@@ -23,7 +23,7 @@ Any person who holds 25% or more of the customer, directly or through other enti
 First check the company registry for the customer. Then resolve the ownership structure. Next screen every controller against sanctions lists. Then rate the risk of the relationship. Finally escalate or recommend the decision.
 `;
 
-const fixture = (...args: string[]) => JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', ...args], { encoding: 'utf8' }).trim().split('\n').pop()!);
+const fixture = (...args: string[]) => JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', ...args], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!);
 
 const apiContexts: APIRequestContext[] = [];
 const manualPages: Page[] = [];
@@ -222,7 +222,9 @@ test('a pay run is built, confirmed by a PM, approved by Finance and submitted',
   await p.goto(runUrl);
   await p.getByRole('button', { name: 'Confirm pay run' }).click();
   // The confirmation lands first; the refreshed run state can take longer on a loaded CI runner.
-  await expect(p.getByText('Confirmed. Finance can now approve it.')).toBeVisible({ timeout: 15_000 });
+  // D-112: the refresh after the confirm can replace the one-off success message with the new state before the test
+  // looks; either shows the confirm landed (the reload below checks the saved state).
+  await expect(p.getByText('Confirmed. Finance can now approve it.').or(p.getByText('Waiting for Finance to approve.')).first()).toBeVisible({ timeout: 15_000 });
   await p.reload();
   await expect(p.getByText('Waiting for Finance to approve.')).toBeVisible({ timeout: 15_000 });
 
@@ -240,6 +242,7 @@ test('a pay run is built, confirmed by a PM, approved by Finance and submitted',
 });
 
 test('a partner opens Tutorials: the partner video and guide, never the staff files', async ({ page }) => {
+  test.skip(!['true', '1'].includes((process.env.TUTORIALS_ENABLED ?? '').toLowerCase()), 'Tutorials is hidden (TUTORIALS_ENABLED off, owner 27 Nov 2026)');
   const s = await supply();
   await page.goto(`${WEB}/partner/login`);
   await page.waitForLoadState('networkidle');

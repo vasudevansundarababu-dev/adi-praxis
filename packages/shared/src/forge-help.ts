@@ -65,6 +65,8 @@ export const TaskHelpRequest = z
   .object({
     question: z.string().trim().min(1).max(1000),
     history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(4000) }).strict()).max(10).default([]),
+    /** E-027 §2 (D-170): the tab open on the tabbed task screen (a v2 task's section key), so Help starts from its instruction. */
+    section: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).optional(),
   })
   .strict();
 export type TaskHelpRequest = z.infer<typeof TaskHelpRequest>;

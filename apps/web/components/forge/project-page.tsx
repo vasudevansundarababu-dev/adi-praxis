@@ -5,49 +5,78 @@ import { ForgeProjectShell } from '@/components/forge/project-shell';
 import { ForgeTasksTab } from '@/components/forge/tasks-tab';
 import { BenchmarkBatchList } from '@/components/forge/benchmark-review';
 import { SmeNeedsTab } from '@/components/forge/sme-needs';
+import { ExportPanel as LegacyExportPanel, type ExportState as LegacyExportState } from '@/components/projects/legacy-export-panel';
+import { BenchmarkSection } from '@/components/projects/benchmark-section';
+import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, type QualityRun } from '@/components/projects/clause-panels';
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import type { ExportState } from '@/components/projects/export-panel';
+import { TemplateMovePanel, type TemplateMoveState } from '@/components/projects/template-move-panel';
+import { ProjectSetupTab, type SetupData } from '@/components/projects/setup/setup-tab';
 import type { SearchParams } from '@/components/pager';
 import { apiGet, getCurrentUser } from '@/lib/api';
-import { smesOf, type ProjectTab, type ReviewRoute } from '@/lib/forge-console';
+import { benchmarkTabCount, type WaitingBatch } from '@/lib/benchmark-waiting';
+import { policiesTabRedirect, smesOf, type ProjectTab, type ReviewRoute } from '@/lib/forge-console';
+import { redirect } from 'next/navigation';
 
 type People = { reviewRoute: ReviewRoute; requiredWorkers: number | null; items: ProjectPersonDto[]; withoutTask?: WithoutTask };
 
 /** The MVP1 project page: header and tabs Dashboard, Resource assignments, Tasks, Policies, Benchmark review, SME needs (`?tab=`). */
 export async function ForgeProjectPage({ project, tab, searchParams = {} }: { project: ProjectDto; tab: ProjectTab; searchParams?: SearchParams }) {
   const id = project.id;
-  const [peopleRes, tasksRes, setsRes] = await Promise.all([
+  const [peopleRes, tasksRes, setsRes, waitingRes, setupRes] = await Promise.all([
     apiGet<People>(`/projects/${id}/people`),
     apiGet<{ reviewRoute: ReviewRoute; items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: { version: number; ruleCount: number }[] }>(`/projects/${id}/policy/rule-sets`),
+    apiGet<{ items: WaitingBatch[] }>('/run-reviews/waiting'),
+    apiGet<SetupData | { model: 'v1' }>(`/projects/${id}/setup`),
   ]);
+  // E-021: a template whose form declares sections by kind gives the project a Setup tab (sections and readiness).
+  const setup = setupRes.data?.model === 'v2' ? (setupRes.data as SetupData) : null;
   const people = peopleRes.data?.items ?? [];
   const tasks = tasksRes.data?.items ?? [];
   const reviewRoute: ReviewRoute = peopleRes.data?.reviewRoute ?? tasksRes.data?.reviewRoute ?? project.reviewRoute ?? 'SME_PM';
   const requiredWorkers = peopleRes.data?.requiredWorkers ?? project.requiredWorkers ?? null;
   const ruleSet = setsRes.data?.items[0] ?? null;
-  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined };
+  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
   const failed = !peopleRes.data || !tasksRes.data;
 
   let body: React.ReactNode;
-  if (tab === 'people') {
+  if (tab === 'setup') {
+    const section = typeof searchParams.section === 'string' ? searchParams.section : undefined;
+    body = setup ? <ProjectSetupTab projectId={id} setup={setup} section={section} /> : <p className="card p-4 text-sm text-fg-muted">This project’s template has the fixed S1–S8 form, so it has no setup sections. Its policies are on the Policies tab.</p>;
+  } else if (tab === 'people') {
     body = <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
     const { data: exportState } = await apiGet<ExportState>(`/projects/${id}/export`);
     body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} />;
   } else if (tab === 'benchmark') {
-    const { data } = await apiGet<{ items: BatchSummaryDto[]; connected: boolean }>(`/projects/${id}/benchmark-reviews`);
-    body = <BenchmarkBatchList projectId={id} items={data?.items ?? []} connected={data?.connected ?? false} />;
+    body = <BenchmarkSection projectId={id} />;
+  } else if (tab === 'legacy-benchmark') {
+    const [reviews, legacyExport] = await Promise.all([
+      apiGet<{ items: BatchSummaryDto[]; connected: boolean }>(`/projects/${id}/benchmark-reviews`),
+      apiGet<LegacyExportState>(`/legacy/projects/${id}/export`),
+    ]);
+    body = <>
+      {legacyExport.data && <LegacyExportPanel projectId={id} initial={legacyExport.data} newFlow />}
+      <BenchmarkBatchList projectId={id} items={reviews.data?.items ?? []} connected={reviews.data?.connected ?? false} />
+    </>;
   } else if (tab === 'needs') {
-    const { data } = await apiGet<{ items: NeedDto[]; connected: boolean }>(`/projects/${id}/needs`);
+    const { data } = await apiGet<{ items: NeedDto[]; connected: boolean }>(`/legacy/projects/${id}/needs`);
     body = <SmeNeedsTab projectId={id} initial={data?.items ?? []} connected={data?.connected ?? false} />;
   } else if (tab === 'policies') {
-    const [docs, extraction, rules, preview, user] = await Promise.all([
+    // A KYC Judgment project's policies live on the Policy page (checklist and review queue; D-090), not in this tab.
+    const route = await apiGet<{ approvalRoute?: string }>(`/projects/${id}/policy/review-queue`);
+    const to = policiesTabRedirect(id, route.data?.approvalRoute);
+    if (to) redirect(to);
+    const [docs, extraction, rules, preview, user, clauses, factCatalog, quality] = await Promise.all([
       apiGet<DocumentsData>(`/projects/${id}/policy/documents`),
       apiGet<ExtractionData>(`/projects/${id}/policy/extraction`),
       apiGet<{ items: RuleRow[] }>(`/projects/${id}/policy/rules`),
       apiGet<PreviewData>(`/projects/${id}/policy/rule-set/preview`),
       getCurrentUser(),
+      apiGet<{ items: ClauseRow[] }>(`/projects/${id}/policy/clauses`),
+      apiGet<{ catalog: unknown; version: number | null }>(`/projects/${id}/policy/fact-catalog`),
+      apiGet<{ referenceSets: { id: string; documentVersionId: string; version: number; labels: number }[]; runs: QualityRun[] }>(`/projects/${id}/policy/quality`),
     ]);
     body = (
       <section aria-label="Policies">
@@ -62,29 +91,38 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
           rules={rules.data?.items ?? []}
           preview={preview.data}
         />
+        <DispositionsPanel projectId={id} />
+        {clauses.data && <ApprovedClausesPanel projectId={id} clauses={clauses.data.items} catalog={factCatalog.data ?? { version: null, catalog: null }} />}
+        {quality.data && <QualityPanel projectId={id} documents={(docs.data?.items ?? []).flatMap((d) => d.versions.map((v) => ({ versionId: v.id, label: `${d.title} v${v.version}` })))} runs={quality.data.runs} sets={quality.data.referenceSets} />}
       </section>
     );
   } else {
-    const [dash, exp, a, j] = await Promise.all([
+    const [dash, exp, a, j, me] = await Promise.all([
       apiGet<DashboardNumbers>(`/projects/${id}/dashboard`),
       apiGet<ExportState>(`/projects/${id}/export`),
       apiGet<{ items: DemographicAttributeDto[] }>('/demographic-attributes'),
       apiGet<{ items: JobDescriptionDto[] }>('/job-descriptions'),
+      getCurrentUser(),
     ]);
+    // D-131: an Admin may move a submitted project to a newer version of the same use case.
+    const move = me?.roles.includes('ADMIN') && project.status !== 'DRAFT' ? (await apiGet<TemplateMoveState>(`/projects/${id}/template-move`)).data : null;
     body = (
-      <ForgeDashboardTab
-        project={project}
-        reviewRoute={reviewRoute}
-        requiredWorkers={requiredWorkers}
-        tasks={tasks}
-        people={people}
-        dashboard={dash.data}
-        ruleSet={ruleSet}
-        exportState={exp.data}
-        attributes={a.data?.items ?? []}
-        jobDescriptions={j.data?.items ?? []}
-        searchParams={searchParams}
-      />
+      <>
+        {move && (move.successor || move.waiting?.length) ? <TemplateMovePanel projectId={id} state={move} /> : null}
+        <ForgeDashboardTab
+          project={project}
+          reviewRoute={reviewRoute}
+          requiredWorkers={requiredWorkers}
+          tasks={tasks}
+          people={people}
+          dashboard={dash.data}
+          ruleSet={ruleSet}
+          exportState={exp.data}
+          attributes={a.data?.items ?? []}
+          jobDescriptions={j.data?.items ?? []}
+          searchParams={searchParams}
+        />
+      </>
     );
   }
   return (

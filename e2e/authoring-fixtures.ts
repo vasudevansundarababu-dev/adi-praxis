@@ -8,7 +8,7 @@ export const base = process.env.E2E_CANDIDATE_BASE ?? 'http://localhost:3301';
 export async function fixture(page: Page, workflow: string) {
   const token = await (await page.request.post(base + '/api/v1/auth/dev/google-token', { data: { email: `authoring.${randomUUID()}@example.test`, name: 'Authoring fixture' } })).json();
   const signed = await (await page.request.post(base + '/api/v1/auth/google', { data: { credential: token.credential, adultAttested: true } })).json();
-  return JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'wave1', signed.id, workflow], { encoding: 'utf8' }).trim().split('\n').pop()!) as { taskId: string };
+  return JSON.parse(execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-m10.ts', 'wave1', signed.id, workflow], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!) as { taskId: string };
 }
 
 /** In-test backend for the gated calls; the stored output and revision feed the real task read on reload. */

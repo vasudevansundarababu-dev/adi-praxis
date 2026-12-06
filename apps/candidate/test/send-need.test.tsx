@@ -24,6 +24,6 @@ describe('Send a need to PM', () => {
   it('the task page adds only this card; the workbench, AI assist and policy controls stay as they were', () => {
     const page = readFileSync(new URL('../app/tasks/[id]/page.tsx', import.meta.url), 'utf8');
     expect(page).toContain('<SendNeed taskId={data.id} readOnly={data.readOnly} />');
-    for (const kept of ['<TaskAids', '<TaskRules', '<PolicyProposals', '<TaskPage task={data} newFlow={newFlow} />']) expect(page).toContain(kept);
+    for (const kept of ['<TaskAids', '<TaskRules', '<PolicyProposals', '<TaskPage task={data} newFlow={newFlow} blockPaste={blocksPaste(data.taskType, settings)} />']) expect(page).toContain(kept);
   });
 });

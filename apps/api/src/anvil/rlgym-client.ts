@@ -26,18 +26,26 @@ export class RlGymClient {
     private readonly timeoutMs = 120_000,
   ) {}
 
-  /** POST /projects/{project_id}/exports with `Idempotency-Key` = the export's own hash. */
-  exportProject(projectId: string, body: Record<string, unknown>, idempotencyKey: string) {
-    return this.post(`/projects/${encodeURIComponent(projectId)}/exports`, body, idempotencyKey);
+  /**
+   * POST /projects/{project_id}/exports with `Idempotency-Key` = the export's own hash. E-021: `workspace` is the project's
+   * own RL Gym workspace when it has one; otherwise the configured one.
+   */
+  exportProject(projectId: string, body: Record<string, unknown>, idempotencyKey: string, workspace?: string | null) {
+    return this.post(`/projects/${encodeURIComponent(projectId)}/exports`, body, idempotencyKey, workspace);
   }
 
-  /** POST /sme-review-batches/{batch_id}/decisions (`rlgym.sme-decisions.v1`). A decision is final at the RL Gym too. */
+  /** The workspace an export goes to: the project's own, else the configured one. */
+  workspaceFor(projectWorkspace?: string | null) {
+    return projectWorkspace || this.settings.workspace;
+  }
+
+  /** POST /sme-review-batches/{batch_id}/decisions (rlgym.sme-decisions.v1), `Idempotency-Key` per batch and item set. */
   sendDecisions(batchId: string, body: Record<string, unknown>, idempotencyKey: string) {
     return this.post(`/sme-review-batches/${encodeURIComponent(batchId)}/decisions`, body, idempotencyKey);
   }
 
-  private async post(path: string, body: Record<string, unknown>, idempotencyKey: string): Promise<RlGymResult> {
-    const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(this.settings.workspace)}${path}`;
+  private async post(path: string, body: Record<string, unknown>, idempotencyKey: string, workspace?: string | null): Promise<RlGymResult> {
+    const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(this.workspaceFor(workspace))}${path}`;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     let res: Awaited<ReturnType<FetchLike>>;

@@ -11,6 +11,7 @@ import type { EventHandler } from '../../outbox/handlers';
 import { loadVersionText } from '../documents';
 import { resolveProfile } from '../profiles';
 import { createRuleFromCandidate } from '../rules';
+import { oneRulePerNumberedParagraph } from './numbered-paragraphs';
 import { emitEvent } from '../../outbox/outbox';
 import { GoogleLayoutGeminiAdapter } from './google';
 import { LlamaExtractAdapter } from './llamaextract';
@@ -193,8 +194,11 @@ async function persistResult(w: WorkerDeps, jobId: string, input: ExtractionInpu
       const locked = await tx.$queryRaw<Array<{ status: string }>>`SELECT status::text FROM "ExtractionJob" WHERE id = ${jobId}::uuid FOR UPDATE`;
       if (!locked[0] || TERMINAL.has(locked[0].status)) return false;
       let n = 0;
-      for (const c of result.candidates) {
-        await createRuleFromCandidate(tx, { clientId: job.clientId, projectId: job.documentVersion.projectId, documentVersion: job.documentVersion, doc: input, candidate: c as CandidateRule, origin: `extraction:${profile.provider}`, editedById: `extraction:${job.id}`, extractionJobId: job.id });
+      // D-185: a numbered paragraph is one rule keyed by its number, however many rules the extractor read in it.
+      const rules = oneRulePerNumberedParagraph(input.text, result.candidates as CandidateRule[]);
+      for (const r of rules) {
+        const key = r.ruleKey ? { ruleKey: r.ruleKey, keyAsGiven: true, keyTaken: 'next' as const } : {};
+        await createRuleFromCandidate(tx, { clientId: job.clientId, projectId: job.documentVersion.projectId, documentVersion: job.documentVersion, doc: input, candidate: r.candidate, origin: `extraction:${profile.provider}`, editedById: `extraction:${job.id}`, extractionJobId: job.id, ...key });
         n++;
       }
       const actual = result.usage.actualUsd;
@@ -203,7 +207,7 @@ async function persistResult(w: WorkerDeps, jobId: string, input: ExtractionInpu
         where: { id: job.id },
         data: { status: result.partial ? 'PARTIAL' : 'SUCCEEDED', candidateCount: n, rawReceiptKey: receiptKey, usage: result.usage as unknown as Prisma.InputJsonValue, actualUsd: actual === null ? null : new Prisma.Decimal(actual), finishedAt: new Date(), error: result.partial ? 'Some provider output could not be read; usable rules were kept.' : null },
       });
-      await tx.auditEvent.create({ data: { clientId: job.clientId, actorType: 'SYSTEM', actorId: 'policy-extraction', entityType: 'ExtractionJob', entityId: job.id, action: 'policy.extraction_completed', after: { candidates: n, partial: result.partial, actualUsd: actual } } });
+      await tx.auditEvent.create({ data: { clientId: job.clientId, actorType: 'SYSTEM', actorId: 'policy-extraction', entityType: 'ExtractionJob', entityId: job.id, action: 'policy.extraction_completed', after: { candidates: n, read: result.candidates.length, numberedParagraphs: rules.filter((r) => r.ruleKey).length, partial: result.partial, actualUsd: actual } } });
       // AI annotation suggestions for the new rules (PRD-POLICY-RULE-ANNOTATIONS §1); the worker runs them separately.
       if (n > 0) {
         const doc = await tx.policyDocumentVersion.findUniqueOrThrow({ where: { id: job.documentVersionId }, select: { documentId: true } });

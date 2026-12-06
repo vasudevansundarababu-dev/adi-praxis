@@ -17,7 +17,7 @@ import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { fakeRlGym, qualifyForRlGym, RLGYM_CONFIG } from './rlgym-helpers';
-import { rlgymProjectId } from '../src/anvil/rlgym-export';
+import { rlgymProjectId } from '../src/anvil/rlgym-legacy-export';
 
 /**
  * New RL Gym part 3 (docs/design/FORGE-RLGYM-V2-DESIGN.md; AUTHORING-SNAPSHOT §3.1 b, §3.2 b): the RL Gym sends an SME
@@ -58,7 +58,7 @@ describe('benchmark review', () => {
   const { setFlow } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
-  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
+  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
   let pid: string;
 
   beforeAll(async () => {
@@ -179,7 +179,7 @@ describe('benchmark review', () => {
       ...over,
     };
   }
-  const sendBatch = (body: object, key = anvilKey, path = rlgymProjectId(pid)) => app.inject({ method: 'POST', url: `/api/v1/projects/${path}/run-reviews`, headers: { authorization: `Bearer ${key}`, 'idempotency-key': randomUUID() }, payload: body });
+  const sendBatch = (body: object, key = anvilKey, path = rlgymProjectId(pid)) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${path}/run-reviews`, headers: { authorization: `Bearer ${key}`, 'idempotency-key': randomUUID() }, payload: body });
   const decide = (cookie: string, reviewId: string, body: object) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/benchmark-reviews/${reviewId}/decisions`, headers: { cookie, ...idem() }, payload: body });
   const send = (cookie: string, reviewId: string, decisionId: string) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/benchmark-reviews/${reviewId}/decisions/${decisionId}/send`, headers: { cookie, ...idem() }, payload: {} });
 
@@ -212,8 +212,8 @@ describe('benchmark review', () => {
     expect((await sendBatch({ ...batch([a]), project_id: rlgymProjectId(randomUUID()) })).statusCode).toBe(422);
     expect((await sendBatch({ ...batch([a]), schema: 'other' })).statusCode).toBe(422);
     expect((await sendBatch({ ...batch([a]), synthetic: false })).statusCode).toBe(422);
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/run-reviews`, headers: { cookie: pm, ...idem() }, payload: batch([a]) })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${randomUUID()}/run-reviews`, headers: { authorization: `Bearer ${anvilKey}`, ...idem() }, payload: { ...batch([a]), batch_id: 'smr-x' } })).statusCode).toBe(422);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/run-reviews`, headers: { cookie: pm, ...idem() }, payload: batch([a]) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${randomUUID()}/run-reviews`, headers: { authorization: `Bearer ${anvilKey}`, ...idem() }, payload: { ...batch([a]), batch_id: 'smr-x' } })).statusCode).toBe(422);
   });
 
   it('who sees it: the owning PM, Admins and the project’s assigned Reviewers; not another PM or an unassigned Reviewer', async () => {
@@ -290,7 +290,7 @@ describe('benchmark review', () => {
     expect(await db.taskReview.findFirstOrThrow({ where: { taskInstanceId: a.taskInstanceId, decision: 'REWORK' } })).toMatchObject({ notes: 'Benchmark review: The case should say the TIN is pending.' });
     // The approved record is kept (append-only); the task is not exported until approved again.
     expect(await db.approvedTaskRecord.findUniqueOrThrow({ where: { id: a.id } })).toEqual(a);
-    expect((await get(pm, `/projects/${pid}/export`)).json().tasks.map((t: { recordId: string }) => t.recordId)).toEqual([b.id]);
+    expect((await get(pm, `/legacy/projects/${pid}/export`)).json().tasks.map((t: { recordId: string }) => t.recordId)).toEqual([b.id]);
 
     // The author fixes it (same workbench); a person approves it again; Re-export carries the correction.
     const corrected = structuredClone(boundOutput('individual')) as Record<string, any>;

@@ -17,7 +17,7 @@ import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call, forgeKit } from './forge-helpers';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
 import { fakeRlGym, fakeStudio, qualifyForRlGym, RLGYM_CONFIG, STUDIO_CONFIG } from './rlgym-helpers';
-import { rlgymProjectId } from '../src/anvil/rlgym-export';
+import { rlgymProjectId } from '../src/anvil/rlgym-legacy-export';
 
 /**
  * New RL Gym part 4 (docs/design/FORGE-RLGYM-V2-DESIGN.md; AUTHORING-SNAPSHOT §3.3): an author sends a need to the PM
@@ -60,7 +60,7 @@ describe('SME needs', () => {
   const { setFlow, signIn } = forgeKit(() => ({ app, pm, admin }), google);
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
-  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
+  const exportNow = (key = randomUUID()) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/exports`, headers: { cookie: pm, 'idempotency-key': key }, payload: {} });
   let pid: string;
 
   beforeAll(async () => {
@@ -151,10 +151,10 @@ describe('SME needs', () => {
     await db.taskInstance.update({ where: { id: task.id }, data: { assignedToId: cand.id, assignedAt: new Date(), status: 'IN_PROGRESS' } });
     return { task, cookie: me.cookie };
   }
-  const authorNeed = (cookie: string, taskId: string, body: object) => app.inject({ method: 'POST', url: `/api/v1/me/tasks/${taskId}/needs`, headers: { cookie, ...idem() }, payload: body });
-  const staffNeed = (cookie: string, body: object) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/needs`, headers: { cookie, ...idem() }, payload: body });
-  const sendNeeds = (body: object) => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/needs/send`, headers: { cookie: pm, ...idem() }, payload: body });
-  const close = (needId: string, how: 'reject' | 'resolve', reason = 'Handled.') => app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/needs/${needId}/${how}`, headers: { cookie: pm, ...idem() }, payload: { reason } });
+  const authorNeed = (cookie: string, taskId: string, body: object) => app.inject({ method: 'POST', url: `/api/v1/me/tasks/${taskId}/legacy-needs`, headers: { cookie, ...idem() }, payload: body });
+  const staffNeed = (cookie: string, body: object) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/needs`, headers: { cookie, ...idem() }, payload: body });
+  const sendNeeds = (body: object) => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/needs/send`, headers: { cookie: pm, ...idem() }, payload: body });
+  const close = (needId: string, how: 'reject' | 'resolve', reason = 'Handled.') => app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/needs/${needId}/${how}`, headers: { cookie: pm, ...idem() }, payload: { reason } });
 
   it('an author sends a need to the PM about their own task; only they and the project staff see it', async () => {
     await v8Project();
@@ -164,13 +164,13 @@ describe('SME needs', () => {
     expect(res.json()).toMatchObject({ taskId: task.id, kind: 'more_data', raisedBy: 'AUTHOR', state: 'open', studioItemId: null });
     expect((await authorNeed(cookie, task.id, { kind: 'more_data', note: '  ' })).statusCode).toBe(400);
     expect((await authorNeed(cookie, task.id, { kind: 'template_wording', note: 'x' })).statusCode).toBe(400);
-    expect((await get(cookie, `/me/tasks/${task.id}/needs`)).json().items).toHaveLength(1);
+    expect((await get(cookie, `/me/tasks/${task.id}/legacy-needs`)).json().items).toHaveLength(1);
     // Another SME cannot raise or read needs on this task.
     const other = await authoredBy('adult_joint');
     expect((await authorNeed(other.cookie, task.id, { kind: 'more_data', note: 'x' })).statusCode).toBe(404);
-    expect((await get(other.cookie, `/me/tasks/${task.id}/needs`)).statusCode).toBe(404);
+    expect((await get(other.cookie, `/me/tasks/${task.id}/legacy-needs`)).statusCode).toBe(404);
     // The PM sees it; the author is shown by role, not by name.
-    const list = (await get(pm, `/projects/${pid}/needs`)).json();
+    const list = (await get(pm, `/legacy/projects/${pid}/needs`)).json();
     expect(list).toMatchObject({ connected: true, items: [{ raisedBy: 'AUTHOR', raisedByName: null, state: 'open' }] });
     expect(await db.auditEvent.count({ where: { entityId: task.id, action: 'task.need_raised' } })).toBe(1);
   });
@@ -189,7 +189,7 @@ describe('SME needs', () => {
     const unassigned = await login(app, (await createUser(clientId, ['REVIEWER'])).email);
     expect((await staffNeed(unassigned, { kind: 'more_data', note: 'x' })).statusCode).toBe(404);
     // A Reviewer cannot send to Studio.
-    expect((await app.inject({ method: 'POST', url: `/api/v1/projects/${pid}/needs/send`, headers: { cookie: reviewer, ...idem() }, payload: { needIds: [p.id], summary: 'x' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/v1/legacy/projects/${pid}/needs/send`, headers: { cookie: reviewer, ...idem() }, payload: { needIds: [p.id], summary: 'x' } })).statusCode).toBe(403);
 
     const res = await sendNeeds({ needIds: [r.json().id, p.id], summary: 'KYC November needs more cases in two cells.', neededBy: '2026-12-15' });
     expect(res.statusCode, res.body).toBe(201);
@@ -224,7 +224,7 @@ describe('SME needs', () => {
     expect((await close(a.id, 'resolve', 'Studio released V10 with the data.')).json()).toMatchObject({ state: 'resolved', closedReason: 'Studio released V10 with the data.' });
     expect((await close(a.id, 'resolve')).json().error).toBe('NEED_CLOSED');
     expect((await close(b.id, 'reject', 'Out of scope for this benchmark.')).json()).toMatchObject({ state: 'rejected' });
-    for (const t of ['SmeNeed', 'SmeNeedClosure', 'SmeNeedSend']) await expect(db.$executeRawUnsafe(`DELETE FROM "${t}"`)).rejects.toThrow();
+    for (const t of ['LegacySmeNeed', 'SmeNeedClosure', 'SmeNeedSend']) await expect(db.$executeRawUnsafe(`DELETE FROM "${t}"`)).rejects.toThrow();
   });
 
   it('a task with an open or sent "new edge case" need is held back from export until the PM resolves it', async () => {

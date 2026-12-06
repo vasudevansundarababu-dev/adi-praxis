@@ -23,7 +23,7 @@ import { randomUUID } from 'node:crypto';
 import './auth/actor';
 import { z } from 'zod';
 import { rbacPlugin } from './auth/rbac';
-import { GoogleServiceIdentityVerifier, type ServiceIdentityVerifier } from './anvil/service-identity';
+import { anvilAudience, googleIdTokenProvider, GoogleServiceIdentityVerifier, type ServiceIdentityVerifier } from './anvil/service-identity';
 import type { Config } from './config';
 import type { Db } from './db';
 import { AppError } from './lib/errors';
@@ -32,7 +32,7 @@ import { healthRoutes } from './routes/health';
 import { jobDescriptionRoutes } from './routes/job-descriptions';
 import { GoogleIdTokenVerifier, MockGoogleVerifier, type GoogleVerifier } from './candidate/google';
 import { MockIdentityProvider, StripeIdentityProvider, type IdentityProvider } from './candidate/identity-provider';
-import { defaultRuleAssistant, type PolicyRuleAssistant } from './policy/rule-assistant';
+import { defaultRuleAssistant, type PolicyRuleAssistant, policyAiModel } from './policy/rule-assistant';
 import { MockProfileAssistant, profileModel, vertexProfileAssistant, type ProfileAssistant } from './candidate/profile-assistant';
 import { MockSuitabilityEvaluator, vertexSuitabilityEvaluator, type SuitabilityEvaluator } from './candidate/suitability';
 import { GcsStorage, stubScanner, type MalwareScanner, type ObjectStorage } from './candidate/storage';
@@ -46,6 +46,8 @@ import { taskReviewRoutes } from './routes/task-review';
 import { anvilRoutes } from './routes/anvil';
 import { datasetRoutes } from './routes/dataset';
 import { draftingRoutes } from './routes/drafting';
+import { documentDraftRoutes, type Background } from './routes/document-draft';
+import { MockDocumentAuthor, VertexDocumentAuthor, type DocumentAuthor } from './tasks/document-draft/author';
 import { partnerApiRoutes } from './routes/partner-api';
 import { partnerPortalRoutes } from './routes/partner-portal';
 import { supplyCandidateRoutes } from './routes/supply-candidate';
@@ -56,6 +58,8 @@ import { certCandidateRoutes } from './routes/cert-candidate';
 import { paymentCandidateRoutes, paymentRoutes } from './routes/payments';
 import { supportRoutes } from './routes/support';
 import { forgeHelpRoutes } from './routes/forge-help';
+import { publicHelpRoutes } from './routes/public-help';
+import { policyAnswerRoutes } from './routes/policy-answers';
 import { ClaudeVertexSupportAssistant, GeminiSupportAssistant, MockSupportAssistant, supportModel, type SupportAssistant } from './support/assistant';
 import { MockPayoutProvider, TrolleyPayoutProvider, type PayoutProvider } from './pay/provider';
 import { ClaudeVertexCurriculumGenerator, MockCurriculumGenerator, type CurriculumGenerator } from './cert/generator';
@@ -66,6 +70,19 @@ import { workRoutes } from './routes/work';
 import { rubricRoutes } from './routes/rubric';
 import { defaultRubricAssistant, type RubricAssistant } from './tasks/rubric/assistant';
 import { defaultFieldSuggester, type FieldSuggester } from './tasks/suggestions/assistant';
+import { defaultStepTranslator, type StepTranslator } from './tasks/steps/translator';
+import { stepTranslateRoutes } from './routes/step-translate';
+import { policyClauseRoutes } from './routes/policy-clauses';
+import { fieldCoachRoutes } from './routes/field-coach';
+import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coach';
+import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
+import { policyLibraryRoutes } from './routes/policy-library';
+import { projectSetupRoutes } from './routes/project-setup';
+import { contentRoutes } from './routes/content';
+import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
+import { allowedWorkspaces, exportTargetRoutes } from './projects/export-target';
+import { templateEditClosed, TEMPLATE_READ_ONLY_MESSAGE } from './templates/read-only';
+import { defaultDispositionSuggester, type DispositionSuggester } from './policy/dispositions';
 import { suggestionRoutes } from './routes/suggestions';
 import { MemoryEmailSender, SmtpEmailSender, type EmailSender } from './lib/email';
 import { HashingEmbeddingProvider, VertexEmbeddingProvider, type EmbeddingProvider } from './tasks/embeddings';
@@ -78,14 +95,21 @@ import { opportunityRoutes } from './routes/opportunities';
 import { reviewerRecruitmentRoutes } from './routes/reviewer-recruitment';
 import { searchRoutes } from './routes/search';
 import { projectExportRoutes } from './routes/project-export';
+import { legacyProjectExportRoutes } from './routes/legacy-project-export';
+import { StudioClient as LegacyStudioClient, studioConnected as legacyStudioConnected } from './anvil/legacy-studio-client';
 import { benchmarkReviewRoutes } from './routes/benchmark-review';
 import { smeNeedRoutes } from './routes/sme-needs';
-import { StudioClient, studioConnected } from './anvil/studio-client';
 import { taskPackageRoutes } from './routes/task-packages';
-import { RlGymClient, rlGymConnected, type FetchLike as RlGymFetch } from './anvil/rlgym-client';
+import { benchmarkRoutes } from './routes/benchmark';
+import { edgeOutcomeRoutes } from './routes/edge-outcomes';
+import { RlGymClient, rlGymConnected, type FetchLike as OutboundFetch } from './anvil/rlgym-client';
+import { StudioClient, studioConnected } from './anvil/studio-client';
+import { AnvilGatedValidator, PraxisPrecheckValidator, type AnvilTaskValidator } from './anvil/validator';
+import { AnvilExportClient } from './anvil/export-client';
 import { SearchService } from './search/service';
 import type { IdSearch } from './lib/paging';
 import { projectRoutes } from './routes/projects';
+import { templateMoveRoutes } from './routes/template-move';
 import { staffingRoutes } from './routes/staffing';
 import { OfflineGeocoder, type Geocoder } from './staffing/geocoder';
 import { dbSelectionGate, type SelectionGate } from './staffing/selection-gate';
@@ -110,12 +134,16 @@ import type { SignedUrlStorage } from './candidate/storage';
 
 export interface AppDeps {
   config: Config;
-  /** New RL Gym project export: the fetch used to call the RL Gym (tests pass a mock; never a live call in tests). */
-  rlgymFetch?: RlGymFetch;
-  /** Studio inbox (part 4): the fetch used to call Studio (tests pass a mock). */
-  studioFetch?: RlGymFetch;
+  /** Calls to the new RL Gym and to Studio (tests pass a mock; tests never call a live service). */
+  outboundFetch?: OutboundFetch;
+  rlgymFetch?: OutboundFetch;
+  studioFetch?: OutboundFetch;
+  /** Anvil task validation for project export; defaults to Praxis's own pre-check until Anvil's API is connected. */
+  anvilValidator?: AnvilTaskValidator;
   /** Keyless Anvil caller verification; tests inject one with local keys. */
   anvilIdentity?: ServiceIdentityVerifier;
+  /** Praxis's own identity token for calls to Anvil (keyless, no static token); tests inject a stub. */
+  anvilIdTokenProvider?: () => Promise<string>;
   db: Db;
   pingRedis: () => Promise<boolean>;
   logger?: boolean | Record<string, unknown>;
@@ -152,10 +180,24 @@ export interface AppDeps {
   policyAdapters?: Adapters;
   /** Policy rule assistant (suggest + define): POLICY_AI_MODEL on Vertex when configured, otherwise the mock. */
   ruleAssistant?: PolicyRuleAssistant;
+  /** "Fill from my answer" on the rule page (tests pass the stub). */
+  answerFiller?: import('./policy/answers').AnswerFiller;
   /** Rubric wording assistant; null = off. Defaults from RUBRIC_AI_ENABLED (off by default; mock without Vertex). */
   rubricAssistant?: RubricAssistant | null;
   /** Field suggestions (FIELD_SUGGESTIONS_ENABLED): the model on Vertex when configured, otherwise the mock. */
   fieldSuggester?: FieldSuggester;
+  /** D-016: business-language procedure → S5 steps. Defaults to the model in vertex mode, else the deterministic mock. */
+  stepTranslator?: StepTranslator;
+  /** E-001/E-002: Studio's coverage check (Validate). Not connected until Studio defines its endpoint. */
+  coverageClient?: StudioCoverageClient;
+  /** E-002 §1.3: suggested dispositions for candidate rules. */
+  dispositionSuggester?: DispositionSuggester;
+  /** D-027: field examples and "Check this" (model in vertex mode; null = rule-based only). */
+  fieldCoach?: FieldCoachModel | null;
+  /** E-027 §7 "Author with AI from my document": the model on Vertex when configured, otherwise the mock. */
+  documentAuthor?: DocumentAuthor;
+  /** How its fit check and proposal run after the request (tests await them). */
+  documentDraftBackground?: Background;
 }
 
 export function defaultSupport(config: Config): SupportAssistant {
@@ -199,6 +241,11 @@ export function defaultAssistant(config: Config): ProfileAssistant {
   return config.assistantMode === 'vertex'
     ? vertexProfileAssistant(profileModel(config), { projectId: config.VERTEX_PROJECT_ID, location: config.VERTEX_LOCATION })
     : new MockProfileAssistant();
+}
+
+/** E-027 §7: the same model as the policy assistant and AI Extract's QA setting (POLICY_AI_MODEL, else a Gemini AUTHORING_MODEL). */
+export function defaultDocumentAuthor(config: Config): DocumentAuthor {
+  return config.assistantMode === 'vertex' ? new VertexDocumentAuthor(policyAiModel(config), { projectId: config.VERTEX_PROJECT_ID, location: config.VERTEX_LOCATION }) : new MockDocumentAuthor();
 }
 
 /** M9 task drafter: Claude on Vertex when configured, otherwise the deterministic local mock. */
@@ -258,6 +305,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.addHook('onRequest', async (req) => {
     if (/%00/i.test(req.url) || req.url.includes('\0')) throw new AppError(400, 'INVALID_ADDRESS', 'This address contains an invalid character.');
   });
+  // D-024: templates are read-only in Authoring (Studio releases only); the editor and builder routes are closed.
+  if (!deps.config.TEMPLATE_EDITING_ENABLED)
+    app.addHook('onRequest', async (req) => {
+      if (templateEditClosed(req.method, req.url)) throw new AppError(403, 'TEMPLATES_READ_ONLY', TEMPLATE_READ_ONLY_MESSAGE);
+    });
 
   app.setErrorHandler((err, req, reply) => {
     const requestId = String(req.id);
@@ -338,20 +390,33 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       // Which build is running (testers put this in defect reports). Set by the deploy; "local" otherwise.
       v1.get('/version', { config: { access: 'public' }, schema: { tags: ['health'] } }, async () => ({ build: process.env.PRAXIS_BUILD || 'local', commit: process.env.PRAXIS_COMMIT || null, env: deps.config.appEnv, ai: deps.config.assistantMode }));
       v1.get('/openapi.json', { config: { access: 'public' }, schema: { hide: true } }, async () => app.swagger());
+      await v1.register(publicHelpRoutes);
       await v1.register(authRoutes, { db: deps.db, config: deps.config });
       const searchService = new SearchService(deps.db, deps.embeddings ?? defaultEmbeddings(deps.config));
       const idSearch: IdSearch = async (actor, type, q) => (await searchService.search(actor, type, q, 1)).ids;
       await v1.register(userRoutes, { db: deps.db, search: idSearch });
       await v1.register(templateRoutes, { db: deps.db, tutorial: tutorialSettings(deps.config) });
       await v1.register(tutorialVideoRoutes, { db: deps.db, settings: tutorialSettings(deps.config), storage: tutorialStorage });
-      const rlgymSettings = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
-      const rlgymClient = rlGymConnected(rlgymSettings) ? new RlGymClient(rlgymSettings, deps.rlgymFetch) : null;
-      await v1.register(projectExportRoutes, { db: deps.db, rlgym: rlgymClient });
-      await v1.register(benchmarkReviewRoutes, { db: deps.db, rlgym: rlgymClient });
-      const studioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, serviceActorId: deps.config.STUDIO_SERVICE_ACTOR_ID };
-      await v1.register(smeNeedRoutes, { db: deps.db, studio: studioConnected(studioSettings) ? new StudioClient(studioSettings, deps.studioFetch) : null });
+      await v1.register(projectExportRoutes, { db: deps.db, storage, validator: deps.anvilValidator ?? (deps.config.ANVIL_EXPORT_BASE_URL ? new AnvilGatedValidator(new AnvilExportClient(deps.config.ANVIL_EXPORT_BASE_URL, deps.anvilIdTokenProvider ?? googleIdTokenProvider(anvilAudience(deps.config.ANVIL_EXPORT_BASE_URL, deps.config.ANVIL_OUTBOUND_AUDIENCE)))) : new PraxisPrecheckValidator()) });
+      const legacyGymSettings = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
+      const legacyGym = rlGymConnected(legacyGymSettings) ? new RlGymClient(legacyGymSettings, deps.rlgymFetch ?? deps.outboundFetch) : null;
+      await v1.register(legacyProjectExportRoutes, { db: deps.db, rlgym: legacyGym });
+      await v1.register(benchmarkReviewRoutes, { db: deps.db, rlgym: legacyGym });
+      const legacyStudioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, serviceActorId: deps.config.STUDIO_SERVICE_ACTOR_ID };
+      const legacyStudio = legacyStudioConnected(legacyStudioSettings) ? new LegacyStudioClient(legacyStudioSettings, deps.studioFetch ?? deps.outboundFetch) : null;
+      await v1.register(smeNeedRoutes, { db: deps.db, studio: legacyStudio });
       await v1.register(templateProfileRoutes, { db: deps.db });
       await v1.register(taskPackageRoutes, { db: deps.db });
+      {
+        const rl = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
+        const st = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
+        await v1.register(benchmarkRoutes, { db: deps.db, workspaces: allowedWorkspaces(deps.config), pilotEvidence: deps.config.RLGYM_PILOT_EVIDENCE, rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
+        // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
+        await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
+        await v1.register(contentRoutes, { db: deps.db });
+        await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
+        await v1.register(edgeOutcomeRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
+      }
       await v1.register(anvilTemplateRoutes, { db: deps.db, anvil: { environment: deps.config.ANVIL_ENVIRONMENT, exportBaseUrl: deps.config.ANVIL_EXPORT_BASE_URL } });
       await v1.register(metaCompilerRoutes, { db: deps.db, config: deps.config });
       const drafters = deps.metaCompiler?.drafters ?? defaultDrafterFactory(deps.config);
@@ -364,6 +429,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
       await v1.register(projectRoutes, { db: deps.db, search: idSearch });
+      await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,
         config: deps.config,
@@ -385,6 +451,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(reviewRoutes, { db: deps.db, evaluator: deps.evaluator ?? defaultEvaluator(deps.config), storage });
       await v1.register(journeyRoutes, { db: deps.db, config: deps.config, selectionGate });
       await v1.register(workRoutes, { db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config), rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
+      await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });
+      await v1.register(stepTranslateRoutes, { db: deps.db, translator: deps.stepTranslator ?? defaultStepTranslator(deps.config) });
       if (deps.config.FIELD_SUGGESTIONS_ENABLED) await v1.register(suggestionRoutes, { db: deps.db, selectionGate, suggester: deps.fieldSuggester ?? defaultFieldSuggester(deps.config) });
       if (deps.config.RUBRIC_RECOMMENDATIONS_ENABLED) await v1.register(rubricRoutes, { db: deps.db, selectionGate, assistant: deps.rubricAssistant !== undefined ? deps.rubricAssistant : defaultRubricAssistant(deps.config) });
       await v1.register(candidateStudioRoutes, { db: deps.db, config: deps.config, storage, deps: resolveDeps(deps.metaCompiler?.deps), selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config), faults: deps.metaCompiler?.studioFaults });
@@ -392,7 +460,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(modelProviderRoutes, { db: deps.db, config: deps.config });
       await v1.register(conversationRoutes, { db: deps.db, selectionGate, dailyModelCallCap: deps.config.AUTHORING_DAILY_CALL_CAP, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
+      await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
+      await v1.register(policyLibraryRoutes, { db: deps.db, storage });
+      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
+      await v1.register(policyClauseRoutes, { db: deps.db, storage, dispositions: deps.dispositionSuggester ?? defaultDispositionSuggester(deps.config), coverage: deps.coverageClient ?? coverageFromConfig(deps.config, deps.outboundFetch) });
       await v1.register(policyRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, adapters: deps.policyAdapters ?? defaultAdapters(deps.config.policy), assistant: deps.ruleAssistant ?? defaultRuleAssistant(deps.config) });
+      await v1.register(policyAnswerRoutes, { db: deps.db, config: deps.config, storage, ...(deps.answerFiller ? { filler: deps.answerFiller } : {}) });
       await v1.register(policyProposalRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       // M10 SME supply: nothing is registered with the flag off (docs/SME-SUPPLY.md section 13).
       if (deps.config.SME_SUPPLY_ENABLED) {
@@ -411,7 +484,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       }
       const support = deps.support ?? defaultSupport(deps.config);
       await v1.register(supportRoutes, { assistant: support, partnerPortal: deps.config.SME_SUPPLY_ENABLED });
-      await v1.register(forgeHelpRoutes, { db: deps.db, assistant: support });
+      await v1.register(forgeHelpRoutes, { db: deps.db, assistant: support, coverage: deps.coverageClient ?? coverageFromConfig(deps.config, deps.outboundFetch) });
       await v1.register(datasetRoutes, { db: deps.db });
       await v1.register(anvilRoutes, { db: deps.db, storage });
       await v1.register(rlRoutes, { db: deps.db });

@@ -20,8 +20,8 @@ export function sniff(buf: Buffer): DocumentKind | null {
  * Extracts plain text from an owner-uploaded JD. The result is untrusted source material: it is shown to the owner
  * for review and only used once confirmed (CF-07, CF-14).
  */
-export async function extractDocumentText(buf: Buffer): Promise<{ kind: DocumentKind; text: string }> {
-  if (buf.length > MAX_DOCUMENT_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
+export async function extractDocumentText(buf: Buffer, maxBytes = MAX_DOCUMENT_BYTES): Promise<{ kind: DocumentKind; text: string }> {
+  if (buf.length > maxBytes) throw new AppError(413, 'FILE_TOO_LARGE', `The file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
   const kind = sniff(buf);
   if (!kind) throw new AppError(415, 'UNSUPPORTED_FILE', 'Upload a PDF or Word (.docx) file.');
 

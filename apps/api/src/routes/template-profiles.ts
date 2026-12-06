@@ -81,7 +81,7 @@ export const templateProfileRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (a
     { config: { access: ['ADMIN'] }, bodyLimit: 2_000_000, schema: { tags: ['templates'], body: z.record(z.string(), z.unknown()) } },
     async (req) => {
       const r = await checkPack(db, req.body);
-      return { ok: r.ok, problems: r.problems, examples: r.examples, form: r.profile ? { profileId: r.profile.profileId, workflowName: r.profile.catalogWorkflowName, agentMode: r.profile.agentMode } : null };
+      return { ok: r.ok, problems: r.problems, examples: r.examples, form: r.form ? { profileId: r.form.profileId, workflowName: r.form.catalogWorkflowName, agentMode: r.form.agentMode } : null };
     },
   );
 
@@ -91,8 +91,10 @@ export const templateProfileRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (a
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const { row, check: r, createdTemplateId } = await storePack(tx, { clientId: actor.clientId, uploaderId: actor.userId, body: req.body, audit, from: 'golden_pack' });
-        const profile = r.profile!;
-        return { status: 201, body: { profileId: row.profileId, name: profile.handoverName ?? profile.catalogWorkflowName, workflowName: row.workflowName, source: 'uploaded' as const, isDefault: false, agentMode: profile.agentMode, version: profile.version, examples: r.examples.length, uploadedAt: row.createdAt.toISOString(), createdTemplateId } };
+        // E-021: a v2 form (sections by kind) has no handover name; both versions carry the rest.
+        const profile = (r.profile ?? r.profileV2)!;
+        const name = (r.profile?.handoverName ?? undefined) ?? profile.catalogWorkflowName;
+        return { status: 201, body: { profileId: row.profileId, name, workflowName: row.workflowName, source: 'uploaded' as const, isDefault: false, agentMode: profile.agentMode, version: profile.version, examples: r.examples.length, uploadedAt: row.createdAt.toISOString(), createdTemplateId } };
       });
       // Register on this instance now; others pick it up within a minute.
       await loadUploadedProfiles(db);

@@ -18,7 +18,6 @@ import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { marketingFormV2 } from '../src/jobs/marketing-form-v2';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
-import { AUTHOR_FIXABLE_PACKAGE, taskPackageProblem } from '../src/anvil/generic-package';
 
 /**
  * Golden Task2, Marketing (owner, 12-13 Nov 2026): the VEYRA Hush One headphone launch as ONE reusable five-agent task.
@@ -227,7 +226,7 @@ describe('Golden Task2 (Marketing): the full Praxis cycle on the reusable VEYRA 
     expect(await db.template.count({ where: { workflowName: 'Launch of Noise Cancelling Phone' } })).toBe(0);
   });
 
-  it('SME authors the Task2 case with the five-agent workflow; Expert passes, PM approves; it enters the dataset', async () => {
+  it('SME authors the Task2 case with the five-agent workflow; Expert passes; on form v1 the PM’s approval is refused because the benchmark could not receive it', async () => {
     const v = await published();
     const s = await staffedProject(v.id);
 
@@ -297,44 +296,30 @@ describe('Golden Task2 (Marketing): the full Praxis cycle on the reusable VEYRA 
     // Expert passes, PM approves: people decide at each stage.
     const ex = await stage(s.expert, s.taskId, { stage: 'EXPERT_REVIEW', decision: 'PASS', checklist: allTrue });
     expect(ex.statusCode, ex.body).toBe(200);
+    // Owner, 23 Nov 2026: approval runs the same package check as Validate. On this form (v1) the S4 policy citations do
+    // not declare the sub-fields ADI Forge keeps from agents (appliesTo, rationale) as private, so the benchmark could not
+    // receive the task: the PM's approval is refused with that reason (the form's problem, not the author's), nothing
+    // enters the dataset, and the task stays waiting for approval. v2 fixes the form (next test).
     const approved = await stage(s.pm, s.taskId, { stage: 'PM_APPROVAL', decision: 'APPROVE' });
-    expect(approved.statusCode, approved.body).toBe(200);
-    const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: s.taskId } });
-    const rec = record.output as { profile: { id: string }; sections: { S6: Record<string, unknown>; S2: { sourceRefs: { checksum: string }[] }; S7: { criticalFailures: string[] } } };
-    expect(rec.profile.id).toBe(PROFILE_ID);
-    // One reusable task: no per-case outcome; wire critical-rule IDs.
-    expect(Object.keys(rec.sections.S6)).toEqual(['outputContract']);
-    expect(rec.sections.S7.criticalFailures).toEqual(['CR-01', 'CR-02', 'CR-03', 'CR-04', 'CR-05', 'CR-06']);
-    // Source data travels by reference only.
-    expect(rec.sections.S2.sourceRefs.every((r) => /^[0-9a-f]{64}$/.test(r.checksum))).toBe(true);
+    expect(approved.statusCode, approved.body).toBe(409);
+    expect(approved.json()).toMatchObject({ error: 'NOT_EXPORTABLE' });
+    expect(approved.json().message).toMatch(/fields ADI Forge keeps private/);
+    expect(approved.json().message).toMatch(/not something the author can fix/);
+    expect(approved.body).not.toMatch(/Name the output field|MISSING_BINDING|NO_EXECUTABLE_CONTRACT/);
+    expect(await db.approvedTaskRecord.count({ where: { taskInstanceId: s.taskId } })).toBe(0);
+    expect(await db.taskInstance.findUniqueOrThrow({ where: { id: s.taskId } })).toMatchObject({ status: 'SUBMITTED', reviewStage: 'PM_APPROVAL' });
 
-    // D26: the template's evaluators grade this form, so no per-task bound contract is compiled and the export
-    // pre-check is the generic package entry: no "Name the output field…" blocker the author or PM cannot fix.
+    // D26: the template's evaluators grade this form, so no per-task bound contract is compiled: no "Name the output
+    // field…" blocker the author or PM cannot fix.
     const stored = (await db.taskInstance.findUniqueOrThrow({ where: { id: s.taskId } })).checks as { export?: unknown };
     expect(stored.export).toBeUndefined();
-    expect(JSON.stringify(record.output)).not.toMatch(/praxisContract/);
-    // The package check (the same as the RL Gym package, part 1): no binding blocker the author or PM cannot fix.
-    const tpl = await db.template.findUniqueOrThrow({ where: { id: record.templateId } });
-    const problem = () => taskPackageProblem({ record, template: tpl });
-    const first = problem();
-    expect(JSON.stringify(first)).not.toMatch(/Name the output field|MISSING_BINDING|NO_EXECUTABLE_CONTRACT/);
-    // The one remaining problem is the published form's, not the task's: its S4 policy citations do not declare the
-    // sub-fields ADI Forge keeps from agents (appliesTo, rationale) as private. It is a form problem, never a task repair.
-    expect(first).toMatchObject({ code: 'GENERIC_PRIVATE_EXPOSURE' });
-    expect(AUTHOR_FIXABLE_PACKAGE.has(first!.code)).toBe(false);
-    // A task submitted before the fix keeps the old compile blockers in its stored checks: never shown, never used.
-    const old = { status: 'blocked', profile: { id: PROFILE_ID, version: 1 }, blockers: Array.from({ length: 25 }, (_, i) => ({ code: 'MISSING_BINDING', path: `S7.criteria[${i}].outputField`, message: 'Name the output field this rule or criterion checks' })) };
-    await db.taskInstance.update({ where: { id: s.taskId }, data: { checks: { ...(stored as object), export: old } } });
-    const again = problem();
-    expect(again).toEqual(first);
-    expect(JSON.stringify(again)).not.toMatch(/Name the output field/);
     expect((await view(s.sme, s.taskId)).exportStatus).toBeNull();
     const review = (await get(s.pm, `/review/tasks/${s.taskId}`)).json();
     expect(review.id).toBe(s.taskId);
     expect(review.exportStatus).toBeNull();
   });
 
-  it('D26 follow-up: form v2 declares S4 citation visibility; its draft keeps every RL Gym part; a task approved on v2 packages cleanly', async () => {
+  it('D26 follow-up: form v2 declares S4 citation visibility; its draft keeps every RL Gym part; a task approved on v2 validates', async () => {
     const v1 = await published();
     const before = await db.template.findUniqueOrThrow({ where: { id: v1.id } });
     // Dry run: nothing is created; the report names the form change and the unchanged parts.
@@ -371,8 +356,9 @@ describe('Golden Task2 (Marketing): the full Praxis cycle on the reusable VEYRA 
     expect((await stage(s.expert, s.taskId, { stage: 'EXPERT_REVIEW', decision: 'PASS', checklist: allTrue })).statusCode).toBe(200);
     expect((await stage(s.pm, s.taskId, { stage: 'PM_APPROVAL', decision: 'APPROVE' })).statusCode).toBe(200);
     const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: s.taskId } });
-    const v2 = await db.template.findUniqueOrThrow({ where: { id: record.templateId } });
-    expect(taskPackageProblem({ record, template: v2 })).toBeNull();
+    const run = await post(s.pm, `/projects/${s.projectId}/validate`, { recordIds: [record.id] });
+    expect(run.statusCode, run.body).toBe(201);
+    expect(run.json().results[0]).toMatchObject({ status: 'valid', issues: [] });
   });
 
   it('a single-agent workflow on the five-agent version, or a rubric group that does not add up, blocks submission', async () => {

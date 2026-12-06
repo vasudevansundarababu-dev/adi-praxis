@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JSON_REQUEST_LIMIT, proxyApi } from '../src/api-proxy';
+import { JSON_REQUEST_LIMIT, LARGE_JSON_REQUEST_LIMIT, LARGE_MULTIPART_REQUEST_LIMIT, MULTIPART_REQUEST_LIMIT, proxyApi } from '../src/api-proxy';
 
 describe('tester #160: bounded same-origin proxy', () => {
   it.each([2, 10])('returns a JSON413 for a %sMB body, including without Content-Length', async (mb) => {
@@ -50,6 +50,43 @@ describe('tester #160: bounded same-origin proxy', () => {
     let called = false;
     expect((await proxyApi(new Request('https://web.example/api/v1/projects/%00'), 'https://api.example', async () => { called = true; return new Response(); })).status).toBe(400);
     expect(called).toBe(false);
+  });
+
+  it('E-027: only the document-authoring upload takes up to 20 MB; every other upload keeps 10 MB', async () => {
+    const forwarded: string[] = [];
+    const upstream: typeof fetch = async (url, init) => { forwarded.push(`${new URL(String(url)).pathname} ${(init?.body as ArrayBuffer).byteLength}`); return Response.json({ ok: true }); };
+    const send = (path: string, bytes: number, declared = true) => proxyApi(new Request(`https://web.example.test${path}`, { method: 'POST', body: new Uint8Array(bytes), headers: { 'content-type': 'multipart/form-data; boundary=x', ...(declared ? { 'content-length': String(bytes) } : {}) } }), 'https://api.example.test', upstream);
+    const docs = '/api/v1/me/tasks/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/document-drafts/sources';
+    const fifteen = 15 * 1024 * 1024;
+    expect((await send(docs, fifteen)).status).toBe(200);
+    expect((await send(docs, fifteen, false)).status).toBe(200);
+    expect((await send(docs, LARGE_MULTIPART_REQUEST_LIMIT + 1)).status).toBe(413);
+    expect((await send(docs, LARGE_MULTIPART_REQUEST_LIMIT + 1, false)).status).toBe(413);
+    // The KYC "Start from a document" upload and every other multipart route are unchanged.
+    expect((await send('/api/v1/me/tasks/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/sources', fifteen)).status).toBe(413);
+    expect((await send('/api/v1/me/tasks/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/sources', fifteen, false)).status).toBe(413);
+    expect((await send(`${docs}/x`, fifteen)).status).toBe(413);
+    expect((await send('/api/v1/me/tasks/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/sources', MULTIPART_REQUEST_LIMIT)).status).toBe(200);
+    // A JSON body on the same path keeps the JSON limit.
+    const json = await proxyApi(new Request(`https://web.example.test${docs}`, { method: 'POST', body: 'x'.repeat(JSON_REQUEST_LIMIT + 1), headers: { 'content-type': 'application/json' } }), 'https://api.example.test', upstream);
+    expect(json.status).toBe(413);
+    expect(forwarded).toEqual([`${docs} ${fifteen}`, `${docs} ${fifteen}`, `/api/v1/me/tasks/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/sources ${MULTIPART_REQUEST_LIMIT}`]);
+  });
+
+  it('D-194: only the case keys route takes a JSON body over 1 MB (up to the API’s own limit for it)', async () => {
+    const forwarded: string[] = [];
+    const upstream: typeof fetch = async (url, init) => { forwarded.push(`${new URL(String(url)).pathname} ${(init?.body as ArrayBuffer).byteLength}`); return Response.json({ ok: true }); };
+    const send = (path: string, bytes: number, declared = true) => proxyApi(new Request(`https://web.example.test${path}`, { method: 'POST', body: new Uint8Array(bytes), headers: { 'content-type': 'application/json', ...(declared ? { 'content-length': String(bytes) } : {}) } }), 'https://api.example.test', upstream);
+    const keys = '/api/v1/projects/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/tasks/0d3c7f1e-2a10-4f43-9d8e-7b0c5a526f0e/case-keys';
+    const five = 5 * 1024 * 1024;
+    expect((await send(keys, five)).status).toBe(200);
+    expect((await send(keys, five, false)).status).toBe(200);
+    expect((await send(keys, LARGE_JSON_REQUEST_LIMIT + 1)).status).toBe(413);
+    expect((await send(keys, LARGE_JSON_REQUEST_LIMIT + 1, false)).status).toBe(413);
+    // Every other JSON route keeps 1 MB, the task's other routes included.
+    expect((await send('/api/v1/projects/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/tasks/0d3c7f1e-2a10-4f43-9d8e-7b0c5a526f0e/review', JSON_REQUEST_LIMIT + 1)).status).toBe(413);
+    expect((await send(`${keys}/x`, JSON_REQUEST_LIMIT + 1)).status).toBe(413);
+    expect(forwarded).toEqual([`${keys} ${five}`, `${keys} ${five}`]);
   });
 
   it('a slow API is a distinct timeout, not "could not reach the service" (D31)', async () => {

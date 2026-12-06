@@ -1,14 +1,20 @@
-import { provenanceSummary } from '@praxis/shared';
+import { followUpsOf, provenanceSummary, stepToolWarnings, toolOptionLabel } from '@praxis/shared';
+import { jointTemplateSpec } from '../anvil/joint-template';
+import { formV2Of } from '../projects/setup';
+import { agentViewContextV2 } from '../projects/task-context';
+import { declaredToolIds } from '../anvil/tool-binding';
 import { sectionsProfile, suggestionStateOf } from '../tasks/suggestions/service';
-import { CoverageDimensions, forgeSlotSelector, normEmail, smeTaskStatus, type ForgeDecisionRequest, type ForgeTaskSelector, type SelectorSlot, type ForgePerson, type ForgeTaskRow, type ReviewerDecisionRequest, type ReviewerTaskStatus } from '@praxis/shared';
+import { CoverageDimensions, forgeSlotSelector, normEmail, smeTaskStatus, type ForgeDecisionRequest, type ForgeSendBackRequest, type ForgeCorrectRequest, type ForgeTaskSelector, type SelectorSlot, type ForgePerson, type ForgeTaskRow, type ReviewerDecisionRequest, type ReviewerTaskStatus } from '@praxis/shared';
 import type { Actor, CandidateActor } from '../auth/actor';
 import type { Db, Tx } from '../db';
 import { AppError, forbidden, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import type { OutboxInput } from '../outbox/outbox';
 import { hasQuotas } from '../tasks/definitions';
+import { sendBackApproved } from '../tasks/send-back';
+import { correctApproved } from '../tasks/admin-correction';
 import { profileFor } from '../tasks/profile-output';
-import { CHECKLIST, decideOneStep } from '../tasks/review-service';
+import { checklistFor, decideOneStep } from '../tasks/review-service';
 import { assertCurrent, contentHash, decideStageFor, lock, passInForce, reviewerNames, TASK_INCLUDE, type StageTask } from '../tasks/stage-review';
 import type { StoredChecks } from '../tasks/submission';
 import { caseSelectorOf, EXPERT_TASK_TYPES, templateRef } from '../tasks/task-service';
@@ -123,10 +129,15 @@ async function templateView(tx: Db | Tx, t: StageTask) {
   const template = await templateRef(tx, t.project.templateId);
   // The template's chosen form, or its workflow's default form.
   const profile = profileFor({ workflowName: template.workflowName, profileId: template.profileId });
+  // E-021: a template whose form declares sections by kind; the review page reads the task by kind.
+  const sectionsForm = await formV2Of(tx, { workflowName: template.workflowName, profileId: template.profileId ?? null });
   return {
     workflow: template.workflowName,
     profileId: profile?.profileId ?? template.profileId ?? null,
     profile,
+    sectionsForm,
+    // What "What the agent sees" needs from the project: its SOPs and its confirmed profiles (D-151).
+    agentContext: sectionsForm ? await agentViewContextV2(tx, t.clientId, t.projectId, sectionsForm) : null,
     coverageDimensions: template.coverageDimensions,
   };
 }
@@ -150,6 +161,26 @@ async function reviewHistory(tx: Db | Tx, t: StageTask) {
 const flaggedDuplicate = (t: StageTask) => ((t.checks as StoredChecks | null)?.similar ?? []).some((m) => m.flagged);
 
 /** The console task page: the authored form, statuses, people, every decision, and the decision box's inputs. */
+/**
+ * D-016: the procedure as the reviewer checks it: each S5 step with its tool's purpose and conditional follow-ups, and
+ * the tool guide's warnings (null when the template declares no tools or the task has no steps).
+ */
+export function procedureView(template: Parameters<typeof jointTemplateSpec>[0], output: unknown) {
+  const spec = jointTemplateSpec(template);
+  const offered = spec ? declaredToolIds(spec.execution) : null;
+  const o = output as { sections?: { S5?: { steps?: unknown } } } | null;
+  const steps = Array.isArray(o?.sections?.S5?.steps) ? (o!.sections!.S5!.steps as unknown[]) : [];
+  if (!offered || !steps.length) return null;
+  return {
+    steps: steps.map((raw) => {
+      const st = (raw && typeof raw === 'object' ? raw : {}) as { action?: unknown; tool?: unknown };
+      const tool = typeof st.tool === 'string' ? st.tool : '';
+      return { action: typeof st.action === 'string' ? st.action : '', tool, toolLabel: tool ? toolOptionLabel(tool) : null, followUps: followUpsOf(raw) };
+    }),
+    warnings: stepToolWarnings(steps, offered),
+  };
+}
+
 export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string, taskId: string) {
   const t = await consoleTask(tx, actor, projectId, taskId);
   const author = t.assignedTo?.smeUser ?? null;
@@ -175,15 +206,21 @@ export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string
     versions: t.submissions.map((v) => ({ version: v.version, submittedAt: v.submittedAt.toISOString() })),
     coverageTags: t.coverageTags,
     checks: checks?.results ?? [],
+    procedure: procedureView(t.project.template, shownOutput(t)),
     flags: t.flags ?? [],
     reviews: await reviewHistory(tx, t),
     date: lastChange(t, t.reviews.map((r) => r.createdAt)),
     ...turn(t, await ownOrConflicted(tx, actor, author)),
+    // PM/Admin: an approved task can be sent back to its author for a new revision (never by its author).
+    canSendBack: t.status === 'ACCEPTED' && !(await ownOrConflicted(tx, actor, author)),
+    // Owner, 24 Nov 2026: a PM or Admin can correct a small mistake in an approved task themselves (record kept).
+    canCorrect: t.status === 'ACCEPTED' && t.taskType === 'AUTHORING' && !(await ownOrConflicted(tx, actor, author)),
     expertPass: inForce ? { version: inForce.submissionVersion, at: inForce.createdAt.toISOString() } : null,
     expectedVersion: latest?.version ?? null,
     expectedRevision: t.revision,
-    // The decision box's extra inputs: the checklist on the Author -> PM/Admin route, duplicate and open-slot confirmations.
-    checklist: CHECKLIST,
+    // The decision box's extra inputs: the checklist on the Author -> PM/Admin route (the task's form's, D-166), duplicate
+    // and open-slot confirmations.
+    checklist: checklistFor(!!(await formV2Of(tx, t.project.template))),
     checklistRequired: t.project.reviewRoute !== 'SME_EXPERT_PM',
     flaggedDuplicate: flaggedDuplicate(t),
     confirmCoverage: (t.slot?.isOpen ?? false) && hasQuotas(t.project.template) && t.project.reviewRoute !== 'SME_EXPERT_PM',
@@ -207,7 +244,8 @@ export async function forgeDecide(tx: Tx, actor: Actor, projectId: string, taskI
 
   const v = assertCurrent(t, body, { staged: false });
   if (body.decision === 'APPROVE') {
-    const missing = CHECKLIST.filter((c) => body.checklist?.[c.key] !== true).map((c) => c.key);
+    const list = checklistFor(!!(await formV2Of(tx, t.project.template)));
+    const missing = list.filter((c) => body.checklist?.[c.key] !== true).map((c) => c.key);
     if (missing.length) throw new AppError(400, 'CHECKLIST_INCOMPLETE', 'Every checklist item must hold to approve.', { missing });
   }
   return decideOneStep(
@@ -219,6 +257,26 @@ export async function forgeDecide(tx: Tx, actor: Actor, projectId: string, taskI
     audit,
     emit,
   );
+}
+
+/** PM/Admin on the task page: send an approved task back to its author for a new revision (owner, 23 Nov 2026). */
+export async function forgeSendBack(tx: Tx, actor: Actor, projectId: string, taskId: string, body: ForgeSendBackRequest, audit: Audit) {
+  await requireNewFlow(tx, actor.clientId);
+  await lock(tx, taskId);
+  const t = await consoleTask(tx, actor, projectId, taskId);
+  if (await ownOrConflicted(tx, actor, t.assignedTo?.smeUser)) throw forbidden('You cannot send back this task: you wrote it, or you declared a conflict with its author.');
+  if (t.revision !== body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'The task changed since you opened it. Reload and try again.');
+  const { recordId } = await sendBackApproved(tx, t, { actorId: actor.userId, notes: body.notes, source: 'pm_send_back', audit, auditExtra: { via: 'tasks_tab' } });
+  return { status: 'REWORK' as const, recordId, recordKept: true };
+}
+
+/** PM/Admin: correct one field of an approved task without an SME; every check re-runs; the earlier record is kept. */
+export async function forgeCorrect(tx: Tx, actor: Actor, projectId: string, taskId: string, body: ForgeCorrectRequest, audit: Audit) {
+  await requireNewFlow(tx, actor.clientId);
+  await lock(tx, taskId);
+  const t = await consoleTask(tx, actor, projectId, taskId);
+  if (await ownOrConflicted(tx, actor, t.assignedTo?.smeUser)) throw forbidden('You cannot correct this task: you wrote it, or you declared a conflict with its author.');
+  return correctApproved(tx, t, actor.userId, body, audit);
 }
 
 // ── External Reviewer (candidate app) ──

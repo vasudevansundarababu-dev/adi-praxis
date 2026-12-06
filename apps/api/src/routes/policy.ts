@@ -1,3 +1,4 @@
+import { aiFailureKind, aiUnavailableMessage } from '../lib/ai-errors';
 import { randomUUID } from 'node:crypto';
 import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
@@ -7,8 +8,11 @@ import { CandidateRule, LOCATOR_GRANULARITY, PolicyRuleBody, ProjectRuleSetConte
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Config } from '../config';
 import type { Db } from '../db';
+import { projectFormV2 } from '../projects/setup';
+import { confirmedRegulations } from '../projects/task-context';
 import { AppError, badRequest, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
+import { checkFixesFor } from '../policy/project-rule-check';
 import { POLICY_ACCESS, isAdmin, policyProject, policyTask, requireAdmin } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { caseSelectorOf } from '../tasks/task-service';
@@ -17,16 +21,51 @@ import { startBatch, spentUsd, type Adapters } from '../policy/extraction/servic
 import { ensureProfiles } from '../policy/profiles';
 import { previewRuleSet, publishRuleSet } from '../policy/rule-sets';
 import { RuleAssistantUnavailableError, type PolicyRuleAssistant, type SuggestRule } from '../policy/rule-assistant';
-import { contentHash, createRuleFromCandidate, currentVersions, definitionProblems, editRule, evidenceProblems, markExcluded, markReviewed, reviewProblems, ruleVersionFull, setApplied, type CitationEdit } from '../policy/rules';
+import { contentHash, createRuleFromCandidate, currentVersions, definitionProblems, editRule, evidenceProblems, inheritedEffectiveFrom, markExcluded, markReviewed, restoreExcluded, reviewProblems, ruleVersionFull, setApplied, type CitationEdit } from '../policy/rules';
 import { addChange, effectivePolicy, removeChange, sidecar, snapshotTask } from '../policy/task-policy';
 import { annotationState, editorRole, revisionDto, revisionsForRules, type RevisionRow } from '../policy/annotations';
 import { ANNOTATION_ACTIONS } from '../policy/annotate-job';
+import { ENRICHMENT_ACTIONS, enrichmentCalls, enrichmentInputs } from '../policy/enrich';
+import { approvalRoute, assertApprovable } from '../policy/approval-route';
+import { nextAction, ruleQueueFlags } from '../policy/review-queue';
+import { BULK_EXCLUDE_LIMIT, planBulkExclude } from '../policy/bulk-exclude';
+import { currentExclusions, suggestedReason } from '../policy/exclusion';
+import type { Tx } from '../db';
+
+/** "What the AI understood" for this exact rule version (one-rule review screen), or null. */
+async function currentUnderstanding(db: Db, projectId: string, versionId: string, contentHash: string) {
+  const s = await db.policyRuleSuggestion.findFirst({ where: { projectId, ruleVersionId: versionId, contentHash, source: 'understanding' }, orderBy: { createdAt: 'desc' } });
+  return s ? { ...(s.content as object), model: s.model, at: s.createdAt.toISOString() } : null;
+}
+
+/** The AI's current exclusion suggestion for a rule version (model, time, reason), or null. */
+async function aiExclusionFor(tx: Tx, projectId: string, versionId: string) {
+  const v = await tx.policyRuleVersion.findUnique({ where: { id: versionId }, select: { id: true, contentHash: true } });
+  if (!v) return null;
+  const s = (await currentExclusions(tx, projectId, [v])).get(v.id);
+  return s ? { model: s.model, at: s.at, reason: `${s.verdict.reason} (${suggestedReason(s.verdict)})` } : null;
+}
+import { estimateUsd, modelPrice } from '../policy/ai-pricing';
+import { policyAiModel } from '../policy/rule-assistant';
+import { conditionFacts, conditionLabel, jurisdictionProblem } from '@praxis/shared';
+import { conditionCatalog } from '../policy/fact-catalog';
+import { answersFor, ruleAids } from './policy-answers';
+
+/** D-089: a requested job no worker has taken within this long is reported as "no worker", never a silent queue. */
+export const WORKER_PICKUP_MS = 60_000;
+const NO_WORKER_MESSAGE = 'No worker is running, so this job has not started. Ask whoever runs this deployment to start the policy worker; the job starts as soon as it runs.';
 import { POLICY_AI_ACTIONS } from '../policy/ai-cap';
 
 const ProjectParams = z.object({ projectId: z.string().uuid() });
 /** Per signed-in session rather than per IP, so colleagues behind one office address do not share a limit. */
 const perSession = (max: number) => ({ max, timeWindow: '1 minute', keyGenerator: (req: FastifyRequest) => req.cookies?.praxis_session ?? req.ip });
 const TaskParams = z.object({ taskId: z.string().uuid() });
+/** D-090: a rule's library jurisdiction must be a real ISO 3166 code, not only look like one ("US-A" is refused). */
+function assertRuleJurisdiction(body: { library?: { jurisdiction?: string } | undefined }) {
+  const j = body.library?.jurisdiction;
+  const problem = j === undefined ? null : jurisdictionProblem(j);
+  if (problem) throw new AppError(422, 'JURISDICTION_NOT_ISO', problem);
+}
 const DocMeta = z.object({
   title: z.string().trim().min(1).max(300),
   category: z.string().trim().max(100).nullish(),
@@ -38,7 +77,7 @@ const DocMeta = z.object({
 const ManualText = DocMeta.extend({ documentId: z.string().uuid().nullish(), text: z.string().min(1).max(500_000), granularity: z.enum(LOCATOR_GRANULARITY).default('line'), format: z.enum(['txt', 'md']).default('txt') });
 const ExtractBody = z.object({ documentVersionIds: z.array(z.string().uuid()).min(1).max(20), profileId: z.string().max(100).nullish(), parentBatchId: z.string().uuid().nullish() });
 const CitationIn = z.object({ documentVersionId: z.string().uuid(), fieldPath: z.string().min(1).max(100), role: z.enum(['supports', 'qualifies', 'exception', 'conflict']), quote: z.string().min(1).max(4000), section: z.string().max(200).nullish() });
-const ManualRule = z.object({ documentVersionId: z.string().uuid(), ruleKey: z.string().trim().max(60).nullish(), body: PolicyRuleBody, citations: z.array(CitationIn.omit({ documentVersionId: true })).max(50) });
+const ManualRule = z.object({ documentVersionId: z.string().uuid(), ruleKey: z.string().trim().max(80).nullish(), body: PolicyRuleBody, citations: z.array(CitationIn.omit({ documentVersionId: true })).max(50) });
 const EditBody = z.object({ expectedContentHash: z.string().length(64), body: PolicyRuleBody, citations: z.array(CitationIn).max(50).optional(), annotationBasedOnRevisionId: z.string().uuid().nullish() });
 const AnnotateBody = z.object({ documentId: z.string().uuid() });
 const AnnotationEdit = z.object({ expectedContentHash: z.string().length(64), annotation: RuleAnnotationInput, basedOnRevisionId: z.string().uuid().nullish() });
@@ -108,7 +147,7 @@ function ruleDto(r: Current, ann: ReturnType<typeof annotationDto>) {
     applied: r.version.state === 'REVIEWED',
     documentIds: [...new Set(r.version.citations.map((c) => c.documentVersion.documentId))],
     evidence: evidence ? { quote: evidence.quote.slice(0, 600), resolution: evidence.resolution, document: evidence.documentVersion.document.title, documentVersion: evidence.documentVersion.version, locator: evidence.locator } : null,
-    definitionProblems: definitionProblems(r.version.body),
+    definitionProblems: definitionProblems(r.version.body, { inheritedFrom: inheritedEffectiveFrom(r.version.citations) }),
     evidenceProblems: evidenceProblems(r.version),
     sources: r.version.citations.map((c) => ({ document: c.documentVersion.document.title, documentVersion: c.documentVersion.version, locator: c.locator, resolution: c.resolution })),
     effective: { from: b.effective.from, to: b.effective.to },
@@ -120,6 +159,15 @@ function ruleDto(r: Current, ann: ReturnType<typeof annotationDto>) {
  * Policy Rules (docs/prd/PRD-POLICY-RULES.md, docs/architecture/ARCH-POLICY-RULES.md). Owning PM and Admin only;
  * every change goes through runCommand (idempotency, audit, outbox in one transaction).
  */
+/** D-173 (A2 §2): a bank rule implements one of the project's confirmed regulations, or none. */
+async function assertImplementsRegulation(tx: Db | Tx, clientId: string, project: { id: string; templateId: string }, body: unknown) {
+  const id = (body as { library?: { implementsRegulation?: string } } | null)?.library?.implementsRegulation;
+  if (!id) return;
+  const pf = await projectFormV2(tx, project);
+  const known = pf ? await confirmedRegulations(tx, clientId, project.id, pf.form) : [];
+  if (!known.some((g) => g.regulationId === id)) throw new AppError(422, 'UNKNOWN_REGULATION', `${id} is not a confirmed regulation of this project. Add it to the project’s regulations and confirm them first.`);
+}
+
 export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner; adapters: Adapters; assistant: PolicyRuleAssistant }> = async (app, { db, config, storage, scanner, adapters, assistant }) => {
   const policy = config.policy;
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
@@ -127,10 +175,12 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   // ───────── Documents (slice 1) ─────────
   app.get('/projects/:projectId/policy/documents', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
+    // E-021: SOP documents (libraryKind "sop") live in the SOP library on the project's setup, not among the documents
+    // rules are extracted from.
+    const docs = await db.policyDocument.findMany({ where: { projectId: p.id, archivedAt: null, OR: [{ libraryKind: null }, { libraryKind: { notIn: ['sop', 'regulation'] } }] }, orderBy: { createdAt: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } });
     return {
       maxPages: policy.maxPages,
-      items: docs.map((d) => ({ id: d.id, title: d.title, category: d.category, language: d.language, jurisdiction: d.jurisdiction, effectiveFrom: d.effectiveFrom, effectiveTo: d.effectiveTo, latestVersion: d.latestVersion, versions: d.versions.map(versionDto) })),
+      items: docs.map((d) => ({ id: d.id, title: d.title, libraryKind: d.libraryKind, captureSourceUrl: d.captureSourceUrl, captureDownloadedOn: d.captureDownloadedOn?.toISOString().slice(0, 10) ?? null, category: d.category, language: d.language, jurisdiction: d.jurisdiction, effectiveFrom: d.effectiveFrom, effectiveTo: d.effectiveTo, latestVersion: d.latestVersion, versions: d.versions.map(versionDto) })),
     };
   });
 
@@ -191,11 +241,16 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     const resolved = profiles.find((x) => x.id === resolvedId) ?? null;
     const problems = resolved ? [...(resolved.enabled ? [] : ['This extraction profile is disabled.']), ...adapters[resolved.provider as keyof Adapters].availability()] : ['No extraction profile is configured.'];
     const batches = await db.extractionBatch.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'desc' }, take: 20, include: { jobs: { include: { documentVersion: { include: { document: true } } } } } });
+    // D-089: an extraction request still in the outbox after a minute means no worker is taking jobs.
+    const queuedJobs = await db.extractionJob.findMany({ where: { status: 'QUEUED', batch: { projectId: p.id } }, select: { id: true } });
+    const waiting = queuedJobs.length ? await db.outboxEvent.findFirst({ where: { name: 'policy.extraction_requested', dispatchedAt: null, createdAt: { lt: new Date(Date.now() - WORKER_PICKUP_MS) }, aggregateId: { in: queuedJobs.map((j) => j.id) } }, select: { id: true } }) : null;
     const budget = resolved ? { provider: resolved.provider, ceilingUsd: policy.budgets[resolved.provider as keyof typeof policy.budgets], spentUsd: await spentUsd(db, resolved.provider as 'llamaextract' | 'google'), usdPerPage: policy.prices[resolved.provider as keyof typeof policy.prices] } : null;
     return {
       profile: resolved && { id: resolved.id, label: resolved.label, provider: resolved.provider, revision: resolved.revision, source: setting ? 'project' : 'deployment' },
       available: problems.length === 0,
       problems,
+      workerMissing: !!waiting,
+      ...(waiting ? { workerMessage: NO_WORKER_MESSAGE } : {}),
       budget: isAdmin(actor) ? budget : budget && { provider: budget.provider, exhausted: budget.ceilingUsd !== null && budget.spentUsd >= budget.ceilingUsd },
       profiles: isAdmin(actor) ? profiles.map((x) => ({ id: x.id, label: x.label, provider: x.provider, enabled: x.enabled, isDefault: x.isDefault, revision: x.revision, problems: adapters[x.provider as keyof Adapters].availability() })) : undefined,
       batches: batches.map((b) => ({
@@ -268,8 +323,30 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     const all = await currentVersions(db, clientId, projectId);
     const ann = annotationDto(PolicyRuleBody.parse(v.body), revisions, new Set(all.map((i) => i.rule.ruleKey)), reverseLinks(all).get(v.rule.ruleKey) ?? []);
     const template = await db.project.findUnique({ where: { id: projectId }, select: { template: { select: { caseSelector: true } } } });
+    // D-091/D-092: the project's approval route, and for the current version its queue flags and next action.
+    const route = await approvalRoute(db, projectId);
+    const current = all.find((i) => i.version.id === v.id);
+    const queueFlags = route === 'review_queue' && current && v.state !== 'REVIEWED' ? await ruleQueueFlags(db, clientId, projectId, v.ruleId) : [];
+    // D-094: what the library (C1) uses, for the KYC rule page: the condition in plain words and its facts, and where the
+    // in-force date comes from (the rule's own date wins; otherwise its document's, as in the queue and the export).
+    const parsed = PolicyRuleBody.parse(v.body);
+    const inherited = inheritedEffectiveFrom(v.citations);
+    const library = route === 'review_queue'
+      ? {
+          conditionSet: parsed.condition !== undefined,
+          conditionText: parsed.condition === undefined ? null : conditionLabel(parsed.condition, await conditionCatalog(db, projectId)),
+          conditionFacts: parsed.condition ? conditionFacts(parsed.condition) : [],
+          inForce: parsed.effective.from ? { from: parsed.effective.from, source: 'rule' as const } : inherited ? { from: inherited, source: 'document' as const } : null,
+        }
+      : null;
     return {
+      library,
+      // Owner, 27 Nov 2026: the rule page's aids (field links, the answer box and "Fill from my answer") and the answers.
+      ...(route === 'review_queue' ? { aids: await ruleAids(db, config, clientId), answers: await answersFor(db, clientId, v.ruleId), understanding: await currentUnderstanding(db, projectId, v.id, v.contentHash), checkFixes: await checkFixesFor(db, clientId, v.id) } : {}),
       ...ann,
+      approvalRoute: route,
+      queueFlags,
+      nextAction: current && v.state !== 'REVIEWED' && route === 'review_queue' ? nextAction(current, queueFlags) : null,
       annotationHistory: [...revisions].reverse().map(revisionDto),
       applicationTypeOptions: caseSelectorOf(template?.template.caseSelector)?.values ?? [],
       projectRuleKeys: all.map((i) => i.rule.ruleKey),
@@ -290,8 +367,9 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       createdAt: v.createdAt,
       updatedAt: v.updatedAt,
       problems: v.state === 'REVIEWED' || v.state === 'EXCLUDED' ? [] : reviewProblems(v),
-      definitionProblems: definitionProblems(v.body),
+      definitionProblems: definitionProblems(v.body, { inheritedFrom: inheritedEffectiveFrom(v.citations) }),
       evidenceProblems: evidenceProblems(v),
+      backing: v.backing ?? null,
       citations: v.citations.map((c) => ({ id: c.id, fieldPath: c.fieldPath, role: c.role, quote: c.quote, locator: c.locator, resolution: c.resolution, documentVersionId: c.documentVersionId, documentId: c.documentVersion.documentId, document: c.documentVersion.document.title, documentVersion: c.documentVersion.version, sha256: c.documentVersion.sha256, format: c.documentVersion.format })),
       history,
     };
@@ -314,6 +392,11 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.put('/projects/:projectId/policy/rules/:ruleId/applied', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ ruleId: z.string().uuid() }), body: ApplyBody } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
+      // D-091: in a policy-library project a flagged rule is never ticked Reviewed (the review queue's check).
+      if (req.body.applied) {
+        const rule = await tx.policyRule.findFirst({ where: { id: req.params.ruleId, clientId: actor.clientId, projectId: p.id }, select: { ruleKey: true } });
+        if (rule) await assertApprovable(tx, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, ruleKey: rule.ruleKey });
+      }
       const r = await setApplied(tx, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, actorId: actor.userId, roles: actor.roles, applied: req.body.applied, expectedContentHash: req.body.expectedContentHash, acceptUnverifiedEvidence: req.body.acceptUnverifiedEvidence, required: req.body.required }, audit);
       if (!r.changed) await audit({ entityType: 'PolicyRuleVersion', entityId: r.version.id, action: 'policy.rule_apply_unchanged', after: { applied: req.body.applied } });
       return { status: 200, body: { applied: r.version.state === 'REVIEWED', changed: r.changed, versionId: r.version.id, version: r.version.version, state: r.version.state, contentHash: r.version.contentHash, warnings: r.warnings } };
@@ -328,7 +411,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     if (used >= config.POLICY_AI_DAILY_CALL_CAP) throw new AppError(429, 'MODEL_DAILY_CAP', 'The policy assistant has reached today’s usage limit. You can still tick rules and edit them by hand.');
   }
   const unavailable = (e: unknown): never => {
-    if (e instanceof RuleAssistantUnavailableError) throw new AppError(503, 'ASSISTANT_UNAVAILABLE', `The policy assistant is not available right now (${e.message}). Nothing was changed; try again or edit by hand.`);
+    if (e instanceof RuleAssistantUnavailableError) throw new AppError(503, 'ASSISTANT_UNAVAILABLE', aiUnavailableMessage(e, 'The policy assistant', 'Nothing was changed; you can edit the rule by hand.', 'The policy assistant is not available right now. Nothing was changed; try again or edit by hand.'), { reason: aiFailureKind(e) });
     throw e;
   };
 
@@ -425,6 +508,71 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
     return reply;
   });
 
+  /**
+   * KYC Judgment v1 A2: the AI enrichment pass over the project's draft rules (or one document's), a worker job. It
+   * suggests library parts and conditions; it never re-extracts, never touches an approved rule and approves nothing.
+   * Asking again while a run is still going returns that run.
+   */
+  app.post('/projects/:projectId/policy/enrichment', { config: { access: POLICY_ACCESS, rateLimit: perSession(10) }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({ documentId: z.string().uuid().optional() }).strict() } }, async (req, reply) => {
+    const actor = req.actor!;
+    const p = await policyProject(db, actor, req.params.projectId);
+    if (req.body.documentId && !(await db.policyDocument.findFirst({ where: { id: req.body.documentId, projectId: p.id } }))) throw notFound('Document not found');
+    await checkAiCap(actor.clientId);
+    const running = await enrichmentRun(actor.clientId, p.id);
+    if (running?.status === 'running') return reply.status(200).send(running);
+    await runCommand(db, req, reply, async ({ audit, emit }) => {
+      const runId = randomUUID();
+      await emit({ name: 'policy.enrichment_requested', aggregateType: 'PolicyEnrichmentRun', aggregateId: runId, payload: { clientId: actor.clientId, projectId: p.id, requestedById: actor.userId, requestedRoles: actor.roles, ...(req.body.documentId ? { documentId: req.body.documentId } : {}) } });
+      await audit({ entityType: 'Project', entityId: p.id, action: ENRICHMENT_ACTIONS.requested, after: { runId, ...(req.body.documentId ? { documentId: req.body.documentId } : {}) } });
+      return { status: 202, body: { status: 'running', runId } };
+    });
+    return reply;
+  });
+
+  app.get('/projects/:projectId/policy/enrichment', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
+    const p = await policyProject(db, req.actor!, req.params.projectId);
+    return (await enrichmentRun(req.actor!.clientId, p.id)) ?? { status: 'none' };
+  });
+
+  /** The latest enrichment run of a project (requested, then suggested / failed / skipped). */
+  async function enrichmentRun(clientId: string, projectId: string) {
+    const requested = await db.auditEvent.findFirst({ where: { clientId, entityType: 'Project', entityId: projectId, action: ENRICHMENT_ACTIONS.requested }, orderBy: { createdAt: 'desc' } });
+    if (!requested) return null;
+    const runId = (requested.after as { runId?: string } | null)?.runId ?? '';
+    const end = await db.auditEvent.findFirst({ where: { clientId, entityType: 'Project', entityId: projectId, action: { in: [ENRICHMENT_ACTIONS.suggested, ENRICHMENT_ACTIONS.failed, ENRICHMENT_ACTIONS.skipped] }, after: { path: ['runId'], equals: runId } } });
+    const status = !end ? 'running' : end.action === ENRICHMENT_ACTIONS.suggested ? 'done' : end.action === ENRICHMENT_ACTIONS.failed ? 'failed' : 'skipped';
+    const documentId = (requested.after as { documentId?: string } | null)?.documentId ?? null;
+    if (!end) {
+      // D-089: the run's event is still in the outbox after a minute, so no worker is taking jobs.
+      const waiting = await db.outboxEvent.findFirst({ where: { name: 'policy.enrichment_requested', aggregateId: runId, dispatchedAt: null }, select: { createdAt: true } });
+      if (waiting && Date.now() - waiting.createdAt.getTime() > WORKER_PICKUP_MS) return { status: 'no_worker' as const, runId, documentId, requestedAt: requested.createdAt.toISOString(), message: NO_WORKER_MESSAGE };
+    }
+    return { status, runId, documentId, requestedAt: requested.createdAt.toISOString(), ...(end ? { finishedAt: end.createdAt.toISOString(), result: end.after } : {}) };
+  }
+
+  /**
+   * D-092: what "Suggest library details (AI)" would cost before it runs, for every draft or one document's drafts. The
+   * model is never called. The dollar figure is for Admins only (D7: no cost figures for PMs on project screens).
+   */
+  app.get('/projects/:projectId/policy/enrichment/estimate', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, querystring: z.object({ documentId: z.string().uuid().optional() }) } }, async (req) => {
+    const actor = req.actor!;
+    const p = await policyProject(db, actor, req.params.projectId);
+    if (req.query.documentId && !(await db.policyDocument.findFirst({ where: { id: req.query.documentId, projectId: p.id } }))) throw notFound('Document not found');
+    const { rules, catalog } = await enrichmentInputs(db, actor.clientId, p.id, req.query.documentId);
+    const calls = enrichmentCalls({ catalog, rules });
+    // The configured model's price, also where the stand-in runs (live: false), so the figure is what a live run costs.
+    const model = policyAiModel(config);
+    const price = modelPrice(model, config.POLICY_AI_PRICE_USD_PER_MTOK);
+    const cost = estimateUsd(calls, price);
+    return {
+      rules: rules.length,
+      calls: calls.length,
+      model,
+      live: config.assistantMode === 'vertex',
+      ...(isAdmin(actor) ? { estimatedUsd: cost.estimatedUsd, inputTokens: cost.inputTokens, outputTokens: cost.outputTokens, priceSource: price.source } : {}),
+    };
+  });
+
   /** The latest annotation run for a document (requested, then suggested / failed / skipped), for the page's progress. */
   async function annotationRun(clientId: string, documentId: string) {
     const events = await db.auditEvent.findMany({ where: { clientId, entityType: 'PolicyDocument', entityId: documentId, action: { in: Object.values(ANNOTATION_ACTIONS) } }, orderBy: { createdAt: 'desc' }, take: 20 });
@@ -451,9 +599,10 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
       const p = await policyProject(tx, actor, req.params.projectId);
       const dv = await tx.policyDocumentVersion.findFirst({ where: { id: req.body.documentVersionId, projectId: p.id } });
       if (!dv) throw notFound('Document version not found');
+      assertRuleJurisdiction(req.body.body);
       const text = await loadText(dv);
-      const candidate = CandidateRule.parse({ ...req.body.body, ruleKey: req.body.ruleKey ?? null, citations: req.body.citations.map((c) => ({ fieldPath: c.fieldPath, role: c.role, quote: c.quote, page: null, chunkId: null, lineStart: null, lineEnd: null, confidence: null })) });
-      const r = await createRuleFromCandidate(tx, { clientId: actor.clientId, projectId: p.id, documentVersion: dv, doc: { ...text, format: dv.format }, candidate, origin: 'manual', editedById: actor.userId, ruleKey: req.body.ruleKey ?? null });
+      const candidate =CandidateRule.parse({ ...req.body.body, ruleKey: req.body.ruleKey ?? null, citations: req.body.citations.map((c) => ({ fieldPath: c.fieldPath, role: c.role, quote: c.quote, page: null, chunkId: null, lineStart: null, lineEnd: null, confidence: null })) });
+      const r = await createRuleFromCandidate(tx, { clientId: actor.clientId, projectId: p.id, documentVersion: dv, doc: { ...text, format: dv.format }, candidate, origin: 'manual', editedById: actor.userId, ruleKey: req.body.ruleKey ?? null, keyAsGiven: true });
       await audit({ entityType: 'PolicyRuleVersion', entityId: r.version.id, action: 'policy.rule_created', after: { ruleKey: r.rule.ruleKey, state: r.version.state } });
       return { status: 201, body: { ruleId: r.rule.id, ruleKey: r.rule.ruleKey, versionId: r.version.id, state: r.version.state, contentHash: r.version.contentHash } };
     });
@@ -463,8 +612,13 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.put('/projects/:projectId/policy/rules/:ruleId', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ ruleId: z.string().uuid() }), body: EditBody } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
-      const annotationSave = { source: 'AUTHOR_EDIT' as const, editedById: actor.userId, editedRole: editorRole(actor.roles), basedOnRevisionId: req.body.annotationBasedOnRevisionId ?? null };
+      assertRuleJurisdiction(req.body.body);
+      await assertImplementsRegulation(tx, actor.clientId, p, req.body.body);
+      const annotationSave ={ source: 'AUTHOR_EDIT' as const, editedById: actor.userId, editedRole: editorRole(actor.roles), basedOnRevisionId: req.body.annotationBasedOnRevisionId ?? null };
       const v = await editRule(tx, { loadText }, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, body: req.body.body, citations: req.body.citations as CitationEdit[] | undefined, annotationSave }, audit);
+      // Owner, 27 Nov 2026: a save that changes nothing (for example a quote that resolves to the same words) used to fail
+      // with a 500 because nothing was audited; it now says so in plain words and nothing is written.
+      if (v.contentHash === req.body.expectedContentHash) throw new AppError(422, 'NO_CHANGE', 'Nothing to save: the rule already says exactly this. Change a field or a quote, then save.');
       return { status: 200, body: { versionId: v.id, version: v.version, state: v.state, contentHash: v.contentHash } };
     });
     return reply;
@@ -492,6 +646,8 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.post('/projects/:projectId/policy/rule-versions/:versionId/review', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ versionId: z.string().uuid() }), body: Decision } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
+      const target = await tx.policyRuleVersion.findFirst({ where: { id: req.params.versionId, clientId: actor.clientId, rule: { projectId: p.id } }, select: { ruleId: true, rule: { select: { ruleKey: true } } } });
+      if (target) await assertApprovable(tx, { clientId: actor.clientId, projectId: p.id, ruleId: target.ruleId, ruleKey: target.rule.ruleKey });
       const v = await markReviewed(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, required: req.body.required }, audit);
       return { status: 200, body: { versionId: v.id, state: v.state, reviewedAt: v.reviewedAt } };
     });
@@ -501,8 +657,39 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.post('/projects/:projectId/policy/rule-versions/:versionId/exclude', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ versionId: z.string().uuid() }), body: ExcludeBody } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
-      const v = await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason }, audit);
+      const ai = await aiExclusionFor(tx, p.id, req.params.versionId);
+      const v = await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: req.params.versionId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason, aiSuggestion: ai }, audit);
       return { status: 200, body: { versionId: v.id, state: v.state } };
+    });
+    return reply;
+  });
+
+  // Owner, 27 Nov 2026: exclude many draft rules at once from the review queue. The same exclusion for each rule, all in
+  // one transaction (all or nothing), one audit row per rule; approved rules are skipped and named, never excluded.
+  app.post('/projects/:projectId/policy/rules/exclude-batch', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({ reason: z.string().trim().max(500).default(''), items: z.array(z.object({ ruleId: z.string().uuid(), expectedContentHash: z.string().min(1), reason: z.string().trim().max(500).optional() })).min(1).max(BULK_EXCLUDE_LIMIT) }) } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const ids = [...new Set(req.body.items.map((i) => i.ruleId))];
+      const rules = await tx.policyRule.findMany({ where: { id: { in: ids }, clientId: actor.clientId, projectId: p.id }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
+      if (rules.length !== ids.length) throw notFound('One or more rules were not found in this project.');
+      const expected = new Map(req.body.items.map((i) => [i.ruleId, i.expectedContentHash]));
+      // A reason per rule (for example "Duplicate of R-X", pre-filled from the AI and edited by the person), else the shared one.
+      const reasonOf = new Map(req.body.items.map((i) => [i.ruleId, (i.reason ?? '').trim() || req.body.reason.trim()]));
+      if ([...reasonOf.values()].some((r) => !r)) throw new AppError(422, 'REASON_REQUIRED', 'Give a reason for excluding each rule.');
+      const plan = planBulkExclude(rules.map((r) => ({ ruleId: r.id, ruleKey: r.ruleKey, versionId: r.versions[0]!.id, state: r.versions[0]!.state, contentHash: r.versions[0]!.contentHash })));
+      if (!plan.exclude.length) throw new AppError(422, 'NOTHING_TO_EXCLUDE', `Nothing to exclude: ${plan.skipped.map((s) => `${s.ruleKey} (${s.why})`).join(', ')}.`);
+      for (const c of plan.exclude) await markExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleVersionId: c.versionId, actorId: actor.userId, expectedContentHash: expected.get(c.ruleId)!, reason: reasonOf.get(c.ruleId)!, aiSuggestion: await aiExclusionFor(tx, p.id, c.versionId) }, audit);
+      return { status: 200, body: { excluded: plan.exclude.map((c) => c.ruleKey), skipped: plan.skipped } };
+    });
+    return reply;
+  });
+
+  // D-094: bring an excluded rule back for review (a new draft; the excluded version and its reason stay in the history).
+  app.post('/projects/:projectId/policy/rules/:ruleId/restore', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ ruleId: z.string().uuid() }), body: ExcludeBody } }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const out = await restoreExcluded(tx, { clientId: actor.clientId, projectId: p.id, ruleId: req.params.ruleId, actorId: actor.userId, expectedContentHash: req.body.expectedContentHash, reason: req.body.reason }, audit);
+      return { status: 200, body: { versionId: out.version.id, state: out.version.state, changed: out.changed } };
     });
     return reply;
   });

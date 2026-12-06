@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useSyncExternalStore } from 'react';
 import { AUTHORSHIP_VERSION, exportStatusLine, EDGE_CASE_LABEL, EDGE_CASE_HELP } from '@praxis/shared';
 import { ProfileDiagnostic, ProfileEditor, profileRouteFor } from './profile-editor';
+import { SectionsEditor } from './sections-editor';
 import { call } from '@/lib/client';
 import { AuthoringConsent } from './authoring-controls';
 import { InvestigationMap } from './investigation-map';
@@ -33,8 +34,61 @@ export function SaveIndicator({ state, readOnly }: { state: SaveState; readOnly:
   );
 }
 
-/** Opens the right editor for the task: the KYC workbench, the generic authoring editor, or the annotation form. */
-export function TaskPage({ task, newFlow = false }: { task: TaskView; newFlow?: boolean }) {
+/**
+ * Opens the right editor for the task. A task written in a template's own sections (E-021) has one editor, the sections
+ * editor; every other task opens the KYC workbench, the Classic or Chatbot authoring view, or the annotation form.
+ */
+export function TaskPage(props: { task: TaskView; newFlow?: boolean; blockPaste?: boolean }) {
+  if (props.task.taskType === 'AUTHORING' && props.task.sectionsForm && props.task.taskContext) return <SectionsTaskPage task={props.task} newFlow={props.newFlow ?? false} blockPaste={props.blockPaste ?? true} />;
+  return <ClassicOrChatTaskPage {...props} />;
+}
+
+const usePhone = () => useSyncExternalStore((notify) => { const m = window.matchMedia('(max-width:767px)'); m.addEventListener('change', notify); return () => m.removeEventListener('change', notify); }, () => window.matchMedia('(max-width:767px)').matches, () => false);
+
+/**
+ * E-021 (D-156): a task in the template's own sections. The Classic and Chatbot views are built for the S1–S8 form, so
+ * the sections editor is the only one, whatever the project's authoring experience. The human-authorship agreement comes
+ * first when the project asks for it (the save and Submit require it); Submit then confirms authorship for the revision.
+ */
+function SectionsTaskPage({ task, newFlow, blockPaste }: { task: TaskView; newFlow: boolean; blockPaste: boolean }) {
+  const phone = usePhone();
+  const [consented, setConsented] = useState(!task.authoringExperience);
+  useEffect(() => {
+    if (!task.authoringExperience) return;
+    void call<{ state: { consent?: { version: string } } }>('GET', `/me/tasks/${task.id}/conversation`).then((r) => {
+      if (r.ok && r.data?.state.consent?.version === AUTHORSHIP_VERSION) setConsented(true);
+    });
+  }, [task.id, task.authoringExperience]);
+  const router = useRouter();
+  const done = () => router.push(newFlow ? '/home' : `/projects/${task.projectId}?submitted=${task.id}`);
+  const shown = { ...task, readOnly: task.readOnly || phone };
+  return (
+    <div data-sections-task-page>
+      <Link href={newFlow ? '/home' : `/projects/${task.projectId}`} data-save-before-leaving className="text-sm text-link hover:underline">
+        ← {newFlow ? 'Your tasks' : task.projectName}
+      </Link>
+      <p className="mt-1 text-xs text-fg-muted">
+        {task.phase?.label ?? TASK_STATUS[task.status]}{task.agentMode ? ` · ${task.agentMode === 'SINGLE' ? 'Single agent' : 'Multi agent'}` : ''} · time target {task.tptMinutes ?? '—'} min · active so far {minutes(task.activeSeconds)} min. The time target is for planning and pay; your task never expires.
+      </p>
+      {task.status === 'REJECTED' && task.review && (
+        <p role="status" className="mt-3 rounded-md border border-line p-3 text-sm">
+          This task was not accepted ({task.review.rejectReason?.toLowerCase().replace(/_/g, ' ')}). {task.review.notes}
+        </p>
+      )}
+      {task.authoringExperience && !consented && !shown.readOnly ? (
+        <AuthoringConsent taskId={task.id} readOnly={phone} onReady={() => setConsented(true)} />
+      ) : (
+        <TypedAnswerBoundary enabled={blockPaste}>
+          <div className="mt-4">
+            <SectionsEditor task={shown} form={task.sectionsForm!} ctx={task.taskContext!} onSubmitted={done} />
+          </div>
+        </TypedAnswerBoundary>
+      )}
+    </div>
+  );
+}
+
+function ClassicOrChatTaskPage({ task, newFlow = false, blockPaste = task.taskType === 'AUTHORING' }: { task: TaskView; newFlow?: boolean; blockPaste?: boolean }) {
   const phone=useSyncExternalStore(notify=>{const m=window.matchMedia('(max-width:767px)');m.addEventListener('change',notify);return()=>m.removeEventListener('change',notify);},()=>window.matchMedia('(max-width:767px)').matches,()=>false);
   const [current,setCurrent]=useState(task),[editor,setEditor]=useState<'CLASSIC'|'CHATBOT'>(task.authoringWorkspace?.view ?? (task.effectiveAuthoringExperience==='CLASSIC'?'CLASSIC':'CHATBOT'));
   const [draftAnswer,setDraftAnswer]=useState(task.authoringWorkspace?.answer??''),[switching,setSwitching]=useState(false),[switchError,setSwitchError]=useState(''),[consented,setConsented]=useState(!task.authoringExperience);
@@ -76,7 +130,7 @@ export function TaskPage({ task, newFlow = false }: { task: TaskView; newFlow?: 
       )}
       {task.taskType==='AUTHORING'&&mode==='BOTH'&&<div className="mt-4 flex flex-wrap gap-2" aria-label="Authoring view"><button disabled={switching} aria-pressed={detailed} onClick={()=>void switchView('CLASSIC')} className="rounded border border-line p-2">Classic</button><button disabled={switching} aria-pressed={!detailed} onClick={()=>void switchView('CHATBOT')} className="rounded border border-line p-2">Chatbot</button><span className="self-center text-xs text-fg-muted">Same task, rubric and validation</span></div>}
       {switchError&&<p role="alert" className="text-error">{switchError}</p>}
-      {task.taskType==='AUTHORING'&&task.authoringExperience&&!consented&&!current.readOnly?<AuthoringConsent taskId={task.id} readOnly={phone} onReady={()=>{setConsented(true);void refresh();}}/>:<TypedAnswerBoundary enabled={task.taskType === 'AUTHORING'}><div className="mt-4" key={allowedEditor}>
+      {task.taskType==='AUTHORING'&&task.authoringExperience&&!consented&&!current.readOnly?<AuthoringConsent taskId={task.id} readOnly={phone} onReady={()=>{setConsented(true);void refresh();}}/>:<TypedAnswerBoundary enabled={blockPaste}><div className="mt-4" key={allowedEditor}>
         {agentPreview!=null && <section className="space-y-3"><button className="rounded border border-line p-2" onClick={()=>setAgentPreview(null)}>Return to authoring</button><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(agentPreview,null,2)}</pre></section>}<div hidden={agentPreview!=null}>
         {task.taskType === 'AUTHORING' && !detailed ? <><ConversationWorkbench task={visibleTask} draftAnswer={draftAnswer} onDraftChange={setDraftAnswer}/>{!visibleTask.readOnly&&<SubmitPanel taskId={task.id} flush={flushAll} revision={()=>currentRef.current.revision} onSubmitted={done}/>}</> : current.definition === 'kyc-onboarding-v1' ? <KycWorkbench task={visibleTask} onSubmitted={done} /> : current.taskType === 'ANNOTATION' ? <AnnotationTask task={visibleTask} onSubmitted={done} /> : <ProfileOrGeneric task={visibleTask} onSubmitted={done} />}
         {task.taskType==='AUTHORING'&&<WorkflowGraphPanel taskId={task.id} graph={(current.output as {workflowGraph?:unknown}|null)?.workflowGraph??null} startingGraph={task.startingGraph??null} agentMode={task.agentMode??'SINGLE'} editable={detailed&&!visibleTask.readOnly}/>}

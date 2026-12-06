@@ -116,5 +116,16 @@ describe('Wave 2 review stages in the console', () => {
     const direct = renderToStaticMarkup(<TaskReview data={base} />);
     expect(direct).toContain('Record decision');
     expect(direct).not.toContain('Review route: SME → Expert review → PM approval');
+    // D-121 (UI standard §3.11): the similar tasks are chosen from a dropdown, not a row of buttons.
+    const similar = [
+      { taskId: 's1', embeddingScore: 0.91, structuredScore: 0.8, flagged: true, status: 'ACCEPTED', project: 'KYB', brief: null, text: 'A close one' },
+      { taskId: 's2', embeddingScore: 0.62, structuredScore: 0.4, flagged: false, status: 'ACCEPTED', project: 'KYB', brief: null, text: 'Another' },
+    ];
+    const sim = renderToStaticMarkup(<TaskReview data={{ ...base, similar }} />);
+    expect(sim).toContain('data-similar-select');
+    expect(sim).toContain('1. 91% text · 80% structure · likely duplicate · KYB');
+    expect(sim).toContain('2 similar tasks');
+    expect(sim).not.toContain('aria-pressed');
+    expect(a11yProblems(sim)).toEqual([]);
   });
 });

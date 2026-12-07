@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
+import { isV3RunReviewFixture, prepareFixtureRunReview, recordFixtureRunReview, type V3RunReviewClient } from '../benchmark-v3/run-review';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
@@ -216,7 +217,7 @@ export function waitingBatches(
   });
 }
 
-export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [] }) => {
+export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[]; v3ReviewClient?: V3RunReviewClient }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [], v3ReviewClient }) => {
   // ── Templates → version detail: edge cases and read-only checks (spec 1.4, 2.3) ──
   app.get('/templates/:id/benchmark', { config: { access: STAFF_REVIEW }, schema: { tags: ['templates'], params: Id } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
@@ -673,6 +674,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     if (!rlgym) throw new AppError(409, 'RLGYM_NOT_CONNECTED', 'RL Gym isn’t connected yet, so decisions cannot be sent.');
     const b = await db.runReviewBatch.findFirst({ where, include: { decisions: true, assignments: { orderBy: { createdAt: 'asc' } } } });
     if (!b) throw notFound('Review batch not found');
+    if (isV3RunReviewFixture(b.body)) throw new AppError(409, 'V3_REVIEW_WIRE_PENDING', 'The v3 review contract is awaiting approval.');
     const items = batchItems(b.body);
     // E-007 phase 2: a decision is bound to the score pass and the evidence the reviewer saw. A decision made on an older
     // score pass never releases a newer one: it is refused, and the reviewer decides the newer pass.
@@ -803,15 +805,21 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
   });
 
   app.post('/me/run-reviews/:ref/decisions', { config: { access: 'candidate' }, schema: { tags: ['work'], params: z.object({ ref: z.string().min(1).max(100) }), body: DecisionsBody } }, async (req, reply) => {
-    await runCandidateCommandPrepared<DecisionPrep, unknown>(
+    await runCandidateCommandPrepared<{ mode: 'fixture'; review: NonNullable<Awaited<ReturnType<typeof prepareFixtureRunReview>>> } | { mode: 'legacy'; review: DecisionPrep }, unknown>(
       db,
       req,
       reply,
       async (actor) => {
+        const fixture = await prepareFixtureRunReview(db, v3ReviewClient, actor, req.params.ref, req.body.decisions, req.body.scorePass);
+        if (fixture) return { mode: 'fixture', review: fixture };
         const sme = await db.smeUser.findUniqueOrThrow({ where: { id: actor.smeUserId }, select: { displayName: true, contactEmail: true } });
-        return prepareDecisions({ forgeBatchRef: req.params.ref, clientId: actor.clientId }, req.body.decisions, sme.displayName || sme.contactEmail || actor.smeUserId, (taskId, current) => current.get(taskId) === actor.smeUserId, req.body.scorePass);
+        const legacy = await prepareDecisions({ forgeBatchRef: req.params.ref, clientId: actor.clientId }, req.body.decisions, sme.displayName || sme.contactEmail || actor.smeUserId, (taskId, current) => current.get(taskId) === actor.smeUserId, req.body.scorePass);
+        return { mode: 'legacy', review: legacy };
       },
-      async ({ tx, actor, audit }, prep) => commitDecisions(tx, audit, actor.clientId, actor.smeUserId, prep),
+      async ({ tx, actor, audit }, prep) => {
+        if (prep.mode === 'fixture') return { status: 201, body: await recordFixtureRunReview(tx, actor, prep.review, audit) };
+        return commitDecisions(tx, audit, actor.clientId, actor.smeUserId, prep.review);
+      },
     );
     return reply;
   });

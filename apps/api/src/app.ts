@@ -82,6 +82,7 @@ import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
 import { smeSignoffRoutes } from './routes/sme-signoffs';
 import type { StudioTaskAuthoring } from './benchmark-v3/task-draft';
+import type { V3RunReviewClient } from './benchmark-v3/run-review';
 import { contentRoutes } from './routes/content';
 import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
 import { allowedWorkspaces, exportTargetRoutes } from './projects/export-target';
@@ -197,6 +198,7 @@ export interface AppDeps {
   /** E-001/E-002: Studio's coverage check (Validate). Not connected until Studio defines its endpoint. */
   coverageClient?: StudioCoverageClient;
   studioTaskAuthoring?: StudioTaskAuthoring;
+  v3RunReviewClient?: V3RunReviewClient;
   /** E-002 §1.3: suggested dispositions for candidate rules. */
   dispositionSuggester?: DispositionSuggester;
   /** D-027: field examples and "Check this" (model in vertex mode; null = rule-based only). */
@@ -422,7 +424,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const studioTruth = st.apiUrl && truthKey ? new StudioTruthClient(st.apiUrl, truthKey, deps.studioFetch ?? deps.outboundFetch) : null;
       {
         const rl = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
-        await v1.register(benchmarkRoutes, { db: deps.db, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
+        await v1.register(benchmarkRoutes, { db: deps.db, v3ReviewClient: deps.v3RunReviewClient, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
         await v1.register(contentRoutes, { db: deps.db });

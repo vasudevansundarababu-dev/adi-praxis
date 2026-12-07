@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -45,6 +46,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   const calls: { url: string; body: any }[] = [];
   const studioEvidence = new Map<string, object>();
   const studioReads: string[] = [];
+  const gymVerdicts = new Map<string, unknown>();
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     if (url.startsWith(STUDIO)) {
       if (url.includes('/integrations/authoring/projects/')) {
@@ -90,6 +92,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       email: new MemoryEmailSender(),
       embeddings: new HashingEmbeddingProvider(),
       outboundFetch: fetchMock,
+      v3RunReviewClient: { readVerdict: async ({ runId, sha256 }) => gymVerdicts.get(`${runId}:${sha256}`) },
     });
   });
   beforeEach(async () => {
@@ -97,6 +100,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     calls.length = 0;
     studioReads.length = 0;
     studioEvidence.clear();
+    gymVerdicts.clear();
     gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -574,6 +578,44 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(retried.statusCode, retried.body).toBe(200);
     expect(retried.json()).toMatchObject({ state: 'submitted', matched: 2, compared: 3 });
     expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+  });
+
+  it('REQ-V6 records a v3 judgment beside an unchanged sealed verdict without any scoring write', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(projectId, 'SME', { email });
+    expect((await assign(projectId, person.id, task.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+    const verdict = JSON.parse(readFileSync(new URL('../../../contracts/studio-v3/fixtures/v3/aml-uc1/verdict.pass.expected.json', import.meta.url), 'utf8'));
+    const digest = jcsSha256(verdict);
+    const runId = 'fixture-v3-scored-run';
+    const forgeBatchRef = 'fixture-v3-review';
+    const scope = `${runId}:${digest}`;
+    const body = { decision_wire: 'v3_proposal_fixture', tasks: [{ task_id: task.id, episodes: [{ item_id: 'case-1-attempt-1', evidence_sha256: digest }] }] };
+    const principal = await db.apiClient.findFirstOrThrow({ where: { clientId, kind: 'ANVIL' }, select: { id: true } });
+    const batch = await db.runReviewBatch.create({
+      data: { clientId, projectId, batchId: 'fixture-v3-review', forgeBatchRef, runId, body, bodySha256: jcsSha256(body), apiClientId: principal.id },
+    });
+    await db.runReviewAssignment.create({
+      data: { clientId, taskId: task.id, batchRowId: batch.id, smeUserId: sme.smeUserId, assignedById: (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } })).id },
+    });
+    const path = `/me/run-reviews/${forgeBatchRef}/decisions`;
+    const judgment = { decisions: [{ itemId: 'case-1-attempt-1', decision: 'grader_wrong', rationale: 'The fixture evidence merits manual review.', evidenceSha256: digest, criterionId: verdict.checks[0].check_id }] };
+    const originalCallCount = calls.length;
+    gymVerdicts.set(scope, { ...verdict, case: { ...verdict.case, case_pass: !verdict.case.case_pass } });
+    expect((await post(sme.cookie, path, judgment)).json().error).toBe('V3_VERDICT_MISMATCH');
+    expect(await db.runReviewDecision.count({ where: { batchRowId: batch.id } })).toBe(0);
+    gymVerdicts.set(scope, verdict);
+    expect((await post(sme.cookie, path, { ...judgment, scorePass: 1 })).json().error).toBe('V3_REVIEW_SCORE_FORBIDDEN');
+    const recorded = await post(sme.cookie, path, judgment);
+    expect(recorded.statusCode, recorded.body).toBe(201);
+    expect(recorded.json()).toEqual({ decisions: [{ itemId: 'case-1-attempt-1', decision: 'grader_wrong', evidenceSha256: digest }] });
+    expect(await db.runReviewDecision.findFirstOrThrow({ where: { batchRowId: batch.id } })).toMatchObject({ scorePass: null, evidenceSha256: digest, sendOutcome: 'kept_in_forge' });
+    expect(jcsSha256(gymVerdicts.get(scope))).toBe(digest);
+    expect(await db.runReviewBatch.findUnique({ where: { id: batch.id } })).toEqual(batch);
+    expect(calls).toHaveLength(originalCallCount);
   });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {

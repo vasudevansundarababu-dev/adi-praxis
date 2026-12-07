@@ -122,10 +122,26 @@ describe('E-012 §3.1: library revisions', () => {
     expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
   });
 
-  it('REQ-I5 A61 links exact reviewed bytes into an isolated, unpublished target revision', async () => {
+  it.each(['1.1', '1.2', '1.3'])('REQ-I5 A61 links exact reviewed v%s bytes to an isolated draft', async (version) => {
     await approved('R-TIN', 1);
     const source = (await publish()).json();
     const sourceProject = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+    if (version !== '1.1') {
+      const before = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId } });
+      const { export: previous, ...content } = source.library;
+      const added = version === '1.2' ? { sops: [{ sop_id: 'SOP-1', version: 1 }] } : {
+        sops: [], regulations: [{ id: 'REG-1' }], tables: [{ key: 'bank-routing' }],
+      };
+      const body = { ...content, ...added, schema_version: `adi.utility.policy-library.v${version}` };
+      const library = { ...body, export: { ...previous, library_revision: 2, export_id: 'source-r2' } };
+      const bytes = jcs(library);
+      await db.policyLibraryExport.create({ data: {
+        clientId, projectId, revision: 2, exportId: 'source-r2', bytes, bytesSha256: sha(bytes),
+        contentSha256: jcsSha256(body), rules: before.rules, versions: before.versions, publishedRole: 'ADMIN',
+        createdById: before.createdById,
+      } });
+      Object.assign(source, { library, sha256: sha(bytes) });
+    }
     const target = await db.project.create({ data: {
       clientId, ownerId: sourceProject.ownerId, name: 'Review-only target',
       templateId: sourceProject.templateId, templateVersion: sourceProject.templateVersion,
@@ -133,7 +149,7 @@ describe('E-012 §3.1: library revisions', () => {
     const admin = await createUser(clientId, ['ADMIN']);
     const adminCookie = await login(app, admin.email);
     const otherAdminCookie = await login(app, (await createUser((await createClient()).id, ['ADMIN'])).email);
-    const pin = { source_project_id: projectId, revision: 1, export_sha256: source.sha256 as string };
+    const pin = { source_project_id: projectId, revision: source.library.export.library_revision as number, export_sha256: source.sha256 as string };
     const link = (payload = pin, actorCookie = adminCookie, idempotency = idem()) => app.inject({
       method: 'POST', url: `/api/v1/projects/${target.id}/policy/library-exports/source-link`,
       headers: { cookie: actorCookie, ...idempotency }, payload,

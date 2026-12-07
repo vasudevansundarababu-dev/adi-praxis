@@ -27,7 +27,9 @@ const SourceLink = z.object({
   export_sha256: z.string().regex(/^[0-9a-f]{64}$/),
 }).strict();
 const SourceLibrary = z.object({
-  schema_version: z.literal('adi.utility.policy-library.v1.1'),
+  schema_version: z.enum([
+    'adi.utility.policy-library.v1.1', 'adi.utility.policy-library.v1.2', 'adi.utility.policy-library.v1.3',
+  ]),
   library_id: z.string(),
   export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
   rules: z.array(z.object({ rule_id: z.string().min(1) }).passthrough()).min(1),

@@ -122,6 +122,59 @@ describe('E-012 §3.1: library revisions', () => {
     expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
   });
 
+  it('REQ-I5 A61 links exact reviewed bytes into an isolated, unpublished target revision', async () => {
+    await approved('R-TIN', 1);
+    const source = (await publish()).json();
+    const sourceProject = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+    const target = await db.project.create({ data: {
+      clientId, ownerId: sourceProject.ownerId, name: 'Review-only target',
+      templateId: sourceProject.templateId, templateVersion: sourceProject.templateVersion,
+    } });
+    const admin = await createUser(clientId, ['ADMIN']);
+    const adminCookie = await login(app, admin.email);
+    const otherAdminCookie = await login(app, (await createUser((await createClient()).id, ['ADMIN'])).email);
+    const pin = { source_project_id: projectId, revision: 1, export_sha256: source.sha256 as string };
+    const link = (payload = pin, actorCookie = adminCookie, idempotency = idem()) => app.inject({
+      method: 'POST', url: `/api/v1/projects/${target.id}/policy/library-exports/source-link`,
+      headers: { cookie: actorCookie, ...idempotency }, payload,
+    });
+    expect((await link()).statusCode).toBe(409);
+    await db.projectStudioBindingEvent.create({ data: {
+      clientId, projectId: target.id, templateId: target.templateId, bundleSha256: 'a'.repeat(64),
+      state: 'review_only', reason: 'Review the exact target bundle', smeUserIds: [],
+    } });
+    expect((await link(pin, cookie)).statusCode).toBe(403);
+    expect((await link(pin, otherAdminCookie)).statusCode).toBe(404);
+    expect((await link({ ...pin, export_sha256: 'b'.repeat(64) })).statusCode).toBe(409);
+    const headers = idem();
+    const linked = await link(pin, adminCookie, headers);
+    expect(linked.statusCode, linked.body).toBe(201);
+    expect((await link(pin, adminCookie, headers)).json()).toEqual(linked.json());
+    expect(linked.json()).toMatchObject({ revision: 1, state: 'draft', derived_from: pin, rules: 1 });
+    const saved = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: target.id } });
+    expect(saved.publishedRole).toBe('DRAFT');
+    expect(saved.bytesSha256).toBe(sha(saved.bytes));
+    expect(saved.bytesSha256).not.toBe(source.sha256);
+    const { export: sourceExport, library_id: sourceId, ...sourceContent } = source.library;
+    const { export: targetExport, library_id: targetId, ...targetContent } = JSON.parse(saved.bytes);
+    expect(sourceExport.project_id).toBe(projectId);
+    expect(sourceId).not.toBe(targetId);
+    expect(targetExport.project_id).toBe(target.id);
+    expect(targetContent).toEqual(sourceContent);
+    const audit = await db.auditEvent.findFirstOrThrow({ where: { entityId: saved.id, action: 'policy.library_source_linked' } });
+    expect(audit.after).toMatchObject({ derived_from: pin, sha256: saved.bytesSha256, bundle_sha256: 'a'.repeat(64) });
+    const authorization = await studioKey();
+    for (const route of [
+      `/integrations/studio/policy-library?project_id=${target.id}`,
+      `/integrations/studio/policy-library/${saved.bytesSha256}?project_id=${target.id}`,
+      `/integrations/studio/policy-libraries/${target.id}/revisions/1`,
+      `/content/by-hash/${saved.bytesSha256}`,
+    ]) {
+      expect((await app.inject({ method: 'GET', url: `/api/v1${route}`, headers: authorization })).statusCode, route).toBe(404);
+    }
+    expect(await db.policyLibraryExport.count({ where: { projectId: target.id } })).toBe(1);
+  });
+
   it('Studio pulls a revision by number with its key: the exact bytes, their SHA-256 in a header; other clients and people get nothing', async () => {
     await approved('R-TIN', 1);
     const pub = (await publish()).json();

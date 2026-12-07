@@ -3,12 +3,14 @@ import { jurisdictionProblem } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
+import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { projectValuesStatus } from '../benchmark-v3/project-values';
 import type { Db } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
+import { publishedLibrary } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
 import type { ObjectStorage } from '../candidate/storage';
@@ -19,6 +21,17 @@ import type { ObjectStorage } from '../candidate/storage';
  * kept with its exact bytes; the same library returns the stored export, a changed one is the next revision.
  */
 const ProjectParams = z.object({ projectId: z.string().uuid() });
+const SourceLink = z.object({
+  source_project_id: z.string().uuid(),
+  revision: z.number().int().positive(),
+  export_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+}).strict();
+const SourceLibrary = z.object({
+  schema_version: z.literal('adi.utility.policy-library.v1.1'),
+  library_id: z.string(),
+  export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
+  rules: z.array(z.object({ rule_id: z.string().min(1) }).passthrough()).min(1),
+}).passthrough();
 const DocumentLibrary = z
   .object({
     kind: z.enum(['official_text', 'bank_policy']),
@@ -70,7 +83,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
       const contentSha256 = jcsSha256(built.content);
       const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
-      if (latest && latest.contentSha256 === contentSha256) {
+      if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256) {
         await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
         return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
       }
@@ -86,11 +99,66 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     return reply;
   });
 
+  app.post('/projects/:projectId/policy/library-exports/source-link', {
+    config: { access: ['ADMIN'] },
+    schema: { tags: ['policy'], params: ProjectParams, body: SourceLink },
+  }, async (req, reply) => {
+    await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
+      const target = await policyProject(tx, actor, req.params.projectId);
+      const sourcePin = req.body;
+      if (target.id === sourcePin.source_project_id) {
+        throw new AppError(422, 'POLICY_SOURCE_TARGET_SAME', 'Choose a different source project.');
+      }
+      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${target.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+      const binding = await projectBindingOf(tx, target.id, actor.clientId);
+      if (binding?.state !== 'review_only' || binding.templateId !== target.templateId) {
+        throw new AppError(409, 'POLICY_SOURCE_REVIEW_ONLY_REQUIRED', 'Bind the target project for SME review first.');
+      }
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + target.id}))`;
+      const source = await tx.policyLibraryExport.findFirst({
+        where: { ...publishedLibrary, projectId: sourcePin.source_project_id, clientId: actor.clientId, revision: sourcePin.revision },
+      });
+      if (!source) throw notFound('Published source library not found');
+      const sourceError = () => new AppError(409, 'POLICY_SOURCE_PIN_MISMATCH', 'The source library does not match the selected project, revision and SHA-256.');
+      if (createHash('sha256').update(source.bytes, 'utf8').digest('hex') !== sourcePin.export_sha256 ||
+          source.bytesSha256 !== sourcePin.export_sha256) throw sourceError();
+      let raw: unknown;
+      try {
+        raw = JSON.parse(source.bytes);
+      } catch {
+        throw sourceError();
+      }
+      const parsed = SourceLibrary.safeParse(raw);
+      if (!parsed.success || jcs(raw) !== source.bytes || parsed.data.export.project_id !== source.projectId ||
+          parsed.data.export.library_revision !== source.revision) throw sourceError();
+
+      const { export: _sourceExport, ...sourceContent } = parsed.data;
+      const content = { ...sourceContent, library_id: `project-${target.id}.library` };
+      const contentSha256 = jcsSha256(content);
+      const latest = await tx.policyLibraryExport.findFirst({ where: { clientId: actor.clientId, projectId: target.id }, orderBy: { revision: 'desc' } });
+      const revision = (latest?.revision ?? 0) + 1;
+      const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
+      const library = { ...content, export: { export_id: exportId, project_id: target.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
+      const bytes = jcs(library);
+      const sha256 = createHash('sha256').update(bytes, 'utf8').digest('hex');
+      const row = await tx.policyLibraryExport.create({
+        data: { clientId: actor.clientId, projectId: target.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256,
+          rules: source.rules, versions: source.versions, createdById: actor.userId, publishedRole: 'DRAFT' },
+      });
+      const body = { revision, export_id: exportId, sha256, derived_from: sourcePin, rules: row.rules, versions: row.versions, state: 'draft' };
+      await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_source_linked', after: {
+        ...body, target_project_id: target.id, bundle_sha256: binding.bundleSha256,
+      } });
+      return { status: 201, body };
+    });
+    return reply;
+  });
+
   // E-012 §3.1: the library revisions, newest first: number, date, who published it, the file's SHA-256, the rule count,
   // and what changed from the revision before it.
   app.get('/projects/:projectId/policy/library-exports', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true, bytes: true } });
+    const rows = await db.policyLibraryExport.findMany({ where: { ...publishedLibrary, projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true, bytes: true } });
     const names = new Map((await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } }, select: { id: true, name: true, email: true } })).map((u) => [u.id, u.name ?? u.email]));
     let prev: Parameters<typeof revisionDiff>[0] = null;
     const items = rows.map((r) => {
@@ -134,7 +202,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   async function qualifiedLibrary(clientId: string | undefined, projectId: string, sha256?: string) {
     const project = await studioProject(clientId, projectId);
     const row = await db.policyLibraryExport.findFirst({
-      where: { clientId, projectId: project.id, bytesSha256: sha256 },
+      where: { ...publishedLibrary, clientId, projectId: project.id, bytesSha256: sha256 },
       orderBy: { revision: 'desc' },
     });
     if (!row) throw notFound('Published policy library not found');
@@ -172,7 +240,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       });
       return reply.header('Cache-Control', 'no-store').send({ project_id: p.id, revisions: rows.map(projectValuesStatus) });
     }
-    const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdAt: true } });
+    const rows = await db.policyLibraryExport.findMany({ where: { ...publishedLibrary, projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdAt: true } });
     return reply.header('Cache-Control', 'no-store').send({ schema_version: 'adi.forge.policy-library-revisions.v1', project_id: p.id, revisions: rows.map((r) => ({ revision: r.revision, export_id: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, published_at: r.createdAt.toISOString() })) });
   });
   app.get('/integrations/studio/policy-libraries/:projectId/revisions/:revision', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string(), revision: z.coerce.number().int() }) } }, async (req, reply) => {
@@ -191,7 +259,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
         ...summary, project_id: p.id, bundle_sha256: row.release.bundleSha256, values: row.values,
       });
     }
-    const row = await db.policyLibraryExport.findFirst({ where: { projectId: p.id, revision: req.params.revision } });
+    const row = await db.policyLibraryExport.findFirst({ where: { ...publishedLibrary, projectId: p.id, revision: req.params.revision } });
     if (!row) throw notFound('Library revision not found');
     // adi.authoring.library-revision.v1 (agreed with Studio, 29 Nov 2026). The stored bytes are the library's JCS form, so
     // library_sha256 (the JCS SHA-256 of `library`) is the stored file's SHA-256, the one the revisions list shows.

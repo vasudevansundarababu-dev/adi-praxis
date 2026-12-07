@@ -28,6 +28,7 @@ import { runCommand } from '../platform/command';
 import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/paging';
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
+import { requireUnarchived } from '../benchmark-v3/archive';
 
 type ProjectFull = Project & {
   template: Template & { domain: Domain };
@@ -107,6 +108,7 @@ async function isOfferable(tx: Db | Tx, t: Template & { domain: Domain }) {
 
 async function offerableTemplate(tx: Tx, id: string, clientId: string) {
   const t = await tx.template.findFirst({ where: { id, clientId }, include: { domain: true } });
+  if (t) requireUnarchived(t);
   if (!t || !(await isOfferable(tx, t))) throw badRequest('Choose a published template (only the latest version of each workflow can be used)');
   return t;
 }
@@ -177,7 +179,7 @@ function scalarData(body: z.infer<typeof UpdateProjectRequest>): Prisma.ProjectU
 }
 
 const IdParams = z.object({ id: z.string().uuid() });
-const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFING', 'STAFFING', 'STAFFED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'CANCELLED']).optional() });
+const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFING', 'STAFFING', 'STAFFED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'CANCELLED', 'ARCHIVED']).optional() });
 const ACCESS = ['PM', 'ADMIN'] as const;
 
 /** FLOW 1: project creation (SPEC). */
@@ -193,7 +195,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
       const where: Prisma.ProjectWhereInput = {
         clientId: actor.clientId,
         ...(isAdmin(actor) ? {} : { ownerId: actor.userId }),
-        ...(req.query.status ? { status: req.query.status } : {}),
+        status: req.query.status ?? { not: 'ARCHIVED' },
         ...(ids ? { id: { in: ids } } : {}),
       };
       const { skip, take, info } = pageArgs(req.query, req.query.page ? await db.project.count({ where }) : 0);

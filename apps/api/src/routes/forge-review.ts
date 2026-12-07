@@ -16,6 +16,7 @@ import { notFound } from '../lib/errors';
 import { formV2Of } from '../projects/setup';
 import { approvedBenchmarkProtocol, benchmarkCoverageView, saveBenchmarkCoverage } from '../tasks/benchmark-coverage';
 import { jcs } from '../anvil/jcs';
+import { isArchived } from '../benchmark-v3/archive';
 
 const ACCESS = ['ADMIN', 'PM'] as const;
 const IdParams = z.object({ id: z.string().uuid() });
@@ -32,7 +33,7 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
     const p = await sourcingProject(db, actor, req.params.id);
     await requireNewFlow(db, p.clientId);
     // One row per task the project defines: rows are made on first need (audited when any are made).
-    await db.$transaction(async (tx) => {
+    if (!isArchived(p)) await db.$transaction(async (tx) => {
       if (!(await forgeSettings(tx, p.clientId)).newFlow) return;
       const made = await ensureSlotTasks(tx, p.id);
       const audit = (i: AuditInput) => writeAudit(tx, { clientId: actor.clientId, actorType: 'USER', actorId: actor.userId, requestId: String(req.id) }, i);

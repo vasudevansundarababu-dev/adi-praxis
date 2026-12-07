@@ -1,4 +1,5 @@
 import type { FetchLike } from './rlgym-client';
+import type { StudioProcedureRows } from '../benchmark-v3/task-draft';
 
 /**
  * Server-side client for Studio's next-version inbox (AUTHORING-SPEC 1.5; AUTHORING-SNAPSHOT 3.3). Authoring sends
@@ -74,6 +75,16 @@ export class StudioClient {
 
   readCompiledBundle(sha256: string) {
     return this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(sha256)}`);
+  }
+
+  async readV3AuthoringView(bundleSha256: string) {
+    const response = await this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/authoring-view`);
+    return response.ok ? response.data : null;
+  }
+
+  async validateV3Procedure(bundleSha256: string, input: { rows_sha256: string; rows: StudioProcedureRows }) {
+    const response = await this.call('POST', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/procedure-validations`, input);
+    return response.ok ? response.data : null;
   }
 
   async readProjectValueRequirements(bundleSha256: string) {

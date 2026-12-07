@@ -672,6 +672,7 @@ model Project {
   matchedAt              DateTime?                  @map("matched_at")
   sourcedPeople          SourcedPerson[]
   valuesRevisions        ProjectValuesRevision[]
+  studioBindingEvents    ProjectStudioBindingEvent[]
 
   @@unique([clientId, name])
   @@index([ownerId])
@@ -3609,6 +3610,25 @@ model StudioTemplateRelease {
 
   @@unique([clientId, studioTemplateVersionId])
   @@unique([clientId, templateKey, templateVersion])
+}
+
+/// Append-only project references for pre-release SME review and the later qualified binding.
+model ProjectStudioBindingEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence      BigInt   @unique @default(autoincrement())
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  templateId    String   @map("template_id") @db.Uuid
+  bundleSha256  String   @map("bundle_sha256")
+  state         String
+  smeUserIds    String[] @map("sme_user_ids") @db.Uuid
+  reason        String
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@index([projectId, sequence])
+  @@index([clientId, bundleSha256])
 }
 
 /// A proposed value set for one exact Studio release. Approval is a separate append-only record.

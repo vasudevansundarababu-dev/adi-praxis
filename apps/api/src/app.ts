@@ -81,6 +81,7 @@ import { policyLibraryRoutes } from './routes/policy-library';
 import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
 import { smeSignoffRoutes } from './routes/sme-signoffs';
+import type { StudioTaskAuthoring } from './benchmark-v3/task-draft';
 import { contentRoutes } from './routes/content';
 import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
 import { allowedWorkspaces, exportTargetRoutes } from './projects/export-target';
@@ -193,6 +194,7 @@ export interface AppDeps {
   stepTranslator?: StepTranslator;
   /** E-001/E-002: Studio's coverage check (Validate). Not connected until Studio defines its endpoint. */
   coverageClient?: StudioCoverageClient;
+  studioTaskAuthoring?: StudioTaskAuthoring;
   /** E-002 §1.3: suggested dispositions for candidate rules. */
   dispositionSuggester?: DispositionSuggester;
   /** D-027: field examples and "Check this" (model in vertex mode; null = rule-based only). */
@@ -434,7 +436,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(metaCompilerTestSetupRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
-      await v1.register(projectRoutes, { db: deps.db, search: idSearch });
+      await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio });
       await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,
@@ -456,7 +458,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       });
       await v1.register(reviewRoutes, { db: deps.db, evaluator: deps.evaluator ?? defaultEvaluator(deps.config), storage });
       await v1.register(journeyRoutes, { db: deps.db, config: deps.config, selectionGate });
-      await v1.register(workRoutes, { db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config), rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
+      await v1.register(workRoutes, {
+        db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config),
+        rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED,
+        studioAuthoring: deps.studioTaskAuthoring ?? (studio ? {
+          view: (bundle) => studio.readV3AuthoringView(bundle),
+          compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
+        } : undefined),
+      });
       await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });
       await v1.register(stepTranslateRoutes, { db: deps.db, translator: deps.stepTranslator ?? defaultStepTranslator(deps.config) });
       if (deps.config.FIELD_SUGGESTIONS_ENABLED) await v1.register(suggestionRoutes, { db: deps.db, selectionGate, suggester: deps.fieldSuggester ?? defaultFieldSuggester(deps.config) });
@@ -468,7 +477,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       await v1.register(policyLibraryRoutes, { db: deps.db, storage });
-      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
+      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(projectValueRoutes, {
         db: deps.db,

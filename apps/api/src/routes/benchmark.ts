@@ -8,6 +8,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
@@ -483,7 +484,8 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     const ref = await rlgymTemplateRef(db, p.template);
     const runs = await db.rlGymProjectExport.findMany({ where: { clientId, projectId: p.id }, orderBy: { createdAt: 'desc' } });
     const held = await heldTasks(db, p.id, p.templateId);
-    const reason = p.status === 'DRAFT' ? 'The project is still a draft.' : p.status === 'CANCELLED' ? 'The project is cancelled.' : !rlgym ? 'RL Gym isn’t connected yet.' : !ref ? 'RL Gym hasn’t qualified this template version yet.' : ref.channel === 'test' && !p.testOnly ? 'RL Gym activated this template version in its test channel only: only a test-only project can export on it. A real project waits for the real release (a successor version).' : records.length < 1 ? 'Export needs at least one approved task.' : null;
+    const binding = await projectBindingOf(db, p.id, clientId);
+    const reason = binding?.state === 'review_only' ? 'The project is restricted to SME review until Studio qualifies the signed bundle.' : p.status === 'DRAFT' ? 'The project is still a draft.' : p.status === 'CANCELLED' ? 'The project is cancelled.' : !rlgym ? 'RL Gym isn’t connected yet.' : !ref ? 'RL Gym hasn’t qualified this template version yet.' : ref.channel === 'test' && !p.testOnly ? 'RL Gym activated this template version in its test channel only: only a test-only project can export on it. A real project waits for the real release (a successor version).' : records.length < 1 ? 'Export needs at least one approved task.' : null;
     return { records, ref, runs, held, reason };
   }
 

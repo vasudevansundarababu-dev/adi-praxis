@@ -1,4 +1,4 @@
-import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, StudioTemplateRelease, Template, User } from '@prisma/client';
+import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, ProjectStudioBindingEvent, StudioTemplateRelease, Template, User } from '@prisma/client';
 import {
   ENABLED_REVIEW_ROUTES,
   REVIEW_ROUTE_LABELS,
@@ -26,13 +26,16 @@ import { caseSelectorOf, ensureSlots, ensureSlotTasks } from '../tasks/task-serv
 import { forgeSettings } from '../forge/settings';
 import { raisePlacesToTaskCount } from '../forge/sourcing';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors';
-import { runCommand } from '../platform/command';
+import { runCommandPrepared, runCommand } from '../platform/command';
 import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/paging';
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { projectValuesStatus, type ProjectValuesVersion } from '../benchmark-v3/project-values';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { ensureStudioReleasePin, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import { bindingView, recordReviewOnlyBinding } from '../benchmark-v3/project-review-binding';
+import type { StudioClient } from '../anvil/studio-client';
 import { anvilReadiness } from './anvil-templates';
 
 type ProjectFull = Project & {
@@ -41,6 +44,7 @@ type ProjectFull = Project & {
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
   valuesRevisions: ProjectValuesVersion[];
+  studioBindingEvents: ProjectStudioBindingEvent[];
 };
 
 const INCLUDE = {
@@ -49,6 +53,7 @@ const INCLUDE = {
   jdSnapshot: true,
   demographicFilters: { orderBy: { createdAt: 'asc' } },
   valuesRevisions: { take: 1, orderBy: { revision: 'desc' }, include: { approval: true } },
+  studioBindingEvents: { take: 1, orderBy: { sequence: 'desc' } },
 } as const;
 
 const isoDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -74,6 +79,9 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     templateVersion: p.templateVersion,
     ...(p.template.studioRelease ? {
       template: releaseProjectPin(p.template.studioRelease),
+      benchmark_binding: p.studioBindingEvents[0] ? bindingView(p.studioBindingEvents[0]) : {
+        state: 'qualified', bundle_sha256: p.template.studioRelease.bundleSha256,
+      },
       values: projectValuesStatus(revision?.templateId === p.templateId ? revision : null),
     } : {}),
     workflowName: p.template.workflowName,
@@ -222,7 +230,7 @@ const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFI
 const ACCESS = ['PM', 'ADMIN'] as const;
 
 /** FLOW 1: project creation (SPEC). */
-export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }> = async (app, { db, search }) => {
+export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; studio?: StudioClient | null }> = async (app, { db, search, studio = null }) => {
   // D24: optional `page` / `pageSize` (10 a page by default) and `q` (the console search); every row without `page`.
   app.get(
     '/projects',
@@ -253,14 +261,20 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
     '/projects',
     { config: { access: ['PM', 'ADMIN'] }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
     async (req, reply) => {
-      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      await runCommandPrepared(db, req, reply, async (actor) => {
+        if (!('review_only' in req.body)) return null;
+        if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
+        const { template_version_id, bundle_sha256, metric_protocol_ref } = req.body.review_only;
+        return verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+      }, async ({ tx, actor, audit }, identity) => {
         const input = req.body;
         const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
         if ('client' in input && input.client && input.client !== actor.clientId) {
           const client = await tx.client.findUniqueOrThrow({ where: { id: actor.clientId }, select: { name: true } });
           if (input.client !== client.name) throw notFound('Project client not found');
         }
-        const release = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : null;
+        const pending = 'review_only' in input && identity ? await ensureStudioReleasePin(tx, actor.clientId, input.review_only, identity) : null;
+        const release = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : pending;
         const t = 'templateId' in input ? await offerableTemplate(tx, input.templateId, actor.clientId) : release!.template;
         await assertUniqueName(tx, actor.clientId, req.body.name);
         await assertJd(tx, req.body.jobDescriptionId, actor.clientId);
@@ -295,6 +309,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
             testOnly: req.body.testOnly ?? false,
           },
         });
+        if (pending && 'review_only' in input) await recordReviewOnlyBinding(tx, actor, created, pending.release, input.review_only, audit);
         if (req.body.demographicFilters) await replaceFilters(tx, created, req.body.demographicFilters);
         await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
@@ -376,6 +391,9 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
         const p = await loadProject(tx, req.params.id, actor);
+        if (p.studioBindingEvents[0]?.state === 'review_only') {
+          throw new AppError(409, 'STUDIO_REVIEW_ONLY', 'The project is restricted to SME review until Studio qualifies the signed bundle.');
+        }
         if (p.status !== 'DRAFT') throw new AppError(409, 'NOT_A_DRAFT', `Only drafts can be submitted (this project is ${p.status}).`);
 
         const [attributes, jd, reviewerJd, client] = await Promise.all([

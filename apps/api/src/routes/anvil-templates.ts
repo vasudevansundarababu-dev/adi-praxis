@@ -1,4 +1,4 @@
-import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
+import { StudioReleaseReference, anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
 import type { Prisma, StudioTemplateRelease, Template, TemplateQualification } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -8,8 +8,9 @@ import { sha256, stableStringify } from '../lib/crypto';
 import { AppError, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import { runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
-import { isStudioReleaseReference, storeStudioRelease, StudioReleaseReference, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import { isStudioReleaseReference, storeStudioRelease, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
 import { studioTemplateV3Of } from '../benchmark-v3/studio-template';
+import { promoteSignedReviewBindings } from '../benchmark-v3/project-review-binding';
 import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
@@ -399,6 +400,10 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
       if (hash !== body.template_version_hash) throw new AppError(409, 'TEMPLATE_VERSION_MISMATCH', 'The receipt is for different template content than this version holds.', { expected: hash });
       const q = await tx.templateQualification.create({ data: { clientId: c.clientId, templateId: t.id, templateVersionHash: hash, status: body.status, receiptId: body.receipt_id, receipt: body.receipt as Prisma.InputJsonValue, apiClientId: c.apiClientId } });
       await audit({ entityType: 'Template', entityId: t.id, action: body.status === 'QUALIFIED' ? 'template.anvil_qualified' : 'template.anvil_qualification_revoked', after: { qualificationId: q.id, receiptId: q.receiptId, templateVersionHash: hash } });
+      if (body.status === 'QUALIFIED') {
+        const release = await tx.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+        if (release) await promoteSignedReviewBindings(tx, release, audit);
+      }
       return { status: 201, body: envelope(req.id, { qualification_id: q.id, template_id: body.version !== undefined ? t.lineageId : t.id, ...(body.version !== undefined ? { version: t.version, template_version_id: t.id } : {}), template_version_hash: hash, status: q.status, recorded_at: q.createdAt.toISOString() }) };
     }));
     return reply;

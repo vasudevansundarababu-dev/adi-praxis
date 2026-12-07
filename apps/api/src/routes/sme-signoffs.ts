@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { StudioTaskSubmission } from '../benchmark-v3/task-draft';
 import type { Db } from '../db';
 import { AppError, notFound } from '../lib/errors';
@@ -54,6 +55,10 @@ export const smeSignoffRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${taskId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
       const task = await ownTask(tx, taskId, actor.smeUserId);
       requireUnarchived(task.project);
+      const mode = await projectBindingOf(tx, task.projectId, actor.clientId);
+      if (mode?.state === 'review_only' && !mode.smeUserIds.includes(actor.smeUserId)) {
+        throw new AppError(403, 'SME_SCOPE_REQUIRED', 'Only the approved SME scope can sign this review-only submission.');
+      }
       if (!['SUBMITTED', 'ACCEPTED'].includes(task.status)) {
         throw new AppError(409, 'SME_SIGNOFF_SUBMISSION_REQUIRED', 'Sign off on a submitted task procedure or coverage review.');
       }

@@ -111,6 +111,19 @@ export const ProjectFields = z.object({
  */
 const StudioProjectVersion = z.union([z.number().int().positive(), z.string().min(1)]);
 const StudioProjectHash = z.string().regex(/^[0-9a-f]{64}$/);
+export const StudioReleaseReference = z.object({
+  template_version_id: z.string().uuid(),
+  bundle_sha256: StudioProjectHash,
+  metric_protocol_ref: z.object({ sha256: StudioProjectHash }).strict(),
+}).strict();
+export type StudioReleaseReference = z.infer<typeof StudioReleaseReference>;
+
+export const StudioReviewOnlyBinding = StudioReleaseReference.extend({
+  sme_user_ids: z.array(z.string().uuid()).min(1).max(50),
+  reason: z.string().trim().min(1).max(2000),
+}).strict();
+export type StudioReviewOnlyBinding = z.infer<typeof StudioReviewOnlyBinding>;
+
 export const StudioProjectPin = z.object({
   key: z.string().min(1),
   version: StudioProjectVersion,
@@ -133,6 +146,7 @@ const StudioProjectCreateFields = ProjectFields.omit({ templateId: true }).exten
 });
 
 export const CreateProjectRequest = z.union([
+  StudioProjectCreateFields.extend({ review_only: StudioReviewOnlyBinding }).strict(),
   StudioProjectCreateFields.extend({ template: StudioProjectPin }).strict(),
   StudioProjectCreateFields.merge(StudioProjectPinFields).strict(),
   ProjectFields.extend({ testOnly: z.boolean().optional() }),
@@ -328,6 +342,12 @@ export const ProjectDto = z.object({
   templateId: z.string().uuid(),
   templateVersion: z.number().int(),
   template: StudioProjectPin.optional(),
+  benchmark_binding: z.object({
+    state: z.enum(['review_only', 'qualified']),
+    bundle_sha256: StudioProjectHash,
+    reason: z.string().optional(),
+    recorded_at: z.string().optional(),
+  }).optional(),
   values: z.object({
     revision: z.number().int().positive().nullable(),
     sha256: StudioProjectHash.nullable(),

@@ -3,7 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { DESIGN_PARTS, MAX_SOPS_PER_FILE, NO_SOPS_FOUND, SOP_ID, StudioProjectPin, StudioProjectPinFields, studioProjectPinFromFields, projectSectionsOf, readDesignSetup, sectionOf, sopChoiceProblems, sopSections, splitSops, type DesignPart, type SectionKind } from '@praxis/shared';
+import { DESIGN_PARTS, MAX_SOPS_PER_FILE, NO_SOPS_FOUND, SOP_ID, StudioProjectPin, StudioProjectPinFields, StudioReviewOnlyBinding, studioProjectPinFromFields, projectSectionsOf, readDesignSetup, sectionOf, sopChoiceProblems, sopSections, splitSops, type DesignPart, type SectionKind } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
 import { confirmedRegulations } from '../projects/task-context';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
@@ -11,7 +11,7 @@ import type { Config } from '../config';
 import type { Db, Tx } from '../db';
 import type { Actor } from '../auth/actor';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors';
-import { runCommand } from '../platform/command';
+import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, isAdmin, policyProject } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion } from '../policy/documents';
@@ -19,6 +19,9 @@ import { environmentFamilyOf, OWN_STORE_KINDS, profileBodyProblems, projectFormV
 import { moveProjectV2, moveStateV2 } from '../projects/move-v2';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { qualifiedStudioProjectTemplate, releaseProjectPin } from './projects';
+import { bindingView, projectBindingOf, recordReviewOnlyBinding } from '../benchmark-v3/project-review-binding';
+import { ensureStudioReleasePin, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import type { StudioClient } from '../anvil/studio-client';
 import { regulationTextProblems, saveProfileVersion, saveSectionVersion } from '../projects/setup-save';
 import { applyDesignImport, designProvenance, planDesignImport, publicParts, sopsTextNeeded } from '../projects/design-import';
 
@@ -32,6 +35,7 @@ import { applyDesignImport, designProvenance, planDesignImport, publicParts, sop
 const ProjectParams = z.object({ projectId: z.string().uuid() });
 const MoveReason = z.string().trim().min(1).max(2000);
 const MoveRequest = z.union([
+  z.object({ review_only: StudioReviewOnlyBinding }).strict(),
   z.object({ template: StudioProjectPin, reason: MoveReason }).strict(),
   StudioProjectPinFields.extend({ reason: MoveReason }).strict(),
   z.object({ toTemplateId: z.string().uuid() }).strict(),
@@ -76,7 +80,7 @@ const designImportsOf = (tx: Db | Tx, clientId: string, projectId: string) => tx
 const RegulationTextMeta = z.object({ documentId: z.string().uuid().optional(), title: z.string().trim().min(1).max(300) });
 const RegulationTextBody = RegulationTextMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') }).strict();
 
-export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner }> = async (app, { db, config, storage, scanner }) => {
+export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner; studio?: StudioClient | null }> = async (app, { db, config, storage, scanner, studio = null }) => {
   const maxPages = config.policy.maxPages;
 
   app.get('/projects/:projectId/setup', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
@@ -100,8 +104,20 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     return state;
   });
 
+  app.get('/projects/:projectId/setup/review-bindings', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
+    const project = await policyProject(db, req.actor!, req.params.projectId);
+    const changes = await db.projectStudioBindingEvent.findMany({ where: { clientId: project.clientId, projectId: project.id }, orderBy: { sequence: 'asc' } });
+    return { items: changes.map((change) => ({ ...bindingView(change), approved_sme_ids: change.smeUserIds })) };
+  });
+
   app.post('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: MoveRequest } }, async (req, reply) => {
-    await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
+    await runCommandPrepared<Awaited<ReturnType<typeof verifyStudioRelease>> | null, unknown>(db, req, reply, async (actor) => {
+      if (!('review_only' in req.body)) return null;
+      await policyProject(db, actor, req.params.projectId);
+      if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
+      const { template_version_id, bundle_sha256, metric_protocol_ref } = req.body.review_only;
+      return verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+    }, async ({ tx, actor, audit }, identity) => {
       const before = await policyProject(tx, actor, req.params.projectId);
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${before.id}::uuid FOR UPDATE`;
       const p = await policyProject(tx, actor, before.id);
@@ -112,11 +128,27 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, resubmitted: r.resubmitted, sentBack: r.sentBack, changes: r.changes } };
       }
       if (!current) throw new AppError(409, 'NOT_A_STUDIO_PROJECT', 'Only a project bound to a Studio release can use this rebind.');
+      const active = await projectBindingOf(tx, p.id, actor.clientId);
+      if ('review_only' in req.body) {
+        if (!identity || identity.key !== current.templateKey) {
+          throw new AppError(409, 'STUDIO_TEMPLATE_KEY_MISMATCH', 'Choose another version of the project’s template key.');
+        }
+        const { template, release } = await ensureStudioReleasePin(tx, actor.clientId, req.body.review_only, identity);
+        const project = await tx.project.update({ where: { id: p.id }, data: { templateId: template.id, templateVersion: template.version } });
+        const state = await recordReviewOnlyBinding(tx, actor, project, release, req.body.review_only, audit);
+        return { status: 200, body: { id: p.id, moved: template.id !== current.templateId, template: releaseProjectPin(release), benchmark_binding: bindingView(state) } };
+      }
+      if (active?.state === 'review_only') {
+        throw new AppError(409, 'STUDIO_REVIEW_ONLY', 'This project needs SME sign-off and Studio qualification before it can move to a qualified binding.');
+      }
       const requested = 'template' in req.body ? req.body.template : studioProjectPinFromFields(req.body);
       if (requested.key !== current.templateKey) {
         throw new AppError(409, 'STUDIO_TEMPLATE_KEY_MISMATCH', 'Choose another version of the project’s template key.');
       }
       const release = await qualifiedStudioProjectTemplate(tx, actor.clientId, requested);
+      if (active?.smeUserIds.length && active.bundleSha256 !== release.bundleSha256) {
+        throw new AppError(409, 'STUDIO_REVIEW_ONLY_REQUIRED', 'Start a review-only binding to collect a new SME sign-off for this bundle hash.');
+      }
       const moved = release.templateId !== current.templateId;
       if (moved) {
         await tx.project.update({
@@ -124,6 +156,9 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
           data: { templateId: release.templateId, templateVersion: release.template.version },
         });
         await syncGeneratedJds(tx, p.id, audit, { templateChanged: true });
+        await tx.projectStudioBindingEvent.create({
+          data: { clientId: p.clientId, projectId: p.id, templateId: release.templateId, bundleSha256: release.bundleSha256, state: 'qualified', smeUserIds: [], reason: req.body.reason },
+        });
       }
       const template = releaseProjectPin(release);
       await audit({

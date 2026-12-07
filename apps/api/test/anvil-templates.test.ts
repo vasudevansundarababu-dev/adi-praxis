@@ -268,6 +268,42 @@ describe('Praxis template API for Anvil', () => {
     await expect(db.projectValuesRevision.update({ where: { id: row.id }, data: { values: {} } })).rejects.toThrow(/append.only/i);
   });
 
+  it('REQ-I5 REQ-R2 opens a review-only project before qualification and blocks export without sign-off', async () => {
+    const { ref, template } = releaseFixture();
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Synthetic SME' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    const staff = (method: 'GET' | 'POST', path: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1${path}`, headers: { cookie: admin, ...idem() }, ...(payload ? { payload } : {}) });
+    const invalid = await staff('POST', '/projects', { name: 'Invalid scope', review_only: { ...ref, sme_user_ids: [randomUUID()], reason: 'Review fixture.' } });
+    expect(invalid.json().error).toBe('REVIEW_ONLY_SME_SCOPE_INVALID');
+    const created = await staff('POST', '/projects', { name: 'Review only', review_only: { ...ref, sme_user_ids: [sme.id], reason: 'Approve the fixture SME scope.' } });
+    expect(created.statusCode, created.body).toBe(201);
+    const p = created.json();
+    expect(p.benchmark_binding).toMatchObject({ state: 'review_only', bundle_sha256: ref.bundle_sha256 });
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId: p.id } });
+    expect(task.assignedToId).toBe(candidate.id);
+    expect(await db.templateProposal.count({ where: { templateId: p.templateId } })).toBe(0);
+    expect((await staff('POST', `/projects/${p.id}/submit`, {})).json().error).toBe('STUDIO_REVIEW_ONLY');
+    const refused = await staff('POST', `/projects/${p.id}/rlgym-exports`, {});
+    expect(refused.json()).toMatchObject({ error: 'NOT_EXPORTABLE', message: expect.stringContaining('restricted to SME review') });
+
+    const registered = await anvil('POST', '/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    expect(registered.json().data.template_version_id).toBe(p.templateId);
+    const { template_id, version } = registered.json().data;
+    const qualified = await anvil('POST', '/qualifications', {
+      template_id, version, template_version_hash: template.sha256,
+      status: 'QUALIFIED', receipt_id: 'no-signoff-qualification', receipt: {},
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const current = await staff('GET', `/projects/${p.id}`);
+    expect(current.json().benchmark_binding.state).toBe('review_only');
+    const history = await staff('GET', `/projects/${p.id}/setup/review-bindings`);
+    expect(history.json().items).toMatchObject([{
+      state: 'review_only', bundle_sha256: ref.bundle_sha256, approved_sme_ids: [sme.id], reason: 'Approve the fixture SME scope.',
+    }]);
+  });
+
   it('an ANVIL key expires (default 30 days); other keys, sessions, expired and revoked keys are refused', async () => {
     const row = await db.apiClient.findFirstOrThrow({ where: { kind: 'ANVIL' } });
     expect(row.expiresAt!.getTime() - Date.now()).toBeGreaterThan(29 * 86_400_000);

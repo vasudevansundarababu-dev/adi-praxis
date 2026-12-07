@@ -43,13 +43,20 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let gymKey: string;
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
-  const studioEvidence = new Map<string, TrustedPilotEvidence>();
+  const studioEvidence = new Map<string, object>();
   const studioReads: string[] = [];
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     if (url.startsWith(STUDIO)) {
-      expect(init.method).toBe('GET');
       expect(init.headers.Authorization).toBe('Bearer studio-test-read');
       studioReads.push(url);
+      if (init.method === 'POST' && url.endsWith('/procedure-validations')) {
+        const { rows, rows_sha256 } = JSON.parse(init.body!);
+        expect(jcsSha256(rows)).toBe(rows_sha256);
+        const bundle_sha256 = new URL(url).pathname.split('/').at(-2)!;
+        const identity = { bundle_sha256, rows_sha256, issues: [] };
+        return { status: 200, text: async () => JSON.stringify({ issues: [], receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256(identity) } }) };
+      }
+      expect(init.method).toBe('GET');
       const evidence = studioEvidence.get(url);
       return { status: evidence ? 200 : 404, text: async () => JSON.stringify(evidence ?? { code: 'NOT_FOUND' }) };
     }
@@ -373,6 +380,74 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(repeat.json()).toEqual(signed.json());
     expect(await db.benchmarkSmeSignoff.count({ where: { taskId } })).toBe(1);
     await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
+  });
+
+  it('REQ-R5 REQ-I5 scopes review-only authoring and promotes the same bundle after explicit SME sign-off', async () => {
+    const existing = await qualifiedTemplate();
+    const seedProject = await readyProject(existing.id);
+    const openTask = await db.taskInstance.findFirstOrThrow({ where: { projectId: seedProject } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(seedProject, 'SME', { email });
+    expect((await assign(seedProject, person.id, openTask.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+
+    const template = { key: 'aml-uc2', version: 3, sha256: jcsSha256({ fixture: 'v3-spec' }) };
+    const unsigned = { template, compiler_version: 'fixture', release_gate_results: [] };
+    const bundle_sha256 = jcsSha256(unsigned);
+    const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: bundle_sha256 };
+    const metric_protocol_ref = { sha256: jcsSha256(protocol) };
+    const ref = { template_version_id: randomUUID(), bundle_sha256, metric_protocol_ref };
+    const contentRoot = `${STUDIO}/api/v1/compiled-bundles/${bundle_sha256}`;
+    studioEvidence.set(contentRoot, { ...unsigned, metric_protocol_ref });
+    studioEvidence.set(`${STUDIO}/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, protocol);
+    studioEvidence.set(`${contentRoot}/authoring-view`, {
+      bundle_sha256, common: [{ id: 'triage', text: 'Confirm what triggered the alert.' }],
+      types: ['screening'], output: [{ name: 'decision', description: 'Report the disposition.' }],
+    });
+    const created = await post(admin, '/projects', {
+      name: 'V3 SME review', review_only: { ...ref, sme_user_ids: [sme.smeUserId], reason: 'Approve the assigned SME for the review scope.' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const project = created.json();
+    expect(project.benchmark_binding.state).toBe('review_only');
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId: project.id } });
+    const path = `/me/tasks/${task.id}`;
+    const view = await get(sme.cookie, path);
+    expect(view.statusCode, view.body).toBe(200);
+    expect(view.json()).toMatchObject({ studioV3: true, studio: { review_only: true, releaseView: { types: ['screening'] } } });
+    expect((await post(sme.cookie, `${path}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
+    const authored = {
+      title: 'Synthetic screening review', scenario: 'An internal fixture alert is waiting for review.',
+      type_sections: [{ type: 'screening', recognise: 'A screening alert with a source.', decision_rule: 'Check the evidence before deciding.' }],
+      procedure_rows: [{ check: 'find-evidence', clause: 'P-1', needs_first: [], result_type: 'decision' }],
+      human_reviews: [],
+      coverage: ['screening'],
+    };
+    const barred = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: { ...authored, rubric: {} } });
+    expect(barred.statusCode, barred.body).toBe(422);
+    const saved = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: authored });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: true, studioIssues: [] });
+    const submitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: saved.json().revision, syntheticDeclaration: true });
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    const signed = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'procedure', submission_version: submitted.json().version, attest: true });
+    expect(signed.statusCode, signed.body).toBe(201);
+
+    const integrationPost = (url: string, payload: object) =>
+      app.inject({ method: 'POST', url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload });
+    const registered = await integrationPost('/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    expect(registered.json().data.template_version_id).toBe(project.templateId);
+    const { template_id, version } = registered.json().data;
+    const qualified = await integrationPost('/qualifications', {
+      template_id, version, template_version_hash: template.sha256, status: 'QUALIFIED', receipt_id: 'fixture-v3-approval', receipt: { bundle_sha256 },
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const rebound = await get(admin, `/projects/${project.id}`);
+    expect(rebound.json()).toMatchObject({ id: project.id, benchmark_binding: { state: 'qualified', bundle_sha256 } });
+    const history = await get(admin, `/projects/${project.id}/setup/review-bindings`);
+    expect(history.json().items.map((event: { state: string }) => event.state)).toEqual(['review_only', 'qualified']);
+    expect(await db.benchmarkSmeSignoff.count({ where: { projectId: project.id } })).toBe(1);
   });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {

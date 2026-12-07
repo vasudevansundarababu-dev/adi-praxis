@@ -131,13 +131,16 @@ it('REQ-R2 rejects clause mappings that lack the pinned policy document source',
 it('REQ-R2 pins the fixture fact catalog to the verified Studio bundle and typed requirements', async () => {
   const bundle_sha256 = 'a'.repeat(64);
   const requirements = { clause_ids: [], threshold_keys: [], reviewer_roles: [],
-    facts: [{ id: 'customer.age', type: 'number' }], unsupported_fact_ids: ['context'] };
+    facts: [{ id: 'customer.age', type: 'number' }, { id: 'case.block_active', type: 'boolean', availability: 'derived' }], unsupported_fact_ids: ['context'] };
   const requirements_sha256 = jcsSha256(requirements);
   const payload = { bundle_sha256, requirements_sha256, requirements };
   const verified = await projectValuesRequirements(async () => payload, bundle_sha256);
   expect(fixtureFactCatalog(verified)).toMatchObject({
     catalog_id: `bundle.${bundle_sha256}.${requirements_sha256}`,
-    facts: [{ id: 'customer_age', type: 'number', availability: 'case_data', source: { studio_fact_id: 'customer.age' } }],
+    facts: [
+      { id: 'customer_age', type: 'number', availability: 'case_data', source: { studio_fact_id: 'customer.age' } },
+      { id: 'case_block_active', type: 'boolean', availability: 'derived', source: { studio_fact_id: 'case.block_active' } },
+    ],
   });
   await expect(projectValuesRequirements(async () => ({ ...payload, requirements: {
     ...requirements, facts: [{ id: 'customer.age', type: 'string' }],

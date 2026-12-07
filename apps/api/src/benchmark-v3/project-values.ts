@@ -32,7 +32,9 @@ const ValueRequirementsRecord = z.object({
     clause_ids: z.array(Id),
     threshold_keys: z.array(Id),
     reviewer_roles: z.array(Id),
-    facts: z.array(FactDef.pick({ label: true, type: true, allowed_values: true }).extend({ id: Id })).max(500).optional(),
+    facts: z.array(FactDef.pick({ label: true, type: true, allowed_values: true }).extend({
+      id: Id, availability: z.enum(['case_data', 'derived']).optional(),
+    })).max(500).optional(),
     unsupported_fact_ids: z.array(Id).max(500).optional(),
   }).strict(),
 }).strict();
@@ -51,7 +53,7 @@ export async function projectValuesRequirements(source: ProjectValuesRequirement
 
 export function fixtureFactCatalog(record: z.infer<typeof ValueRequirementsRecord>) {
   const facts = record.requirements.facts?.map((fact) => ({
-    ...fact, id: fact.id.replaceAll('.', '_'), availability: 'case_data', source: { studio_fact_id: fact.id },
+    ...fact, id: fact.id.replaceAll('.', '_'), availability: fact.availability ?? 'case_data', source: { studio_fact_id: fact.id },
   }));
   if (!facts || facts.some((fact) => !FACT_ID.test(fact.id)) || new Set(facts.map((fact) => fact.id)).size !== facts.length) {
     throw new AppError(409, 'FIXTURE_CATALOG_UNAVAILABLE', 'Studio did not pin a unique typed fact list to this bundle.');

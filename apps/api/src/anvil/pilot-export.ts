@@ -2,9 +2,10 @@ import { BenchmarkCoverageDraft, buildBenchmarkProtocol, CoverageDigest } from '
 import { z } from 'zod';
 import { hasProtectedDiagnosticReferences } from './rlgym-export';
 import { jcsSha256 } from './jcs';
+import type { Db, Tx } from '../db';
 
 const CaseId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:@/-]{0,159}$/);
-const Evidence = z.object({
+export const TrustedPilotEvidence = z.object({
   project_id: z.string().uuid(),
   task_id: z.string().uuid(),
   environment_version: CaseId,
@@ -14,18 +15,26 @@ const Evidence = z.object({
   studio_evidence_sha256: CoverageDigest,
   cases: z.array(z.object({ case_id: CaseId, fixture_case_id: CaseId, sha256: CoverageDigest, script_sha256: CoverageDigest.optional() }).strict()).length(8),
 }).strict().refine((ref) => new Set(ref.cases.map((item) => item.case_id)).size === 8, 'Pilot cases must be unique.');
-export type TrustedPilotEvidence = z.infer<typeof Evidence>;
+export type TrustedPilotEvidence = z.infer<typeof TrustedPilotEvidence>;
 
-// Deployment-controlled references come from the verified Studio release receipt, never the export request.
-export const TrustedPilotEvidenceConfig = z.string().default('').transform((raw, ctx) => {
-  if (!raw) return [];
-  let refs: unknown;
-  try { refs = JSON.parse(raw); } catch { refs = null; }
-  const parsed = z.array(Evidence).max(100).safeParse(refs);
-  if (parsed.success && new Set(parsed.data.map((ref) => ref.project_id)).size === parsed.data.length) return parsed.data;
-  ctx.addIssue({ code: 'custom', message: 'Supply verified Studio pilot references, with at most one panel per project.' });
-  return z.NEVER;
-});
+export const PilotEvidenceHandoff = z.object({
+  sha256: CoverageDigest,
+  evidence: TrustedPilotEvidence,
+}).strict();
+
+export async function readPilotEvidence(db: Db | Tx, clientId: string, projectId: string) {
+  const row = await db.benchmarkPilotEvidence.findFirst({
+    where: { clientId, projectId },
+    orderBy: { sequence: 'desc' },
+    select: { evidence: true, sha256: true },
+  });
+  if (!row) return undefined;
+  const parsed = TrustedPilotEvidence.safeParse(row.evidence);
+  if (!parsed.success || jcsSha256(parsed.data) !== row.sha256 || parsed.data.project_id !== projectId) {
+    throw new Error('Stored Studio pilot evidence does not match its project or hash.');
+  }
+  return parsed.data;
+}
 
 const Approved = z.object({
   schema_id: z.literal('praxis.reporting-coverage.v1'),

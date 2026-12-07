@@ -3400,6 +3400,20 @@ model AuthoredTaskPackage {
 
 /// New RL Gym: one press of Export / Re-export, with the body sent (no package content) and the RL Gym's answer.
 /// Append-only.
+/// Studio pilot evidence, recorded immutably by its authenticated release handoff.
+model BenchmarkPilotEvidence {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence  BigInt   @unique @default(autoincrement())
+  clientId  String   @map("client_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  sha256    String
+  evidence  Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, sha256])
+  @@index([clientId, projectId, sequence])
+}
+
 model RlGymProjectExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid

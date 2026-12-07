@@ -1,12 +1,13 @@
 import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, taskTitleV2, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
 import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
-import { blockedPilot, PilotPreparation, retryPilotExport, type TrustedPilotEvidence } from '../anvil/pilot-export';
+import { blockedPilot, PilotEvidenceHandoff, PilotPreparation, readPilotEvidence, retryPilotExport } from '../anvil/pilot-export';
 import { formV2Of } from '../projects/setup';
 import { projectWorkspace } from '../projects/export-target';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
+import { requireUnarchived } from '../benchmark-v3/archive';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand } from '../platform/command';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
@@ -214,7 +215,7 @@ export function waitingBatches(
   });
 }
 
-export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[]; pilotEvidence?: TrustedPilotEvidence[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [], pilotEvidence = [] }) => {
+export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[] }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [] }) => {
   // ── Templates → version detail: edge cases and read-only checks (spec 1.4, 2.3) ──
   app.get('/templates/:id/benchmark', { config: { access: STAFF_REVIEW }, schema: { tags: ['templates'], params: Id } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
@@ -418,6 +419,47 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     return reply;
   });
 
+  app.post('/integrations/studio/projects/:id/pilot-evidence', {
+    config: { access: ANVIL },
+    schema: { tags: ['anvil'], params: Id, body: PilotEvidenceHandoff },
+  }, async (req, reply) => {
+    const { evidence, sha256 } = req.body;
+    if (evidence.project_id !== req.params.id || jcsSha256(evidence) !== sha256) {
+      throw new AppError(422, 'PILOT_EVIDENCE_MISMATCH', 'Studio pilot evidence must match the project and content hash.');
+    }
+    await runStaffOrServiceCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const project = await tx.project.findFirst({
+        where: { id: req.params.id, clientId: actor.clientId },
+        select: { id: true, status: true, template: { select: { status: true } } },
+      });
+      if (!project) throw notFound('Project not found');
+      requireUnarchived(project);
+      const task = await tx.taskInstance.findFirst({
+        where: { id: evidence.task_id, projectId: project.id, clientId: actor.clientId },
+        select: { id: true },
+      });
+      if (!task) throw notFound('Task not found');
+
+      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${project.id}::uuid FOR UPDATE`;
+      const pinned = await tx.benchmarkPilotEvidence.findUnique({
+        where: { projectId_sha256: { projectId: project.id, sha256 } },
+        select: { id: true },
+      });
+      const row = pinned ?? await tx.benchmarkPilotEvidence.create({
+        data: { projectId: project.id, clientId: actor.clientId, sha256, evidence },
+        select: { id: true },
+      });
+      await audit({
+        entityType: 'BenchmarkPilotEvidence',
+        entityId: row.id,
+        action: pinned ? 'pilot_evidence.reused' : 'pilot_evidence.recorded',
+        after: { projectId: project.id, taskId: task.id, sha256 },
+      });
+      return { status: pinned ? 200 : 201, body: { id: row.id, sha256 } };
+    });
+    return reply;
+  });
+
   // ── Projects → Export for benchmark / Re-export (snapshot 3.2 a) ──
   async function exportState(clientId: string, p: { id: string; status: string; templateId: string; template: Template; testOnly?: boolean }) {
     const records = await currentRecords(db, clientId, p.id);
@@ -470,7 +512,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         if (formV2) {
           const candidate = await buildRlGymExportV2(db, { id: p.id, clientId: actor.clientId, name: p.name, template: p.template, templateId: p.templateId, testOnly: p.testOnly }, s.records, s.ref!, formV2, {
             exported: s.runs.some((r) => r.outcome === 'received'), held: s.held,
-            pilotEvidence: pilotEvidence.find((entry) => entry.project_id === p.id),
+            pilotEvidence: await readPilotEvidence(db, actor.clientId, p.id),
           });
           const built = retryPilotExport(candidate, s.runs.filter((run) => run.workspace === workspace));
           if (!built.tasks.length) throw new AppError(422, 'NOTHING_TO_EXPORT', 'None of the approved tasks can be sent.', { notSent: built.notSent });

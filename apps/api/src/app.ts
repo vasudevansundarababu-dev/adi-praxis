@@ -413,7 +413,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       {
         const rl = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
         const st = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
-        await v1.register(benchmarkRoutes, { db: deps.db, workspaces: allowedWorkspaces(deps.config), pilotEvidence: deps.config.RLGYM_PILOT_EVIDENCE, rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
+        await v1.register(benchmarkRoutes, { db: deps.db, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
         await v1.register(contentRoutes, { db: deps.db });

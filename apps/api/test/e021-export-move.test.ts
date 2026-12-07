@@ -40,7 +40,6 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let admin: string;
   let pm: string;
   let gymKey: string;
-  const pilotEvidence: TrustedPilotEvidence[] = [];
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
@@ -56,7 +55,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: { ...testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }), RLGYM_PILOT_EVIDENCE: pilotEvidence },
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
       db,
       pingRedis: async () => true,
       google,
@@ -71,7 +70,6 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   beforeEach(async () => {
     await resetDb();
     calls.length = 0;
-    pilotEvidence.length = 0;
     gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -235,7 +233,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
   });
 
-  it('re-exports frozen eight-case coverage with trusted evidence and records the preparation receipt', async () => {
+  it('REQ-I5 records hash-pinned Studio pilot evidence by API and reads it on export', async () => {
     const t = await qualifiedTemplate();
     const pid = await readyProject(t.id);
     const output = i01Output();
@@ -262,7 +260,20 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
         case_id: row.case_id, fixture_case_id: row.case_ref.case_id, sha256: row.case_ref.sha256, script_sha256: jcsSha256(row.script),
       })),
     };
-    pilotEvidence.push(evidence);
+    const endpoint = `/api/v1/integrations/studio/projects/${pid}/pilot-evidence`;
+    const payload = { sha256: jcsSha256(evidence), evidence };
+    const headers = { authorization: `Bearer ${gymKey}`, ...idem() };
+    const rejected = await app.inject({ method: 'POST', url: endpoint, headers, payload: { ...payload, sha256: '0'.repeat(64) } });
+    expect(rejected.statusCode, rejected.body).toBe(422);
+    expect(rejected.json().error).toBe('PILOT_EVIDENCE_MISMATCH');
+    const handoff = await app.inject({ method: 'POST', url: endpoint, headers, payload });
+    expect(handoff.statusCode, handoff.body).toBe(201);
+    expect(handoff.json()).toMatchObject({ sha256: payload.sha256 });
+    const replay = await app.inject({ method: 'POST', url: endpoint, headers, payload });
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(replay.json()).toEqual(handoff.json());
+    expect(await db.benchmarkPilotEvidence.count({ where: { projectId: pid } })).toBe(1);
+    await expect(db.benchmarkPilotEvidence.delete({ where: { id: handoff.json().id } })).rejects.toThrow(/append.only/i);
     gymBlocksPilot = true;
     const firstAttempt = await post(pm, path);
     expect(firstAttempt.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
@@ -282,7 +293,12 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     });
     await post(pm, path);
     expect(calls[3]!.body).toEqual(calls[2]!.body);
-    evidence.cases.reverse();
+    const reversed = { ...evidence, cases: [...evidence.cases].reverse() };
+    const mismatch = await app.inject({
+      method: 'POST', url: endpoint, headers: { authorization: `Bearer ${gymKey}`, ...idem() },
+      payload: { sha256: jcsSha256(reversed), evidence: reversed },
+    });
+    expect(mismatch.statusCode, mismatch.body).toBe(201);
     const blocked = await post(pm, path);
     expect(blocked.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
     expect(calls[4]!.body).not.toHaveProperty('pilot_protocol');

@@ -13,7 +13,7 @@
 | REQ-B1 | partial | M1-T0 | Target ref verified on GitHub. Draft PR and complete trace pending. |
 | REQ-B2 | not done | pending | No qualifying test run. |
 | REQ-B4 | partial | M1-T1 | Route, Prisma model and Vitest ID snapshots generated. |
-| REQ-B5 | not done | pending | No qualifying test run. |
+| REQ-B5 | partial | M1-T2 | Traceability files created and verified present. |
 | REQ-G3 | not done | pending | No qualifying test run. |
 | REQ-T1 | not done | pending | No qualifying test run. |
 | REQ-T2 | not done | pending | No qualifying test run. |
@@ -33,6 +33,10 @@ M1-T0 created the requested branch exactly at the freshly fetched main commit. A
 ### M1-T1 baseline (REQ-B4)
 
 The real Fastify factory registers the route inventory before listening (API bootstrap `apps/api/src/app.ts:276`). The snapshot uses the installed Fastify initialization channel and collects full method/path pairs, including automatic HEAD, documentation and partner routes. It enables the local feature-gated routes. The single mocked persistence read returns an empty uploaded-profile list (`apps/api/src/templates/uploaded-profiles.ts:9`); other database access and outbound HTTP fail closed.
+
+### M1-T2 traceability (REQ-B5)
+
+Created TRACE.md, QUESTIONS.md, REMOVED.md and CORE-PATHS.txt. The trace starts with unverified statuses. The core inventory gains paths when product code is added.
 
 ## 4. Diff against SNAPSHOT-BASE
 
@@ -74,13 +78,24 @@ Exit 0
 
 Earlier collection attempt without a disposable database failed at Vitest's existing Prisma setup. The initial route capture with an entirely closed database stub failed at the documented uploaded-profile boot read. These were resolved for the successful capture above.
 
+### M1-T2 file checks
+
+```text
+$ test -s docs/benchmark-v3/TRACE.md && test -s docs/benchmark-v3/QUESTIONS.md && test -s docs/benchmark-v3/REMOVED.md && test -s docs/benchmark-v3/CORE-PATHS.txt
+Exit 0
+$ git diff --cached --check
+Exit 0
+```
+
+No product tests for this documentation task.
+
 ## 6. Removed
 
 None.
 
 ## 7. Not done, stubs, deviations
 
-M1-T2 to M1-T8 remain pending. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
+M1-T3 to M1-T8 remain pending. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
 
 ## 8. Questions
 

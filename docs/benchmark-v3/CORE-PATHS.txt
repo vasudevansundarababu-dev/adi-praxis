@@ -1,0 +1,1 @@
+# Relative to the Authoring repository root. Add new Benchmark v3 core directories as they are created.

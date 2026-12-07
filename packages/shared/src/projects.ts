@@ -328,6 +328,13 @@ export const ProjectDto = z.object({
   templateId: z.string().uuid(),
   templateVersion: z.number().int(),
   template: StudioProjectPin.optional(),
+  values: z.object({
+    revision: z.number().int().positive().nullable(),
+    sha256: StudioProjectHash.nullable(),
+    state: z.enum(['missing', 'blocked', 'draft', 'approved']),
+    approved_by: z.string().uuid().nullable(),
+    unmapped: z.array(z.string()),
+  }).optional(),
   workflowName: z.string(),
   domainName: z.string(),
   taskMode: z.enum(TASK_MODES),

@@ -31,6 +31,7 @@ import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/pagi
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { projectValuesStatus, type ProjectValuesVersion } from '../benchmark-v3/project-values';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { anvilReadiness } from './anvil-templates';
 
@@ -39,9 +40,16 @@ type ProjectFull = Project & {
   jdSnapshot: JobDescriptionSnapshot | null;
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
+  valuesRevisions: ProjectValuesVersion[];
 };
 
-const INCLUDE = { template: { include: { domain: true, studioRelease: true } }, owner: true, jdSnapshot: true, demographicFilters: { orderBy: { createdAt: 'asc' } } } as const;
+const INCLUDE = {
+  template: { include: { domain: true, studioRelease: true } },
+  owner: true,
+  jdSnapshot: true,
+  demographicFilters: { orderBy: { createdAt: 'asc' } },
+  valuesRevisions: { take: 1, orderBy: { revision: 'desc' }, include: { approval: true } },
+} as const;
 
 const isoDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const toDate = (s: string | null | undefined) => (s === undefined ? undefined : s === null ? null : new Date(`${s}T00:00:00Z`));
@@ -54,6 +62,7 @@ const toFilter = (f: ProjectDemographicFilter): DemographicFilterInput => ({
 });
 
 export function toProjectDto(p: ProjectFull): ProjectDto {
+  const revision = p.valuesRevisions[0];
   return {
     id: p.id,
     status: p.status,
@@ -63,7 +72,10 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     ownerName: p.owner.name,
     templateId: p.templateId,
     templateVersion: p.templateVersion,
-    ...(p.template.studioRelease ? { template: releaseProjectPin(p.template.studioRelease) } : {}),
+    ...(p.template.studioRelease ? {
+      template: releaseProjectPin(p.template.studioRelease),
+      values: projectValuesStatus(revision?.templateId === p.templateId ? revision : null),
+    } : {}),
     workflowName: p.template.workflowName,
     domainName: p.template.domain.name,
     authoringExperience: p.authoringExperience,

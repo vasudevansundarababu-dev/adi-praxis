@@ -3,6 +3,7 @@ import { jurisdictionProblem } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
+import { projectValuesStatus } from '../benchmark-v3/project-values';
 import type { Db } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
@@ -120,18 +121,39 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   const studioProject = async (clientId: string | undefined, projectId: string) => {
     if (!clientId) throw new AppError(401, 'UNAUTHENTICATED', 'A Studio key is required.');
     if (!/^[0-9a-f-]{36}$/.test(projectId)) throw notFound('Policy library not found');
-    const p = await db.project.findFirst({ where: { id: projectId, clientId }, select: { id: true } });
+    const p = await db.project.findFirst({ where: { id: projectId, clientId }, select: { id: true, template: { select: { studioRelease: { select: { templateId: true } } } } } });
     if (!p) throw notFound('Policy library not found');
     return p;
   };
   app.get('/integrations/studio/policy-libraries/:projectId/revisions', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string() }) } }, async (req, reply) => {
     const p = await studioProject(req.apiClient?.clientId, req.params.projectId);
+    if (p.template.studioRelease) {
+      const rows = await db.projectValuesRevision.findMany({
+        where: { projectId: p.id, clientId: req.apiClient!.clientId },
+        orderBy: { revision: 'asc' },
+        include: { approval: true },
+      });
+      return reply.header('Cache-Control', 'no-store').send({ project_id: p.id, revisions: rows.map(projectValuesStatus) });
+    }
     const rows = await db.policyLibraryExport.findMany({ where: { projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdAt: true } });
     return reply.header('Cache-Control', 'no-store').send({ schema_version: 'adi.forge.policy-library-revisions.v1', project_id: p.id, revisions: rows.map((r) => ({ revision: r.revision, export_id: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, published_at: r.createdAt.toISOString() })) });
   });
   app.get('/integrations/studio/policy-libraries/:projectId/revisions/:revision', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string(), revision: z.coerce.number().int() }) } }, async (req, reply) => {
     const p = await studioProject(req.apiClient?.clientId, req.params.projectId);
     if (req.params.revision < 1) throw notFound('Library revision not found');
+    if (p.template.studioRelease) {
+      const row = await db.projectValuesRevision.findFirst({
+        where: { projectId: p.id, clientId: req.apiClient!.clientId, revision: req.params.revision },
+        include: { approval: true, release: { select: { bundleSha256: true } } },
+      });
+      if (!row) throw notFound('Library revision not found');
+      const summary = projectValuesStatus(row);
+      if (!row.approval) return reply.header('Cache-Control', 'no-store').send(summary);
+      if (jcsSha256(row.values) !== row.sha256) throw new AppError(409, 'VALUES_HASH_MISMATCH', 'The approved project values did not match their SHA-256.');
+      return reply.header('Cache-Control', 'no-store').header('x-policy-library-sha256', row.sha256).send({
+        ...summary, project_id: p.id, bundle_sha256: row.release.bundleSha256, values: row.values,
+      });
+    }
     const row = await db.policyLibraryExport.findFirst({ where: { projectId: p.id, revision: req.params.revision } });
     if (!row) throw notFound('Library revision not found');
     // adi.authoring.library-revision.v1 (agreed with Studio, 29 Nov 2026). The stored bytes are the library's JCS form, so

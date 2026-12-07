@@ -76,6 +76,12 @@ export class StudioClient {
     return this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(sha256)}`);
   }
 
+  async readProjectValueRequirements(bundleSha256: string) {
+    const result = await this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/project-value-requirements`);
+    if (!result.ok) return null;
+    return result.data;
+  }
+
   readMetricProtocol(sha256: string) {
     return this.call('GET', `/api/v1/metric-protocols/${encodeURIComponent(sha256)}`);
   }

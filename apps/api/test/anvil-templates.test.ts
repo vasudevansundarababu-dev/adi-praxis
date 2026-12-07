@@ -203,6 +203,71 @@ describe('Praxis template API for Anvil', () => {
     expect(recorded.before).toMatchObject({ template: { ...initial.pin, version: '7' } });
   });
 
+  it('REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval', async () => {
+    const { ref, template } = releaseFixture();
+    const registered = await anvil('POST', '/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    const { template_id, version } = registered.json().data;
+    const qualified = await anvil('POST', '/qualifications', {
+      template_id, version, template_version_hash: template.sha256, status: 'QUALIFIED',
+      receipt_id: 'fixture-k1-values', receipt: { bundle_sha256: ref.bundle_sha256 },
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const pm = await login(app, (await createUser(clientId, ['PM'])).email);
+    const staff = (cookie: string, method: 'GET' | 'POST', route: string, payload?: object, extra?: Record<string, string>) =>
+      app.inject({ method, url: `/api/v1${route}`, headers: { cookie, ...idem(), ...extra }, ...(payload ? { payload } : {}) });
+    const created = await staff(pm, 'POST', '/projects', {
+      name: 'KYC values project', template: { key: template.key, version: template.version, bundle_sha256: ref.bundle_sha256 },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    expect(created.json().values).toMatchObject({ state: 'missing', revision: null });
+    const imports = `/projects/${id}/setup/imports`;
+    const apiRoot = `/api/v1/integrations/studio/policy-libraries/${id}/revisions`;
+    const submit = { proposed_by: 'skill', task_run_id: 'fixture-plan-run', sources: [{ name: 'policy.md', sha256: '0'.repeat(64) }] };
+
+    const requires = { clause_ids: ['K1-TRIAGE', 'K-MINOR-AGE'], threshold_keys: ['adult_age_years'], reviewer_roles: ['independent-review'] };
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: '0'.repeat(64), requirements: requires });
+    expect((await staff(pm, 'POST', imports, { ...submit, values: {} })).json().error).toBe('VALUES_REQUIREMENTS_MISMATCH');
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires });
+    const blocked = await staff(pm, 'POST', imports, { ...submit, values: { clause_map: { 'K1-TRIAGE': 'BANK-1' } } });
+    expect(blocked.statusCode, blocked.body).toBe(201);
+    expect(blocked.json()).toMatchObject({ revision: 1, state: 'blocked', unmapped: ['clause:K-MINOR-AGE', 'reviewer_role:independent-review', 'threshold:adult_age_years'] });
+    const denied = await staff(admin, 'POST', `/projects/${id}/setup/values/1/approve`, {});
+    expect(denied.json().error).toBe('VALUES_UNMAPPED');
+
+    const body = {
+      ...submit,
+      values: {
+        clause_map: { 'K1-TRIAGE': 'BANK-1', 'K-MINOR-AGE': { status: 'not_applicable', reason: 'The selected process scope excludes minors.' } },
+        thresholds: { adult_age_years: 18 },
+        escalation_roles: { 'independent-review': 'operations-approver' },
+        extra_bank_gates: [],
+      },
+    };
+    const once = idem();
+    const draft = await staff(pm, 'POST', imports, body, once);
+    expect(draft.statusCode, draft.body).toBe(201);
+    expect(draft.json()).toMatchObject({ revision: 2, sha256: jcsSha256(body.values), state: 'draft', approved_by: null });
+    expect((await staff(pm, 'POST', imports, body, once)).json()).toEqual(draft.json());
+    expect(await db.projectValuesRevision.count({ where: { projectId: id } })).toBe(2);
+    const studioRead = () => app.inject({ method: 'GET', url: `${apiRoot}/2`, headers: { authorization: `Bearer ${anvilKey}` } });
+    expect((await studioRead()).json()).not.toHaveProperty('values');
+
+    const approval = `/projects/${id}/setup/values/2/approve`;
+    expect((await staff(pm, 'POST', approval, {})).statusCode).toBe(403);
+    const approved = await staff(admin, 'POST', approval, {});
+    expect(approved.statusCode, approved.body).toBe(200);
+    expect(approved.json()).toMatchObject({ state: 'approved', approved_by: expect.any(String) });
+    const read = await studioRead();
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.headers['x-policy-library-sha256']).toBe(jcsSha256(body.values));
+    expect(read.json()).toMatchObject({ ...approved.json(), project_id: id, bundle_sha256: ref.bundle_sha256, values: body.values });
+    expect((await staff(pm, 'GET', `/projects/${id}`)).json().values).toEqual(approved.json());
+    const row = await db.projectValuesRevision.findFirstOrThrow({ where: { projectId: id, revision: 2 } });
+    await expect(db.projectValuesRevision.update({ where: { id: row.id }, data: { values: {} } })).rejects.toThrow(/append.only/i);
+  });
+
   it('an ANVIL key expires (default 30 days); other keys, sessions, expired and revoked keys are refused', async () => {
     const row = await db.apiClient.findFirstOrThrow({ where: { kind: 'ANVIL' } });
     expect(row.expiresAt!.getTime() - Date.now()).toBeGreaterThan(29 * 86_400_000);

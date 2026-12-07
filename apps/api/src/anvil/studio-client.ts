@@ -72,6 +72,10 @@ export class StudioClient {
     return this.call('POST', '/api/v1/outcome-requests', body, idempotencyKey);
   }
 
+  readPilotEvidence(sha256: string, sourceEvidenceId: string) {
+    return this.call('GET', `/api/v1/pilot-evidence/${encodeURIComponent(sha256)}?source_evidence_id=${encodeURIComponent(sourceEvidenceId)}`);
+  }
+
   private headers(idempotencyKey?: string): Record<string, string> {
     const h: Record<string, string> = { Accept: 'application/json' };
     if (this.settings.key) h.Authorization = `Bearer ${this.settings.key}`;

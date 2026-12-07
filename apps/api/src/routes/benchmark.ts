@@ -1,7 +1,7 @@
 import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, taskTitleV2, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
 import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
-import { blockedPilot, PilotEvidenceHandoff, PilotPreparation, readPilotEvidence, retryPilotExport } from '../anvil/pilot-export';
+import { blockedPilot, PilotEvidenceHandoff, PilotPreparation, readPilotEvidence, retryPilotExport, TrustedPilotEvidence } from '../anvil/pilot-export';
 import { formV2Of } from '../projects/setup';
 import { projectWorkspace } from '../projects/export-target';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -9,7 +9,7 @@ import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { AppError, notFound } from '../lib/errors';
-import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand } from '../platform/command';
+import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
 import { templateBenchmark, taskBenchmarkOf } from '../anvil/benchmark';
 import { buildRlGymExport, exportReceipt, hasProtectedDiagnosticReferences, projectIdFromRlGym, rlgymProjectId, rlgymTaskAnswers, rlgymTemplateRef, titleOf, type BuiltExport } from '../anvil/rlgym-export';
 import { recordReports } from './project-export';
@@ -423,40 +423,57 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     config: { access: ANVIL },
     schema: { tags: ['anvil'], params: Id, body: PilotEvidenceHandoff },
   }, async (req, reply) => {
-    const { evidence, sha256 } = req.body;
-    if (evidence.project_id !== req.params.id || jcsSha256(evidence) !== sha256) {
-      throw new AppError(422, 'PILOT_EVIDENCE_MISMATCH', 'Studio pilot evidence must match the project and content hash.');
-    }
-    await runStaffOrServiceCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const project = await tx.project.findFirst({
-        where: { id: req.params.id, clientId: actor.clientId },
-        select: { id: true, status: true, template: { select: { status: true } } },
+    const { sha256, source_evidence_id: sourceEvidenceId } = req.body;
+    const projectId = req.params.id;
+    const readProject = async (client: Db | Tx, clientId: string) => {
+      const project = await client.project.findFirst({
+        where: { id: projectId, clientId },
+        select: { status: true, template: { select: { status: true } } },
       });
       if (!project) throw notFound('Project not found');
       requireUnarchived(project);
-      const task = await tx.taskInstance.findFirst({
-        where: { id: evidence.task_id, projectId: project.id, clientId: actor.clientId },
-        select: { id: true },
-      });
-      if (!task) throw notFound('Task not found');
+    };
+    await runStaffOrServiceCommandPrepared(
+      db,
+      req,
+      reply,
+      async (actor) => {
+        await readProject(db, actor.clientId);
+        if (!studio) throw new AppError(503, 'STUDIO_NOT_CONNECTED', 'Studio pilot evidence cannot be fetched.');
+        const fetched = await studio.readPilotEvidence(sha256, sourceEvidenceId);
+        if (!fetched.ok) throw new AppError(503, 'STUDIO_PILOT_EVIDENCE_UNAVAILABLE', 'The pinned Studio pilot evidence could not be fetched.');
+        const parsed = TrustedPilotEvidence.safeParse(fetched.data);
+        if (!parsed.success || parsed.data.project_id !== projectId || jcsSha256(parsed.data) !== sha256) {
+          throw new AppError(422, 'PILOT_EVIDENCE_MISMATCH', 'Studio pilot evidence must match the project and content hash.');
+        }
+        return parsed.data;
+      },
+      async ({ tx, actor, audit }, evidence) => {
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+        await readProject(tx, actor.clientId);
+        const task = await tx.taskInstance.findFirst({
+          where: { id: evidence.task_id, projectId, clientId: actor.clientId },
+          select: { id: true },
+        });
+        if (!task) throw notFound('Task not found');
 
-      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${project.id}::uuid FOR UPDATE`;
-      const pinned = await tx.benchmarkPilotEvidence.findUnique({
-        where: { projectId_sha256: { projectId: project.id, sha256 } },
-        select: { id: true },
-      });
-      const row = pinned ?? await tx.benchmarkPilotEvidence.create({
-        data: { projectId: project.id, clientId: actor.clientId, sha256, evidence },
-        select: { id: true },
-      });
-      await audit({
-        entityType: 'BenchmarkPilotEvidence',
-        entityId: row.id,
-        action: pinned ? 'pilot_evidence.reused' : 'pilot_evidence.recorded',
-        after: { projectId: project.id, taskId: task.id, sha256 },
-      });
-      return { status: pinned ? 200 : 201, body: { id: row.id, sha256 } };
-    });
+        const pinned = await tx.benchmarkPilotEvidence.findUnique({
+          where: { projectId_sha256_sourceEvidenceId: { projectId, sha256, sourceEvidenceId } },
+          select: { id: true },
+        });
+        const row = pinned ?? await tx.benchmarkPilotEvidence.create({
+          data: { projectId, clientId: actor.clientId, sha256, evidence, sourceEvidenceId },
+          select: { id: true },
+        });
+        await audit({
+          entityType: 'BenchmarkPilotEvidence',
+          entityId: row.id,
+          action: pinned ? 'pilot_evidence.reused' : 'pilot_evidence.recorded',
+          after: { projectId, taskId: task.id, sha256, sourceEvidenceId },
+        });
+        return { status: pinned ? 200 : 201, body: { id: row.id, sha256 } };
+      },
+    );
     return reply;
   });
 

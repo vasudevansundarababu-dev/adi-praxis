@@ -3402,15 +3402,16 @@ model AuthoredTaskPackage {
 /// Append-only.
 /// Studio pilot evidence, recorded immutably by its authenticated release handoff.
 model BenchmarkPilotEvidence {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  sequence  BigInt   @unique @default(autoincrement())
-  clientId  String   @map("client_id") @db.Uuid
-  projectId String   @map("project_id") @db.Uuid
-  sha256    String
-  evidence  Json
-  createdAt DateTime @default(now()) @map("created_at")
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence         BigInt   @unique @default(autoincrement())
+  clientId         String   @map("client_id") @db.Uuid
+  projectId        String   @map("project_id") @db.Uuid
+  sha256           String
+  sourceEvidenceId String?  @map("source_evidence_id")
+  evidence         Json
+  createdAt        DateTime @default(now()) @map("created_at")
 
-  @@unique([projectId, sha256])
+  @@unique([projectId, sha256, sourceEvidenceId])
   @@index([clientId, projectId, sequence])
 }
 

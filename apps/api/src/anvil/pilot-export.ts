@@ -19,12 +19,12 @@ export type TrustedPilotEvidence = z.infer<typeof TrustedPilotEvidence>;
 
 export const PilotEvidenceHandoff = z.object({
   sha256: CoverageDigest,
-  evidence: TrustedPilotEvidence,
+  source_evidence_id: CaseId,
 }).strict();
 
 export async function readPilotEvidence(db: Db | Tx, clientId: string, projectId: string) {
   const row = await db.benchmarkPilotEvidence.findFirst({
-    where: { clientId, projectId },
+    where: { clientId, projectId, sourceEvidenceId: { not: null } },
     orderBy: { sequence: 'desc' },
     select: { evidence: true, sha256: true },
   });

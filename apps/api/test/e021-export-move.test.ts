@@ -32,6 +32,7 @@ import { e01Output, INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Outpu
  */
 const SECRET = 'test-identity-secret-32-bytes-long!!';
 const RLGYM = 'http://127.0.0.1:8070';
+const STUDIO = 'http://127.0.0.1:8071';
 
 describe('E-021: per-project export target, v2 export, content API, move by kind', () => {
   let app: FastifyInstance;
@@ -42,7 +43,16 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let gymKey: string;
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
+  const studioEvidence = new Map<string, TrustedPilotEvidence>();
+  const studioReads: string[] = [];
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+    if (url.startsWith(STUDIO)) {
+      expect(init.method).toBe('GET');
+      expect(init.headers.Authorization).toBe('Bearer studio-test-read');
+      studioReads.push(url);
+      const evidence = studioEvidence.get(url);
+      return { status: evidence ? 200 : 404, text: async () => JSON.stringify(evidence ?? { code: 'NOT_FOUND' }) };
+    }
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url, body });
     const pilot = body?.pilot_protocol ? { pilot_preparation: gymBlocksPilot ? { status: 'blocked', message: 'Fixture temporarily unavailable.' } : { status: 'prepared', suite_version_id: 'suite-v1' } } : {};
@@ -55,7 +65,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }),
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key', STUDIO_API_URL: STUDIO, STUDIO_INBOX_KEY: 'studio-test-read' }),
       db,
       pingRedis: async () => true,
       google,
@@ -70,6 +80,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   beforeEach(async () => {
     await resetDb();
     calls.length = 0;
+    studioReads.length = 0;
+    studioEvidence.clear();
     gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -233,7 +245,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
   });
 
-  it('REQ-I5 records hash-pinned Studio pilot evidence by API and reads it on export', async () => {
+  it('REQ-I5 pulls a Studio pilot reference by hash before recording it for export', async () => {
     const t = await qualifiedTemplate();
     const pid = await readyProject(t.id);
     const output = i01Output();
@@ -261,17 +273,25 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       })),
     };
     const endpoint = `/api/v1/integrations/studio/projects/${pid}/pilot-evidence`;
-    const payload = { sha256: jcsSha256(evidence), evidence };
+    const payload = { sha256: jcsSha256(evidence), source_evidence_id: 'fixture-evidence-1' };
+    const studioUrl = (ref: typeof payload) => `${STUDIO}/api/v1/pilot-evidence/${ref.sha256}?source_evidence_id=${ref.source_evidence_id}`;
     const headers = { authorization: `Bearer ${gymKey}`, ...idem() };
-    const rejected = await app.inject({ method: 'POST', url: endpoint, headers, payload: { ...payload, sha256: '0'.repeat(64) } });
+    const pushed = await app.inject({ method: 'POST', url: endpoint, headers, payload: { ...payload, evidence } });
+    expect(pushed.statusCode, pushed.body).toBe(400);
+    expect(studioReads).toEqual([]);
+    const badRef = { ...payload, sha256: '0'.repeat(64) };
+    studioEvidence.set(studioUrl(badRef), evidence);
+    const rejected = await app.inject({ method: 'POST', url: endpoint, headers, payload: badRef });
     expect(rejected.statusCode, rejected.body).toBe(422);
     expect(rejected.json().error).toBe('PILOT_EVIDENCE_MISMATCH');
+    studioEvidence.set(studioUrl(payload), evidence);
     const handoff = await app.inject({ method: 'POST', url: endpoint, headers, payload });
     expect(handoff.statusCode, handoff.body).toBe(201);
     expect(handoff.json()).toMatchObject({ sha256: payload.sha256 });
     const replay = await app.inject({ method: 'POST', url: endpoint, headers, payload });
     expect(replay.statusCode, replay.body).toBe(201);
     expect(replay.json()).toEqual(handoff.json());
+    expect(studioReads).toEqual([studioUrl(badRef), studioUrl(payload)]);
     expect(await db.benchmarkPilotEvidence.count({ where: { projectId: pid } })).toBe(1);
     await expect(db.benchmarkPilotEvidence.delete({ where: { id: handoff.json().id } })).rejects.toThrow(/append.only/i);
     gymBlocksPilot = true;
@@ -294,9 +314,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await post(pm, path);
     expect(calls[3]!.body).toEqual(calls[2]!.body);
     const reversed = { ...evidence, cases: [...evidence.cases].reverse() };
+    const reversedRef = { sha256: jcsSha256(reversed), source_evidence_id: 'fixture-evidence-2' };
+    studioEvidence.set(studioUrl(reversedRef), reversed);
     const mismatch = await app.inject({
       method: 'POST', url: endpoint, headers: { authorization: `Bearer ${gymKey}`, ...idem() },
-      payload: { sha256: jcsSha256(reversed), evidence: reversed },
+      payload: reversedRef,
     });
     expect(mismatch.statusCode, mismatch.body).toBe(201);
     const blocked = await post(pm, path);

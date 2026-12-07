@@ -2,7 +2,7 @@
 
 ## 1. Identity
 
-- Target branch `forge-v3-authoring`, remote base and verified head `7b05f2f34f8a27de084a6bb0136462fabba703f3`, local topic `codex/m1-foundation-authoring`. No milestone PR yet.
+- Target branch `forge-v3-authoring`, remote base and verified head `7b05f2f34f8a27de084a6bb0136462fabba703f3`, local topic `codex/m1-foundation-authoring`. [Draft PR #113](https://github.com/vasudevansundarababu-dev/adi-praxis/pull/113).
 - Session 2026-12-06 Central / 2026-12-07 UTC. Brief `M1-foundation-contracts.md` SHA-256 `d31b9b290a6c729ef1316584611a48baa9a630b029d98cbcc0c03ab00787a3c4`.
 - Baseline pull-request workflows: `.github/workflows/ci.yml`.
 
@@ -10,26 +10,26 @@
 
 | REQ id | Status | Task | Evidence or test |
 |---|---|---|---|
-| REQ-B1 | partial | M1-T0 | Target ref verified on GitHub. Draft PR and complete trace pending. |
+| REQ-B1 | met | M1-T0, M1-F2 | Target and topic verified in [draft PR #113](https://github.com/vasudevansundarababu-dev/adi-praxis/pull/113). |
 | REQ-B2 | met | M1-T3 | REQ-B2 archive integration test, stored download and idempotency. |
 | REQ-B4 | met | M1-T1 | 807 method/path pairs, 165 Prisma models and 2,943 Vitest IDs. Route regeneration matches byte for byte. |
 | REQ-B5 | met | M1-T2 | Traceability files created and verified present. |
 | REQ-G3 | met | M1-T7 | Two REQ-G3 deny-list tests passed. |
-| REQ-T1 | partial | M1-T6 | Pinned schema identity and exact forbidden tool field rejection. |
-| REQ-T2 | partial | M1-T6 | Pinned schema identity and exact unknown result-type rejection. Studio owns the full enum test. |
-| REQ-T3 | partial | M1-T6 | Pinned schema shape checked. Runtime case-management separation is outside this milestone. |
+| REQ-T1 | partial | M1-T6, M5-T1, M5-T4 | Pinned schema and exact forbidden tool field rejection. Authoring v3 release intake and SME wire acceptance follow in M5-T1 and M5-T4. |
+| REQ-T2 | partial | M1-T6, M5-T4 | Unknown result type rejects at the pinned schema pointer. M5-T4 exercises typed procedure rows in Authoring. |
+| REQ-T3 | partial | M1-T6, M3-T3, M5-T4 | Pinned schema compiles. M3-T3 puts case-management behavior in the simulator, and M5-T4 consumes the bound template without taking case-management inputs. |
 | REQ-P2 | met | M1-T6 | Plan shape and declared dependency order validated in all eight fixture sets. |
-| REQ-E5 | partial | M1-T6 | Wire schema checked. Live conformance and run binding are later milestones. |
-| REQ-I1 | not done | pending | No qualifying test run. |
+| REQ-E5 | partial | M1-T6, M2-T10, M3-T7, M4-T5, M5-T2, M5-T8 | Pinned schema compiles. M2-T10 binds the Gym project, M3-T7 adds Studio conformance, M4-T5 freezes run pins, and M5-T2/M5-T8 bind and export the Authoring pins. |
+| REQ-I1 | partial | M1-T8, M2-T10, M4-T5, M5-T4, M5-T5, M5-T8, M5-T11 | M1-T8 verifies all 13 Authoring route pairs. M2-T10 pulls the pinned bundle per A-13, M4-T5 freezes run inputs, and M5-T4/M5-T5/M5-T8/M5-T11 add Authoring client handoffs and receipts. |
 | REQ-I2 | met | M1-T6 | 85 exact canonical files, eight fixture sets and four exact negative controls. |
-| REQ-I3 | partial | M1-T1, Studio M1-T8 | T1 route snapshot retained unchanged. Cross-repo client check is Studio T8. |
-| REQ-I4 | partial | M1-T3 | Archive migration retry changes zero rows. Endpoint-wide checks follow each future mutation. |
+| REQ-I3 | partial | M1-T1, M1-T8, M4-T5, M5-T8 | Studio M1-T8 verifies 13 of 13 Authoring routes and 21 of 22 Gym routes. A-2/E-1 retains the v2 resolve-bindings caller as the lone approved gap. M4-T5/M5-T8 cover effective-binding.v2. |
+| REQ-I4 | partial | M1-T3, M2-T6, M5-T2, M5-T3, M5-T5, M5-T11 | Archive migration retry changes zero rows. M2-T6 has the append-only compile API. M5-T2/M5-T3/M5-T5/M5-T11 cover versioned setup, approvals and idempotent Authoring handoffs. |
 | REQ-I5 | not started | M3–M6 | A-13 requires hash-pinned API handoffs. Local vendoring is contract-test input only. |
-| REQ-O3 | partial | M1-T7 | A-1 tracked-file check passed. Draft PR readback pending. |
+| REQ-O3 | met | M1-T7 | A-1 tracked filename scan produced zero matches. |
 
 ## 3. What was built, per task
 
-M1-T0 created the requested branch exactly at the freshly fetched main commit. Anvil PR #24 read back as `MERGED` into `main` at `dab62c9fc8c8baa2b4fdb457c0184358e2c4b2a7`. Studio is the future canonical schema and untouched skill-baseline location.
+M1-T0 created the requested branch exactly at the freshly fetched main commit. Anvil PR #24 read back as `MERGED` into `main` at `dab62c9fc8c8baa2b4fdb457c0184358e2c4b2a7`. Studio owns the canonical schemas and the untouched skill baseline.
 
 ### M1-T1 baseline (REQ-B4)
 
@@ -68,7 +68,7 @@ The test scans the new core paths in CORE-PATHS.txt, excludes fixture, data, plu
 
 ## 4. Diff against SNAPSHOT-BASE
 
-M1-T1 defines the baseline. M1-T3 adds two migrations and a shared request guard. Regenerating the final route capture matches the baseline byte for byte. T6 adds test inputs and a test only.
+M1-T1 defines the baseline. M1-T3 adds two migrations and a shared request guard. The full capture at the initial draft head matches all 807 route pairs and 165 Prisma models byte for byte. It collects 2,959 Vitest IDs. Relative to T1, 16 were added and zero removed. T6 adds test inputs and a test only.
 
 ## 5. Tests run (exact)
 
@@ -275,7 +275,7 @@ Q-1 through Q-7 are in shared comms and summarized in `M1-ASSUMPTIONS.md`.
 | 2. Snapshots | 807 routes, 165 tables/models and 2,943 test IDs committed with capture script. Auxiliary replay-package tests were not in the T1 selection. |
 | 3. Fixtures | 85 exact checksums, eight case folders, four matching schema-negative controls. Other repos supply their own receipts. |
 | 4. Archive | Isolated migration and request tests pass, stored payloads unchanged, no deletion or second-run updates. |
-| 5. Client route parity | Route manifest delivered and independently regenerated. Studio T8 compares clients against pinned routes. |
+| 5. Client route parity | Studio T8 verified 13/13 Authoring routes and 21/22 Gym routes. The single exception is A-2/E-1. |
 | 6. Deny-list | Both tests pass. |
 | 7. Trace | All brief requirements have a row and tested scope or pending dependency. |
 | 8. Tracked names | A-1 scan produced zero matches. |

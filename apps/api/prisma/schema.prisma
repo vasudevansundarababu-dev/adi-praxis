@@ -870,6 +870,24 @@ model TaskSubmission {
   @@unique([taskInstanceId, version])
 }
 
+/// The SME's explicit assertion about one immutable submission and exact Studio bundle.
+model BenchmarkSmeSignoff {
+  id              String   @id @db.Uuid
+  clientId        String   @map("client_id") @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  taskId          String   @map("task_id") @db.Uuid
+  submissionId    String   @map("submission_id") @db.Uuid
+  signerSmeUserId String   @map("signer_sme_user_id") @db.Uuid
+  bundleSha256    String   @map("bundle_sha256")
+  subjectSha256   String   @map("subject_sha256")
+  scope           String
+  sha256          String   @unique
+  signedAt        DateTime @map("signed_at")
+
+  @@unique([submissionId, signerSmeUserId, scope])
+  @@index([clientId, bundleSha256, scope, projectId])
+}
+
 /// A Reviewer's decision on a submitted task (TASK-KYC R03), with the completed checklist. Append-only.
 model TaskReview {
   id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

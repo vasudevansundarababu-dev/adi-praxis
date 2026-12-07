@@ -327,6 +327,54 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(calls[4]!.body.export_id).not.toBe(wire.export_id);
   });
 
+  it('REQ-I5 records only explicit SME sign-off of a pinned immutable submission', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    let smeCookie = '';
+    const { taskId } = await authorAndApprove(projectId, i01Output(), async (_task, candidateCookie) => {
+      smeCookie = candidateCookie;
+    });
+    const bundleSha256 = jcsSha256({ fixture: 'signoff-bundle' });
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc2', templateVersion: '3.1',
+        templateSha256: jcsSha256({ fixture: 'spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'protocol' }),
+      },
+    });
+    const procedure = {
+      title: 'Fixture screening', scenario: 'Synthetic screening workflow',
+      type_sections: [{ type: 'screening', recognise: 'A screening alert', decision_rule: 'Use the reviewed alert procedure.' }],
+      procedure_rows: [{ check: 'review', clause: 'P-1', needs_first: [], result_type: 'decision' }],
+      human_reviews: [{ role: 'reviewer', before_action: 'close', evidence_package: ['alert-id'] }],
+      coverage: ['screening-false-positive'],
+    };
+    await db.taskSubmission.create({ data: { clientId, taskInstanceId: taskId, version: 2, output: { bundle_sha256: bundleSha256, authored: procedure } } });
+    const path = `/me/tasks/${taskId}/signoffs`;
+    const read = (scope: string, project = projectId) => asGym(`/integrations/studio/signoffs?bundle_sha256=${bundleSha256}&scope=${scope}&project_id=${project}`);
+    const body = { scope: 'procedure', bundle_sha256: bundleSha256, submission_version: 2, attest: true };
+    expect((await read('procedure')).statusCode).toBe(404);
+    expect((await post(admin, path, body)).statusCode).toBeGreaterThanOrEqual(400);
+    const stale = await post(smeCookie, path, { ...body, submission_version: 1 });
+    expect(stale.json().error).toBe('SME_SIGNOFF_SUBMISSION_MISMATCH');
+    expect((await post(smeCookie, path, { ...body, attest: false })).statusCode).toBe(400);
+    const signed = await post(smeCookie, path, body);
+    expect(signed.statusCode, signed.body).toBe(201);
+    const { sha256, ...identity } = signed.json();
+    expect(sha256).toBe(jcsSha256(identity));
+    expect(identity).toMatchObject({ signer_role: 'SME', scope: 'procedure', bundle_sha256: bundleSha256 });
+    const receipt = await read('procedure');
+    expect(receipt.statusCode, receipt.body).toBe(200);
+    expect(receipt.headers['x-signoff-sha256']).toBe(sha256);
+    expect(receipt.json()).toEqual(signed.json());
+    expect((await read('coverage_attestation')).statusCode).toBe(404);
+    expect((await read('procedure', randomUUID())).statusCode).toBe(404);
+    const repeat = await post(smeCookie, path, body);
+    expect(repeat.statusCode, repeat.body).toBe(200);
+    expect(repeat.json()).toEqual(signed.json());
+    expect(await db.benchmarkSmeSignoff.count({ where: { taskId } })).toBe(1);
+    await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
+  });
+
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {
     const { pid } = await exportableProject();
     expect((await get(pm, `/projects/${pid}/export-target`)).json()).toMatchObject({ workspace: null, defaultWorkspace: 'adi-labs-research', effective: 'adi-labs-research' });

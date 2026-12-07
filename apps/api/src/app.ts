@@ -80,6 +80,7 @@ import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } fro
 import { policyLibraryRoutes } from './routes/policy-library';
 import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
+import { smeSignoffRoutes } from './routes/sme-signoffs';
 import { contentRoutes } from './routes/content';
 import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
 import { allowedWorkspaces, exportTargetRoutes } from './projects/export-target';
@@ -468,6 +469,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       await v1.register(policyLibraryRoutes, { db: deps.db, storage });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
+      await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(projectValueRoutes, {
         db: deps.db,
         requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,

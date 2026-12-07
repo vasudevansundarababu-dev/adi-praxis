@@ -280,6 +280,21 @@ Exit 0
 
 Full hosted F3 awaits publication of this fix to draft PR #113.
 
+### M1-F3 follow-up on the document draft worker fixture
+
+[Run 47734668096](https://github.com/vasudevansundarababu-dev/adi-praxis/actions/runs/47734668096/job/146351795899) failed before browser smoke at `3702d3c3`. The sole API failure was the E-027 duplicate document draft test. Its mock scheduler executed the first job immediately, so it could become terminal before the second request reached the route. The service already serializes starts with the task row lock and rejects a current RUNNING draft.
+
+The fixture now queues the callback until the test drains it. The test verifies the first draft is persisted as RUNNING, the second request returns HTTP 409 with DRAFT_IN_PROGRESS and the first run ID, and only the first job was scheduled. The invalid upload, declaration, and read-only assertions stay in the test. Production code and CI test selection are unchanged.
+
+```text
+$ pnpm --filter @praxis/api exec vitest run test/e027-document-draft.test.ts
+35 passed, exit 0 (disposable PostgreSQL)
+$ pnpm --filter @praxis/api exec vitest run test/e027-document-draft.test.ts -t 'a second run while one runs'
+5 independent invocations passed, all exited 0
+$ pnpm --filter @praxis/api typecheck
+Exit 0
+```
+
 ## 6. Removed
 
 None.

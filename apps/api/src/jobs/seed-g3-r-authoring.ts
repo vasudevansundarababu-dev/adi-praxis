@@ -420,10 +420,11 @@ async function main() {
           const expectedCatalog = fixtureFactCatalog(requirements);
           const catalog = await projectFactCatalog(db, item.project_id);
           if (jcsSha256(catalog) !== jcsSha256(expectedCatalog)) throw new Error('Import the exact Studio fact catalog first.');
+          const inputSha = jcsSha256(item);
           const rule = await db.policyRule.findFirst({
             where: { clientId: tenant, projectId: item.project_id, id: item.rule_id },
             select: { ruleKey: true, versions: {
-              where: { state: 'DRAFT', contentHash: item.draft_sha256 }, orderBy: { version: 'desc' }, take: 1,
+              where: { state: 'DRAFT' }, orderBy: { version: 'desc' }, take: 1,
               include: { citations: { include: { documentVersion: { include: { document: true } } } } },
             } },
           });
@@ -431,6 +432,12 @@ async function main() {
           const source = previous?.citations.find((citation) => citation.role === 'supports' && citation.resolution === 'RESOLVED' &&
             citation.documentVersion.sha256 === item.source_sha256 && citation.quote === item.source_quote);
           if (!rule || !previous || !source) throw new Error('No matching exact sourced draft citation.');
+          const staged = await db.auditEvent.findFirst({ where: {
+            clientId: tenant, entityType: 'PolicyRuleVersion', entityId: previous.id, action: 'policy.fixture_rule_source_verified',
+            after: { path: ['input_sha256'], equals: inputSha },
+          } });
+          const cached = z.object({ content_sha256: z.literal(previous.contentHash), requirements_sha256: z.literal(requirements.requirements_sha256) }).safeParse(staged?.after);
+          if (!cached.success && previous.contentHash !== item.draft_sha256) throw new Error('The draft changed since its source manifest was prepared.');
           const prior = PolicyRuleBody.parse(previous.body);
           const checked = checkedEnrichment([{ ruleKey: rule.ruleKey, condition: item.condition, library: item.library, jurisdictions: [item.library.jurisdiction] }], [{
             ruleKey: rule.ruleKey, title: prior.title, requirement: prior.requirement, quotes: [source.quote],
@@ -441,28 +448,31 @@ async function main() {
           }
           const endpoint = `${authoring}/api/v1/projects/${item.project_id}/policy`;
           const headers = { Cookie: cookie, 'Content-Type': 'application/json' };
-          const result = await fetch(`${endpoint}/rules/${item.rule_id}`, {
-            method: 'PUT', redirect: 'error', headers: { ...headers, 'Idempotency-Key': `g3-r-condition-${jcsSha256(item)}` },
-            body: jcs({ expectedContentHash: item.draft_sha256, body: { ...prior, condition: checked.content.condition, library: item.library } }),
-          });
-          if (!result.ok) throw new Error(`Typed draft edit refused (${result.status}): ${await result.text()}`);
-          const updated = z.object({ versionId: z.string().uuid(), state: z.literal('DRAFT'), contentHash: Hash }).parse(await result.json());
-          const oldProof = await db.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
-            entityId: previous.id, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: item.draft_sha256 } } });
-          const derived = z.object({ derived_from: DerivedPolicySource }).safeParse(oldProof?.after).data?.derived_from;
-          await db.$transaction(async (tx) => {
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'g3-r-draft-source:' + updated.versionId}))`;
-            const exists = await tx.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
-              entityId: updated.versionId, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: updated.contentHash } } });
-            if (!exists) await tx.auditEvent.create({ data: {
-              clientId: tenant, entityType: 'PolicyRuleVersion', entityId: updated.versionId, actorType: 'SYSTEM',
-              action: 'policy.fixture_rule_source_verified', after: {
-                ...fixtureApprover, project_id: item.project_id, content_sha256: updated.contentHash, document_version_id: source.documentVersionId,
-                captured_source_sha256: item.source_sha256, locator: item.locator, requirements_sha256: requirements.requirements_sha256,
-                ...(derived ? { derived_from: derived } : {}),
-              },
-            } });
-          });
+          let updated = { versionId: previous.id, state: 'DRAFT' as const, contentHash: previous.contentHash };
+          if (!cached.success) {
+            const result = await fetch(`${endpoint}/rules/${item.rule_id}`, {
+              method: 'PUT', redirect: 'error', headers: { ...headers, 'Idempotency-Key': `g3-r-condition-${inputSha}` },
+              body: jcs({ expectedContentHash: item.draft_sha256, body: { ...prior, condition: checked.content.condition, library: item.library } }),
+            });
+            if (!result.ok) throw new Error(`Typed draft edit refused (${result.status}): ${await result.text()}`);
+            updated = z.object({ versionId: z.string().uuid(), state: z.literal('DRAFT'), contentHash: Hash }).parse(await result.json());
+            const oldProof = await db.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
+              entityId: previous.id, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: item.draft_sha256 } } });
+            const derived = z.object({ derived_from: DerivedPolicySource }).safeParse(oldProof?.after).data?.derived_from;
+            await db.$transaction(async (tx) => {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'g3-r-draft-source:' + updated.versionId}))`;
+              const exists = await tx.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
+                entityId: updated.versionId, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: updated.contentHash } } });
+              if (!exists) await tx.auditEvent.create({ data: {
+                clientId: tenant, entityType: 'PolicyRuleVersion', entityId: updated.versionId, actorType: 'SYSTEM',
+                action: 'policy.fixture_rule_source_verified', after: {
+                  ...fixtureApprover, project_id: item.project_id, content_sha256: updated.contentHash, document_version_id: source.documentVersionId,
+                  captured_source_sha256: item.source_sha256, locator: item.locator, requirements_sha256: requirements.requirements_sha256, input_sha256: inputSha,
+                  ...(derived ? { derived_from: derived } : {}),
+                },
+              } });
+            });
+          }
           const doc = await fetch(`${endpoint}/documents/${source.documentVersion.documentId}/library`, {
             method: 'PUT', redirect: 'error',
             headers: { ...headers, 'Idempotency-Key': `g3-r-sop-meta-${source.documentVersionId}-${item.library.jurisdiction}` },
@@ -491,6 +501,8 @@ async function main() {
       const operator = await db.user.findFirstOrThrow({ where: { clientId: tenant, email: adminEmail }, select: { id: true } });
       const storage = fixtureStorage();
       for (const item of manifest.families) {
+        const requirements = await projectValuesRequirements((bundle) => studio.readProjectValueRequirements(bundle), item.bundle_sha256);
+        const expectedCatalog = fixtureFactCatalog(requirements);
         const outcome = await db.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${item.project_id}::uuid AND client_id = ${tenant}::uuid FOR UPDATE`;
           const project = await tx.project.findFirst({
@@ -503,21 +515,31 @@ async function main() {
             versionId: pin.version_id, contentHash: pin.content_sha256, sourceSha256: pin.source_sha256,
           }]));
           if (rules.size !== item.rules.length) throw new Error(`${item.family} has ambiguous fixture library draft pins.`);
-          const originals = (await Promise.all(item.rules.map(async (pin) => {
+          const catalog = await projectFactCatalog(tx, item.project_id);
+          if (jcsSha256(catalog) !== jcsSha256(expectedCatalog)) throw new Error(`${item.family} needs its exact Studio fact catalog for this bundle.`);
+          const ruleSources = await Promise.all(item.rules.map(async (pin) => {
             const saved = await tx.auditEvent.findFirst({ where: {
               clientId: tenant, entityType: 'PolicyRuleVersion', entityId: pin.version_id, action: 'policy.fixture_rule_source_verified',
               after: { path: ['content_sha256'], equals: pin.content_sha256 },
             } });
-            const source = z.object({ content_sha256: z.literal(pin.content_sha256), captured_source_sha256: z.literal(pin.source_sha256), derived_from: DerivedPolicySource }).safeParse(saved?.after);
-            return source.success ? [{ rule_key: pin.rule_key, ...source.data }] : [];
-          }))).flat();
-          if (item.purpose === 'supplemental' && originals.length !== rules.size) throw new Error(`${item.family} supplemental rules need exact original source provenance.`);
+            const source = z.object({
+              content_sha256: z.literal(pin.content_sha256), captured_source_sha256: z.literal(pin.source_sha256),
+              requirements_sha256: z.literal(requirements.requirements_sha256), locator: z.string().min(1), derived_from: DerivedPolicySource.optional(),
+            }).safeParse(saved?.after);
+            return { rule_key: pin.rule_key, source: source.data };
+          }));
+          const originals = ruleSources.flatMap(({ rule_key, source }) => source?.derived_from ? [{ rule_key,
+            captured_source_sha256: source.captured_source_sha256, derived_from: source.derived_from }] : []);
+          const unverified = ruleSources.filter(({ source }) => !source || (item.purpose === 'supplemental' && !source.derived_from))
+            .map(({ rule_key }) => `${rule_key}: missing verified condition and locator for the pinned requirements.`);
           const at = new Date();
           const built = await buildPolicyLibrary(tx, tenant, item.project_id, {
             loadText: (version) => loadVersionText(storage, version),
             fixtureReview: { approver: fixtureApprover.fixture_approver_id, at, simulationEpoch: item.simulation?.epoch, rules },
           });
-          if (built.problems.length) return { status: 'blocked', problems: built.problems, ...built.counts };
+          if (built.problems.length || unverified.length) {
+            return { status: 'blocked', problems: [...built.problems, ...unverified], ...built.counts };
+          }
           const inputSha256 = jcsSha256(item);
           const prior = await tx.auditEvent.findFirst({
             where: { clientId: tenant, entityType: 'PolicyLibraryExport', action: 'policy.fixture_library_drafted', after: { path: ['input_sha256'], equals: inputSha256 } },

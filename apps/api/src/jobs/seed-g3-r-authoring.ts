@@ -383,7 +383,7 @@ async function main() {
           if (binding?.state !== 'review_only' || binding.bundleSha256 !== item.bundle_sha256) throw new Error(`${item.family} is not bound for exact review.`);
           const requirements = await projectValuesRequirements((bundle) => studio.readProjectValueRequirements(bundle), item.bundle_sha256);
           const catalog = fixtureFactCatalog(requirements);
-          const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'Idempotency-Key': `g3-r-facts-${requirements.requirements_sha256}` };
+          const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'Idempotency-Key': `g3-r-facts-${jcsSha256(catalog)}` };
           const endpoint = `${authoring}/api/v1/projects/${item.project_id}/policy/fact-catalog`;
           const importResult = await fetch(endpoint, { method: 'PUT', redirect: 'error', headers, body: jcs(catalog) });
           if (!importResult.ok) throw new Error(`Catalog import refused (${importResult.status}): ${await importResult.text()}`);

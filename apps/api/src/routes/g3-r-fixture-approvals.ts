@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
-import { FixtureApproval, FixturePolicyIdentity, fixtureValuesProjection } from '../benchmark-v3/fixture-approval';
+import { FixtureApproval, FixturePolicyIdentity, fixtureApprover, fixtureValuesProjection } from '../benchmark-v3/fixture-approval';
+import { studioProposalData } from '../benchmark-v3/studio-release';
 import type { Db } from '../db';
 import { sha256 } from '../lib/crypto';
 import { AppError, notFound } from '../lib/errors';
@@ -21,18 +22,43 @@ export const g3rFixtureApprovalRoutes: FastifyPluginAsyncZod<{ db: Db; tenantId:
     if (!body || body.project_id !== projectId || body.bundle_sha256 !== row.bundleSha || jcsSha256(row.body) !== row.sha256) {
       throw new AppError(409, 'FIXTURE_APPROVAL_HASH_MISMATCH', 'The fixture approval body did not match its pinned scope and SHA-256.');
     }
-    return body;
+    return { id: row.id, body };
   }
 
   app.get(endpoint, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
-    const body = await verify(req, req.query.project_id, req.params.sha256);
+    const { body } = await verify(req, req.query.project_id, req.params.sha256);
     return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', req.params.sha256).type('application/json').send(jcs(body));
+  });
+
+  app.get(`${endpoint}/template-proposal`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
+    const { id, body } = await verify(req, req.query.project_id, req.params.sha256);
+    if (!body.project_values) throw notFound('Fixture catalogue proposal not found');
+    const binding = await db.projectStudioBindingEvent.findFirst({
+      where: { clientId: tenantId, projectId: body.project_id, bundleSha256: body.bundle_sha256, state: 'review_only', project: { testOnly: true } },
+      orderBy: { sequence: 'desc' },
+      select: { templateId: true },
+    });
+    if (!binding) throw notFound('Fixture catalogue proposal not found');
+    const pin = await db.studioTemplateRelease.findFirst({
+      where: { templateId: binding.templateId, clientId: tenantId, bundleSha256: body.bundle_sha256 },
+      include: { template: true },
+    });
+    if (!pin) throw notFound('Fixture catalogue proposal not found');
+    const projected = {
+      schema_version: 'adi.forge.fixture-template-proposal.v1',
+      project_id: body.project_id,
+      fixture_approval_sha256: req.params.sha256,
+      ...fixtureApprover,
+      ...studioProposalData(id, pin.template, pin),
+      qualification: 'fixture_only',
+    };
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', jcsSha256(projected)).type('application/json').send(jcs(projected));
   });
 
   for (const scope of ['policy_library', 'supplemental_policy_library'] as const) {
     const path = scope.replaceAll('_', '-');
     app.get(`${endpoint}/${path}`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
-      const body = await verify(req, req.query.project_id, req.params.sha256);
+      const { body } = await verify(req, req.query.project_id, req.params.sha256);
       const reference = body[scope];
       if (!reference) throw notFound('Fixture policy library not found');
       const row = await db.policyLibraryExport.findFirst({
@@ -55,7 +81,7 @@ export const g3rFixtureApprovalRoutes: FastifyPluginAsyncZod<{ db: Db; tenantId:
   }
 
   app.get(`${endpoint}/project-values`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
-    const body = await verify(req, req.query.project_id, req.params.sha256);
+    const { body } = await verify(req, req.query.project_id, req.params.sha256);
     const reference = body.project_values;
     if (!reference) throw notFound('Fixture project values not found');
     const row = await db.projectValuesRevision.findFirst({

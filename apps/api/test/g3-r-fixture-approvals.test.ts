@@ -32,6 +32,10 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     data: { clientId: fixture.id, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'fixture', templateVersion: '1',
       templateSha256: '7'.repeat(64), bundleSha256: bundleSha, metricProtocolSha256: '8'.repeat(64) },
   });
+  await db.projectStudioBindingEvent.create({
+    data: { clientId: fixture.id, projectId, templateId: template.id, bundleSha256: bundleSha,
+      state: 'review_only', smeUserIds: [], reason: 'Local fixture catalogue verification' },
+  });
   const values = FixtureValues.parse({
     clause_map: { A: 'FIXTURE-01' }, clause_sources: { A: { sha256: 'd'.repeat(64), locator: 'Fixture SOP line 1' } },
   });
@@ -84,6 +88,20 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     expect((await request(scoped, fixtureKey, path.replace(projectId, randomUUID()))).statusCode).toBe(404);
     expect((await request(scoped, fixtureKey, path, '192.0.2.12')).statusCode).toBe(404);
     expect((await request(normal, fixtureKey)).statusCode).toBe(404);
+    const catalogueURL = path.replace('?project_id', '/template-proposal?project_id');
+    const catalogue = await request(scoped, fixtureKey, catalogueURL);
+    expect(catalogue.statusCode, catalogue.body).toBe(200);
+    expect(catalogue.headers['x-adi-content-sha256']).toBe(jcsSha256(catalogue.json()));
+    expect(catalogue.json()).toMatchObject({
+      publication_status: 'published', qualification: 'fixture_only', approver_kind: 'fixture', project_id: projectId,
+      fixture_approval_sha256: digest, proposal_id: row.id, template_id: template.lineageId, template_version_id: template.id,
+      bundle_sha256: bundleSha, template_version_hash: '7'.repeat(64), metric_protocol_ref: { sha256: '8'.repeat(64) },
+    });
+    expect((await request(normal, fixtureKey, catalogueURL)).statusCode).toBe(404);
+    expect((await request(scoped, otherKey, catalogueURL)).statusCode).toBe(404);
+    expect(await db.templateProposal.count()).toBe(0);
+    expect(await db.templateQualification.count()).toBe(0);
+    expect((await db.template.findUniqueOrThrow({ where: { id: template.id } })).status).toBe(template.status);
     const policyURL = path.replace('?project_id', '/policy-library?project_id');
     const policyRead = await request(scoped, fixtureKey, policyURL);
     expect(policyRead.statusCode, policyRead.body).toBe(200);

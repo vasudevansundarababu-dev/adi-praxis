@@ -108,6 +108,8 @@ import { benchmarkRoutes } from './routes/benchmark';
 import { edgeOutcomeRoutes } from './routes/edge-outcomes';
 import { RlGymClient, rlGymConnected, type FetchLike as OutboundFetch } from './anvil/rlgym-client';
 import { StudioClient, studioConnected } from './anvil/studio-client';
+import { StudioTruthClient } from './anvil/studio-truth-client';
+import { taskTruthRoutes } from './routes/task-truth';
 import { AnvilGatedValidator, PraxisPrecheckValidator, type AnvilTaskValidator } from './anvil/validator';
 import { AnvilExportClient } from './anvil/export-client';
 import { SearchService } from './search/service';
@@ -479,6 +481,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(policyLibraryRoutes, { db: deps.db, storage });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });
+      const truthKey = deps.config.STUDIO_AUTHORING_TRUTH_KEY;
+      await v1.register(taskTruthRoutes, {
+        db: deps.db,
+        truth: st.apiUrl && truthKey ? new StudioTruthClient(st.apiUrl, truthKey, deps.studioFetch ?? deps.outboundFetch) : null,
+      });
       await v1.register(projectValueRoutes, {
         db: deps.db,
         requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,

@@ -112,6 +112,7 @@ const Env = z.object({
   /** Studio's API (next-version inbox for SME needs) and Authoring's key for it. Either blank = Studio not connected. */
   STUDIO_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'STUDIO_API_URL must be https (or http on localhost)').default(''),
   STUDIO_INBOX_KEY: z.string().default(''),
+  STUDIO_AUTHORING_TRUTH_KEY: z.string().default(''),
   /** Local Studio only: it trusts service headers. Tenant and actor UUIDs of a Studio service principal. */
   STUDIO_TENANT_ID: z.string().default(''),
   STUDIO_SERVICE_ACTOR_ID: z.string().regex(/^$|^[0-9a-f-]{36}$/i, 'STUDIO_SERVICE_ACTOR_ID must be a UUID').default(''),

@@ -47,6 +47,14 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   const studioReads: string[] = [];
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     if (url.startsWith(STUDIO)) {
+      if (url.includes('/integrations/authoring/projects/')) {
+        expect(init.method).toBe('GET');
+        expect(init.headers.Authorization).toBe('Bearer studio-truth-test');
+        studioReads.push(url);
+        const document = studioEvidence.get(url);
+        const hash = new URL(url).searchParams.get('sha256');
+        return { status: document ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': hash ?? '' }), text: async () => JSON.stringify(document ?? { code: 'NOT_FOUND' }) };
+      }
       expect(init.headers.Authorization).toBe('Bearer studio-test-read');
       studioReads.push(url);
       if (init.method === 'POST' && url.endsWith('/procedure-validations')) {
@@ -72,7 +80,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key', STUDIO_API_URL: STUDIO, STUDIO_INBOX_KEY: 'studio-test-read' }),
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key', STUDIO_API_URL: STUDIO, STUDIO_INBOX_KEY: 'studio-test-read', STUDIO_AUTHORING_TRUTH_KEY: 'studio-truth-test' }),
       db,
       pingRedis: async () => true,
       google,
@@ -448,6 +456,51 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const history = await get(admin, `/projects/${project.id}/setup/review-bindings`);
     expect(history.json().items.map((event: { state: string }) => event.state)).toEqual(['review_only', 'qualified']);
     expect(await db.benchmarkSmeSignoff.count({ where: { projectId: project.id } })).toBe(1);
+  });
+
+  it('REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const bundleSha256 = jcsSha256({ fixture: 'truth-bundle' });
+    const envSha256 = jcsSha256({ fixture: 'environment' });
+    const truth = { case_id: 'fixture-case', decision: 'manual_review', expected: [] };
+    const truthSha256 = jcsSha256(truth);
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc2', templateVersion: '3.2',
+        templateSha256: jcsSha256({ fixture: 'truth-spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'truth-protocol' }),
+      },
+    });
+    await db.projectStudioBindingEvent.create({
+      data: {
+        clientId, projectId, templateId: template.id, bundleSha256, state: 'review_only',
+        smeUserIds: [], reason: 'The pre-existing synthetic project binding.',
+      },
+    });
+    const path = `/tasks/${task.id}/truth`;
+    expect((await get(pm, path)).statusCode).toBe(403);
+    expect((await get(admin, path)).json().error).toBe('STUDIO_TRUTH_REFERENCE_REQUIRED');
+    expect(studioReads).toEqual([]);
+    await db.taskInstance.update({
+      where: { id: task.id },
+      data: { input: { studio_case_truth: { bundle_sha256: bundleSha256, environment_sha256: envSha256, cases: [
+        { version_id: 'fixture-registry', case_id: 'fixture-case', case_truth_sha256: truthSha256 },
+      ] } } },
+    });
+    expect((await get(admin, `${path}?case_id=wrong-case`)).statusCode).toBe(404);
+    const scope = `sha256=${truthSha256}&bundle_sha256=${bundleSha256}&environment_sha256=${envSha256}`;
+    const upstream = `${STUDIO}/api/v1/integrations/authoring/projects/${projectId}/registry/versions/fixture-registry/cases/fixture-case/truth?${scope}`;
+    studioEvidence.set(upstream, truth);
+    const visible = await get(admin, path);
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({ items: [{ case_truth_sha256: truthSha256, truth }], next_offset: null });
+    expect(studioReads).toEqual([upstream]);
+    studioEvidence.set(upstream, { ...truth, decision: 'changed' });
+    expect((await get(admin, path)).json().error).toBe('STUDIO_TRUTH_MISMATCH');
+    const audits = await db.auditEvent.findMany({ where: { clientId, entityId: task.id, action: 'benchmark.truth_read_requested' } });
+    expect(audits).toHaveLength(2);
+    expect(audits[0]!.after).toMatchObject({ projectId, bundleSha256, environmentSha256: envSha256 });
   });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {

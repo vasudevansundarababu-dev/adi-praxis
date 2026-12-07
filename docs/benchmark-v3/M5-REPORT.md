@@ -9,7 +9,7 @@ Status is partial. Local build and API evidence are available. G5 and joint G3-R
 | Repository | `vasudevansundarababu-dev/adi-praxis` |
 | Branch and target | `forge-v3/m5-authoring` into `forge-v3-authoring` |
 | Branch base | `2b7794110942a42b0a0ef9e6e0bbc2a39acff58c`, reviewed M1 draft |
-| Product verification head | `b7be6e66df7f402735d65fa1df56b186b72906e7` |
+| Product verification head | `40e7b552f95aaf56e4f8a1c8b7f2f83c78d78edf` |
 | Draft | [adi-praxis #114](https://github.com/vasudevansundarababu-dev/adi-praxis/pull/114) |
 | Session | 7 December 2026 |
 | Brief | `M5-authoring.md`, SHA-256 `0dd721d883c4a597ec01ba33f56a1fa08d21c0b2156662d3da06f21a9ac408b9` |
@@ -24,7 +24,7 @@ Applied the approved decisions in `comms/ANSWERS.md`, including A-56 for the Aut
 | R2 | met | T2, T3 | `apps/api/src/routes/project-values.ts:38` | REQ-B3 REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval |
 | R5 | partial | T4 | `apps/api/src/routes/work.ts:216` | REQ-R5 REQ-I5 lists approved coverage for the bound bundle and leaves unverified selections visible |
 | R6 | met | T9 | `apps/api/src/routes/rl.ts`, `apps/api/test/global-failure-codes.test.ts:14` | REQ-R6 the migration seeds exactly the shared result, path and safety categories |
-| V3 | partial | T5 | `apps/api/src/routes/forge-review.ts` | REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins |
+| V3 | partial | T5 | `apps/api/src/routes/task-truth.ts:16` | REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins |
 | V6 | partial | T6, T7 | `apps/api/src/benchmark-v3/blind-truth.ts`, `apps/api/src/benchmark-v3/run-review.ts` | REQ-V6 keeps spot review blind, stores agreement and never resolves A-45 disputes automatically |
 | E5 | partial | T2, T8 | `apps/api/src/benchmark-v3/project-export.ts` | REQ-R5 REQ-I5 REQ-E5 REQ-B3 promotes the SME-signed bundle and exchanges a pinned v3 export without a push |
 | I1 | partial | T4, T5, T8, T11 | `apps/api/src/anvil/studio-client.ts` | REQ-I5 pulls a Studio pilot reference by hash before recording it for export |
@@ -39,11 +39,11 @@ Applied the approved decisions in `comms/ANSWERS.md`, including A-56 for the Aut
 - **T1** imports Studio v3 templates by exact template, compiled bundle, and metric protocol refs over P-02/P-03. The Admin catalogue lists registered releases read-only. The requests are `POST /integrations/anvil/templates/proposals` and `POST /integrations/anvil/templates/qualifications`. P-02 takes `{"template_version_id":"<uuid>","bundle_sha256":"<sha>","metric_protocol_ref":{"sha256":"<sha>"}}`. P-03 checks the published proposal and returns an immutable qualification receipt. Review-only imports remain nonreleasable until their corresponding approved release.
 - **T2** resolves a qualified template ref on project creation and records moves append-only. `POST /projects/:projectId/setup/move` supports A-50 `{"review_only":{"template_version_id":"<uuid>","bundle_sha256":"<sha>","metric_protocol_ref":{"sha256":"<sha>"},"reason":"<reason>","sme_user_ids":["<uuid>"]}}`. The project read returns `"benchmark_binding":{"state":"review_only","bundle_sha256":"<sha>"}`; `GET /projects/:projectId/setup/review-bindings` returns event history.
 - **T3** uses exact authenticated Studio requirements, immutable values proposals, and separate Admin approval. `POST /projects/:id/setup/imports` takes `{"values":{"clause_map":{"<clause>":"<rule>"},"escalation_roles":{"<required-role>":"<project-role>"}}}`. `GET /projects/:id/setup/values` returns the version plus current state and values. `GET /projects/:id/setup/value-requirements` returns `{"bundle_sha256":"<sha>","requirements_sha256":"<sha>","requirements":{"clause_ids":[],"threshold_keys":[],"reviewer_roles":[]}}`. `POST /projects/:id/setup/values/:revision/approve` takes `{}` and returns `{"revision":1,"sha256":"<sha>","state":"approved","approved_by":"<uuid>","unmapped":[]}`. A-65 extends requirements with typed facts. `fixtureFactCatalog(record)` verifies source identity and projects dotted Studio paths into snake_case C1 fact names, carrying the exact path in `source.studio_fact_id`. Ambiguous projections are refused.
-- **T4** uses a dedicated candidate editor with separate Common comment, type, procedure, review, coverage, and Output areas. Forbidden content fails on the API. `POST /me/tasks/:id/common-proposals` stores a bundle-scoped proposal via the injected Studio client. `POST /me/tasks/:id/signoffs` takes `{"scope":"procedure","bundle_sha256":"<sha>","submission_version":2,"attest":true}`. Studio reads the exact record using `GET /integrations/studio/signoffs?project_id=<uuid>&bundle_sha256=<sha>&scope=procedure`. Coverage comes from approved same-bundle A-57 rows only. The approver can resume from the immutable submission after a reload.
+- **T4** uses a dedicated candidate editor with separate Common comment, type, procedure, review, coverage, and Output areas. Forbidden content fails on the API. `POST /me/tasks/:id/studio-proposals` stores a bundle-scoped proposal via the injected Studio client. `POST /me/tasks/:id/signoffs` takes `{"scope":"procedure","bundle_sha256":"<sha>","submission_version":2,"attest":true}`. Studio reads the exact record using `GET /integrations/studio/signoffs?project_id=<uuid>&bundle_sha256=<sha>&scope=procedure`. Coverage comes from approved same-bundle A-57 rows only. The approver can resume from the immutable submission after a reload.
 - **T5** adds the Admin-only route `GET /tasks/:taskId/truth`. It verifies the current task, bundle, environment and case truth hash with dedicated Studio authorization. Fixture tests exercise the positive read and refusal paths. Legacy rubric editing and case-key input are removed from the v3 Admin view.
 - **T6** implements an assigned blind spot review. The project batch setup accepts a verified task reference. Candidates receive only case and permitted evidence refs until submission. Comparison stores project agreement and opens an append-only computed-truth dispute. A-45 disputed cases remain outside scoring. The proposal does not alter Studio truth.
 - **T7** records reviewed SME judgment beside an immutable sealed verdict using a pinned local v3 verdict fixture. Legacy decision and pull interfaces retain their behavior. No score field changes.
-- **T8** stages `adi.forge.v3.project-export.v1` for Gym to pull. `POST /projects/:id/rlgym-exports` stores the immutable Authoring package and returns pending or pinned receipt state. Gym's scoped exports and receipt routes resolve export ID and hash from Authoring, and the project display reports receipt state. A-56 assigns effective-binding construction to Gym. Test fixtures exercise missing pins and staged, imported, corrected and unchanged paths.
+- **T8** stages `adi.forge.project-export.v3` for Gym to pull. `POST /projects/:id/rlgym-exports` stores the immutable Authoring package and returns pending or pinned receipt state. Gym pulls from `GET /integrations/anvil/exports/projects/:projectId/:exportSha256`. `POST /integrations/rl-gym/export-receipts` accepts `{"export_sha256":"<sha>","receipt_id":"<id>","receipt_sha256":"<sha>"}`, verifies the Gym readback, and stores the state shown in Authoring. A-56 assigns effective-binding construction to Gym. Test fixtures exercise missing pins and staged, imported, corrected and unchanged paths. The A-71 ordinary P-03 follow-up verifies the exact Studio dataset reference and commits an append-only Authoring project/template binding. The ordinary task decision freezes coverage from that verified binding. See [the A-71 handoff proposal](../../contracts/proposals/authoring-qualified-dataset-ref.v1.md).
 - **T9** seeds the seven immutable global failure categories. Read-only legacy tenant codes are preserved.
 - **T10** builds the governed project, Setup, task, review, admin, and candidate entry points. `GET /projects/:id/benchmark-reviews/archived` returns the read-only archive list. `GET /projects/:id/benchmark-reviews/archived/:taskId` returns the archived task verdict and result lineage. [REMOVED.md](REMOVED.md) documents retired paths and verification.
 - **T11** replaces incoming pilot bodies for v3 with a digest-pinned Studio fetch and leaves legacy archived imports available. The A-61 source-link takes `{"source_project_id":"<uuid>","revision":4,"export_sha256":"<sha>"}` on `POST /projects/:id/policy/library-exports/source-link` and returns target `{"revision":1,"export_id":"<id>","sha256":"<sha>","derived_from":{"source_project_id":"<uuid>","revision":4,"export_sha256":"<sha>"},"rules":9,"versions":9,"state":"draft"}`. Fixture approval, policy, supplemental-policy and values reads are described verbatim with response examples in [the fixture proposal](../../contracts/proposals/authoring-g3-r-fixture-approval.v1.md). The separate test-only seed checks the exact Studio bundle backlinks, scope, cited sources and coverage data. It writes no ordinary SME sign-off, Admin approval or published policy.
@@ -52,7 +52,7 @@ Important public contracts include `projectValuesRequirements(source: ProjectVal
 
 ## 4. Diff against SNAPSHOT-BASE
 
-Routes 807 → 821. Added 32, removed 18.
+Routes 807 → 822. Added 33, removed 18.
 
 <details><summary>Routes added</summary>
 
@@ -81,6 +81,7 @@ HEAD /api/v1/projects/:projectId/setup/value-requirements
 HEAD /api/v1/projects/:projectId/setup/values
 HEAD /api/v1/tasks/:taskId/truth
 HEAD /api/v1/templates/studio-releases
+POST /api/v1/integrations/anvil/templates/qualifications/dataset-bindings
 POST /api/v1/integrations/rl-gym/export-receipts
 POST /api/v1/integrations/studio/projects/:id/pilot-evidence
 POST /api/v1/me/tasks/:id/signoffs
@@ -118,7 +119,7 @@ POST /api/v1/review/rl/:id/verdict
 
 </details>
 
-Prisma models 165 → 175. Added 10, removed 0.
+Prisma models 165 → 176. Added 11, removed 0.
 
 <details><summary>Prisma models added</summary>
 
@@ -130,6 +131,7 @@ BenchmarkV3ExportReceipt
 BenchmarkV3FixtureApproval
 ComputedTruthDispute
 ProjectStudioBindingEvent
+ProjectStudioDatasetBinding
 ProjectValuesApproval
 ProjectValuesRevision
 StudioTemplateRelease
@@ -144,7 +146,7 @@ StudioTemplateRelease
 
 </details>
 
-Vitest IDs 2944 → 2971. Added 54, removed 27.
+Vitest IDs 2944 → 2978. Added 61, removed 27.
 
 <details><summary>Vitest IDs added</summary>
 
@@ -173,7 +175,14 @@ apps/api/test/benchmark-v3-core.test.ts :: REQ-G3 Benchmark v3 core stays domain
 apps/api/test/d194-job-task.test.ts :: D-194: a job task, its cases loaded from the case keys > REQ-I5 version 3 reads Studio truth and refuses case-key files
 apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-I5 pulls a Studio pilot reference by hash before recording it for export
 apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-I5 records only explicit SME sign-off of a pinned immutable submission
-apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 promotes the SME-signed bundle and exchanges a pinned v3 export without a push
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 aml-uc1 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 aml-uc2 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 aml-uc3 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 aml-uc4 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 kyc-k1 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 kyc-k2 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 kyc-k3 binds the qualified Studio dataset through the ordinary task and export flow
+apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-R5 REQ-I5 REQ-E5 REQ-B3 kyc-k4 binds the qualified Studio dataset through the ordinary task and export flow
 apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins
 apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-V6 keeps spot review blind, stores agreement and never resolves A-45 disputes automatically
 apps/api/test/e021-export-move.test.ts :: E-021: per-project export target, v2 export, content API, move by kind > REQ-V6 records a v3 judgment beside an unchanged sealed verdict without any scoring write
@@ -241,8 +250,7 @@ apps/web/test/task-store.test.tsx :: U4 task store routes (Stream 2 stand-in) > 
 
 </details>
 
-The loopback-only fixture GET paths are deliberately absent from the normal application route inventory. The schema comparison adds append-only M5 models. Existing catalog and project models also receive the fields recorded in the versioned schema and migrations.
-
+The loopback-only fixture endpoints are deliberately absent from the ordinary route inventory. A-71 adds an append-only dataset binding table and the normal qualification follow-up route. Existing project models and grants retain the documented scope.
 
 ## 5. Exact verification
 
@@ -359,7 +367,7 @@ TEST_DATABASE_URL="$PRAXIS_M5_TEST_DB_URL" pnpm --filter @praxis/api exec tsx ..
 Exit 0.
 
 ```text
-REQ-B4 snapshot: 821 routes, 175 Prisma models, 2970 Vitest IDs
+REQ-B4 snapshot: 822 routes, 176 Prisma models, 2977 Vitest IDs
 ```
 
 
@@ -413,13 +421,54 @@ RUN  v3.2.7 /Users/vasudevansundarababu/Documents/Codex/2026-12-05/this-chat-is-
    Duration  7.81s (transform 1.13s, setup 0ms, collect 3.27s, tests 3.36s, environment 0ms, prepare 80ms)
 ```
 
+### A-71 normal-path verification
+
+```sh
+TEST_DATABASE_URL="$PRAXIS_M5_TEST_DB_URL" REDIS_URL=redis://127.0.0.1:63504 pnpm --filter @praxis/api exec vitest run test/anvil-templates.test.ts test/e021-export-move.test.ts test/d194-job-task.test.ts test/global-failure-codes.test.ts test/g3-r-fixture-approvals.test.ts test/policy-library-revisions.test.ts test/v3-coverage-rows.test.ts test/benchmark-v3-contracts.test.ts test/tasks.test.ts test/meta-compiler-judge.test.ts test/phase-a-data-safety.test.ts
+```
+
+Exit 0. All 149 tests passed, including eight distinct families. Each family sends the actual actor envelope through the ingress API and exercises missing source, bundle mismatch, actor dataset hash mismatch, unbound task rejection, append-only binding, coverage freeze, immutable r1/r2 history, and export + Gym receipt. No test injects a dataset selector into task input.
+
+```text
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > rework keeps version history; the author sees pinned comments and resubmits; the reviewer sees what changed  969ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > reviewers see only assigned projects, never their own tasks, and never an author they declared a conflict with  730ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > a flagged duplicate needs an explicit duplicate decision; rejecting it releases the slot  558ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > confirmed real data is quarantined and never enters the dataset  373ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > any attempt to update, delete or truncate a record fails at the database  472ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > the verification job recomputes the hash chain and reports any break  619ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > lineage from any record: input provider, worker, reviewer, project and template version  369ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > annotation lineage names the client API that supplied the input  394ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > D-121: searches the records by number, id, workflow or source hash  654ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > lists and exports read-only in chain order; RL Gym reads with its key, others cannot  1225ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > M7 FLOW 4: RL Gym result review > a review request creates exactly one RL_REVIEW task; a duplicate creates none  616ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > M7 FLOW 4: RL Gym result review > REQ-B3 archives historic RL verdicts under project Benchmark Review and blocks UI writes  821ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > M7 FLOW 4: RL Gym result review > RL Gym receives each result by signed webhook within a minute, with retries on failure  1965ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > M7 FLOW 4: RL Gym result review > without a webhook the result waits for the pull API  613ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > M6 Approved Task Dataset: append-only, hash chain, lineage, export > a correction appends a superseding record; the original stays and the chain still verifies  476ms
+   ✓ M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, reclaim, annotation inputs > M5c review, Approved Task Dataset and completion > a project completes only when the distinct-task target and all required coverage are met; open-slot tags are confirmed  752ms
+ ✓ test/meta-compiler-judge.test.ts (22 tests) 2277ms
+   ✓ J3 judge job after task verification > grades the oracle deliverables per judged milestone and stores a weight-normalised JudgeResult, once  410ms
+   ✓ J3 judge job after task verification > REQ-B3 leaves the archived judge row with no admin result endpoint  344ms
+ ✓ test/g3-r-fixture-approvals.test.ts (3 tests) 383ms
+   ✓ REQ-I5 serves fixture approvals only in the isolated tenant and never creates an SME sign-off  381ms
+ ✓ test/benchmark-v3-contracts.test.ts (13 tests) 276ms
+ ✓ test/global-failure-codes.test.ts (2 tests) 31ms
+ ✓ test/phase-a-data-safety.test.ts (2 tests) 33ms
+ ✓ test/v3-coverage-rows.test.ts (2 tests) 2ms
+
+ Test Files  11 passed (11)
+      Tests  149 passed (149)
+   Start at  13:04:53
+   Duration  61.22s (transform 1.44s, setup 0ms, collect 7.66s, tests 51.35s, environment 1ms, prepare 313ms)
+```
+
 ## 6. Removed
 
 The two `rg` checks in [REMOVED.md](REMOVED.md) found no route references in the active API or console paths. The runtime tests verify 404 for retired routes while legacy archive reads continue. The old grading and rubric edit controls remain unavailable for v3 tasks.
 
 ## 7. Pending, stubs and deviations
 
-- All eight actual v7 Authoring projects are bound review-only to exact Studio A-57 coverage digests and verified A-65 fact catalogs. All 62 sourced predicate drafts were checked against v7 and retained as drafts. The C1 fixture path generated six complete primary policy libraries and the two separate A-64 supplements. UC1's earlier nine-rule and K1's 201-rule, 248-version reviewed source libraries were re-enveloped and linked into the same v7 projects without changing the published source bytes.
+- The seven final v8 projects and the A-72 K2 v10 successor are bound review-only to exact Studio A-57 coverage digests and verified A-65 fact catalogs. All 62 sourced predicate drafts were checked against their exact final bundle and retained as drafts. The C1 fixture path generated six complete primary policy libraries and the two separate A-64 supplements. UC1's earlier nine-rule and K1's 201-rule, 248-version reviewed source libraries were re-enveloped and linked into the same v8 projects without changing the published source bytes.
 - Eight A-59/A-67 fixture receipts were sealed, and all eight scoped receipt and value digests and ten policy byte hashes were verified through actual loopback HTTP. Each project's normal policy read and real SME procedure sign-off returned 404. The two supplemental bundles include exactly the still-unmapped UC1 and K1 clause keys as source gaps. These receipts are Authoring evidence. The real joint G3-R-M needs Studio's actual case manifest and scoped exclusion proof, plus Gym replay and missing-fact count.
 - The product Common suggestion intake, qualified case truth/task bindings, and authoritative v3 review/governed-pilot source paths are pending approved producer integration. Code and fixture proof fail closed with missing or mismatched pins. Partial scope selections and known stubs are recorded in the shared handover.
 - Real SME attestations, real coverage approval, four blinded K1 determinations, and real in-force policy dates are human dependencies. The fixture simulation epoch is a labelled local scenario input. It leaves actual dates unset. No production policy, contributor approval, paid call, merge or deploy occurred.
@@ -429,13 +478,14 @@ The two `rg` checks in [REMOVED.md](REMOVED.md) found no route references in the
 - Q-M5-05: authoritative scoped truth case mapping and Common suggestion intake wiring.
 - Q-M5-06: production cross-service project export and task evidence repeat verification beyond contract fixtures.
 - Q-M5-08 and Q-G3-R-M-A65-PREDICATES: A-65 and A-66 inputs are implemented and exact v7 draft conditions and libraries are verified. Await the joint evidence on per-case missing facts and replays.
+- The ordinary A-71 peer GET is approved and the Authoring consumer is tested. Studio production integration continues through the normal P-03 follow-up. The fixture catalogue read synthesized no normal qualification rows.
 - A-67: six unresolved logical clauses appear in fixture receipts and the pilot-dependencies file. Studio owns exact release-case exclusions and Gym owns replay outcomes.
 
 ## 9. Gate G5 and joint G3-R-M
 
 | Gate item | Evidence | Status |
 |---|---|---|
-| Every family exports and Gym imports | `REQ-R5 REQ-I5 REQ-E5 REQ-B3` local fixture and immutable Authoring export contract. All eight v7 review-only binds and Authoring fixture receipts are exact. | Open for the actual eight-family chain |
+| Every family exports and Gym imports | `REQ-R5 REQ-I5 REQ-E5 REQ-B3` local fixture and immutable Authoring export contract. All eight current review-only binds and Authoring fixture receipts are exact. | Open for the actual eight-family chain |
 | SME field split enforced | scoped editor, `e021-export-move` and `studio-task-editor` | Passed locally |
 | Test Guide §3 and removal evidence | UI and API changes plus named tests and [REMOVED.md](REMOVED.md). End-to-end role walkthrough and real protected data not yet verified. | Partial |
 | TRACE updated | [TRACE.md](TRACE.md) | Updated |
@@ -447,13 +497,30 @@ Source-gap counts below are unmapped Authoring clause IDs. Case-level missing-fa
 
 | Family | Authoring source-gap clauses | Case missing-fact count | A-67 authorized fixture-parameter kinds | Authoring loopback proof |
 |---|---:|---|---:|---|
-| AML UC1 | 2 | Pending joint replay | 0 | v7 exact binding, library and supplement, values and coverage |
-| AML UC2 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
-| AML UC3 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
-| AML UC4 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
-| KYC K1 | 4 | Pending joint replay | 2 | v7 exact binding, library and supplement, values and coverage |
-| KYC K2 | 0 | Pending joint replay | 1 | v7 exact binding, library, values and coverage |
-| KYC K3 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
-| KYC K4 | 0 | Pending joint replay | 1 | v7 exact binding, library, values and coverage |
+| AML UC1 | 2 | Pending joint replay | 0 | v8 exact binding, library and supplement, values and coverage |
+| AML UC2 | 0 | Pending joint replay | 0 | v8 exact binding, library, values and coverage |
+| AML UC2 movement membership | 0 Authoring clause gaps | Pending joint replay | 0 | Studio's independently reconstructed mixed-control grouping owns this check |
+| AML UC2 rapid classification | 1 check-level source gap | Excluded from scored truth under A-68 | 0 | v0.3 INV-01 step 2 and INVEST-LINK steps 1–3 support timeline and membership. The SOP gives no rapid classification or threshold. |
+| AML UC3 | 0 | Pending joint replay | 0 | v8 exact binding, library, values and coverage |
+| AML UC4 | 0 | Pending joint replay | 0 | v8 exact binding, library, values and coverage |
+| KYC K1 | 4 | Pending joint replay | 2 | v8 exact binding, library and supplement, values and coverage |
+| KYC K2 | 0 | Pending joint replay | 1 | A-72 v10 exact binding, library, values and coverage |
+| KYC K3 | 0 | Pending joint replay | 0 | v8 exact binding, library, values and coverage |
+| KYC K4 | 0 | Pending joint replay | 1 | v8 exact binding, library, values and coverage |
 
-The combined source and fixture-policy pins are in `/private/tmp/authoring-m5-evidence/A67-v7-authoring-approval-all.json`. HTTP verification results are in `/private/tmp/authoring-m5-evidence/A67-v7-http-readback.json`.
+### A-70 required evidence references
+
+The candidate editor collects package descriptions. Case-specific verified evidence references remain private to Studio and Gym under A-69 and A-70. Authoring does not generate per-case required reference counts. FX-M5-1 carries the non-fixture shared-engine resolver and the corresponding leakage check to the M6 checkpoint.
+
+| Family | required_evidence_refs coverage based on verified case replay |
+|---|---|
+| AML UC1 | Pending Studio and Gym replay readback |
+| AML UC2 | Pending Studio and Gym replay readback |
+| AML UC3 | Pending Studio and Gym replay readback |
+| AML UC4 | Pending Studio and Gym replay readback |
+| KYC K1 | Pending Studio and Gym replay readback |
+| KYC K2 | Pending Studio and Gym replay readback |
+| KYC K3 | Pending Studio and Gym replay readback |
+| KYC K4 | Pending Studio and Gym replay readback |
+
+The combined final seven v8 and K2 v10 fixture-policy pins are in `/private/tmp/authoring-m5-evidence/A72-mixed-authoring-approval-all.json`. HTTP verification results are in `/private/tmp/authoring-m5-evidence/A72-mixed-authoring-http-readback.json`. All v8 receipts remain available as immutable historical evidence.

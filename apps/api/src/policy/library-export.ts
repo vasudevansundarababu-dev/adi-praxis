@@ -37,7 +37,7 @@ export const isoJurisdiction = (j: string | null | undefined) => {
 export type LoadText = (dv: { textStorageKey: string }) => Promise<{ text: string }>;
 
 type FixtureDraft = { versionId: string; contentHash: string; sourceSha256: string };
-type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; rules: Map<string, FixtureDraft> };
+type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; simulationEpoch?: string; rules: Map<string, FixtureDraft> };
 
 export async function buildPolicyLibrary(
   tx: Db | Tx, clientId: string, projectId: string, deps: { loadText?: LoadText; fixtureReview?: FixtureReview } = {},
@@ -131,7 +131,7 @@ export async function buildPolicyLibrary(
         if (i === 0) problems.push(`${at}: the first version must be in force from a date, not scenario-only.`);
       } else {
         // D-090: the rule's own date wins; otherwise its document's (the same inheritance as the review queue).
-        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations));
+        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations) || fixture?.simulationEpoch);
         if (!from) problems.push(`${at}: no date it is in force from (on the rule or its document).`);
         effective = { mode: 'from_date', from: from ?? '' };
       }

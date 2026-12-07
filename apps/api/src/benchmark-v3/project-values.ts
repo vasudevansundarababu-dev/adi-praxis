@@ -1,3 +1,4 @@
+import { FactDef, FactCatalog } from '@praxis/shared';
 import type { ProjectValuesApproval, ProjectValuesRevision } from '@prisma/client';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
@@ -31,6 +32,8 @@ const ValueRequirementsRecord = z.object({
     clause_ids: z.array(Id),
     threshold_keys: z.array(Id),
     reviewer_roles: z.array(Id),
+    facts: z.array(FactDef.pick({ id: true, label: true, type: true, allowed_values: true })).max(500).optional(),
+    unsupported_fact_ids: z.array(Id).max(500).optional(),
   }).strict(),
 }).strict();
 
@@ -44,6 +47,19 @@ export async function projectValuesRequirements(source: ProjectValuesRequirement
     throw new AppError(502, 'VALUES_REQUIREMENTS_MISMATCH', 'Studio project value requirements failed bundle or SHA-256 verification.');
   }
   return record.data;
+}
+
+export function fixtureFactCatalog(record: z.infer<typeof ValueRequirementsRecord>) {
+  const facts = record.requirements.facts;
+  if (!facts || new Set(facts.map((fact) => fact.id)).size !== facts.length) {
+    throw new AppError(409, 'FIXTURE_CATALOG_UNAVAILABLE', 'Studio did not pin a unique typed fact list to this bundle.');
+  }
+  const catalogId = `bundle.${record.bundle_sha256}.${record.requirements_sha256}`;
+  return FactCatalog.parse({
+    schema_version: 'adi.utility.fact-catalog.v1', catalog_id: catalogId, version: 1,
+    owner: { kind: 'environment_version', id: `${catalogId}@1` },
+    facts: facts.map((fact) => ({ ...fact, availability: 'case_data' })),
+  });
 }
 
 export function unmappedValues(values: ProjectValues, required: z.infer<typeof ValueRequirementsRecord>['requirements']) {

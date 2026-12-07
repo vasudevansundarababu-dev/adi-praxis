@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import { expect, it } from 'vitest';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
 import { FixtureValues, missingFixtureClauseSources } from '../src/benchmark-v3/fixture-approval';
 import { sha256 } from '../src/lib/crypto';
+import { fixtureFactCatalog, projectValuesRequirements } from '../src/benchmark-v3/project-values';
 import { createClient, createUser, db, resetDb, testConfig } from './helpers';
 
 it('REQ-I5 serves fixture approvals only in the isolated tenant and never creates an SME sign-off', async () => {
@@ -36,7 +38,7 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
   const valuesSha = jcsSha256(values);
   await db.projectValuesRevision.create({ data: {
     clientId: fixture.id, projectId, templateId: template.id, revision: 1, sha256: valuesSha,
-    values, unmapped: [], requirementsSha256: '9'.repeat(64), sources: [], proposerId: fixtureAdmin.id, proposedBy: 'admin',
+    values: values as Prisma.InputJsonObject, unmapped: [], requirementsSha256: '9'.repeat(64), sources: [], proposerId: fixtureAdmin.id, proposedBy: 'admin',
   } });
   const policy = { export: { project_id: projectId, library_revision: 1 }, rules: [{ rule_id: 'FIXTURE-01' }] };
   const policySha = jcsSha256(policy);
@@ -44,11 +46,19 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     clientId: fixture.id, projectId, revision: 1, exportId: 'fixture-policy', contentSha256: jcsSha256(policy.rules),
     bytes: jcs(policy), bytesSha256: policySha, rules: 1, versions: 1, createdById: fixtureAdmin.id, publishedRole: 'DRAFT',
   } });
+  const supplemental = { export: { project_id: projectId, library_revision: 2 }, rules: [{ rule_id: 'FIXTURE-02' }] };
+  const supplementalSha = jcsSha256(supplemental);
+  await db.policyLibraryExport.create({ data: {
+    clientId: fixture.id, projectId, revision: 2, exportId: 'fixture-supplemental-policy', contentSha256: jcsSha256(supplemental.rules),
+    bytes: jcs(supplemental), bytesSha256: supplementalSha, rules: 1, versions: 1, createdById: fixtureAdmin.id, publishedRole: 'DRAFT',
+  } });
   const payload = {
     schema_version: 'adi.forge.g3-r-fixture-approval.v1',
     project_id: projectId, bundle_sha256: bundleSha, coverage_rows_sha256: 'b'.repeat(64),
     policy_library: { revision: 1, sha256: policySha },
     project_values: { revision: 1, sha256: valuesSha },
+    supplemental_policy_library: { revision: 2, sha256: supplementalSha },
+    simulation: { epoch: '2026-12-07', policy_date_source: 'fixture' },
     approvals: ['coverage_approval', 'procedure', 'coverage_attestation'].map((scope) => ({
       scope, approver_kind: 'fixture', role: 'fixture_admin', fixture_approver_id: 'g3-r-fixture-admin',
     })),
@@ -79,6 +89,12 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     expect(policyRead.headers['x-adi-content-sha256']).toBe(policySha);
     expect(policyRead.body).toBe(jcs(policy));
     expect((await request(normal, fixtureKey, policyURL)).statusCode).toBe(404);
+    const supplementURL = path.replace('?project_id', '/supplemental-policy-library?project_id');
+    const supplementalRead = await request(scoped, fixtureKey, supplementURL);
+    expect(supplementalRead.statusCode, supplementalRead.body).toBe(200);
+    expect(supplementalRead.headers['x-adi-content-sha256']).toBe(supplementalSha);
+    expect(supplementalRead.body).toBe(jcs(supplemental));
+    expect((await request(normal, fixtureKey, supplementURL)).statusCode).toBe(404);
     const valuesURL = path.replace('?project_id', '/project-values?project_id');
     const valuesRead = await request(scoped, fixtureKey, valuesURL);
     expect(valuesRead.statusCode, valuesRead.body).toBe(200);
@@ -109,5 +125,24 @@ it('REQ-R2 rejects clause mappings that lack the pinned policy document source',
       correct: { sha256, locator: 'Section 1' }, bad: { sha256: 'b'.repeat(64), locator: 'Section 2' }, unknown: { sha256, locator: 'Section 3' },
     },
   });
-  expect(missingFixtureClauseSources(library, values)).toEqual(['bad', 'unknown']);
+  expect(missingFixtureClauseSources([library], values)).toEqual(['bad', 'unknown']);
+});
+
+it('REQ-R2 pins the fixture fact catalog to the verified Studio bundle and typed requirements', async () => {
+  const bundle_sha256 = 'a'.repeat(64);
+  const requirements = { clause_ids: [], threshold_keys: [], reviewer_roles: [],
+    facts: [{ id: 'customer_age', type: 'number' }], unsupported_fact_ids: ['context'] };
+  const requirements_sha256 = jcsSha256(requirements);
+  const payload = { bundle_sha256, requirements_sha256, requirements };
+  const verified = await projectValuesRequirements(async () => payload, bundle_sha256);
+  expect(fixtureFactCatalog(verified)).toMatchObject({
+    catalog_id: `bundle.${bundle_sha256}.${requirements_sha256}`,
+    facts: [{ id: 'customer_age', type: 'number', availability: 'case_data' }],
+  });
+  await expect(projectValuesRequirements(async () => ({ ...payload, requirements: {
+    ...requirements, facts: [{ id: 'customer_age', type: 'string' }],
+  } }), bundle_sha256)).rejects.toMatchObject({ code: 'VALUES_REQUIREMENTS_MISMATCH' });
+  expect(() => fixtureFactCatalog({ ...verified, requirements: {
+    clause_ids: [], threshold_keys: [], reviewer_roles: [],
+  } })).toThrow(/did not pin/);
 });

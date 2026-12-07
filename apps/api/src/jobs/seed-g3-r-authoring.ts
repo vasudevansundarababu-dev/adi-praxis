@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ClauseCondition, PolicyRuleBody, RuleLibraryMeta } from '@praxis/shared';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { z } from 'zod';
@@ -7,13 +8,15 @@ import { jcs, jcsSha256 } from '../anvil/jcs';
 import type { FetchLike } from '../anvil/rlgym-client';
 import { StudioClient } from '../anvil/studio-client';
 import { buildApp } from '../app';
-import { FixtureApproval, FixturePolicyIdentity, FixturePolicyRef, FixtureValues, fixtureApprover, fixtureValuesProjection, missingFixtureClauseSources } from '../benchmark-v3/fixture-approval';
+import { FixtureApproval, FixturePolicyIdentity, FixturePolicyRef, FixtureSimulation, FixtureValues, fixtureApprover, fixtureValuesProjection, missingFixtureClauseSources } from '../benchmark-v3/fixture-approval';
 import { verifiedCoverageProjection } from '../benchmark-v3/coverage-rows';
-import { projectValuesRequirements, unmappedValues } from '../benchmark-v3/project-values';
+import { fixtureFactCatalog, projectValuesRequirements, unmappedValues } from '../benchmark-v3/project-values';
 import { loadConfig } from '../config';
 import { createDb } from '../db';
 import { sha256 } from '../lib/crypto';
 import { loadVersionText } from '../policy/documents';
+import { checkedEnrichment } from '../policy/enrich';
+import { projectFactCatalog } from '../policy/fact-catalog';
 import { buildPolicyLibrary } from '../policy/library-export';
 import type { ObjectStorage } from '../candidate/storage';
 import { MemoryEmailSender } from '../lib/email';
@@ -42,13 +45,19 @@ const Source = z.object({
   path: z.string().min(1),
   sha256: Hash,
 }).strict();
+const DerivedPolicySource = z.object({
+  document: z.string().min(1), version: z.string().min(1), locator: z.string().min(1), sha256: Hash,
+}).strict();
 const DraftRule = z.object({
   family: Family, project_id: z.string().uuid(), document_version_id: z.string().uuid(), document_sha256: Hash,
   key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/),
   title: z.string().trim().min(1).max(500),
   quote: z.string().trim().min(1).max(4000),
+  requirement: z.string().trim().min(1).max(4000).optional(),
   provenance: z.enum(['verified_sop_quote', 'synthetic_fixture_gap']),
-}).strict();
+  derived_from: DerivedPolicySource.optional(),
+  original_source_file: z.string().min(1).optional(),
+}).strict().refine((input) => Boolean(input.derived_from) === Boolean(input.original_source_file) && (!input.requirement || Boolean(input.derived_from)));
 const ReviewedSource = z.object({
   source_project_id: z.string().uuid(), source_name: z.string().min(1),
   revision: z.number().int().positive(), bytes_sha256: Hash, content_sha256: Hash,
@@ -62,6 +71,8 @@ const Approval = z.object({
   bundle_sha256: Hash,
   policy_library: FixturePolicyRef,
   project_values: FixturePolicyRef.optional(),
+  supplemental_policy_library: FixturePolicyRef.optional(),
+  simulation: FixtureSimulation.optional(),
   coverage_rows_sha256: Hash,
 }).strict();
 
@@ -158,7 +169,7 @@ async function main() {
       await app.close();
       return;
     }
-    if (!file || !['prepare', 'stage-source', 'stage-drafts', 'stage-reviewed-source', 'stage-values', 'stage-fixture-library', 'record'].includes(mode ?? '')) throw new Error('Use serve, prepare, stage-source, stage-drafts, stage-reviewed-source, stage-values, stage-fixture-library or record. Each work mode takes a manifest path.');
+    if (!file || !['prepare', 'stage-source', 'stage-drafts', 'stage-reviewed-source', 'stage-values', 'stage-catalog', 'stage-conditions', 'stage-fixture-library', 'record'].includes(mode ?? '')) throw new Error('Use serve, prepare, stage-source, stage-drafts, stage-reviewed-source, stage-values, stage-catalog, stage-conditions, stage-fixture-library or record. Each work mode takes a manifest path.');
     const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
     const studio = new StudioClient({ apiUrl: studioOrigin, key: studioKey, tenantId: tenant, actorId: studioActor, actorRoles: 'service' }, outbound);
 
@@ -253,6 +264,13 @@ async function main() {
           process.exitCode = 1;
           continue;
         }
+        if (rule.original_source_file && rule.derived_from) {
+          const name = basename(rule.original_source_file);
+          if (!/^[^.][^/]*\.(docx|txt|md|pdf|xlsx|jdm\.json)$/i.test(name) ||
+            createHash('sha256').update(await readFile(rule.original_source_file)).digest('hex') !== rule.derived_from.sha256) {
+            throw new Error(`${rule.key}: original supplemental policy source did not match its SHA-256.`);
+          }
+        }
         const policy = `${authoring}/api/v1/projects/${rule.project_id}/policy`;
         const cited = await fetch(`${policy}/document-versions/${rule.document_version_id}/text`, { redirect: 'error', headers: { Cookie: cookie } });
         const source = cited.ok ? z.object({ sha256: Hash, text: z.string() }).parse(await cited.json()) : null;
@@ -261,13 +279,14 @@ async function main() {
           process.exitCode = 1;
           continue;
         }
+        const { original_source_file: _sourceFile, derived_from: _derivedFrom, ...draftCommand } = rule;
         const inserted = await fetch(`${policy}/rules`, {
           method: 'POST', redirect: 'error',
-          headers: { Cookie: cookie, 'Content-Type': 'application/json', 'Idempotency-Key': `g3-r-draft-${rule.family}-${rule.key}-${jcsSha256(rule)}` },
+          headers: { Cookie: cookie, 'Content-Type': 'application/json', 'Idempotency-Key': `g3-r-draft-${rule.family}-${rule.key}-${jcsSha256(draftCommand)}` },
           body: JSON.stringify({
             documentVersionId: rule.document_version_id, ruleKey: rule.key,
             body: {
-              title: rule.title, requirement: rule.quote,
+              title: rule.title, requirement: rule.requirement ?? rule.quote,
               requirementType: rule.provenance === 'synthetic_fixture_gap' ? 'definition' : 'obligation',
               applicability: { conditionText: `Within the scope of ${rule.key} in the cited source.` },
               ...(rule.provenance === 'synthetic_fixture_gap' ? { uncertainty: ['Synthetic fixture assumption. No owner policy approval.'] } : {}),
@@ -284,7 +303,24 @@ async function main() {
           ruleId: z.string().uuid(), ruleKey: z.literal(rule.key), versionId: z.string().uuid(),
           state: z.enum(['DRAFT', 'NEEDS_DEFINITION']), contentHash: Hash,
         }).parse(await inserted.json());
-        info({ family: rule.family, project_id: rule.project_id, ...draft, document_version_id: rule.document_version_id, source_sha256: rule.document_sha256, provenance: rule.provenance });
+        if (rule.derived_from) {
+          const original = rule.derived_from;
+          await db.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'g3-r-draft-source:' + draft.versionId}))`;
+            const prior = await tx.auditEvent.findFirst({ where: {
+              clientId: tenant, entityType: 'PolicyRuleVersion', entityId: draft.versionId, action: 'policy.fixture_rule_source_verified',
+            } });
+            const evidence = { ...fixtureApprover, project_id: rule.project_id, content_sha256: draft.contentHash,
+              document_version_id: rule.document_version_id, captured_source_sha256: rule.document_sha256, derived_from: original };
+            if (prior && jcsSha256(prior.after) !== jcsSha256(evidence)) throw new Error(`${rule.key}: provenance changed across retry.`);
+            if (!prior) await tx.auditEvent.create({ data: {
+              clientId: tenant, entityType: 'PolicyRuleVersion', entityId: draft.versionId, actorType: 'SYSTEM',
+              action: 'policy.fixture_rule_source_verified', after: evidence,
+            } });
+          });
+        }
+        info({ family: rule.family, project_id: rule.project_id, ...draft, document_version_id: rule.document_version_id,
+          source_sha256: rule.document_sha256, provenance: rule.provenance, derived_from: rule.derived_from });
       }
       return;
     }
@@ -332,12 +368,125 @@ async function main() {
       return;
     }
 
+    if (mode === 'stage-catalog') {
+      const CatalogTarget = Approval.pick({ family: true, project_id: true, bundle_sha256: true });
+      const manifest = z.object({ families: z.array(CatalogTarget).min(1).max(8) }).strict().parse(raw);
+      const cookie = await fixtureCookie(fixturePassword);
+      for (const item of manifest.families) {
+        try {
+          const project = await db.project.findFirst({
+            where: { id: item.project_id, clientId: tenant, name: `G3-R-M ${item.family}`, testOnly: true },
+            select: { studioBindingEvents: { take: 1, orderBy: { sequence: 'desc' } } },
+          });
+          const binding = project?.studioBindingEvents[0];
+          if (binding?.state !== 'review_only' || binding.bundleSha256 !== item.bundle_sha256) throw new Error(`${item.family} is not bound for exact review.`);
+          const requirements = await projectValuesRequirements((bundle) => studio.readProjectValueRequirements(bundle), item.bundle_sha256);
+          const catalog = fixtureFactCatalog(requirements);
+          const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'Idempotency-Key': `g3-r-facts-${requirements.requirements_sha256}` };
+          const endpoint = `${authoring}/api/v1/projects/${item.project_id}/policy/fact-catalog`;
+          const importResult = await fetch(endpoint, { method: 'PUT', redirect: 'error', headers, body: jcs(catalog) });
+          if (!importResult.ok) throw new Error(`Catalog import refused (${importResult.status}): ${await importResult.text()}`);
+          const readResult = await fetch(endpoint, { redirect: 'error', headers });
+          const staged = readResult.ok && z.object({ catalog: z.unknown(), version: z.number().int() }).parse(await readResult.json());
+          if (!staged || jcsSha256(staged.catalog) !== jcsSha256(catalog)) throw new Error('The saved project catalog did not match the verified projection.');
+          info({ ...item, requirements_sha256: requirements.requirements_sha256, catalog_id: catalog.catalog_id, catalog_sha256: jcsSha256(catalog),
+            facts: catalog.facts, unsupported_fact_ids: requirements.requirements.unsupported_fact_ids ?? [],
+          });
+        } catch (error) {
+          info({ ...item, error: error instanceof Error ? error.message : 'Project fact catalog import failed.' });
+          process.exitCode = 1;
+        }
+      }
+      return;
+    }
+
+    if (mode === 'stage-conditions') {
+      const DraftPatch = z.object({
+        family: Family, project_id: z.string().uuid(), bundle_sha256: Hash, rule_id: z.string().uuid(), draft_sha256: Hash,
+        source_sha256: Hash, locator: z.string().min(1), source_quote: z.string().min(1),
+        condition: ClauseCondition, library: RuleLibraryMeta.required({ kind: true, issuer: true, jurisdiction: true, subject: true, scope: true }),
+      }).strict();
+      const manifest = z.object({ rules: z.array(DraftPatch).min(1).max(100) }).strict().parse(raw);
+      const cookie = await fixtureCookie(fixturePassword);
+      for (const item of manifest.rules) {
+        try {
+          const project = await db.project.findFirst({
+            where: { id: item.project_id, clientId: tenant, name: `G3-R-M ${item.family}`, testOnly: true },
+            select: { studioBindingEvents: { take: 1, orderBy: { sequence: 'desc' } } },
+          });
+          const binding = project?.studioBindingEvents[0];
+          if (binding?.state !== 'review_only' || binding.bundleSha256 !== item.bundle_sha256) throw new Error('Project is not bound for exact review.');
+          const requirements = await projectValuesRequirements((bundle) => studio.readProjectValueRequirements(bundle), item.bundle_sha256);
+          const expectedCatalog = fixtureFactCatalog(requirements);
+          const catalog = await projectFactCatalog(db, item.project_id);
+          if (jcsSha256(catalog) !== jcsSha256(expectedCatalog)) throw new Error('Import the exact Studio fact catalog first.');
+          const rule = await db.policyRule.findFirst({
+            where: { clientId: tenant, projectId: item.project_id, id: item.rule_id },
+            select: { ruleKey: true, versions: {
+              where: { state: 'DRAFT', contentHash: item.draft_sha256 }, orderBy: { version: 'desc' }, take: 1,
+              include: { citations: { include: { documentVersion: { include: { document: true } } } } },
+            } },
+          });
+          const previous = rule?.versions[0];
+          const source = previous?.citations.find((citation) => citation.role === 'supports' && citation.resolution === 'RESOLVED' &&
+            citation.documentVersion.sha256 === item.source_sha256 && citation.quote === item.source_quote);
+          if (!rule || !previous || !source) throw new Error('No matching exact sourced draft citation.');
+          const prior = PolicyRuleBody.parse(previous.body);
+          const checked = checkedEnrichment([{ ruleKey: rule.ruleKey, condition: item.condition, library: item.library, jurisdictions: [item.library.jurisdiction] }], [{
+            ruleKey: rule.ruleKey, title: prior.title, requirement: prior.requirement, quotes: [source.quote],
+            conditionText: prior.applicability.conditionText, jurisdictions: [item.library.jurisdiction],
+          }], catalog)[0];
+          if (!checked || checked.problems.length || checked.content.condition === undefined) {
+            throw new Error(checked?.problems.join(' ') || 'No verified structured condition.');
+          }
+          const endpoint = `${authoring}/api/v1/projects/${item.project_id}/policy`;
+          const headers = { Cookie: cookie, 'Content-Type': 'application/json' };
+          const result = await fetch(`${endpoint}/rules/${item.rule_id}`, {
+            method: 'PUT', redirect: 'error', headers: { ...headers, 'Idempotency-Key': `g3-r-condition-${jcsSha256(item)}` },
+            body: jcs({ expectedContentHash: item.draft_sha256, body: { ...prior, condition: checked.content.condition, library: item.library } }),
+          });
+          if (!result.ok) throw new Error(`Typed draft edit refused (${result.status}): ${await result.text()}`);
+          const updated = z.object({ versionId: z.string().uuid(), state: z.literal('DRAFT'), contentHash: Hash }).parse(await result.json());
+          const oldProof = await db.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
+            entityId: previous.id, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: item.draft_sha256 } } });
+          const derived = z.object({ derived_from: DerivedPolicySource }).safeParse(oldProof?.after).data?.derived_from;
+          await db.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'g3-r-draft-source:' + updated.versionId}))`;
+            const exists = await tx.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
+              entityId: updated.versionId, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: updated.contentHash } } });
+            if (!exists) await tx.auditEvent.create({ data: {
+              clientId: tenant, entityType: 'PolicyRuleVersion', entityId: updated.versionId, actorType: 'SYSTEM',
+              action: 'policy.fixture_rule_source_verified', after: {
+                ...fixtureApprover, project_id: item.project_id, content_sha256: updated.contentHash, document_version_id: source.documentVersionId,
+                captured_source_sha256: item.source_sha256, locator: item.locator, requirements_sha256: requirements.requirements_sha256,
+                ...(derived ? { derived_from: derived } : {}),
+              },
+            } });
+          });
+          const doc = await fetch(`${endpoint}/documents/${source.documentVersion.documentId}/library`, {
+            method: 'PUT', redirect: 'error',
+            headers: { ...headers, 'Idempotency-Key': `g3-r-sop-meta-${source.documentVersionId}-${item.library.jurisdiction}` },
+            body: jcs({ kind: 'bank_policy', jurisdiction: item.library.jurisdiction }),
+          });
+          if (!doc.ok) throw new Error(`SOP metadata refused (${doc.status}): ${await doc.text()}`);
+          info({ family: item.family, project_id: item.project_id, rule_key: rule.ruleKey, ...updated,
+            source_sha256: item.source_sha256, locator: item.locator, requirements_sha256: requirements.requirements_sha256 });
+        } catch (error) {
+          info({ family: item.family, rule_id: item.rule_id, error: error instanceof Error ? error.message : 'Typed draft could not be checked.' });
+          process.exitCode = 1;
+        }
+      }
+      return;
+    }
+
     if (mode === 'stage-fixture-library') {
       const RulePin = z.object({
         rule_key: z.string().min(1), version_id: z.string().uuid(), content_sha256: Hash, source_sha256: Hash,
         provenance: z.enum(['verified_sop_quote', 'synthetic_fixture_gap']),
       }).strict();
-      const LibraryInput = Approval.pick({ family: true, project_id: true, bundle_sha256: true }).extend({ rules: z.array(RulePin).min(1).max(100) });
+      const LibraryInput = Approval.pick({ family: true, project_id: true, bundle_sha256: true, simulation: true }).extend({
+        rules: z.array(RulePin).min(1).max(100), purpose: z.enum(['primary', 'supplemental']).default('primary'),
+      });
       const manifest = z.object({ families: z.array(LibraryInput).min(1).max(8) }).strict().parse(raw);
       const operator = await db.user.findFirstOrThrow({ where: { clientId: tenant, email: adminEmail }, select: { id: true } });
       const storage = fixtureStorage();
@@ -354,10 +503,19 @@ async function main() {
             versionId: pin.version_id, contentHash: pin.content_sha256, sourceSha256: pin.source_sha256,
           }]));
           if (rules.size !== item.rules.length) throw new Error(`${item.family} has ambiguous fixture library draft pins.`);
+          const originals = (await Promise.all(item.rules.map(async (pin) => {
+            const saved = await tx.auditEvent.findFirst({ where: {
+              clientId: tenant, entityType: 'PolicyRuleVersion', entityId: pin.version_id, action: 'policy.fixture_rule_source_verified',
+              after: { path: ['content_sha256'], equals: pin.content_sha256 },
+            } });
+            const source = z.object({ content_sha256: z.literal(pin.content_sha256), captured_source_sha256: z.literal(pin.source_sha256), derived_from: DerivedPolicySource }).safeParse(saved?.after);
+            return source.success ? [{ rule_key: pin.rule_key, ...source.data }] : [];
+          }))).flat();
+          if (item.purpose === 'supplemental' && originals.length !== rules.size) throw new Error(`${item.family} supplemental rules need exact original source provenance.`);
           const at = new Date();
           const built = await buildPolicyLibrary(tx, tenant, item.project_id, {
             loadText: (version) => loadVersionText(storage, version),
-            fixtureReview: { approver: fixtureApprover.fixture_approver_id, at, rules },
+            fixtureReview: { approver: fixtureApprover.fixture_approver_id, at, simulationEpoch: item.simulation?.epoch, rules },
           });
           if (built.problems.length) return { status: 'blocked', problems: built.problems, ...built.counts };
           const inputSha256 = jcsSha256(item);
@@ -391,7 +549,10 @@ async function main() {
           });
           await tx.auditEvent.create({
             data: { clientId: tenant, actorType: 'SYSTEM', entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.fixture_library_drafted',
-              after: { ...fixtureApprover, project_id: item.project_id, bundle_sha256: item.bundle_sha256, sha256: row.bytesSha256, input_sha256: inputSha256, rules: item.rules },
+              after: { ...fixtureApprover, project_id: item.project_id, bundle_sha256: item.bundle_sha256, sha256: row.bytesSha256,
+                input_sha256: inputSha256, rules: item.rules, purpose: item.purpose, originals,
+                ...(item.simulation ? { simulation: item.simulation } : {}),
+              },
             },
           });
           return { status: 'fixture_draft', revision, sha256: row.bytesSha256, ...built.counts };
@@ -436,30 +597,46 @@ async function main() {
       if (binding?.state !== 'review_only' || binding.bundleSha256 !== item.bundle_sha256) {
         throw new Error(`${item.family} is missing the exact review-only Studio binding.`);
       }
-      const stored = await db.policyLibraryExport.findFirst({
-        where: { clientId: tenant, projectId: item.project_id, revision: item.policy_library.revision, bytesSha256: item.policy_library.sha256 },
-      });
-      const persisted: unknown = stored && JSON.parse(stored.bytes);
-      const published = FixturePolicyIdentity.safeParse(persisted).data;
-      if (!stored || !published || sha256(stored.bytes) !== item.policy_library.sha256 ||
-        published.export.project_id !== item.project_id || published.export.library_revision !== item.policy_library.revision) {
-        throw new Error(`${item.family} has no exact hash-verified Authoring policy library.`);
+      async function exactPolicy(ref: z.infer<typeof FixturePolicyRef>, purpose: 'primary' | 'supplemental') {
+        const stored = await db.policyLibraryExport.findFirst({
+          where: { clientId: tenant, projectId: item.project_id, revision: ref.revision, bytesSha256: ref.sha256, publishedRole: 'DRAFT' },
+        });
+        const persisted: unknown = stored && JSON.parse(stored.bytes);
+        const published = FixturePolicyIdentity.safeParse(persisted).data;
+        if (!stored || !published || sha256(stored.bytes) !== ref.sha256 || published.export.project_id !== item.project_id ||
+          published.export.library_revision !== ref.revision) {
+          throw new Error(`${item.family} has no exact hash-verified ${purpose} Authoring policy library.`);
+        }
+        const policyAudit = await db.auditEvent.findFirst({
+          where: {
+            clientId: tenant, entityType: 'PolicyLibraryExport', entityId: stored.id,
+            action: { in: purpose === 'supplemental' ? ['policy.fixture_library_drafted'] : ['policy.library_source_linked', 'policy.fixture_library_drafted'] },
+          },
+          select: { action: true, after: true },
+        });
+        const provenance = z.object({
+          bundle_sha256: z.literal(item.bundle_sha256), simulation: FixtureSimulation.optional(), purpose: z.enum(['primary', 'supplemental']).optional(),
+          originals: z.array(z.object({ rule_key: z.string(), captured_source_sha256: Hash, derived_from: DerivedPolicySource })).default([]),
+        }).safeParse(policyAudit?.after).data;
+        if (!provenance || (provenance.purpose && provenance.purpose !== purpose) ||
+          (policyAudit?.action === 'policy.fixture_library_drafted' && jcs(provenance.simulation ?? null) !== jcs(item.simulation ?? null))) {
+          throw new Error(`${item.family} policy provenance was not staged for this exact bundle and scope.`);
+        }
+        return { stored, persisted, published, provenance };
       }
-      const policyAudit = await db.auditEvent.findFirst({
-        where: {
-          clientId: tenant, entityType: 'PolicyLibraryExport', entityId: stored.id,
-          action: { in: ['policy.library_source_linked', 'policy.fixture_library_drafted'] },
-        },
-        select: { after: true },
-      });
-      const provenance = z.object({ bundle_sha256: z.literal(item.bundle_sha256) }).safeParse(policyAudit?.after).data;
-      if (!provenance) throw new Error(`${item.family} library provenance was not staged for this exact bundle.`);
+      const policy = await exactPolicy(item.policy_library, 'primary');
+      const supplement = item.supplemental_policy_library ? await exactPolicy(item.supplemental_policy_library, 'supplemental') : null;
+      const libraries = supplement ? [policy, supplement] : [policy];
+      const ruleIds = libraries.flatMap((library) => library.published.rules.map((rule) => rule.rule_id));
+      const rules = new Set(ruleIds);
+      if (rules.size !== ruleIds.length) throw new Error(`${item.family} policy revisions have overlapping rule IDs.`);
       const coverage = verifiedCoverageProjection(item.bundle_sha256, await studio.readV3CoverageRows(item.bundle_sha256));
       if (coverage?.sha256 !== item.coverage_rows_sha256 || !coverage.rows.length) throw new Error(`${item.family} has no exact approved coverage rows.`);
       const body = FixtureApproval.parse({
         schema_version: 'adi.forge.g3-r-fixture-approval.v1',
         project_id: item.project_id, bundle_sha256: item.bundle_sha256,
         policy_library: item.policy_library, project_values: item.project_values, coverage_rows_sha256: coverage.sha256,
+        supplemental_policy_library: item.supplemental_policy_library, simulation: item.simulation,
         approvals: ['coverage_approval', 'procedure', 'coverage_attestation'].map((scope) => ({
           scope, ...fixtureApprover,
         })),
@@ -476,13 +653,15 @@ async function main() {
           unmappedValues(projection.values, requirements.requirements).length) {
           throw new Error(`${item.family} has no complete exact project-values mapping for its Studio requirements.`);
         }
-        const rules = new Set(published.rules.map((r) => r.rule_id));
         for (const [clause, mapped] of Object.entries(projection.values.clause_map)) {
           if (!requirements.requirements.clause_ids.includes(clause) || (typeof mapped === 'string' && !rules.has(mapped))) {
             throw new Error(`${item.family} clause ${clause} does not map to a single rule in the exact policy library.`);
           }
         }
-        const wrongSources = missingFixtureClauseSources(persisted, projection.values);
+        const originals = new Map(libraries.flatMap((library) => library.provenance.originals).map((source) => [
+          source.rule_key, { original: source.derived_from.sha256, captured: source.captured_source_sha256 },
+        ]));
+        const wrongSources = missingFixtureClauseSources(libraries.map((library) => library.persisted), projection.values, originals);
         if (wrongSources.length) throw new Error(`${item.family} clause source document SHA-256 did not match the pinned rules: ${wrongSources.join(', ')}.`);
       }
       const hash = jcsSha256(body);
@@ -494,11 +673,13 @@ async function main() {
           if (!(error instanceof Error) || !('code' in error) || error.code !== 'P2002') throw error;
         });
       }
-      const localSource = `${authoring}/api/v1/integrations/studio/g3-r-fixture-approvals/${hash}/policy-library?project_id=${item.project_id}`;
-      const policy = await fetch(localSource, { headers: { Authorization: `Bearer ${studioInbound}` }, redirect: 'error' });
-      const readback = await policy.text();
-      if (!policy.ok || policy.headers.get('X-ADI-Content-SHA256') !== item.policy_library.sha256 || readback !== stored.bytes) {
-        throw new Error(`${item.family} fixture policy library pull failed exact-byte verification.`);
+      for (const [i, library] of libraries.entries()) {
+        const path = i === 0 ? 'policy-library' : 'supplemental-policy-library';
+        const localSource = `${authoring}/api/v1/integrations/studio/g3-r-fixture-approvals/${hash}/${path}?project_id=${item.project_id}`;
+        const response = await fetch(localSource, { headers: { Authorization: `Bearer ${studioInbound}` }, redirect: 'error' });
+        if (!response.ok || response.headers.get('X-ADI-Content-SHA256') !== library.stored.bytesSha256 || await response.text() !== library.stored.bytes) {
+          throw new Error(`${item.family} fixture ${path} pull failed exact-byte verification.`);
+        }
       }
       if (reference) {
         const endpoint = `${authoring}/api/v1/integrations/studio/g3-r-fixture-approvals/${hash}/project-values?project_id=${item.project_id}`;
@@ -511,7 +692,7 @@ async function main() {
           throw new Error(`${item.family} project-values pull did not match exact canonical bytes.`);
         }
       }
-      info({ family: item.family, approval_sha256: hash, policy_rules: published.rules.length, ...body });
+      info({ family: item.family, approval_sha256: hash, policy_rules: rules.size, ...body });
     }
   } finally {
     await db.$disconnect();

@@ -4,6 +4,9 @@ import { ProjectValueImport } from './project-values';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const FixturePolicyRef = z.object({ revision: z.number().int().positive(), sha256: Hash }).strict();
+export const FixtureSimulation = z.object({
+  epoch: z.string().date(), policy_date_source: z.literal('fixture'),
+}).strict();
 export const fixtureApprover = { approver_kind: 'fixture', role: 'fixture_admin', fixture_approver_id: 'g3-r-fixture-admin' } as const;
 export const FixtureApproval = z.object({
   schema_version: z.literal('adi.forge.g3-r-fixture-approval.v1'),
@@ -11,6 +14,8 @@ export const FixtureApproval = z.object({
   bundle_sha256: Hash,
   policy_library: FixturePolicyRef,
   project_values: FixturePolicyRef.optional(),
+  supplemental_policy_library: FixturePolicyRef.optional(),
+  simulation: FixtureSimulation.optional(),
   coverage_rows_sha256: Hash,
   approvals: z.array(z.object({
     scope: z.enum(['coverage_approval', 'procedure', 'coverage_attestation']),
@@ -53,14 +58,26 @@ const PolicyRuleSources = z.object({
   })),
 });
 
-export function missingFixtureClauseSources(library: unknown, values: z.infer<typeof FixtureValues>) {
-  const parsed = PolicyRuleSources.safeParse(library);
-  const docs = new Map(parsed.data?.documents.map((doc) => [`${doc.document_id}@${doc.document_version}`, doc.sha256]));
-  const rules = new Map(parsed.data?.rules.map((rule) => [rule.rule_id, rule.versions]));
+export function missingFixtureClauseSources(
+  libraries: unknown[], values: z.infer<typeof FixtureValues>,
+  originals: ReadonlyMap<string, { original: string; captured: string }> = new Map(),
+) {
+  const ruleHashes = new Map<string, Set<string>>();
+  for (const library of libraries) {
+    const parsed = PolicyRuleSources.safeParse(library);
+    if (!parsed.success) continue;
+    const docs = new Map(parsed.data.documents.map((doc) => [`${doc.document_id}@${doc.document_version}`, doc.sha256]));
+    for (const rule of parsed.data.rules) {
+      const hashes = new Set(rule.versions.map(({ source }) => docs.get(`${source.document_id}@${source.document_version}`)));
+      const derived = originals.get(rule.rule_id);
+      if (derived && hashes.has(derived.captured)) hashes.add(derived.original);
+      ruleHashes.set(rule.rule_id, new Set([...hashes].filter((hash): hash is string => !!hash)));
+    }
+  }
   return Object.entries(values.clause_map).flatMap(([clause, rule]) => {
     if (typeof rule !== 'string') return [];
     const sha = values.clause_sources[clause]?.sha256;
-    const matched = sha && rules.get(rule)?.some(({ source }) => docs.get(`${source.document_id}@${source.document_version}`) === sha);
+    const matched = sha && ruleHashes.get(rule)?.has(sha);
     return matched ? [] : [clause];
   });
 }

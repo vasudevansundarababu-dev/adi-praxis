@@ -29,26 +29,30 @@ export const g3rFixtureApprovalRoutes: FastifyPluginAsyncZod<{ db: Db; tenantId:
     return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', req.params.sha256).type('application/json').send(jcs(body));
   });
 
-  app.get(`${endpoint}/policy-library`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
-    const body = await verify(req, req.query.project_id, req.params.sha256);
-    const reference = body.policy_library;
-    const row = await db.policyLibraryExport.findFirst({
-      where: { clientId: tenantId, projectId: body.project_id, revision: reference.revision, bytesSha256: reference.sha256 },
+  for (const scope of ['policy_library', 'supplemental_policy_library'] as const) {
+    const path = scope.replaceAll('_', '-');
+    app.get(`${endpoint}/${path}`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
+      const body = await verify(req, req.query.project_id, req.params.sha256);
+      const reference = body[scope];
+      if (!reference) throw notFound('Fixture policy library not found');
+      const row = await db.policyLibraryExport.findFirst({
+        where: { clientId: tenantId, projectId: body.project_id, revision: reference.revision, bytesSha256: reference.sha256 },
+      });
+      if (!row) throw notFound('Fixture policy library not found');
+      const invalid = () => new AppError(409, 'FIXTURE_POLICY_HASH_MISMATCH', 'The fixture library did not match its pinned scope and SHA-256.');
+      let json: unknown;
+      try {
+        json = JSON.parse(row.bytes);
+      } catch {
+        throw invalid();
+      }
+      const published = FixturePolicyIdentity.safeParse(json).data;
+      if (sha256(row.bytes) !== reference.sha256 || published?.export.project_id !== row.projectId || published.export.library_revision !== row.revision) {
+        throw invalid();
+      }
+      return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', reference.sha256).type('application/json').send(row.bytes);
     });
-    if (!row) throw notFound('Fixture policy library not found');
-    const invalid = () => new AppError(409, 'FIXTURE_POLICY_HASH_MISMATCH', 'The fixture library did not match its pinned scope and SHA-256.');
-    let json: unknown;
-    try {
-      json = JSON.parse(row.bytes);
-    } catch {
-      throw invalid();
-    }
-    const published = FixturePolicyIdentity.safeParse(json).data;
-    if (sha256(row.bytes) !== reference.sha256 || published?.export.project_id !== row.projectId || published.export.library_revision !== row.revision) {
-      throw invalid();
-    }
-    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', reference.sha256).type('application/json').send(row.bytes);
-  });
+  }
 
   app.get(`${endpoint}/project-values`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
     const body = await verify(req, req.query.project_id, req.params.sha256);

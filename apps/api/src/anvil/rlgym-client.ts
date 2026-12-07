@@ -34,6 +34,19 @@ export class RlGymClient {
     return this.post(`/projects/${encodeURIComponent(projectId)}/exports`, body, idempotencyKey, workspace);
   }
 
+  async readExportReceipt(projectId: string, exportSha256: string, workspace: string) {
+    const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(projectId)}/exports/${encodeURIComponent(exportSha256)}/receipt`;
+    const response = await this.fetchImpl(url, {
+      method: 'GET', headers: { Authorization: `Bearer ${this.settings.key}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    }).catch(() => null);
+    if (response?.status !== 200) return null;
+    return {
+      bytes: await response.text().catch(() => ''),
+      sha256: response.headers?.get('X-ADI-Content-SHA256') ?? null,
+    };
+  }
+
   /** The workspace an export goes to: the project's own, else the configured one. */
   workspaceFor(projectWorkspace?: string | null) {
     return projectWorkspace || this.settings.workspace;

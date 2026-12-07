@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { benchmarkInputProblems, RaiseNeedRequest, SaveTaskBenchmarkRequest, taskTitleV2, type TemplateVerifiers } from '@praxis/shared';
 import type { ApprovedTaskRecord, Prisma, RlGymProjectExport, SmeNeed, Template } from '@prisma/client';
 import { buildRlGymExportV2 } from '../anvil/rlgym-export-v2';
@@ -9,6 +10,7 @@ import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
+import { prepareV3ProjectExport } from '../benchmark-v3/project-export';
 import { isV3RunReviewFixture, prepareFixtureRunReview, recordFixtureRunReview, type V3RunReviewClient } from '../benchmark-v3/run-review';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
@@ -20,7 +22,7 @@ import { answerProblems } from '../forge/outcome-batches';
 import { familyOfTag, focusTags } from '@praxis/shared';
 import type { RlGymClient, RlGymResult } from '../anvil/rlgym-client';
 import type { StudioClient, StudioResult, InboxItemBody } from '../anvil/studio-client';
-import { jcsSha256 } from '../anvil/jcs';
+import { jcs, jcsSha256 } from '../anvil/jcs';
 import { NotConnectedCoverageClient, templateEnvironmentKey, type StudioCoverageClient } from '../anvil/coverage-client';
 import { approvedClauses } from '../policy/fact-catalog';
 import { assignedRunReviews, batchTasks, currentAssignees, eligibleReviewers, smeInbox, staffInbox } from '../anvil/run-review-access';
@@ -490,8 +492,105 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     return { records, ref, runs, held, reason };
   }
 
+  const Sha = z.string().regex(/^[0-9a-f]{64}$/);
+  const ReceiptReference = z.object({
+    export_sha256: Sha,
+    receipt_id: z.string().min(1).max(200),
+    receipt_sha256: Sha,
+  }).strict();
+  const GymReceipt = z.object({
+    export_sha256: Sha,
+    receipt_id: z.string().min(1).max(200),
+    state: z.enum(['imported', 'superseding', 'unchanged', 'blocked']),
+  }).passthrough();
+
+  app.get('/integrations/anvil/exports/projects/:projectId/:exportSha256', {
+    config: { access: ANVIL },
+    schema: { tags: ['anvil'], params: z.object({ projectId: z.string().uuid(), exportSha256: Sha }) },
+  }, async (req, reply) => {
+    const row = await db.benchmarkV3Export.findFirst({
+      where: { clientId: req.apiClient!.clientId, projectId: req.params.projectId, sha256: req.params.exportSha256 },
+    });
+    if (!row) throw notFound('Export not found');
+    if (jcsSha256(row.body) !== row.sha256) throw new AppError(409, 'EXPORT_HASH_MISMATCH', 'The saved export did not match its SHA-256.');
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', row.sha256).type('application/json').send(jcs(row.body));
+  });
+
+  app.post('/integrations/rl-gym/export-receipts', {
+    config: { access: ANVIL }, schema: { tags: ['anvil'], body: ReceiptReference },
+  }, async (req, reply) => {
+    req.headers['idempotency-key'] = req.body.receipt_id;
+    await runStaffOrServiceCommandPrepared(
+      db, req, reply,
+      async (actor) => {
+        const ref = req.body;
+        const saved = await db.benchmarkV3Export.findUnique({
+          where: { clientId_sha256: { clientId: actor.clientId, sha256: ref.export_sha256 } },
+        });
+        if (!saved) throw notFound('Export not found');
+        const trusted = rlgym && await rlgym.readExportReceipt(saved.gymProjectId, saved.sha256, saved.workspace);
+        if (!trusted) throw new AppError(503, 'GYM_EXPORT_RECEIPT_UNAVAILABLE', 'The pinned RL Gym export receipt is unavailable.');
+        const bodyDigest = createHash('sha256').update(trusted.bytes, 'utf8').digest('hex');
+        if (trusted.sha256 !== ref.receipt_sha256 || bodyDigest !== ref.receipt_sha256) {
+          throw new AppError(409, 'GYM_EXPORT_RECEIPT_HASH_MISMATCH', 'The RL Gym receipt did not match the notification digest.');
+        }
+        const receipt = GymReceipt.safeParse(JSON.parse(trusted.bytes) as unknown).data;
+        if (!receipt || receipt.export_sha256 !== ref.export_sha256 || receipt.receipt_id !== ref.receipt_id) {
+          throw new AppError(409, 'GYM_EXPORT_RECEIPT_ID_MISMATCH', 'The RL Gym receipt did not match the export and receipt IDs.');
+        }
+        return { saved, receipt, sha256: bodyDigest };
+      },
+      async ({ tx, actor, audit }, { saved, receipt, sha256 }) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gym-export-receipt:${actor.clientId}:${receipt.receipt_id}`}))`;
+        const prior = await tx.benchmarkV3ExportReceipt.findUnique({
+          where: { clientId_receiptId: { clientId: actor.clientId, receiptId: receipt.receipt_id } },
+        });
+        if (prior && (prior.exportId !== saved.id || prior.sha256 !== sha256)) {
+          throw new AppError(409, 'GYM_EXPORT_RECEIPT_ID_MISMATCH', 'This receipt ID already refers to a different digest.');
+        }
+        const row = prior ?? await tx.benchmarkV3ExportReceipt.create({
+          data: { clientId: actor.clientId, exportId: saved.id, receiptId: receipt.receipt_id, state: receipt.state, sha256, body: receipt as Prisma.InputJsonObject },
+        });
+        await audit({
+          entityType: 'BenchmarkV3Export', entityId: saved.id, action: prior ? 'benchmark.v3_export_receipt_reused' : 'benchmark.v3_export_receipt_recorded',
+          after: { exportSha256: saved.sha256, receiptId: row.receiptId, receiptSha256: row.sha256, state: row.state },
+        });
+        return { status: prior ? 200 : 201, body: { export_sha256: saved.sha256, receipt_id: row.receiptId, receipt_sha256: row.sha256, state: row.state } };
+      },
+    );
+    return reply;
+  });
+
+  async function v3ExportStatus(clientId: string, projectId: string) {
+    return db.benchmarkV3Export.findFirst({
+      where: { clientId, projectId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] } },
+    });
+  }
+
   app.get('/projects/:id/rlgym-export', { config: { access: PM }, schema: { tags: ['projects'], params: Id } }, async (req) => {
     const p = await loadProject(db, req.params.id, req.actor!);
+    if (p.template.studioRelease) {
+      const current = await v3ExportStatus(p.clientId, p.id);
+      let reason: string | null = null;
+      try {
+        await prepareV3ProjectExport(db, p, await currentRecords(db, p.clientId, p.id));
+        if (rlgym && !workspaces.includes(rlgym.workspaceFor(await projectWorkspace(db, p.id)))) {
+          reason = 'Choose a permitted RL Gym workspace on the Benchmark tab.';
+        }
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        reason = error.message;
+      }
+      const receipt = current?.receipts[0];
+      return {
+        connected: !!rlgym, rlgymProjectId: rlgymProjectId(p.id), canExport: !reason && !!rlgym,
+        reason: reason ?? (rlgym ? null : 'RL Gym is not connected.'), exported: receipt ? ['imported', 'superseding', 'unchanged'].includes(receipt.state) : false,
+        rlgymTemplate: null, tasks: [], runs: [], studioV3: true,
+        v3: current ? { export_sha256: current.sha256, state: receipt?.state ?? 'ready_for_pull', receipt_id: receipt?.receiptId ?? null, receipt_sha256: receipt?.sha256 ?? null } : null,
+      };
+    }
     const s = await exportState(req.actor!.clientId, p);
     const sent = inRlGym(s.runs);
     // A task's revision: its stored package's (S1–S8), or the version of the task envelope issued at its approval (a form
@@ -513,6 +612,33 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
 
   type ExportPrep = { projectId: string; built: BuiltExport; result: RlGymResult; workspace: string };
   app.post('/projects/:id/rlgym-exports', { config: { access: PM }, schema: { tags: ['projects'], params: Id, body: z.object({}).strict() } }, async (req, reply) => {
+    const studioProject = await db.studioTemplateRelease.findFirst({
+      where: { clientId: req.actor!.clientId, template: { projects: { some: { id: req.params.id } } } }, select: { templateId: true },
+    });
+    if (studioProject) {
+      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${req.params.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+        const project = await loadProject(tx, req.params.id, actor);
+        const compiled = await prepareV3ProjectExport(tx, project, await currentRecords(tx, actor.clientId, project.id));
+        if (!rlgym) throw new AppError(503, 'RLGYM_NOT_CONNECTED', 'RL Gym export receipt integration is unavailable.');
+        const workspace = rlgym.workspaceFor(await projectWorkspace(tx, project.id));
+        if (!workspaces.includes(workspace)) throw new AppError(409, 'WORKSPACE_NOT_ALLOWED', 'Choose a permitted RL Gym workspace on the Benchmark tab.');
+        const body = { ...compiled, workspace };
+        const sha256 = jcsSha256(body);
+        const prior = await tx.benchmarkV3Export.findUnique({
+          where: { clientId_sha256: { clientId: actor.clientId, sha256 } }, include: { receipts: { take: 1, orderBy: { createdAt: 'desc' } } },
+        });
+        const row = prior ?? await tx.benchmarkV3Export.create({
+          data: { clientId: actor.clientId, projectId: project.id, gymProjectId: rlgymProjectId(project.id), workspace, sha256, body, requestedById: actor.userId },
+        });
+        await audit({
+          entityType: 'BenchmarkV3Export', entityId: row.id, action: prior ? 'benchmark.v3_export_reused' : 'benchmark.v3_export_ready',
+          after: { projectId: project.id, sha256, workspace, taskCount: body.tasks.length },
+        });
+        return { status: prior ? 200 : 201, body: { export_sha256: sha256, state: prior?.receipts[0]?.state ?? 'ready_for_pull', tasks: body.tasks.length } };
+      });
+      return reply;
+    }
     await runCommandPrepared<ExportPrep, unknown>(
       db,
       req,

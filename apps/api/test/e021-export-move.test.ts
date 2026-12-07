@@ -44,6 +44,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let gymKey: string;
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
+  const gymReceipts = new Map<string, { bytes: string; sha256: string }>();
   const studioEvidence = new Map<string, object>();
   const studioReads: string[] = [];
   const gymVerdicts = new Map<string, unknown>();
@@ -69,6 +70,11 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       expect(init.method).toBe('GET');
       const evidence = studioEvidence.get(url);
       return { status: evidence ? 200 : 404, text: async () => JSON.stringify(evidence ?? { code: 'NOT_FOUND' }) };
+    }
+    if (init.method === 'GET' && url.endsWith('/receipt')) {
+      expect(init.headers.Authorization).toBe('Bearer test-rlgym-forge-key');
+      const result = gymReceipts.get(url);
+      return { status: result ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': result?.sha256 ?? '' }), text: async () => result?.bytes ?? '' };
     }
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url, body });
@@ -101,6 +107,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     studioReads.length = 0;
     studioEvidence.clear();
     gymVerdicts.clear();
+    gymReceipts.clear();
     gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -394,7 +401,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
   });
 
-  it('REQ-R5 REQ-I5 scopes review-only authoring and promotes the same bundle after explicit SME sign-off', async () => {
+  it('REQ-R5 REQ-I5 REQ-E5 promotes the SME-signed bundle and exchanges a pinned v3 export without a push', async () => {
     const existing = await qualifiedTemplate();
     const seedProject = await readyProject(existing.id);
     const openTask = await db.taskInstance.findFirstOrThrow({ where: { projectId: seedProject } });
@@ -461,6 +468,78 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const history = await get(admin, `/projects/${project.id}/setup/review-bindings`);
     expect(history.json().items.map((event: { state: string }) => event.state)).toEqual(['review_only', 'qualified']);
     expect(await db.benchmarkSmeSignoff.count({ where: { projectId: project.id } })).toBe(1);
+    const coverage = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'coverage_attestation', submission_version: submitted.json().version, attest: true });
+    expect(coverage.statusCode, coverage.body).toBe(201);
+    const exportPath = `/projects/${project.id}/rlgym-exports`;
+    const owner = await db.user.findFirstOrThrow({ where: { clientId, email: 'admin@test.local' } });
+    await db.project.update({ where: { id: project.id }, data: { status: 'IN_PROGRESS' } });
+    const missing = await post(admin, exportPath);
+    expect(missing.statusCode, missing.body).toBe(409);
+    expect(missing.body).toContain('project values');
+
+    const values = { reviewer_roles: ['SME'] };
+    await db.projectValuesRevision.create({ data: {
+      clientId, projectId: project.id, templateId: project.templateId, revision: 1, sha256: jcsSha256(values),
+      values, unmapped: [], requirementsSha256: jcsSha256({}), sources: [], proposerId: owner.id, proposedBy: 'admin',
+      approval: { create: { clientId, approvedById: owner.id } },
+    } });
+    const policy = { export: { project_id: project.id, library_revision: 1 }, rules: [{ rule_id: 'P-1' }] };
+    await db.policyLibraryExport.create({ data: {
+      clientId, projectId: project.id, revision: 1, exportId: randomUUID(), contentSha256: jcsSha256(policy.rules),
+      bytes: jcs(policy), bytesSha256: jcsSha256(policy), rules: 1, versions: 1, createdById: owner.id, publishedRole: 'ADMIN',
+    } });
+    const datasetBody = { case_ids: ['fixture-case'] };
+    const dataset = { alias: 'v3-test-fixture', version: 3, sha256: jcsSha256(datasetBody) };
+    await db.studioDatasetVersion.create({ data: { clientId, ...dataset, envelope: { body: datasetBody } } });
+    await db.taskInstance.update({ where: { id: task.id }, data: { input: { studio_dataset_v3: { bundle_sha256, dataset } } } });
+    const taskView = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    const accepted = await post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
+      decision: 'APPROVE', expectedVersion: taskView.expectedVersion, expectedRevision: taskView.expectedRevision, notes: 'Test fixture review',
+      checklist: Object.fromEntries(((taskView.checklist ?? []) as { key: string }[]).map((entry) => [entry.key, true])),
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.json().status).toBe('ACCEPTED');
+
+    const opened = await post(admin, exportPath);
+    expect(opened.statusCode, opened.body).toBe(201);
+    const { export_sha256 } = opened.json();
+    expect(opened.json()).toEqual({ export_sha256, state: 'ready_for_pull', tasks: 1 });
+    expect(calls).toEqual([]);
+    const readPath = `/integrations/anvil/exports/projects/${project.id}/${export_sha256}`;
+    expect((await asGym(readPath)).headers['x-adi-content-sha256']).toBe(export_sha256);
+    expect((await asGym(readPath.replace(export_sha256, '1'.repeat(64)))).statusCode).toBe(404);
+    expect((await asGym(readPath.replace(project.id, randomUUID()))).statusCode).toBe(404);
+    const frozen = await asGym(readPath);
+    const body = frozen.json();
+    expect(frozen.body).toBe(jcs(body));
+    expect(jcsSha256(body)).toBe(export_sha256);
+    expect(Object.keys(body).sort()).toEqual(['policy_library', 'project_id', 'schema_version', 'sme_signoffs', 'tasks', 'template', 'values', 'workspace']);
+    expect(body).toMatchObject({
+      project_id: project.id, template: { bundle_sha256 }, policy_library: { revision: 1, sha256: jcsSha256(policy) },
+      tasks: [{ task_id: task.id, coverage_rows: ['screening'], dataset, revision_chain: [{ revision: submitted.json().version }] }],
+    });
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: false, v3: { state: 'ready_for_pull' } });
+
+    const receipt = { export_sha256, receipt_id: 'fixture-v3-gym-receipt', state: 'imported' };
+    const notification = { export_sha256, receipt_id: receipt.receipt_id, receipt_sha256: jcsSha256(receipt) };
+    const notify = (payload: object) => app.inject({
+      method: 'POST', url: '/api/v1/integrations/rl-gym/export-receipts', headers: { authorization: `Bearer ${gymKey}` }, payload,
+    });
+    const receiptURL = `${RLGYM}/api/v1/workspaces/adi-labs-research/projects/${rlgymProjectId(project.id)}/exports/${export_sha256}/receipt`;
+    expect((await notify({ ...notification, state: 'imported' })).statusCode).toBe(400);
+    gymReceipts.set(receiptURL, { bytes: jcs({ ...receipt, state: 'unchanged' }), sha256: notification.receipt_sha256 });
+    expect((await notify(notification)).statusCode).toBe(409);
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: false, v3: { state: 'ready_for_pull' } });
+
+    gymReceipts.set(receiptURL, { bytes: jcs(receipt), sha256: notification.receipt_sha256 });
+    const imported = await notify(notification);
+    expect(imported.statusCode, imported.body).toBe(201);
+    expect(imported.json()).toMatchObject({ ...notification, state: 'imported' });
+    gymReceipts.clear();
+    expect((await notify(notification)).json()).toEqual(imported.json());
+    expect(await db.benchmarkV3ExportReceipt.count({ where: { clientId } })).toBe(1);
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: true, v3: { state: 'imported', receipt_sha256: notification.receipt_sha256 } });
+
   });
 
   it('REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins', async () => {

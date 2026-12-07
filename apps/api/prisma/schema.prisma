@@ -3437,6 +3437,40 @@ model BenchmarkPilotEvidence {
   @@index([clientId, projectId, sequence])
 }
 
+/// Canonical Authoring v3 task packages consumed by RL Gym by content hash.
+model BenchmarkV3Export {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  gymProjectId  String   @map("gym_project_id")
+  workspace     String
+  sha256        String
+  body          Json
+  requestedById String   @map("requested_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  receipts BenchmarkV3ExportReceipt[]
+
+  @@unique([clientId, sha256])
+  @@index([projectId, createdAt])
+}
+
+model BenchmarkV3ExportReceipt {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  exportId    String   @map("export_id") @db.Uuid
+  receiptId   String   @map("receipt_id")
+  sha256      String
+  state       String
+  body        Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  export BenchmarkV3Export @relation(fields: [exportId], references: [id])
+
+  @@unique([clientId, receiptId])
+  @@index([exportId, createdAt])
+}
+
 model RlGymProjectExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid

@@ -497,7 +497,10 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
           });
           await tx.taskInstance.update({
             where: { id: task.id },
-            data: { status: 'SUBMITTED', submittedAt: new Date(), revision: { increment: 1 }, checks: receipt },
+            data: {
+              status: 'SUBMITTED', submittedAt: new Date(), revision: { increment: 1 }, checks: receipt,
+              reviewStage: !scope.reviewOnly && task.project.reviewRoute === 'SME_EXPERT_PM' ? 'EXPERT_REVIEW' : null,
+            },
           });
           await audit({
             entityType: 'TaskInstance', entityId: task.id, action: 'task.studio_procedure_submitted',

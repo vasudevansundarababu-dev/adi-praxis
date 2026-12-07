@@ -13,7 +13,7 @@ import type { CandidateActor } from '../auth/actor';
 import { isArchived } from '../benchmark-v3/archive';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { studioTaskScope } from '../benchmark-v3/task-scope';
-import { StudioTaskDraft, StudioTaskPatch, StudioCommonProposal, studioAuthoringView, studioCompileResult, studioDraftProblems, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
+import { StudioTaskDraft, StudioTaskPatch, StudioTaskSubmission, StudioCommonProposal, studioAuthoringView, studioCompileResult, studioDraftProblems, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared } from '../platform/command';
@@ -219,10 +219,22 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       const scope = await studioContext(db, t, req.candidate!);
       const fetched = studioAuthoring ? studioAuthoringView(await studioAuthoring.view(scope.pin.bundleSha256)) : null;
       const releaseView = fetched?.bundle_sha256 === scope.pin.bundleSha256 ? fetched : null;
+      const latest = ['SUBMITTED', 'ACCEPTED'].includes(t.status) ? await db.taskSubmission.findFirst({
+        where: { clientId: t.clientId, taskInstanceId: t.id },
+        orderBy: { version: 'desc' },
+        select: { id: true, version: true, output: true },
+      }) : null;
+      const pinned = latest && StudioTaskSubmission.safeParse(latest.output).data?.bundle_sha256 === scope.pin.bundleSha256 ? latest : null;
+      const signed = pinned ? await db.benchmarkSmeSignoff.findMany({
+        where: { clientId: t.clientId, submissionId: pinned.id, signerSmeUserId: req.candidate!.smeUserId, bundleSha256: scope.pin.bundleSha256 },
+        select: { scope: true },
+      }) : [];
       return {
         ...taskSummary(t), projectId: t.projectId, projectName: t.project.name, studioV3: true,
         readOnly: scope.readOnly || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
         authConsent: chatOf(t).consent?.version === AUTHORSHIP_VERSION,
+        submissionVersion: pinned?.version ?? null,
+        signedScopes: signed.map((row) => row.scope).filter((scope) => scope === 'procedure' || scope === 'coverage_attestation'),
         studio: { key: scope.pin.templateKey, version: scope.pin.templateVersion, bundle_sha256: scope.pin.bundleSha256, review_only: scope.reviewOnly, releaseView },
         output: t.quarantinedAt ? null : StudioTaskPatch.safeParse(t.output).data ?? null,
       };

@@ -440,6 +440,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(submitted.statusCode, submitted.body).toBe(200);
     const signed = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'procedure', submission_version: submitted.json().version, attest: true });
     expect(signed.statusCode, signed.body).toBe(201);
+    expect((await get(sme.cookie, path)).json()).toMatchObject({ submissionVersion: submitted.json().version, signedScopes: ['procedure'] });
 
     const integrationPost = (url: string, payload: object) =>
       app.inject({ method: 'POST', url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload });

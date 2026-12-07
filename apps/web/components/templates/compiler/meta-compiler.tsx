@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  BLUEPRINT_SECTIONS,
   sectionProblems,
   type AnvilDefinitionDto,
   type BlueprintResponse,
@@ -42,9 +41,6 @@ type Dialog =
   | null;
 
 /** Generate → needs 6/6 valid sections and no unsaved changes (S2-17). */
-export function canGenerate(validCount: number, dirty: boolean) {
-  return validCount === BLUEPRINT_SECTIONS.length && !dirty;
-}
 
 /** Screen 2: Tier-1 Admin Meta-Compiler (S2-01 to S2-18). */
 export function MetaCompiler({ initial, template, switcher, presets, jobDescriptions, factoryId, draftId, anvil = null }: MetaCompilerProps) {

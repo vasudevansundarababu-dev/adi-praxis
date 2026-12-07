@@ -189,7 +189,15 @@ export const rlRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) =
     return reply;
   });
 
-  // Failure reason codes: seeded, Admin-editable.
+  app.get('/benchmark/failure-reason-codes', { config: { access: REVIEW }, schema: { tags: ['rl'] } }, async () => ({
+    items: await db.failureReasonCode.findMany({
+      where: { clientId: null, active: true },
+      orderBy: { category: 'asc' },
+      select: { code: true, category: true, label: true },
+    }),
+  }));
+
+  // Legacy failure reason codes belong to a client and remain Admin-editable for archived reviews.
   app.get('/failure-reason-codes', { config: { access: REVIEW }, schema: { tags: ['rl'] } }, async (req) => ({
     items: (await db.failureReasonCode.findMany({ where: { clientId: req.actor!.clientId }, orderBy: { code: 'asc' } })).map((c) => ({ id: c.id, code: c.code, label: c.label, active: c.active })),
   }));

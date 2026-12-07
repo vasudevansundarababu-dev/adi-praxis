@@ -829,10 +829,10 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         // a column; without the id grant every insert that references it fails on Cloud SQL (QA, 14 Nov 2026:
         // ExtractionJob -> PolicyDocumentVersion). The local superuser hides this, so check the grant itself.
         const referenced = await db.$queryRaw<{ t: string }[]>`SELECT DISTINCT c.relname AS t FROM pg_constraint k JOIN pg_class c ON c.oid = k.confrelid WHERE k.contype = 'f' AND c.relname = ANY(${tables})`;
-        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'PolicyDocumentVersion', 'RunReviewBatch', 'SelectionDecision', 'StudioDatasetVersion']);
+        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'BenchmarkV3Export', 'PolicyDocumentVersion', 'ProjectValuesRevision', 'RunReviewBatch', 'SelectionDecision', 'StudioDatasetVersion', 'StudioTemplateRelease']);
         for (const { t } of referenced) {
           const cols = await db.$queryRaw<{ c: string }[]>`SELECT column_name AS c FROM information_schema.column_privileges WHERE table_name = ${t} AND privilege_type = 'UPDATE'`;
-          expect(cols.map((x) => x.c), t).toEqual(['id']);
+          expect(cols.map((x) => x.c), t).toEqual([t === 'StudioTemplateRelease' ? 'template_id' : 'id']);
         }
       });
 

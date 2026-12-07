@@ -13,8 +13,12 @@ import { TutorialVideoPanel } from '@/components/templates/tutorial-video-panel'
 import { apiGet, getCurrentUser } from '@/lib/api';
 import { mcServer } from '@/lib/mc/server';
 
+const TEMPLATE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
-  const { data } = await mcServer.template((await params).id);
+  const { id } = await params;
+  if (!TEMPLATE_ID.test(id)) notFound();
+  const { data } = await mcServer.template(id);
   return { title: data ? `${data.workflowName} v${data.version}` : 'Template' };
 }
 
@@ -45,6 +49,7 @@ function DetailsUnavailable({ status, templateId, isAdmin }: { status: number; t
 /** Screen 2 for Admins (PRD §5.2); read-only blueprint summary for PMs (S1-15). */
 export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!TEMPLATE_ID.test(id)) notFound();
   const user = (await getCurrentUser())!;
   const isAdmin = user.roles.includes('ADMIN');
   const [{ data: t, status: templateStatus }, { data: bp, status: detailsStatus }, { data: anvil }, { data: benchmark }] = await Promise.all([mcServer.template(id), mcServer.blueprint(id), apiGet<AnvilReadiness>(`/templates/${id}/anvil`), apiGet<TemplateBenchmarkDto>(`/templates/${id}/benchmark`)]);

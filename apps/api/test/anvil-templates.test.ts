@@ -86,8 +86,9 @@ describe('Praxis template API for Anvil', () => {
   const anvil = (method: 'GET' | 'POST', url: string, payload?: object, key = anvilKey, extra: Record<string, string> = {}) =>
     app.inject({ method, url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? idem() : {}), ...extra }, ...(payload ? { payload } : {}) });
 
-  function releaseFixture(backlink?: string) {
-    const template = { key: 'kyc-k1', version: 7, sha256: jcsSha256({ key: 'kyc-k1', version: 7 }) };
+  function releaseFixture(backlink?: string, version = 7) {
+    const identity = { key: 'kyc-k1', version };
+    const template = { ...identity, sha256: jcsSha256(identity) };
     const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
     const bundle_sha256 = jcsSha256(unsigned);
     const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: backlink ?? bundle_sha256 };
@@ -151,6 +152,55 @@ describe('Praxis template API for Anvil', () => {
     expect(mismatch.statusCode, mismatch.body).toBe(422);
     expect(mismatch.json().error).toBe('STUDIO_PROTOCOL_MISMATCH');
     expect(await db.studioTemplateRelease.count({ where: { clientId } })).toBe(0);
+  });
+
+  it('REQ-R2 REQ-E5 pins a qualified release and audits a same-project rebind', async () => {
+    async function register(version: number) {
+      const { ref, template } = releaseFixture(undefined, version);
+      const created = await anvil('POST', '/proposals', ref);
+      expect(created.statusCode, created.body).toBe(201);
+      const proposal = created.json().data;
+      return {
+        pin: { key: template.key, version, bundle_sha256: ref.bundle_sha256 },
+        id: proposal.template_version_id,
+        qualification: {
+          template_id: proposal.template_id, version: proposal.version, template_version_hash: template.sha256,
+          status: 'QUALIFIED', receipt_id: `fixture-release-${version}`, receipt: { bundle_sha256: ref.bundle_sha256 },
+        },
+      };
+    }
+    const staff = (method: 'POST' | 'PATCH' | 'GET', path: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1${path}`, headers: { cookie: admin, ...idem() }, ...(payload ? { payload } : {}) });
+    const initial = await register(7);
+    const before = await staff('POST', '/projects', { name: 'Pinned KYC', template: initial.pin });
+    expect(before.statusCode, before.body).toBe(409);
+    expect(before.json().error).toBe('STUDIO_TEMPLATE_NOT_QUALIFIED');
+    expect((await anvil('POST', '/qualifications', initial.qualification)).statusCode).toBe(201);
+    const wrong = await staff('POST', '/projects', { name: 'Pinned KYC', template: { ...initial.pin, bundle_sha256: '0'.repeat(64) } });
+    expect(wrong.json().error).toBe('STUDIO_TEMPLATE_PIN_MISMATCH');
+
+    const made = await staff('POST', '/projects', {
+      name: 'Pinned KYC', template_key: initial.pin.key, template_version: initial.pin.version, bundle_sha256: initial.pin.bundle_sha256,
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json().id;
+    expect(made.json().template).toEqual({ ...initial.pin, version: '7' });
+    const next = await register(8);
+    expect((await anvil('POST', '/qualifications', next.qualification)).statusCode).toBe(201);
+
+    const change = `/projects/${id}/setup/move`;
+    const noReason = await staff('POST', change, { template: next.pin });
+    expect(noReason.statusCode, noReason.body).toBe(400);
+    const patch = await staff('PATCH', `/projects/${id}`, { templateId: next.id });
+    expect(patch.json().error).toBe('USE_PROJECT_REBIND');
+    const move = await staff('POST', change, { template: next.pin, reason: 'Adopt the revised procedure.' });
+    expect(move.statusCode, move.body).toBe(200);
+    expect(move.json()).toEqual({ id, moved: true, template: { ...next.pin, version: '8' } });
+    expect((await staff('GET', `/projects/${id}`)).json().templateId).toBe(next.id);
+    expect(await db.project.count({ where: { clientId, name: 'Pinned KYC' } })).toBe(1);
+    const recorded = await db.auditEvent.findFirstOrThrow({ where: { clientId, entityId: id, action: 'project.studio_template_rebound' } });
+    expect(recorded.after).toMatchObject({ template: { ...next.pin, version: '8' }, reason: 'Adopt the revised procedure.' });
+    expect(recorded.before).toMatchObject({ template: { ...initial.pin, version: '7' } });
   });
 
   it('an ANVIL key expires (default 30 days); other keys, sessions, expired and revoked keys are refused', async () => {

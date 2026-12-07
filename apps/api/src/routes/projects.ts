@@ -1,4 +1,4 @@
-import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, Template, User } from '@prisma/client';
+import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, StudioTemplateRelease, Template, User } from '@prisma/client';
 import {
   ENABLED_REVIEW_ROUTES,
   REVIEW_ROUTE_LABELS,
@@ -7,6 +7,8 @@ import {
   computeProjectFigures,
   CoverageQuotas,
   CreateProjectRequest,
+  StudioProjectPin,
+  studioProjectPinFromFields,
   DEFAULT_MAX_TASK_COUNT,
   ProjectDto,
   submitProblems,
@@ -29,15 +31,17 @@ import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/pagi
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { anvilReadiness } from './anvil-templates';
 
 type ProjectFull = Project & {
-  template: Template & { domain: Domain };
+  template: Template & { domain: Domain; studioRelease: StudioTemplateRelease | null };
   jdSnapshot: JobDescriptionSnapshot | null;
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
 };
 
-const INCLUDE = { template: { include: { domain: true } }, owner: true, jdSnapshot: true, demographicFilters: { orderBy: { createdAt: 'asc' } } } as const;
+const INCLUDE = { template: { include: { domain: true, studioRelease: true } }, owner: true, jdSnapshot: true, demographicFilters: { orderBy: { createdAt: 'asc' } } } as const;
 
 const isoDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const toDate = (s: string | null | undefined) => (s === undefined ? undefined : s === null ? null : new Date(`${s}T00:00:00Z`));
@@ -59,6 +63,7 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     ownerName: p.owner.name,
     templateId: p.templateId,
     templateVersion: p.templateVersion,
+    ...(p.template.studioRelease ? { template: releaseProjectPin(p.template.studioRelease) } : {}),
     workflowName: p.template.workflowName,
     domainName: p.template.domain.name,
     authoringExperience: p.authoringExperience,
@@ -109,8 +114,30 @@ async function isOfferable(tx: Db | Tx, t: Template & { domain: Domain }) {
 async function offerableTemplate(tx: Tx, id: string, clientId: string) {
   const t = await tx.template.findFirst({ where: { id, clientId }, include: { domain: true } });
   if (t) requireUnarchived(t);
+  if (t && isStudioTemplateV3(t)) throw new AppError(409, 'STUDIO_TEMPLATE_PIN_REQUIRED', 'Choose a qualified Studio template version by key, version and bundle hash.');
   if (!t || !(await isOfferable(tx, t))) throw badRequest('Choose a published template (only the latest version of each workflow can be used)');
   return t;
+}
+
+export function releaseProjectPin(pin: StudioTemplateRelease): StudioProjectPin {
+  return { key: pin.templateKey, version: pin.templateVersion, bundle_sha256: pin.bundleSha256 };
+}
+
+export async function qualifiedStudioProjectTemplate(tx: Db | Tx, clientId: string, pin: StudioProjectPin) {
+  const release = await tx.studioTemplateRelease.findUnique({
+    where: { clientId_templateKey_templateVersion: { clientId, templateKey: pin.key, templateVersion: String(pin.version) } },
+    include: { template: { include: { domain: true } } },
+  });
+  if (!release || release.bundleSha256 !== pin.bundle_sha256) {
+    throw new AppError(409, 'STUDIO_TEMPLATE_PIN_MISMATCH', 'Choose an exact Studio release by template key, version and bundle hash.');
+  }
+  const template = release.template;
+  requireUnarchived(template);
+  const ready = await anvilReadiness(tx, template);
+  if (template.domain.status !== 'ACTIVE' || !ready.anvilReady || ready.versionHash !== release.templateSha256) {
+    throw new AppError(409, 'STUDIO_TEMPLATE_NOT_QUALIFIED', 'The Studio release needs a current qualification for its exact hash.');
+  }
+  return release;
 }
 
 async function assertJd(tx: Tx, id: string | null | undefined, clientId: string) {
@@ -215,11 +242,19 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
     { config: { access: ['PM', 'ADMIN'] }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
+        const input = req.body;
+        const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
+        if ('client' in input && input.client && input.client !== actor.clientId) {
+          const client = await tx.client.findUniqueOrThrow({ where: { id: actor.clientId }, select: { name: true } });
+          if (input.client !== client.name) throw notFound('Project client not found');
+        }
+        const release = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : null;
+        const t = 'templateId' in input ? await offerableTemplate(tx, input.templateId, actor.clientId) : release!.template;
         await assertUniqueName(tx, actor.clientId, req.body.name);
         await assertJd(tx, req.body.jobDescriptionId, actor.clientId);
         const taskMode = req.body.taskMode ?? (t.taskModes.includes('AUTHORING') ? 'AUTHORING' : t.taskModes[0]!);
-        if (taskMode === 'AUTHORING' && !req.body.authoringExperience) throw new AppError(400, 'AUTHORING_EXPERIENCE_REQUIRED', 'Choose Classic, Chatbot or Both before creating an authoring project.');
+        const authoringExperience = req.body.authoringExperience ?? (release ? 'CLASSIC' : undefined);
+        if (taskMode === 'AUTHORING' && !authoringExperience) throw new AppError(400, 'AUTHORING_EXPERIENCE_REQUIRED', 'Choose Classic, Chatbot or Both before creating an authoring project.');
         assertReviewRouteEnabled(req.body.reviewRoute);
         if (!t.taskModes.includes(taskMode)) throw badRequest(`This template does not allow ${taskMode.toLowerCase()} projects`);
 
@@ -238,6 +273,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
             jdGenerated: req.body.jdGenerated ?? !req.body.jobDescriptionId,
             ...(scalarData(req.body) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
             taskMode,
+            authoringExperience,
             clientId: actor.clientId,
             ownerId: actor.userId,
             templateId: t.id,
@@ -251,7 +287,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
         await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);
-        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly } });
+        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, template: body.template, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly } });
         return { status: 201, body };
       });
       return reply;
@@ -278,6 +314,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
         if (req.body.authoringExperience && req.body.authoringExperience !== before.authoringExperience && await tx.taskInstance.count({where:{projectId:before.id}})) throw new AppError(409,'AUTHORING_CONFIGURATION_FROZEN','Authoring experience cannot change after tasks are assigned.');
         const data = scalarData(req.body);
         if (req.body.templateId !== undefined && req.body.templateId !== before.templateId) {
+          if (before.template.studioRelease) throw new AppError(409, 'USE_PROJECT_REBIND', 'Rebind this project from its Setup page to change the Studio release.');
           const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
           data.templateId = t.id;
           data.templateVersion = t.version;

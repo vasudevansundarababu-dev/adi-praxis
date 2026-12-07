@@ -3,7 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { DESIGN_PARTS, MAX_SOPS_PER_FILE, NO_SOPS_FOUND, SOP_ID, projectSectionsOf, readDesignSetup, sectionOf, sopChoiceProblems, sopSections, splitSops, type DesignPart, type SectionKind } from '@praxis/shared';
+import { DESIGN_PARTS, MAX_SOPS_PER_FILE, NO_SOPS_FOUND, SOP_ID, StudioProjectPin, StudioProjectPinFields, studioProjectPinFromFields, projectSectionsOf, readDesignSetup, sectionOf, sopChoiceProblems, sopSections, splitSops, type DesignPart, type SectionKind } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
 import { confirmedRegulations } from '../projects/task-context';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
@@ -17,6 +17,8 @@ import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader'
 import { addDocumentVersion } from '../policy/documents';
 import { environmentFamilyOf, OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
 import { moveProjectV2, moveStateV2 } from '../projects/move-v2';
+import { syncGeneratedJds } from '../projects/generated-jd';
+import { qualifiedStudioProjectTemplate, releaseProjectPin } from './projects';
 import { regulationTextProblems, saveProfileVersion, saveSectionVersion } from '../projects/setup-save';
 import { applyDesignImport, designProvenance, planDesignImport, publicParts, sopsTextNeeded } from '../projects/design-import';
 
@@ -28,6 +30,12 @@ import { applyDesignImport, designProvenance, planDesignImport, publicParts, sop
  *   and the SOP library (kind "sop": documents with libraryKind "sop", approved, published with the rules).
  */
 const ProjectParams = z.object({ projectId: z.string().uuid() });
+const MoveReason = z.string().trim().min(1).max(2000);
+const MoveRequest = z.union([
+  z.object({ template: StudioProjectPin, reason: MoveReason }).strict(),
+  StudioProjectPinFields.extend({ reason: MoveReason }).strict(),
+  z.object({ toTemplateId: z.string().uuid() }).strict(),
+]);
 const KeyParam = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(60);
 const perSession = (max: number) => ({ max, timeWindow: '1 minute', keyGenerator: (req: FastifyRequest) => req.cookies?.praxis_session ?? req.ip });
 const role = (actor: Actor) => (isAdmin(actor) ? 'ADMIN' : 'PM');
@@ -79,17 +87,51 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   // ───────── Move to the newer version (E-021 §3.5, by section key and kind; PM or Admin) ─────────
   app.get('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
+    const pin = await db.studioTemplateRelease.findUnique({ where: { templateId: p.templateId } });
+    if (pin) {
+      const targets = await db.studioTemplateRelease.findMany({
+        where: { clientId: p.clientId, templateKey: pin.templateKey, templateId: { not: pin.templateId }, template: { status: 'PUBLISHED' } },
+        orderBy: { template: { version: 'desc' } },
+      });
+      return { template: releaseProjectPin(pin), targets: targets.map(releaseProjectPin) };
+    }
     const state = await moveStateV2(db, p);
     if (!state) throw new AppError(409, 'NOT_A_SECTIONS_TEMPLATE', 'This project’s template has the fixed S1–S8 form.');
     return state;
   });
 
-  app.post('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: z.object({ toTemplateId: z.string().uuid() }).strict() } }, async (req, reply) => {
-    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
-      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
-      const r = await moveProjectV2(tx, p, req.body.toTemplateId, actor.userId, audit);
-      return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, resubmitted: r.resubmitted, sentBack: r.sentBack, changes: r.changes } };
+  app.post('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: MoveRequest } }, async (req, reply) => {
+    await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
+      const before = await policyProject(tx, actor, req.params.projectId);
+      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${before.id}::uuid FOR UPDATE`;
+      const p = await policyProject(tx, actor, before.id);
+      const current = await tx.studioTemplateRelease.findUnique({ where: { templateId: p.templateId } });
+      if ('toTemplateId' in req.body) {
+        if (current) throw new AppError(409, 'USE_PROJECT_REBIND', 'A Studio rebind needs the template key, version, bundle hash and a reason.');
+        const r = await moveProjectV2(tx, p, req.body.toTemplateId, actor.userId, audit);
+        return { status: 200, body: { moved: true, to: r.successor, carried: r.carried, resubmitted: r.resubmitted, sentBack: r.sentBack, changes: r.changes } };
+      }
+      if (!current) throw new AppError(409, 'NOT_A_STUDIO_PROJECT', 'Only a project bound to a Studio release can use this rebind.');
+      const requested = 'template' in req.body ? req.body.template : studioProjectPinFromFields(req.body);
+      if (requested.key !== current.templateKey) {
+        throw new AppError(409, 'STUDIO_TEMPLATE_KEY_MISMATCH', 'Choose another version of the project’s template key.');
+      }
+      const release = await qualifiedStudioProjectTemplate(tx, actor.clientId, requested);
+      const moved = release.templateId !== current.templateId;
+      if (moved) {
+        await tx.project.update({
+          where: { id: p.id },
+          data: { templateId: release.templateId, templateVersion: release.template.version },
+        });
+        await syncGeneratedJds(tx, p.id, audit, { templateChanged: true });
+      }
+      const template = releaseProjectPin(release);
+      await audit({
+        entityType: 'Project', entityId: p.id, action: moved ? 'project.studio_template_rebound' : 'project.studio_template_rebind_unchanged',
+        before: { template: releaseProjectPin(current) },
+        after: { template, reason: req.body.reason },
+      });
+      return { status: 200, body: { id: p.id, moved, template } };
     });
     return reply;
   });

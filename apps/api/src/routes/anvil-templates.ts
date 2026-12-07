@@ -10,7 +10,8 @@ import type { AuditInput } from '../platform/audit';
 import { runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
 import { isStudioReleaseReference, storeStudioRelease, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
 import { studioTemplateV3Of } from '../benchmark-v3/studio-template';
-import { promoteSignedReviewBindings } from '../benchmark-v3/project-review-binding';
+import { DatasetBindingRequest, datasetBindingDto, verifyDeliveredDataset, verifyReleaseDataset } from '../benchmark-v3/project-dataset-binding';
+import { projectBindingOf, promoteSignedReviewBindings } from '../benchmark-v3/project-review-binding';
 import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
@@ -411,6 +412,60 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
       }
       return { status: 201, body: envelope(req.id, { qualification_id: q.id, template_id: body.version !== undefined ? t.lineageId : t.id, ...(body.version !== undefined ? { version: t.version, template_version_id: t.id } : {}), template_version_hash: hash, status: q.status, recorded_at: q.createdAt.toISOString() }) };
     }));
+    return reply;
+  });
+
+  app.post('/integrations/anvil/templates/qualifications/dataset-bindings', {
+    config: { access: ANVIL }, schema: { tags: ['anvil'], body: DatasetBindingRequest },
+  }, async (req, reply) => {
+    const request = req.body;
+    const { clientId } = client(req);
+
+    async function qualifiedScope(tx: Db | Tx) {
+      const project = await tx.project.findFirst({
+        where: { id: request.project_id, clientId, templateId: request.template_version_id },
+      });
+      const release = await tx.studioTemplateRelease.findFirst({
+        where: { templateId: request.template_version_id, clientId, bundleSha256: request.bundle_sha256 },
+        include: { template: true },
+      });
+      if (!project || !release) throw notFound('Qualified project template binding not found');
+      const mode = await projectBindingOf(tx, project.id, clientId);
+      if (mode?.state === 'review_only' || !(await anvilReadiness(tx, release.template)).anvilReady) {
+        throw new AppError(409, 'STUDIO_DATASET_QUALIFICATION_REQUIRED', 'Qualify the exact project template before binding its dataset.');
+      }
+      return release;
+    }
+
+    await asContract(() => runStaffOrServiceCommandPrepared(
+      db, req, reply,
+      async () => verifyReleaseDataset(studio, request, await qualifiedScope(db)),
+      async ({ tx, audit }, verified) => {
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${request.project_id}::uuid AND client_id = ${clientId}::uuid FOR UPDATE`;
+        await qualifiedScope(tx);
+        await verifyDeliveredDataset(tx, clientId, verified.dataset);
+        const existing = await tx.projectStudioDatasetBinding.findUnique({
+          where: { projectId_templateId: { projectId: request.project_id, templateId: request.template_version_id } },
+        });
+        if (existing) {
+          if (existing.clientId !== clientId || existing.canonicalDigest !== verified.canonical_digest) {
+            throw new AppError(409, 'STUDIO_DATASET_BINDING_FROZEN', 'This exact project/template already has a different dataset pin.');
+          }
+          await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: existing.id, action: 'studio.dataset_binding_reused', after: datasetBindingDto(existing) });
+          return { status: 200, body: datasetBindingDto(existing) };
+        }
+        const saved = await tx.projectStudioDatasetBinding.create({ data: {
+          clientId, projectId: request.project_id, templateId: request.template_version_id,
+          releaseSha256: verified.release_sha256, bundleSha256: verified.bundle_sha256,
+          templateRevisionId: verified.template_revision.revision_id, templateKey: verified.template_revision.template_key,
+          templateSpecSha256: verified.template_revision.spec_sha256, datasetAlias: verified.dataset.alias,
+          datasetVersion: verified.dataset.version, datasetSha256: verified.dataset.sha256, canonicalDigest: verified.canonical_digest,
+        } });
+        const result = datasetBindingDto(saved);
+        await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: saved.id, action: 'studio.dataset_binding_saved', after: result });
+        return { status: 201, body: result };
+      },
+    ));
     return reply;
   });
 

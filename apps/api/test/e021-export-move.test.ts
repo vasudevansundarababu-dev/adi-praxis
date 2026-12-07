@@ -410,7 +410,8 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
   });
 
-  it('REQ-R5 REQ-I5 REQ-E5 REQ-B3 promotes the SME-signed bundle and exchanges a pinned v3 export without a push', async () => {
+  it.each(['aml-uc1', 'aml-uc2', 'aml-uc3', 'aml-uc4', 'kyc-k1', 'kyc-k2', 'kyc-k3', 'kyc-k4'])(
+  'REQ-R5 REQ-I5 REQ-E5 REQ-B3 %s binds the qualified Studio dataset through the ordinary task and export flow', async (family) => {
     const existing = await qualifiedTemplate();
     const seedProject = await readyProject(existing.id);
     const openTask = await db.taskInstance.findFirstOrThrow({ where: { projectId: seedProject } });
@@ -419,7 +420,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await assign(seedProject, person.id, openTask.id)).statusCode).toBe(200);
     const sme = await signIn(email);
 
-    const template = { key: 'aml-uc2', version: 3, sha256: jcsSha256({ fixture: 'v3-spec' }) };
+    const template = { key: family, version: 3, sha256: jcsSha256({ fixture: 'v3-spec', family }) };
     const unsigned = { template, compiler_version: 'fixture', release_gate_results: [] };
     const bundle_sha256 = jcsSha256(unsigned);
     const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: bundle_sha256 };
@@ -516,17 +517,61 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       clientId, projectId: project.id, revision: 1, exportId: randomUUID(), contentSha256: jcsSha256(policy.rules),
       bytes: jcs(policy), bytesSha256: jcsSha256(policy), rules: 1, versions: 1, createdById: owner.id, publishedRole: 'ADMIN',
     } });
-    const datasetBody = { case_ids: ['fixture-case'] };
-    const dataset = { alias: 'v3-test-fixture', version: 3, sha256: jcsSha256(datasetBody) };
-    await db.studioDatasetVersion.create({ data: { clientId, ...dataset, envelope: { body: datasetBody } } });
-    await db.taskInstance.update({ where: { id: task.id }, data: { input: { studio_dataset_v3: { bundle_sha256, dataset } } } });
+    const datasetBody = { case_ids: [`${family}-fixture-case`] };
+    const dataset = { alias: `v3-test-fixture-${family}`, version: 3, sha256: jcsSha256(datasetBody) };
+    const delivered = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions',
+      headers: { authorization: `Bearer ${gymKey}`, ...idem() },
+      payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', id: dataset.alias, version: String(dataset.version),
+        sha256: dataset.sha256, owner_app: 'studio', approval: { state: 'approved' }, body: datasetBody },
+    });
+    expect(delivered.statusCode, delivered.body).toBe(201);
+
+    const release_sha256 = jcsSha256({ bundle_sha256, fixture: 'qualified studio release' });
+    const sourcePath = `${STUDIO}/api/v1/releases/${release_sha256}/dataset-ref`;
+    const bindingRequest = { project_id: project.id, template_version_id: project.templateId, bundle_sha256, release_sha256 };
+    const bind = () => integrationPost('/qualifications/dataset-bindings', bindingRequest);
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_REF_MISSING');
+
+    const required = { bundle_sha256, release_sha256,
+      template_revision: { revision_id: randomUUID(), template_key: family, spec_sha256: template.sha256 }, dataset };
+    const differentBundle = { ...required, bundle_sha256: 'd'.repeat(64) };
+    studioEvidence.set(sourcePath, { ...differentBundle, canonical_digest: jcsSha256(differentBundle) });
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_REF_MISMATCH');
+    const wrong = { ...required, dataset: { ...dataset, sha256: 'e'.repeat(64) } };
+    studioEvidence.set(sourcePath, { ...wrong, canonical_digest: jcsSha256(wrong) });
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_HASH_MISMATCH');
+    expect(await db.projectStudioDatasetBinding.count({ where: { projectId: project.id } })).toBe(0);
+
+    const taskList = await get(admin, `/projects/${project.id}/tasks`);
+    expect(taskList.statusCode, taskList.body).toBe(200);
+    expect(taskList.json().items).toEqual(expect.arrayContaining([expect.objectContaining({ id: task.id })]));
     const taskView = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
-    const accepted = await post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
+    const decide = () => post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
       decision: 'APPROVE', expectedVersion: taskView.expectedVersion, expectedRevision: taskView.expectedRevision, notes: 'Test fixture review',
       checklist: Object.fromEntries(((taskView.checklist ?? []) as { key: string }[]).map((entry) => [entry.key, true])),
     });
+    const refused = await decide();
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().error).toBe('STUDIO_DATASET_BINDING_REQUIRED');
+    expect(await db.approvedTaskRecord.count({ where: { taskInstanceId: task.id } })).toBe(0);
+
+    const proof = { ...required, canonical_digest: jcsSha256(required) };
+    studioEvidence.set(sourcePath, proof);
+    const binding = await bind();
+    expect(binding.statusCode, binding.body).toBe(201);
+    expect(binding.json()).toMatchObject({ ...bindingRequest, ...proof });
+    expect((await bind()).statusCode).toBe(200);
+    expect(await db.projectStudioDatasetBinding.count({ where: { projectId: project.id } })).toBe(1);
+    await expect(db.projectStudioDatasetBinding.update({ where: { id: binding.json().binding_id },
+      data: { datasetSha256: 'f'.repeat(64) },
+    })).rejects.toThrow(/append.only|permission denied/i);
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: task.id } })).input).not.toHaveProperty('studio_dataset_v3');
+    const accepted = await decide();
     expect(accepted.statusCode, accepted.body).toBe(200);
     expect(accepted.json().status).toBe('ACCEPTED');
+    const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: task.id } });
+    const frozenCoverage = await db.benchmarkCoverageApproval.findUniqueOrThrow({ where: { recordId_clientId: { recordId: record.id, clientId } } });
+    expect(frozenCoverage.content).toMatchObject({ bundle_sha256, dataset, coverage_rows_sha256: coverageSha256 });
     const draftRead = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
     expect(draftRead).toMatchObject({ studioV3: true, canCorrect: false, versions: [{ version: submitted.json().version }] });
     expect(draftRead.checklist.map((row: { key: string }) => row.key)).toEqual(['procedureUnderPolicy', 'humanReviewIdentified', 'coverageSupported']);

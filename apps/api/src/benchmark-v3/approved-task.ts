@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Tx } from '../db';
 import { AppError } from '../lib/errors';
+import { DatasetRef, taskDatasetBinding } from './project-dataset-binding';
 import { projectBindingOf } from './project-review-binding';
 import { StudioTaskSubmission, StudioValidationReceipt } from './task-draft';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
-const Dataset = z.object({ alias: z.string().min(1), version: z.number().int().positive(), sha256: Hash }).strict();
 export const StudioCoverageApproval = z.object({
   schema_id: z.literal('adi.forge.benchmark-coverage.v3'),
   project_id: z.string().uuid(),
@@ -16,7 +16,7 @@ export const StudioCoverageApproval = z.object({
   submission_version: z.number().int().positive(),
   coverage_rows_sha256: Hash,
   coverage_rows: z.array(z.string().min(1)).min(1),
-  dataset: Dataset,
+  dataset: DatasetRef,
 }).strict();
 
 type ApprovalTask = { id: string; clientId: string; projectId: string; output: unknown; project: { templateId: string } };
@@ -39,12 +39,10 @@ export async function studioApprovalSubmission(tx: Tx, task: ApprovalTask) {
 
 export async function freezeStudioCoverage(tx: Tx, record: ApprovedTaskRecord, submission: TaskSubmission) {
   const exported = StudioTaskSubmission.safeParse(submission.output).data;
-  const datasetOf = z.object({ studio_dataset_v3: z.object({ bundle_sha256: Hash, dataset: Dataset }).strict() });
-  const selected = datasetOf.safeParse(record.input).data?.studio_dataset_v3;
-  if (!exported?.coverage_rows_sha256 || !selected || selected.bundle_sha256 !== exported.bundle_sha256 || !exported.authored.coverage.length) return;
-  const { alias, version, sha256 } = selected.dataset;
-  const approved = await tx.studioDatasetVersion.findUnique({ where: { clientId_alias_version: { clientId: record.clientId, alias, version } } });
-  if (approved?.sha256 !== sha256 || jcsSha256((approved.envelope as { body?: unknown }).body ?? approved.envelope) !== sha256) return;
+  if (!exported?.coverage_rows_sha256 || !exported.authored.coverage.length) {
+    throw new AppError(409, 'STUDIO_COVERAGE_UNVERIFIED', 'Freeze coverage only for a submitted task with verified Studio coverage rows.');
+  }
+  const dataset = await taskDatasetBinding(tx, record, exported.bundle_sha256);
   const content = StudioCoverageApproval.parse({
     schema_id: 'adi.forge.benchmark-coverage.v3',
     project_id: record.projectId,
@@ -53,7 +51,7 @@ export async function freezeStudioCoverage(tx: Tx, record: ApprovedTaskRecord, s
     submission_version: submission.version,
     coverage_rows_sha256: exported.coverage_rows_sha256,
     coverage_rows: [...new Set(exported.authored.coverage)].sort(),
-    dataset: selected.dataset,
+    dataset,
   });
   await tx.benchmarkCoverageApproval.create({ data: { recordId: record.id, clientId: record.clientId, content, sha256: jcsSha256(content) } });
 }

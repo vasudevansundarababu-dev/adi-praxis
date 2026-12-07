@@ -4543,3 +4543,23 @@ model BenchmarkV3FixtureApproval {
 
   @@index([clientId, projectId])
 }
+
+/// A-71: verified ordinary Studio dataset reference for one exact qualified project/template bundle.
+model ProjectStudioDatasetBinding {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId           String   @map("client_id") @db.Uuid
+  projectId          String   @map("project_id") @db.Uuid
+  templateId         String   @map("template_id") @db.Uuid
+  releaseSha256      String   @map("release_sha256")
+  bundleSha256       String   @map("bundle_sha256")
+  templateRevisionId String   @map("template_revision_id") @db.Uuid
+  templateKey        String   @map("template_key")
+  templateSpecSha256 String   @map("template_spec_sha256")
+  datasetAlias       String   @map("dataset_alias")
+  datasetVersion     Int      @map("dataset_version")
+  datasetSha256      String   @map("dataset_sha256")
+  canonicalDigest    String   @map("canonical_digest")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, templateId])
+}

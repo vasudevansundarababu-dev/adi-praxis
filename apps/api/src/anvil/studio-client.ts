@@ -107,6 +107,11 @@ export class StudioClient {
     return result.data;
   }
 
+  async readQualifiedDatasetRef(releaseSha256: string) {
+    const response = await this.call('GET', `/api/v1/releases/${encodeURIComponent(releaseSha256)}/dataset-ref`);
+    return response.ok ? response.data : null;
+  }
+
   readMetricProtocol(sha256: string) {
     return this.call('GET', `/api/v1/metric-protocols/${encodeURIComponent(sha256)}`);
   }

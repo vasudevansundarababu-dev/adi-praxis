@@ -8,6 +8,8 @@ type ScopedTask = {
   id: string;
   clientId: string;
   projectId: string;
+  status: string;
+  reworkCount: number;
   input: Prisma.JsonValue;
   project: { templateId: string; status: string; template: { status: string } };
 };
@@ -24,5 +26,8 @@ export async function studioTaskScope(db: Db | Tx, task: ScopedTask, actor: Sme)
   const reviewOnly = binding?.state === 'review_only';
   if (reviewOnly && (!approved || reviewBundle !== pin.bundleSha256)) throw notFound('Task not found');
   if (reviewBundle && (reviewBundle !== pin.bundleSha256 || !approved)) throw notFound('Task not found');
-  return { pin, reviewOnly, readOnly: !!reviewBundle && !reviewOnly };
+  // The signed review-only submission stays frozen on qualification. An explicit
+  // rework transition opens the same assigned task for a new immutable submission.
+  const rework = task.reworkCount > 0 && ['REWORK', 'IN_PROGRESS'].includes(task.status);
+  return { pin, reviewOnly, readOnly: !!reviewBundle && !reviewOnly && !rework };
 }

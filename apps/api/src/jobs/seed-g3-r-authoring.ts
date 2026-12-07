@@ -8,7 +8,7 @@ import { jcs, jcsSha256 } from '../anvil/jcs';
 import type { FetchLike } from '../anvil/rlgym-client';
 import { StudioClient } from '../anvil/studio-client';
 import { buildApp } from '../app';
-import { FixtureApproval, FixturePolicyIdentity, FixturePolicyRef, FixtureSimulation, FixtureValues, fixtureApprover, fixtureValuesProjection, missingFixtureClauseSources } from '../benchmark-v3/fixture-approval';
+import { FixtureApproval, FixturePolicyIdentity, FixturePolicyRef, FixtureSimulation, FixtureSourceGaps, FixtureValues, fixtureApprover, fixtureValuesMatchGaps, fixtureValuesProjection, missingFixtureClauseSources } from '../benchmark-v3/fixture-approval';
 import { verifiedCoverageProjection } from '../benchmark-v3/coverage-rows';
 import { fixtureFactCatalog, projectValuesRequirements, unmappedValues } from '../benchmark-v3/project-values';
 import { loadConfig } from '../config';
@@ -73,6 +73,7 @@ const Approval = z.object({
   project_values: FixturePolicyRef.optional(),
   supplemental_policy_library: FixturePolicyRef.optional(),
   simulation: FixtureSimulation.optional(),
+  source_gaps: FixtureSourceGaps.optional(),
   coverage_rows_sha256: Hash,
 }).strict();
 
@@ -666,6 +667,7 @@ async function main() {
         project_id: item.project_id, bundle_sha256: item.bundle_sha256,
         policy_library: item.policy_library, project_values: item.project_values, coverage_rows_sha256: coverage.sha256,
         supplemental_policy_library: item.supplemental_policy_library, simulation: item.simulation,
+        source_gaps: item.source_gaps?.slice().sort((a, b) => a.clause_id < b.clause_id ? -1 : a.clause_id === b.clause_id ? 0 : 1),
         approvals: ['coverage_approval', 'procedure', 'coverage_attestation'].map((scope) => ({
           scope, ...fixtureApprover,
         })),
@@ -679,8 +681,8 @@ async function main() {
         const projection = values && fixtureValuesProjection(body, values);
         const requirements = await projectValuesRequirements((bundle) => studio.readProjectValueRequirements(bundle), item.bundle_sha256);
         if (!projection || !values || values.requirementsSha256 !== requirements.requirements_sha256 ||
-          unmappedValues(projection.values, requirements.requirements).length) {
-          throw new Error(`${item.family} has no complete exact project-values mapping for its Studio requirements.`);
+          !fixtureValuesMatchGaps(unmappedValues(projection.values, requirements.requirements), body.source_gaps)) {
+          throw new Error(`${item.family} has unexplained unmapped project values for its exact Studio requirements.`);
         }
         for (const [clause, mapped] of Object.entries(projection.values.clause_map)) {
           if (!requirements.requirements.clause_ids.includes(clause) || (typeof mapped === 'string' && !rules.has(mapped))) {

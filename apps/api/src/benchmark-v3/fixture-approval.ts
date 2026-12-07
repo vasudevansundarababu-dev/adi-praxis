@@ -7,6 +7,11 @@ export const FixturePolicyRef = z.object({ revision: z.number().int().positive()
 export const FixtureSimulation = z.object({
   epoch: z.string().date(), policy_date_source: z.literal('fixture'),
 }).strict();
+export const FixtureSourceGaps = z.array(z.object({
+  clause_id: z.string().trim().min(1).max(200),
+  reason: z.literal('source_gap'),
+  dependency_ref: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,149}$/),
+}).strict()).max(100).refine((entries) => new Set(entries.map((entry) => entry.clause_id)).size === entries.length);
 export const fixtureApprover = { approver_kind: 'fixture', role: 'fixture_admin', fixture_approver_id: 'g3-r-fixture-admin' } as const;
 export const FixtureApproval = z.object({
   schema_version: z.literal('adi.forge.g3-r-fixture-approval.v1'),
@@ -16,6 +21,7 @@ export const FixtureApproval = z.object({
   project_values: FixturePolicyRef.optional(),
   supplemental_policy_library: FixturePolicyRef.optional(),
   simulation: FixtureSimulation.optional(),
+  source_gaps: FixtureSourceGaps.optional(),
   coverage_rows_sha256: Hash,
   approvals: z.array(z.object({
     scope: z.enum(['coverage_approval', 'procedure', 'coverage_attestation']),
@@ -23,7 +29,8 @@ export const FixtureApproval = z.object({
     role: z.literal(fixtureApprover.role),
     fixture_approver_id: z.literal(fixtureApprover.fixture_approver_id),
   }).strict()).length(3),
-}).strict().refine((value) => new Set(value.approvals.map((item) => item.scope)).size === 3);
+}).strict().refine((value) => new Set(value.approvals.map((item) => item.scope)).size === 3 &&
+  (!value.source_gaps?.length || !!value.project_values));
 
 export const FixturePolicyIdentity = z.object({
   export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
@@ -35,13 +42,17 @@ export const FixtureValues = ProjectValueImport.innerType().shape.values.extend(
   clause_sources: z.record(z.string().min(1), ClauseSource),
 });
 
+export function fixtureValuesMatchGaps(unmapped: string[], sourceGaps: z.infer<typeof FixtureSourceGaps> = []) {
+  return jcsSha256([...unmapped].sort()) === jcsSha256(sourceGaps.map((gap) => `clause:${gap.clause_id}`).sort());
+}
+
 export function fixtureValuesProjection(
   approval: z.infer<typeof FixtureApproval>,
   row: { revision: number; sha256: string; values: unknown; unmapped: string[]; release: { bundleSha256: string } },
 ) {
   const ref = approval.project_values;
   const parsed = FixtureValues.safeParse(row.values);
-  if (!ref || row.revision !== ref.revision || row.sha256 !== ref.sha256 || row.unmapped.length ||
+  if (!ref || row.revision !== ref.revision || row.sha256 !== ref.sha256 || !fixtureValuesMatchGaps(row.unmapped, approval.source_gaps) ||
     row.release.bundleSha256 !== approval.bundle_sha256 || !parsed.success || jcsSha256(parsed.data) !== ref.sha256) return null;
   if (Object.entries(parsed.data.clause_map).some(([clause, value]) => typeof value === 'string' && !parsed.data.clause_sources[clause])) return null;
   return {

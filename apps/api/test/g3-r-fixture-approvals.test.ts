@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { expect, it } from 'vitest';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
-import { FixtureValues, missingFixtureClauseSources } from '../src/benchmark-v3/fixture-approval';
+import { FixtureApproval, FixtureValues, fixtureValuesMatchGaps, fixtureValuesProjection, missingFixtureClauseSources } from '../src/benchmark-v3/fixture-approval';
 import { sha256 } from '../src/lib/crypto';
 import { fixtureFactCatalog, projectValuesRequirements } from '../src/benchmark-v3/project-values';
 import { createClient, createUser, db, resetDb, testConfig } from './helpers';
@@ -38,7 +38,7 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
   const valuesSha = jcsSha256(values);
   await db.projectValuesRevision.create({ data: {
     clientId: fixture.id, projectId, templateId: template.id, revision: 1, sha256: valuesSha,
-    values: values as Prisma.InputJsonObject, unmapped: [], requirementsSha256: '9'.repeat(64), sources: [], proposerId: fixtureAdmin.id, proposedBy: 'admin',
+    values: values as Prisma.InputJsonObject, unmapped: ['clause:UNMAPPED'], requirementsSha256: '9'.repeat(64), sources: [], proposerId: fixtureAdmin.id, proposedBy: 'admin',
   } });
   const policy = { export: { project_id: projectId, library_revision: 1 }, rules: [{ rule_id: 'FIXTURE-01' }] };
   const policySha = jcsSha256(policy);
@@ -59,6 +59,7 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     project_values: { revision: 1, sha256: valuesSha },
     supplemental_policy_library: { revision: 2, sha256: supplementalSha },
     simulation: { epoch: '2026-12-07', policy_date_source: 'fixture' },
+    source_gaps: [{ clause_id: 'UNMAPPED', reason: 'source_gap', dependency_ref: 'pilot.aml-uc1.UNMAPPED' }],
     approvals: ['coverage_approval', 'procedure', 'coverage_attestation'].map((scope) => ({
       scope, approver_kind: 'fixture', role: 'fixture_admin', fixture_approver_id: 'g3-r-fixture-admin',
     })),
@@ -106,6 +107,12 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     const ordinaryValues = await request(scoped, fixtureKey, `/api/v1/integrations/studio/policy-libraries/${projectId}/revisions/1`);
     expect(ordinaryValues.json()).not.toHaveProperty('values');
     expect(await db.projectValuesApproval.count()).toBe(0);
+    const exactFixture = FixtureApproval.parse(payload);
+    const localRevision = { revision: 1, sha256: valuesSha, values, release: { bundleSha256: bundleSha } };
+    expect(fixtureValuesProjection({ ...exactFixture, source_gaps: undefined }, { ...localRevision, unmapped: ['clause:UNMAPPED'] })).toBeNull();
+    expect(fixtureValuesProjection(exactFixture, { ...localRevision, unmapped: ['reviewer_role:UNMAPPED'] })).toBeNull();
+    expect(fixtureValuesMatchGaps(['clause:UNMAPPED', 'clause:ANOTHER'], exactFixture.source_gaps)).toBe(false);
+
     await expect(db.benchmarkV3FixtureApproval.delete({ where: { id: row.id } })).rejects.toThrow(/append.only|permission denied/i);
     expect(await db.benchmarkSmeSignoff.count()).toBe(0);
   } finally {

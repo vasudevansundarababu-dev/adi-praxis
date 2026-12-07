@@ -255,6 +255,31 @@ No output
 Exit 0
 ```
 
+### M1-F3 Authoring browser smoke
+
+[CI run 47729305922](https://github.com/vasudevansundarababu-dev/adi-praxis/actions/runs/47729305922/job/146334864653) passed typecheck and the full workspace suite at `92053d87`. Playwright reported 52 passed, seven existing skips, three passing on retry, and one permanent failure. Both Policy tabs attempts failed: the first reload navigated to Export but did not complete the generic browser load event. On retry, Back restored `?tab=review` while the displayed panel stayed Export. The affected Policy tabs component and test were unchanged from the target branch, and the fixture creates its project after the archive migration.
+
+Policy tabs now read the actual URL on browser Back and on the existing URL-change event. Hydration first uses the server-selected tab even if the URL changed during reload, then reads the browser URL. The smoke test waits for the URL and visible panel after reload, Back and Forward. The existing tab, help, hidden-panel and deep-link assertions remain in the same test.
+
+The unchanged smoke passed twice locally, confirming intermittency. A loopback Chromium reproduction held the router query at Export during an actual Back action. The baseline showed Export with a Review URL. The candidate showed Review with that same URL. Local full retained workspace tests passed before the browser fix, and the changed web package passed all 399 tests and typecheck.
+
+The focused browser run used disposable loopback services and a copy of the checkout. Only the copy's fake GCS endpoint was redirected to an ephemeral port. All 12 cases passed across three repetitions with zero retries, including three Policy navigation journeys and nine Project Setup and candidate checks.
+
+```text
+$ pnpm --filter @praxis/web test
+Test Files  81 passed (81)
+Tests       399 passed (399)
+Exit 0
+$ pnpm --filter @praxis/web typecheck
+Exit 0
+$ pnpm test:e2e policy-tabs.spec.ts template-driven.spec.ts --retries=0 --repeat-each=3 --workers=2
+Running 12 tests using 2 workers
+12 passed (4.3m)
+Exit 0
+```
+
+Full hosted F3 awaits publication of this fix to draft PR #113.
+
 ## 6. Removed
 
 None.

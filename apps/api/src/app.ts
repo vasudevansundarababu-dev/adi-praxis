@@ -67,6 +67,7 @@ import { ClaudeVertexCurriculumGenerator, MockCurriculumGenerator, type Curricul
 import { MockSelfieCheck, StripeSelfieCheck, type SelfieCheck } from './cert/selfie';
 import { ClaudeVertexTaskDrafter, MockTaskDrafter, type TaskDrafter } from './tasks/drafting/drafter';
 import { rlRoutes } from './routes/rl';
+import { g3rFixtureApprovalRoutes } from './routes/g3-r-fixture-approvals';
 import { workRoutes } from './routes/work';
 import { rubricRoutes } from './routes/rubric';
 import { defaultRubricAssistant, type RubricAssistant } from './tasks/rubric/assistant';
@@ -197,6 +198,7 @@ export interface AppDeps {
   /** E-001/E-002: Studio's coverage check (Validate). Not connected until Studio defines its endpoint. */
   coverageClient?: StudioCoverageClient;
   studioTaskAuthoring?: StudioTaskAuthoring;
+  g3rFixtureTenantId?: string;
   v3RunReviewClient?: V3RunReviewClient;
   /** E-002 §1.3: suggested dispositions for candidate rules. */
   dispositionSuggester?: DispositionSuggester;
@@ -430,6 +432,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio });
         await v1.register(edgeOutcomeRoutes, { db: deps.db, studio, truth: studioTruth });
         await v1.register(anvilTemplateRoutes, { db: deps.db, studio, anvil: { environment: deps.config.ANVIL_ENVIRONMENT, exportBaseUrl: deps.config.ANVIL_EXPORT_BASE_URL } });
+      }
+      if (deps.config.NODE_ENV === 'test' && deps.g3rFixtureTenantId) {
+        await v1.register(g3rFixtureApprovalRoutes, { db: deps.db, tenantId: deps.g3rFixtureTenantId });
       }
       await v1.register(metaCompilerRoutes, { db: deps.db, config: deps.config });
       const drafters = deps.metaCompiler?.drafters ?? defaultDrafterFactory(deps.config);

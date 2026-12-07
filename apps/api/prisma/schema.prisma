@@ -4530,3 +4530,16 @@ model LegacyRlGymProjectExport {
 
   @@index([projectId, createdAt])
 }
+
+/// A-59 local mechanical evidence. Production SME sign-off and release never read this table.
+model BenchmarkV3FixtureApproval {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId   String   @map("client_id") @db.Uuid
+  projectId  String   @map("project_id") @db.Uuid
+  bundleSha  String   @map("bundle_sha256")
+  sha256     String   @unique
+  body       Json
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
+}

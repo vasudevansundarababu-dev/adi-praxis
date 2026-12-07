@@ -448,21 +448,27 @@ async function main() {
           }
           const endpoint = `${authoring}/api/v1/projects/${item.project_id}/policy`;
           const headers = { Cookie: cookie, 'Content-Type': 'application/json' };
+          const body = { ...prior, condition: checked.content.condition, library: item.library };
           let updated = { versionId: previous.id, state: 'DRAFT' as const, contentHash: previous.contentHash };
           if (!cached.success) {
-            const result = await fetch(`${endpoint}/rules/${item.rule_id}`, {
-              method: 'PUT', redirect: 'error', headers: { ...headers, 'Idempotency-Key': `g3-r-condition-${inputSha}` },
-              body: jcs({ expectedContentHash: item.draft_sha256, body: { ...prior, condition: checked.content.condition, library: item.library } }),
+            if (jcs(body) !== jcs(prior)) {
+              const result = await fetch(`${endpoint}/rules/${item.rule_id}`, {
+                method: 'PUT', redirect: 'error', headers: { ...headers, 'Idempotency-Key': `g3-r-condition-${inputSha}` },
+                body: jcs({ expectedContentHash: item.draft_sha256, body }),
+              });
+              if (!result.ok) throw new Error(`Typed draft edit refused (${result.status}): ${await result.text()}`);
+              updated = z.object({ versionId: z.string().uuid(), state: z.literal('DRAFT'), contentHash: Hash }).parse(await result.json());
+            }
+            const oldProof = await db.auditEvent.findFirst({
+              where: { clientId: tenant, entityType: 'PolicyRuleVersion', entityId: previous.id, action: 'policy.fixture_rule_source_verified',
+                after: { path: ['content_sha256'], equals: item.draft_sha256 } },
+              orderBy: { createdAt: 'desc' },
             });
-            if (!result.ok) throw new Error(`Typed draft edit refused (${result.status}): ${await result.text()}`);
-            updated = z.object({ versionId: z.string().uuid(), state: z.literal('DRAFT'), contentHash: Hash }).parse(await result.json());
-            const oldProof = await db.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
-              entityId: previous.id, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: item.draft_sha256 } } });
             const derived = z.object({ derived_from: DerivedPolicySource }).safeParse(oldProof?.after).data?.derived_from;
             await db.$transaction(async (tx) => {
               await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'g3-r-draft-source:' + updated.versionId}))`;
               const exists = await tx.auditEvent.findFirst({ where: { clientId: tenant, entityType: 'PolicyRuleVersion',
-                entityId: updated.versionId, action: 'policy.fixture_rule_source_verified', after: { path: ['content_sha256'], equals: updated.contentHash } } });
+                entityId: updated.versionId, action: 'policy.fixture_rule_source_verified', after: { path: ['input_sha256'], equals: inputSha } } });
               if (!exists) await tx.auditEvent.create({ data: {
                 clientId: tenant, entityType: 'PolicyRuleVersion', entityId: updated.versionId, actorType: 'SYSTEM',
                 action: 'policy.fixture_rule_source_verified', after: {
@@ -520,8 +526,9 @@ async function main() {
           const ruleSources = await Promise.all(item.rules.map(async (pin) => {
             const saved = await tx.auditEvent.findFirst({ where: {
               clientId: tenant, entityType: 'PolicyRuleVersion', entityId: pin.version_id, action: 'policy.fixture_rule_source_verified',
-              after: { path: ['content_sha256'], equals: pin.content_sha256 },
-            } });
+              AND: [{ after: { path: ['content_sha256'], equals: pin.content_sha256 } },
+                { after: { path: ['requirements_sha256'], equals: requirements.requirements_sha256 } }],
+            }, orderBy: { createdAt: 'desc' } });
             const source = z.object({
               content_sha256: z.literal(pin.content_sha256), captured_source_sha256: z.literal(pin.source_sha256),
               requirements_sha256: z.literal(requirements.requirements_sha256), locator: z.string().min(1), derived_from: DerivedPolicySource.optional(),

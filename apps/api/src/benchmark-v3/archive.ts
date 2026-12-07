@@ -1,3 +1,4 @@
+import { isStudioTemplateV3 } from './studio-template';
 import type { FastifyRequest } from 'fastify';
 import type { Prisma } from '@prisma/client';
 import { projectIdFromRlGym } from '../anvil/project-ids';
@@ -27,8 +28,11 @@ export async function guardArchiveWrite(db: Db, req: FastifyRequest) {
   if (!clientId || !params) return;
 
   if (route.startsWith('/api/v1/templates/:id') && params.id && actor) {
-    const template = await db.template.findFirst({ where: { id: params.id, clientId, status: 'ARCHIVED' }, select: { status: true } });
-    if (template) requireUnarchived(template);
+    const template = await db.template.findFirst({ where: { id: params.id, clientId }, select: { status: true, anvilSpec: true } });
+    if (template) {
+      requireUnarchived(template);
+      if (isStudioTemplateV3(template)) throw new AppError(409, 'STUDIO_TEMPLATE_READ_ONLY', 'Studio owns changes to this template version.');
+    }
     return;
   }
 

@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { DirectoryView } from '@/components/templates/directory/directory-view';
 import { McHeader } from '@/components/templates/mc-header';
-import { getCurrentUser } from '@/lib/api';
+import type { StudioRelease } from '@/components/templates/anvil-readiness';
+import { apiGet, getCurrentUser } from '@/lib/api';
 import { mcServer } from '@/lib/mc/server';
 import { queryParam, searchIds, type SearchParams } from '@/lib/paging';
 
@@ -12,11 +13,35 @@ export const metadata: Metadata = { title: 'Templates' };
 export default async function TemplatesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const sp = await searchParams;
   const archived = sp.archived === 'true';
-  const [user, { data, status }] = await Promise.all([getCurrentUser(), mcServer.directory(archived)]);
+  const [user, releases, { data, status }] = await Promise.all([
+    getCurrentUser(),
+    archived ? null : apiGet<{ items: StudioRelease[] }>('/templates/studio-releases'),
+    mcServer.directory(archived),
+  ]);
   const domain = typeof sp.domain === 'string' ? sp.domain : undefined;
   const q = queryParam(sp);
   const matchIds = await searchIds('templates', q);
   const isAdmin = user!.roles.includes('ADMIN');
+  if (releases?.data?.items.length) {
+    return (
+      <div>
+        <h1 className="text-2xl font-semibold">Templates</h1>
+        <Link href="/templates?archived=true" className="text-sm text-link hover:underline">Archived</Link>
+        <table className="card mt-4 w-full text-left text-sm">
+          <thead><tr className="border-b border-line"><th className="p-3">Template</th><th className="p-3">Version</th><th className="p-3">Qualification receipt</th></tr></thead>
+          <tbody>
+            {releases.data.items.map((release) => (
+              <tr key={release.id} className="border-b border-line">
+                <td className="p-3"><Link href={`/templates/${release.id}`} className="text-link hover:underline">{release.key}</Link></td>
+                <td className="p-3">{release.version}</td>
+                <td className="p-3">{release.receiptId ?? 'Pending qualification'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
   return (
     <div>
       <McHeader isAdmin={isAdmin} />

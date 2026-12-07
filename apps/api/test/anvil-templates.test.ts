@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { GOLDEN_KYC_EXAMPLE, KYC_ACCOUNT_OPENING_PROFILE, KYC_V2_TOOLS } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
+import { jcsSha256 } from '../src/anvil/jcs';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { anvilSpecChecks } from '../src/tasks/submission';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
@@ -48,12 +49,28 @@ describe('Praxis template API for Anvil', () => {
   let admin: string;
   let clientId: string;
   let anvilKey: string;
+  const studio = new Map<string, object>();
+  const studioReads: string[] = [];
 
   beforeAll(async () => {
-    app = await buildApp({ config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString() }), db, pingRedis: async () => true, selectionGate: stubSelectionGate });
+    app = await buildApp({
+      config: testConfig({
+        ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString(), STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      outboundFetch: async (url, init) => {
+        expect(init.method).toBe('GET');
+        expect(init.headers.Authorization).toBe('Bearer studio-test-read');
+        studioReads.push(url);
+        const content = studio.get(new URL(url).pathname);
+        return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? { code: 'NOT_FOUND' }) };
+      },
+    });
   });
   beforeEach(async () => {
     await resetDb();
+    studio.clear();
+    studioReads.length = 0;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -68,6 +85,73 @@ describe('Praxis template API for Anvil', () => {
 
   const anvil = (method: 'GET' | 'POST', url: string, payload?: object, key = anvilKey, extra: Record<string, string> = {}) =>
     app.inject({ method, url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? idem() : {}), ...extra }, ...(payload ? { payload } : {}) });
+
+  function releaseFixture(backlink?: string) {
+    const template = { key: 'kyc-k1', version: 7, sha256: jcsSha256({ key: 'kyc-k1', version: 7 }) };
+    const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
+    const bundle_sha256 = jcsSha256(unsigned);
+    const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: backlink ?? bundle_sha256 };
+    const metric_protocol_ref = { sha256: jcsSha256(protocol) };
+    const ref = { template_version_id: randomUUID(), bundle_sha256, metric_protocol_ref };
+    studio.set(`/api/v1/compiled-bundles/${bundle_sha256}`, { ...unsigned, metric_protocol_ref });
+    studio.set(`/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, protocol);
+    return { ref, template };
+  }
+
+  it('REQ-I2 REQ-I5 registers a read-only Studio template and qualifies its exact hash', async () => {
+    const { ref, template } = releaseFixture();
+    const once = idem();
+    const received = await anvil('POST', '/proposals', ref, anvilKey, once);
+    expect(received.statusCode, received.body).toBe(201);
+    const proposal = received.json().data;
+    expect(proposal).toMatchObject({
+      status: 'published', template_sha256: template.sha256, template_version_hash: template.sha256,
+      studio_template_version_id: ref.template_version_id, bundle_sha256: ref.bundle_sha256,
+      metric_protocol_ref: ref.metric_protocol_ref,
+    });
+    const replay = await anvil('POST', '/proposals', ref, anvilKey, once);
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(studioReads.map((url) => new URL(url).pathname)).toEqual([
+      `/api/v1/compiled-bundles/${ref.bundle_sha256}`, `/api/v1/metric-protocols/${ref.metric_protocol_ref.sha256}`,
+    ]);
+    const duplicate = await anvil('POST', '/proposals', ref);
+    expect(duplicate.statusCode, duplicate.body).toBe(200);
+    expect(duplicate.json().data.proposal_id).toBe(proposal.proposal_id);
+
+    const patch = await app.inject({
+      method: 'PATCH', url: `/api/v1/templates/${proposal.template_version_id}`,
+      headers: { cookie: admin, ...idem() }, payload: { workflowName: 'Other' },
+    });
+    expect(patch.statusCode, patch.body).toBe(409);
+    expect(patch.json().error).toBe('STUDIO_TEMPLATE_READ_ONLY');
+    const input = {
+      template_id: proposal.template_id, version: proposal.version, template_version_hash: template.sha256,
+      status: 'QUALIFIED', receipt_id: 'fixture-qualification-1', receipt: { bundle_sha256: ref.bundle_sha256 },
+    };
+    const wrong = await anvil('POST', '/qualifications', { ...input, template_version_hash: '0'.repeat(64) });
+    expect(wrong.statusCode, wrong.body).toBe(409);
+    const qualified = await anvil('POST', '/qualifications', input);
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    expect(qualified.json().data).toMatchObject({ template_version_hash: template.sha256, status: 'QUALIFIED' });
+    const read = await anvil('GET', `/proposals/${proposal.proposal_id}`);
+    expect(read.json().data).toMatchObject({ ...proposal, qualification: 'qualified' });
+    const catalog = await app.inject({ method: 'GET', url: '/api/v1/templates/studio-releases', headers: { cookie: admin } });
+    expect(catalog.statusCode, catalog.body).toBe(200);
+    expect(catalog.json().items).toMatchObject([{
+      key: template.key, version: String(template.version), bundleSha256: ref.bundle_sha256, receiptId: input.receipt_id,
+    }]);
+  });
+
+  it('REQ-I2 REQ-I5 refuses pushed release content and protocol backlink mismatches', async () => {
+    const invalid = releaseFixture('0'.repeat(64));
+    const pushed = await anvil('POST', '/proposals', { ...invalid.ref, content: invalid.template });
+    expect(pushed.statusCode, pushed.body).toBe(422);
+    expect(studioReads).toEqual([]);
+    const mismatch = await anvil('POST', '/proposals', invalid.ref);
+    expect(mismatch.statusCode, mismatch.body).toBe(422);
+    expect(mismatch.json().error).toBe('STUDIO_PROTOCOL_MISMATCH');
+    expect(await db.studioTemplateRelease.count({ where: { clientId } })).toBe(0);
+  });
 
   it('an ANVIL key expires (default 30 days); other keys, sessions, expired and revoked keys are refused', async () => {
     const row = await db.apiClient.findFirstOrThrow({ where: { kind: 'ANVIL' } });

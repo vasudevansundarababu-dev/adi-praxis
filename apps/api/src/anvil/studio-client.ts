@@ -72,6 +72,14 @@ export class StudioClient {
     return this.call('POST', '/api/v1/outcome-requests', body, idempotencyKey);
   }
 
+  readCompiledBundle(sha256: string) {
+    return this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(sha256)}`);
+  }
+
+  readMetricProtocol(sha256: string) {
+    return this.call('GET', `/api/v1/metric-protocols/${encodeURIComponent(sha256)}`);
+  }
+
   readPilotEvidence(sha256: string, sourceEvidenceId: string) {
     return this.call('GET', `/api/v1/pilot-evidence/${encodeURIComponent(sha256)}?source_evidence_id=${encodeURIComponent(sourceEvidenceId)}`);
   }

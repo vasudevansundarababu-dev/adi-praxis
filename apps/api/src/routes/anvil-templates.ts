@@ -1,5 +1,5 @@
 import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
-import type { Prisma, Template } from '@prisma/client';
+import type { Prisma, StudioTemplateRelease, Template, TemplateQualification } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiClientActor } from '../auth/actor';
@@ -7,7 +7,10 @@ import type { Db, Tx } from '../db';
 import { sha256, stableStringify } from '../lib/crypto';
 import { AppError, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
-import { runStaffOrServiceCommand } from '../platform/command';
+import { runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
+import { isStudioReleaseReference, storeStudioRelease, StudioReleaseReference, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import { studioTemplateV3Of } from '../benchmark-v3/studio-template';
+import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
 import { jcsSha256 } from '../anvil/jcs';
@@ -146,6 +149,8 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
  * whole-spec hash `template_sha256`; an earlier proposal keeps its original version hash.
  */
 export function templateVersionHash(t: Pick<Template, 'workflowName' | 'version' | 'profileId' | 'anvilSpec' | 'lineageId'>) {
+  const studio = studioTemplateV3Of(t);
+  if (studio?.template_sha256) return studio.template_sha256;
   const joint = jointTemplateSpec(t);
   if (joint) return jointHashes(joint).template_sha256;
   const spec = (t.anvilSpec ?? {}) as { execution?: unknown; skills?: unknown };
@@ -162,9 +167,7 @@ const revokedReceipt = (receipt: unknown) => {
  * Anvil readiness of one template version: its hash and whether a qualification for that exact hash still stands.
  * Revoking an old receipt never revokes an unrelated newer receipt.
  */
-export async function anvilReadiness(db: Db | Tx, t: Template) {
-  const versionHash = templateVersionHash(t);
-  const rows = await db.templateQualification.findMany({ where: { templateId: t.id, templateVersionHash: versionHash }, orderBy: { createdAt: 'asc' } });
+function currentQualification(rows: TemplateQualification[]) {
   let standing: typeof rows = [];
   for (const q of rows) {
     if (q.status === 'QUALIFIED') standing.push(q);
@@ -174,8 +177,24 @@ export async function anvilReadiness(db: Db | Tx, t: Template) {
     }
   }
   const current = standing.at(-1);
-  const qualification = current ? 'qualified' : rows.length ? 'revoked' : 'none';
-  return { versionHash, proposedByAnvil: !!t.anvilSpec, qualification, receiptId: current?.receiptId ?? null, qualifiedAt: current?.createdAt.toISOString() ?? null, anvilReady: t.status === 'PUBLISHED' && qualification === 'qualified' };
+  return { qualification: current ? 'qualified' as const : rows.length ? 'revoked' as const : 'none' as const, receiptId: current?.receiptId ?? null, qualifiedAt: current?.createdAt.toISOString() ?? null };
+}
+
+export async function anvilReadiness(db: Db | Tx, t: Template) {
+  const versionHash = templateVersionHash(t);
+  const rows = await db.templateQualification.findMany({ where: { templateId: t.id, templateVersionHash: versionHash }, orderBy: { createdAt: 'asc' } });
+  const standing = currentQualification(rows);
+  return { versionHash, proposedByAnvil: !!t.anvilSpec, ...standing, anvilReady: t.status === 'PUBLISHED' && standing.qualification === 'qualified' };
+}
+
+function studioReleaseView(pin: StudioTemplateRelease, rows: TemplateQualification[]) {
+  return {
+    id: pin.templateId,
+    key: pin.templateKey,
+    version: pin.templateVersion,
+    bundleSha256: pin.bundleSha256,
+    ...currentQualification(rows),
+  };
 }
 
 const proposalStatus = (t: Template | null) => (!t ? 'missing' : t.status === 'DRAFT' ? 'draft_created' : t.status === 'PUBLISHED' ? 'published' : 'retired');
@@ -217,7 +236,7 @@ const QualificationBody = z.union([
 /** The Anvil project this environment exports to (from ANVIL_EXPORT_BASE_URL, `/projects/{id}/...`). */
 const anvilProjectOf = (baseUrl: string) => /\/projects\/([0-9a-f-]{36})(\/|$)/i.exec(baseUrl)?.[1]?.toLowerCase() ?? null;
 
-export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { environment: string; exportBaseUrl: string } }> = async (app, { db, anvil: binding }) => {
+export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { environment: string; exportBaseUrl: string }; studio?: StudioClient | null }> = async (app, { db, anvil: binding, studio = null }) => {
   const client = (req: { apiClient: ApiClientActor | null }) => {
     if (!req.apiClient) throw new AppError(401, 'UNAUTHENTICATED', 'An Anvil API key is required.');
     return req.apiClient;
@@ -267,6 +286,21 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
 
   app.post('/integrations/anvil/templates/proposals', { config: { access: ANVIL }, bodyLimit: MAX_BYTES, schema: { tags: ['anvil'], body: z.record(z.string(), z.unknown()) } }, async (req, reply) => {
     const c = client(req);
+    if (isStudioReleaseReference(req.body)) {
+      const ref = StudioReleaseReference.safeParse(req.body);
+      if (!ref.success) throw new AppError(422, 'STUDIO_RELEASE_REFERENCE_INVALID', 'Send only the pinned Studio release reference.');
+      await asContract(() => runStaffOrServiceCommandPrepared(
+        db,
+        req,
+        reply,
+        () => verifyStudioRelease(studio, ref.data),
+        async ({ tx, audit }, identity) => {
+          const { proposal, template, release, created } = await storeStudioRelease(tx, c, ref.data, identity, audit);
+          return { status: created ? 201 : 200, body: envelope(req.id, studioProposalData(proposal.id, template, release)) };
+        },
+      ));
+      return reply;
+    }
     await asContract(() => runStaffOrServiceCommand(db, req, reply, async ({ tx, audit }) => {
       const r = await check(tx, c.clientId, req.body);
       if (!r.valid || (!r.spec && !r.joint)) {
@@ -289,6 +323,10 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     if (!p) throw notFound('Proposal not found');
     const t = await db.template.findUnique({ where: { id: p.templateId } });
     const ready = t ? await anvilReadiness(db, t) : null;
+    const studioRelease = t && await db.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+    if (t && studioRelease) {
+      return envelope(req.id, { ...studioProposalData(p.id, t, studioRelease), qualification: ready?.qualification ?? 'none' });
+    }
     const joint = t ? jointTemplateSpec(t) : null;
     if (t && joint) {
       // Four confirmations, point 1: the spec, its whole hash, the three part hashes and publication status, separately.
@@ -314,15 +352,31 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     return envelope(req.id, { proposal_id: p.id, requirement_id: p.requirementId, status: proposalStatus(t), template_id: p.templateId, template_version: t?.version ?? null, profile_id: p.profileId, template_version_hash: t?.status === 'PUBLISHED' ? ready!.versionHash : null, qualification: ready?.qualification ?? 'none' });
   });
 
+  app.get('/templates/studio-releases', { config: { access: ['ADMIN', 'PM'] }, schema: { tags: ['templates'] } }, async (req) => {
+    const clientId = req.actor!.clientId;
+    const releases = await db.studioTemplateRelease.findMany({
+      where: { clientId, template: { status: 'PUBLISHED' } },
+      orderBy: [{ templateKey: 'asc' }, { template: { version: 'desc' } }],
+    });
+    const rows = await db.templateQualification.findMany({
+      where: { clientId, templateId: { in: releases.map((pin) => pin.templateId) } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return { items: releases.map((pin) => studioReleaseView(pin, rows.filter((row) => row.templateId === pin.templateId && row.templateVersionHash === pin.templateSha256))) };
+  });
+
   /** Console: whether a template version is Anvil-ready for benchmarks (published and qualified for its exact hash). */
   app.get('/templates/:id/anvil', { config: { access: ['ADMIN', 'PM'] }, schema: { tags: ['templates'], params: z.object({ id: z.string().uuid() }) } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
     if (!t) throw notFound('Template not found');
+    const pin = await db.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+    const readiness = await anvilReadiness(db, t);
     const spec = (t.anvilSpec ?? null) as { requirement?: { id?: string; channel?: string; reference?: string }; anvil_template_key?: string } | null;
     // Read-only summary of Anvil's parts for the template page ("Defined by Anvil" instead of the n/6 counter).
     const roleIds = (templateStartingGraph(t.workflowName, t.version, t.profileId)?.roles ?? []).map((r) => r.id);
     return {
-      ...(await anvilReadiness(db, t)),
+      ...readiness,
+      ...(pin ? { studioRelease: { id: t.id, key: pin.templateKey, version: pin.templateVersion, bundleSha256: pin.bundleSha256, receiptId: readiness.receiptId } } : {}),
       requirementId: spec?.requirement?.id ?? spec?.requirement?.reference ?? null,
       channel: spec?.requirement?.channel ?? null,
       anvilTemplateKey: spec?.anvil_template_key ?? null,

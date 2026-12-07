@@ -11,7 +11,7 @@
 | REQ id | Status | Task | Evidence or test |
 |---|---|---|---|
 | REQ-B1 | partial | M1-T0 | Target ref verified on GitHub. Draft PR and complete trace pending. |
-| REQ-B2 | not done | pending | No qualifying test run. |
+| REQ-B2 | met | M1-T3 | REQ-B2 archive integration test, stored download and idempotency. |
 | REQ-B4 | partial | M1-T1 | Route, Prisma model and Vitest ID snapshots generated. |
 | REQ-B5 | partial | M1-T2 | Traceability files created and verified present. |
 | REQ-G3 | not done | pending | No qualifying test run. |
@@ -38,9 +38,26 @@ The real Fastify factory registers the route inventory before listening (API boo
 
 Created TRACE.md, QUESTIONS.md, REMOVED.md and CORE-PATHS.txt. The trace starts with unverified statuses. The core inventory gains paths when product code is added.
 
+### M1-T3 archive (REQ-B2)
+
+The two migrations add the approved status marker, then set only Template and Project status on existing rows. The archive write guard checks tenant and route ownership and runs after authorization. Stored project, template, task, dataset-record and export reads retain their existing payloads. The list screens expose Archived filters. Archived candidates see their existing draft as read-only and cannot pull fresh work. Authoring uses A-3 status-only detection and leaves post-migration project creation on its existing contract.
+
+The archive fixture checks the following methods and paths with valid request shapes. The same routes continue to return their ordinary result for active resources.
+
+| Method | Paths |
+|---|---|
+| PUT | /me/tasks/:id |
+| POST | /me/projects/:id/tasks/next, /me/tasks/:id/submit |
+| POST | /projects/:id/tasks/:taskId/{decision,send-back,correct}, /me/reviews/:taskId/decision |
+| POST | /review/tasks/:id/{decision,stage-decision,edit} |
+| POST | /projects/:id/{exports,rlgym-exports}, /legacy/projects/:id/exports |
+| POST | /dataset/records/:id/corrections, /generations/:id/verifications, /templates/:id/retire |
+
+The generic guard also applies to adjacent scoped writes that match the project, template and task prefixes. The tests exercise each explicit action above. Migration replay changes zero rows. Stored task, approval and export receipt objects remain equal. The stored export download retains its recorded SHA.
+
 ## 4. Diff against SNAPSHOT-BASE
 
-M1-T1 defines the baseline. It adds only the snapshot and its generator.
+M1-T1 defines the baseline. M1-T3 changes no method/path pairs. It adds two migrations and a shared request guard.
 
 ## 5. Tests run (exact)
 
@@ -89,13 +106,63 @@ Exit 0
 
 No product tests for this documentation task.
 
+### M1-T3 archive and v2 compatibility
+
+The command below used a freshly started disposable pgvector PostgreSQL instance. Four suites passed, 30 tests passed, zero failed or skipped.
+
+```text
+$ env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test npm_config_offline=true TEST_DATABASE_URL="$snapshot_test_url" pnpm --filter @praxis/api exec vitest run test/benchmark-v3-archive.test.ts test/phase-a-data-safety.test.ts test/e021-export-move.test.ts test/candidate-api-routes.test.ts
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > freezes staff coverage at approval and issues diagnostics only in the private v2 rubric  1152ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > re-exports frozen eight-case coverage with trusted evidence and records the preparation receipt  803ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > each project has its own RL Gym workspace; without one, exports go to the configured workspace  755ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-166: a v2 task goes by its own title, its open slot says what to do, and its approval checklist fits its form  528ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > approval pins every version and issues the three envelopes; the v2 export sends them unchanged, keys only in task_cases  569ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-167 (contracts-e022 addendum A1): a template control’s check goes into the approved rubric verbatim, graded by its kind under its own criterion; the others as the author chose  513ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-167: when the template sets every control and its check, the SME picks nothing for them and the approved rubric carries all four checks  511ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-171 (A2 §5): Applicable rules: published rules by identity; the agent gets id, version, locator and quote, never the author’s notes  580ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > a newer library revision the task no longer matches is a warning: the task is still sent against what it pinned  483ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > an approved record without pinned versions and envelopes (approved before they existed) is not sent, with the reason  555ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > a PM corrects a small mistake in an approved task (D-147): every check runs; a new record with its own pins and envelopes; the earlier one kept  666ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-153: a task waiting for a new case kind is not sent; the admin dataset correction is refused for a v2 record (corrected on its task page)  758ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > UC1’s two projects: one template version, Next Bank India and Next Bank US, each with its own profile, SOPs, rules and dataset, one environment, exported separately  1142ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-159: a v2 template proposed on the joint route (no evaluator mapping, no federal policies) keeps its own environment and goes the same way to export  573ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > a second form shape (UC4-like) goes the same way: no profile, tools, decision points, handoffs or decision; anchored; multi-agent  480ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > Move to the newer version: drafts carried by section key and kind; an approved task the new version needs more from goes back to its author; records kept  521ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > Move to the newer version: an approved task that still passes goes back for approval; a person approves the carried revision; its new record pins the new form  732ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-167: Move to the template’s next version with checks: the approved task goes back for approval; its new record’s rubric carries the checks; the earlier record is kept as it was  659ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-191: the approved key gives C1’s compared values as expected.outputs (task_cases only); the rubric grades C1 by the template’s check under field_match-c1 and carries no copy of it  503ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-191: Move to the version whose template checks C1: an approved task without the trigger values goes back to its author with what is missing; nothing is invented; the earlier record is kept  548ms
+   ✓ E-021: per-project export target, v2 export, content API, move by kind > D-193: each case is keyed with its own scenario’s checks; another scenario’s checks are refused by name; the export orders each case by its scenario  513ms
+ ✓ test/benchmark-v3-archive.test.ts (1 test) 468ms
+ ✓ test/candidate-api-routes.test.ts (3 tests) 129ms
+ ✓ test/phase-a-data-safety.test.ts (2 tests) 24ms
+
+ Test Files  4 passed (4)
+      Tests  30 passed (30)
+   Start at  18:56:11
+   Duration  20.85s (transform 1.17s, setup 0ms, collect 4.19s, tests 14.69s, environment 0ms, prepare 106ms)
+
+Exit 0
+$ pnpm --filter @praxis/api --filter @praxis/web --filter @praxis/candidate typecheck
+Scope: 3 of 6 workspace projects
+apps/api typecheck$ tsc --noEmit
+apps/web typecheck$ tsc --noEmit
+apps/candidate typecheck$ tsc --noEmit
+apps/candidate typecheck: Done
+apps/web typecheck: Done
+apps/api typecheck: Done
+Exit 0
+```
+
+The full workspace typecheck was attempted before narrowing the selection. The isolated dependency copy lacks the auxiliary mcp-replay workspace links, so that wider command could not verify the package. API and both web applications passed the focused command.
+
 ## 6. Removed
 
 None.
 
 ## 7. Not done, stubs, deviations
 
-M1-T3 to M1-T8 remain pending. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
+M1-T6 and M1-T7 remain pending in Authoring. Studio owns canonical contracts and route checks. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
 
 ## 8. Questions
 

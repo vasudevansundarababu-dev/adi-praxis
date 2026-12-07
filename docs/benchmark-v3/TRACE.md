@@ -3,7 +3,7 @@
 | REQ id | milestone-task | files (path) | tests (test id) | status |
 |---|---|---|---|---|
 | REQ-B1 | M1-T0 | M1-REPORT.md | — | not started |
-| REQ-B2 | M1-T3 | — | — | not started |
+| REQ-B2 | M1-T3 | apps/api/src/benchmark-v3/archive.ts, apps/api/prisma/migrations/20261220000200_v3_archive_existing/ | REQ-B2 archives both parent types once, preserves stored task data, and blocks archive writes | met |
 | REQ-B3 | M5 | REMOVED.md | — | not started |
 | REQ-B4 | M1-T1 | SNAPSHOT-BASE/ | — | not started |
 | REQ-B5 | M1-T2 | TRACE.md | — | not started |

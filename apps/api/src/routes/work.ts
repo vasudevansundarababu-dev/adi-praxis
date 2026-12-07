@@ -9,6 +9,7 @@ import { CAPPED_TASK_STATUSES, identityEligible, OPEN_TASK_STATUSES, SaveTaskReq
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
+import { isArchived } from '../benchmark-v3/archive';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand } from '../platform/command';
 import type { SelectionGate } from '../staffing/selection-gate';
@@ -156,7 +157,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       tasks: tasks.map(taskSummary),
       limits: { openCap: p.openTaskCapPerCandidate, open, perExpertCap: cap, used: capped },
       // New flow: the PM or Admin chooses each task, so nothing is pulled.
-      canPull: !ctx.direct && p.status !== 'PAUSED' && open < p.openTaskCapPerCandidate && (cap === null || capped < cap),
+      canPull: !ctx.direct && !isArchived(p) && p.status !== 'PAUSED' && open < p.openTaskCapPerCandidate && (cap === null || capped < cap),
     };
   });
 
@@ -227,7 +228,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       checks: checks?.results ?? null,
       exportStatus: shownExportStatus({ workflowName: template.workflowName, profileId: template.profileId }, checks?.export),
       // Authors see only the closest tasks' briefs, never other authors' content.
-      readOnly: !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
+      readOnly: isArchived(t.project) || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
       review: review ? { decision: review.decision, comments: review.comments, notes: review.notes, rejectReason: review.rejectReason, at: review.createdAt.toISOString(), stage: review.stage, editReason: review.editReason, version: review.submissionVersion } : null,
     };
   });

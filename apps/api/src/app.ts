@@ -1,3 +1,4 @@
+import { guardArchiveWrite } from './benchmark-v3/archive';
 import { conversationRoutes } from './routes/conversation';
 import { modelProviderRoutes } from './routes/model-providers';
 import cookie from '@fastify/cookie';
@@ -383,6 +384,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     ? new GoogleServiceIdentityVerifier({ audience: deps.config.ANVIL_INBOUND_AUDIENCE, subject: deps.config.ANVIL_CALLER_SUBJECT, email: deps.config.ANVIL_CALLER_SERVICE_ACCOUNT })
     : undefined);
   await app.register(rbacPlugin, { db: deps.db, anvilIdentity, anvilPilotStop: deps.config.ANVIL_CREDENTIAL_NOT_AFTER ? new Date(deps.config.ANVIL_CREDENTIAL_NOT_AFTER) : null });
+
+  app.addHook('preHandler', async (req) => guardArchiveWrite(deps.db, req));
 
   await app.register(healthRoutes, { db: deps.db, pingRedis: deps.pingRedis });
   await app.register(

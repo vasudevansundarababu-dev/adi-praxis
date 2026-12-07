@@ -1,3 +1,4 @@
+import { anvilReadiness } from './anvil-templates';
 import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -95,9 +96,14 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     if (pin) {
       const targets = await db.studioTemplateRelease.findMany({
         where: { clientId: p.clientId, templateKey: pin.templateKey, templateId: { not: pin.templateId }, template: { status: 'PUBLISHED' } },
+        include: { template: true },
         orderBy: { template: { version: 'desc' } },
       });
-      return { template: releaseProjectPin(pin), targets: targets.map(releaseProjectPin) };
+      const readiness = await Promise.all(targets.map(async (target) => ({ target, status: await anvilReadiness(db, target.template) })));
+      return {
+        template: releaseProjectPin(pin),
+        targets: readiness.filter(({ target, status }) => status.anvilReady && status.versionHash === target.templateSha256).map(({ target }) => releaseProjectPin(target)),
+      };
     }
     const state = await moveStateV2(db, p);
     if (!state) throw new AppError(409, 'NOT_A_SECTIONS_TEMPLATE', 'This project’s template has the fixed S1–S8 form.');

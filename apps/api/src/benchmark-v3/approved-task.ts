@@ -4,7 +4,7 @@ import { jcsSha256 } from '../anvil/jcs';
 import type { Tx } from '../db';
 import { AppError } from '../lib/errors';
 import { projectBindingOf } from './project-review-binding';
-import { StudioTaskSubmission } from './task-draft';
+import { StudioTaskSubmission, StudioValidationReceipt } from './task-draft';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Dataset = z.object({ alias: z.string().min(1), version: z.number().int().positive(), sha256: Hash }).strict();
@@ -14,6 +14,7 @@ export const StudioCoverageApproval = z.object({
   task_id: z.string().uuid(),
   bundle_sha256: Hash,
   submission_version: z.number().int().positive(),
+  coverage_rows_sha256: Hash,
   coverage_rows: z.array(z.string().min(1)).min(1),
   dataset: Dataset,
 }).strict();
@@ -28,7 +29,7 @@ export async function studioApprovalSubmission(tx: Tx, task: ApprovalTask) {
     where: { clientId: task.clientId, taskInstanceId: task.id }, orderBy: { version: 'desc' },
   });
   const frozen = StudioTaskSubmission.safeParse(latest?.output).data;
-  const verified = z.object({ bundle_sha256: Hash, rows_sha256: Hash, receipt_sha256: Hash }).strict().safeParse(latest?.checks).data;
+  const verified = StudioValidationReceipt.safeParse(latest?.checks).data;
   if (!latest || !release || !frozen || !verified || verified.bundle_sha256 !== frozen.bundle_sha256 || release.bundleSha256 !== frozen.bundle_sha256 ||
     verified.rows_sha256 !== jcsSha256(frozen.authored.procedure_rows) || jcsSha256(task.output) !== jcsSha256(frozen.authored)) {
     throw new AppError(409, 'STUDIO_SUBMISSION_UNVERIFIED', 'Accept only an unchanged submission with a Studio validation receipt for this bundle.');
@@ -40,7 +41,7 @@ export async function freezeStudioCoverage(tx: Tx, record: ApprovedTaskRecord, s
   const exported = StudioTaskSubmission.safeParse(submission.output).data;
   const datasetOf = z.object({ studio_dataset_v3: z.object({ bundle_sha256: Hash, dataset: Dataset }).strict() });
   const selected = datasetOf.safeParse(record.input).data?.studio_dataset_v3;
-  if (!exported || !selected || selected.bundle_sha256 !== exported.bundle_sha256 || !exported.authored.coverage.length) return;
+  if (!exported?.coverage_rows_sha256 || !selected || selected.bundle_sha256 !== exported.bundle_sha256 || !exported.authored.coverage.length) return;
   const { alias, version, sha256 } = selected.dataset;
   const approved = await tx.studioDatasetVersion.findUnique({ where: { clientId_alias_version: { clientId: record.clientId, alias, version } } });
   if (approved?.sha256 !== sha256 || jcsSha256((approved.envelope as { body?: unknown }).body ?? approved.envelope) !== sha256) return;
@@ -50,6 +51,7 @@ export async function freezeStudioCoverage(tx: Tx, record: ApprovedTaskRecord, s
     task_id: record.taskInstanceId,
     bundle_sha256: exported.bundle_sha256,
     submission_version: submission.version,
+    coverage_rows_sha256: exported.coverage_rows_sha256,
     coverage_rows: [...new Set(exported.authored.coverage)].sort(),
     dataset: selected.dataset,
   });

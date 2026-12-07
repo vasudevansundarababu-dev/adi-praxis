@@ -5,6 +5,7 @@ import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 import { anvilReadiness } from '../routes/anvil-templates';
+import { hasVerifiedCoverageSignoff } from './coverage-signoff';
 import { StudioCoverageApproval } from './approved-task';
 import { projectBindingOf } from './project-review-binding';
 import { StudioTaskSubmission } from './task-draft';
@@ -50,11 +51,16 @@ async function v3ExportPins(db: Db | Tx, project: ExportProject) {
   const signed = await db.benchmarkSmeSignoff.findMany({
     where: { clientId: project.clientId, projectId: project.id, bundleSha256: release.bundleSha256 },
     orderBy: [{ signedAt: 'desc' }, { id: 'asc' }],
-    select: { id: true, scope: true, sha256: true, bundleSha256: true, signedAt: true, signerSmeUserId: true },
+    select: { id: true, scope: true, sha256: true, bundleSha256: true, signedAt: true, signerSmeUserId: true, subjectSha256: true, submissionId: true },
   });
   const allowed = (row: (typeof signed)[number]) => !mode?.smeUserIds.length || mode.smeUserIds.includes(row.signerSmeUserId);
   const procedure = signed.find((row) => row.scope === 'procedure' && allowed(row));
-  const coverage = signed.find((row) => row.scope === 'coverage_attestation' && allowed(row));
+  const candidates = signed.filter((row) => row.scope === 'coverage_attestation' && allowed(row));
+  const submissions = await db.taskSubmission.findMany({
+    where: { clientId: project.clientId, id: { in: candidates.map((row) => row.submissionId) } }, select: { id: true, output: true },
+  });
+  const outputBySubmission = new Map(submissions.map((row) => [row.id, row.output]));
+  const coverage = candidates.find((row) => hasVerifiedCoverageSignoff(row, outputBySubmission.get(row.submissionId)));
   if (!procedure || !coverage) throw notExportable('The exact bundle needs SME procedure sign-off and coverage attestation.');
   const sme_signoffs = [procedure, coverage].map((signoff) => {
     const { id, sha256, scope, bundleSha256, signedAt } = signoff;
@@ -77,13 +83,13 @@ export async function prepareV3ProjectExport(db: Db | Tx, project: ExportProject
   const tasks = [];
   for (const record of records) {
     const authored = StudioTaskSubmission.safeParse(record.output).data;
-    if (record.templateId !== project.templateId || authored?.bundle_sha256 !== pins.template.bundle_sha256) {
+    if (record.templateId !== project.templateId || authored?.bundle_sha256 !== pins.template.bundle_sha256 || !authored.coverage_rows_sha256) {
       throw notExportable(`Task ${record.taskInstanceId} does not have a current approved Studio submission.`);
     }
     const coverage = await db.benchmarkCoverageApproval.findUnique({ where: { recordId_clientId: { recordId: record.id, clientId: project.clientId } } });
     const frozen = StudioCoverageApproval.safeParse(coverage?.content).data;
     if (!coverage || !frozen || jcsSha256(coverage.content) !== coverage.sha256 ||
-      frozen.project_id !== project.id || frozen.task_id !== record.taskInstanceId || frozen.bundle_sha256 !== pins.template.bundle_sha256) {
+      frozen.coverage_rows_sha256 !== authored.coverage_rows_sha256 || frozen.project_id !== project.id || frozen.task_id !== record.taskInstanceId || frozen.bundle_sha256 !== pins.template.bundle_sha256) {
       throw notExportable(`Task ${record.taskInstanceId} does not have approved coverage and a verified dataset hash.`);
     }
     const versions = await db.taskSubmission.findMany({

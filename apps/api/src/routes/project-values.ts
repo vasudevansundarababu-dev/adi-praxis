@@ -26,6 +26,15 @@ export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: 
     return { ...projectValuesStatus(pinned), values: pinned?.values ?? null, sources: pinned?.sources ?? [] };
   });
 
+  app.get('/projects/:projectId/setup/value-requirements', {
+    config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: Project },
+  }, async (req) => {
+    const project = await loadProject(db, req.params.projectId, req.actor!);
+    const release = project.template.studioRelease;
+    if (!release) throw notFound('Project values not found');
+    return projectValuesRequirements(requirements, release.bundleSha256);
+  });
+
   app.post('/projects/:projectId/setup/imports', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: Project, body: ProjectValueImport } }, async (req, reply) => {
     const { values, sources, proposed_by, task_run_id } = req.body;
     await runCommandPrepared(

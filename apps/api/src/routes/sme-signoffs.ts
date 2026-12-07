@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
+import { hasVerifiedCoverageSignoff, submittedCoverageSubject } from '../benchmark-v3/coverage-signoff';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { StudioTaskSubmission } from '../benchmark-v3/task-draft';
@@ -81,17 +82,24 @@ export const smeSignoffRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, {
       const { scope } = req.body;
       const subject = scope === 'procedure'
         ? { type_sections: authored.type_sections, procedure_rows: authored.procedure_rows, human_reviews: authored.human_reviews }
-        : { coverage: authored.coverage };
+        : submittedCoverageSubject(output.data);
+      if (scope === 'coverage_attestation' && authored.coverage.length && !subject) {
+        throw new AppError(409, 'SME_SIGNOFF_COVERAGE_UNVERIFIED', 'Submit the task with approved coverage from Studio before attesting.');
+      }
       if (scope === 'procedure' ? !authored.procedure_rows.length : !authored.coverage.length) {
         throw new AppError(409, 'SME_SIGNOFF_SUBJECT_REQUIRED', 'The submitted scope has no data to attest.');
       }
       const prior = await tx.benchmarkSmeSignoff.findUnique({
         where: { submissionId_signerSmeUserId_scope: { submissionId: submission.id, signerSmeUserId: actor.smeUserId, scope } },
       });
+      const subjectSha256 = jcsSha256(subject);
+      if (prior && prior.subjectSha256 !== subjectSha256) {
+        throw new AppError(409, 'SME_SIGNOFF_SUBJECT_MISMATCH', 'The existing sign-off is for different evidence.');
+      }
       const identity = { id: randomUUID(), bundleSha256: pin.bundleSha256, scope, signedAt: new Date() };
       const record = prior ?? await tx.benchmarkSmeSignoff.create({
         data: {
-          ...identity, sha256: jcsSha256(signoffIdentity(identity)), subjectSha256: jcsSha256(subject),
+          ...identity, sha256: jcsSha256(signoffIdentity(identity)), subjectSha256,
           projectId: task.projectId, taskId: task.id, clientId: actor.clientId,
           submissionId: submission.id, signerSmeUserId: actor.smeUserId,
         },
@@ -118,7 +126,16 @@ export const smeSignoffRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, {
       const projects = await db.benchmarkSmeSignoff.findMany({ where, distinct: ['projectId'], select: { projectId: true }, take: 2 });
       if (projects.length > 1) throw new AppError(409, 'SME_SIGNOFF_PROJECT_REQUIRED', 'Choose the Authoring project for this sign-off.');
     }
-    const row = await db.benchmarkSmeSignoff.findFirst({ where, orderBy: [{ signedAt: 'desc' }, { id: 'asc' }] });
+    const rows = await db.benchmarkSmeSignoff.findMany({ where, orderBy: [{ signedAt: 'desc' }, { id: 'asc' }], ...(where.scope === 'procedure' ? { take: 1 } : {}) });
+    let row: BenchmarkSmeSignoff | undefined = rows[0];
+    if (where.scope === 'coverage_attestation') {
+      const submissions = await db.taskSubmission.findMany({
+        where: { clientId: where.clientId, id: { in: rows.map((entry) => entry.submissionId) } },
+        select: { id: true, output: true },
+      });
+      const outputs = new Map(submissions.map((entry) => [entry.id, entry.output]));
+      row = rows.find((entry) => hasVerifiedCoverageSignoff(entry, outputs.get(entry.submissionId)));
+    }
     if (!row) throw notFound('SME sign-off not found');
     return reply.header('Cache-Control', 'no-store').header('x-signoff-sha256', row.sha256).send(checkedSignoff(row));
   });

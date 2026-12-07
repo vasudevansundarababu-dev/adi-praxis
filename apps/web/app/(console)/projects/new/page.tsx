@@ -10,14 +10,20 @@ export default async function NewProjectPage({ searchParams }: { searchParams: P
   const { templateId } = await searchParams;
   const user = (await getCurrentUser())!;
   if (!user.roles.some((r) => r === 'ADMIN' || r === 'PM')) return <NoAccess need="Admins" />;
-  const [t, a, j] = await Promise.all([
+  const [t, a, j, releases] = await Promise.all([
     apiGet<{ items: TemplateDto[] }>('/templates?view=offerable'),
     apiGet<{ items: DemographicAttributeDto[] }>('/demographic-attributes'),
     apiGet<{ items: JobDescriptionDto[] }>('/job-descriptions'),
+    apiGet<{ items: Array<{ id: string; key: string; version: string; bundleSha256: string; qualification: string; template: TemplateDto }> }>('/templates/studio-releases'),
   ]);
+  const studio = releases.data?.items ?? [];
+  const legacy = (t.data?.items ?? []).filter((item) => !studio.some((release) => release.id === item.id));
+  const qualified = studio.filter((release) => release.qualification === 'qualified');
+  const pins = Object.fromEntries(qualified.map((release) => [release.id, { key: release.key, version: release.version, bundle_sha256: release.bundleSha256 }]));
+  const templates = [...qualified.map((release) => release.template), ...legacy];
   return (
     // "Create project" on the Templates directory pre-selects its template (S1-15).
-    <ProjectWizard templates={preselect(t.data?.items ?? [], templateId)} attributes={a.data?.items ?? []} jobDescriptions={j.data?.items ?? []} project={null} />
+    <ProjectWizard templates={preselect(templates, templateId)} studioPins={pins} attributes={a.data?.items ?? []} jobDescriptions={j.data?.items ?? []} project={null} />
   );
 }
 

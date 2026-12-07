@@ -45,6 +45,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
   const gymReceipts = new Map<string, { bytes: string; sha256: string }>();
+  const studioCoverage = new Map<string, { bytes: string; sha256: string }>();
   const studioEvidence = new Map<string, object>();
   const studioReads: string[] = [];
   const gymVerdicts = new Map<string, unknown>();
@@ -68,6 +69,10 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
         return { status: 200, text: async () => JSON.stringify({ issues: [], receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256(identity) } }) };
       }
       expect(init.method).toBe('GET');
+      if (url.endsWith('/coverage-rows')) {
+        const fixture = studioCoverage.get(url);
+        return { status: fixture ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': fixture?.sha256 ?? '' }), text: async () => fixture?.bytes ?? '' };
+      }
       const evidence = studioEvidence.get(url);
       return { status: evidence ? 200 : 404, text: async () => JSON.stringify(evidence ?? { code: 'NOT_FOUND' }) };
     }
@@ -106,6 +111,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     calls.length = 0;
     studioReads.length = 0;
     studioEvidence.clear();
+    studioCoverage.clear();
     gymVerdicts.clear();
     gymReceipts.clear();
     gymBlocksPilot = false;
@@ -383,6 +389,9 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const stale = await post(smeCookie, path, { ...body, submission_version: 1 });
     expect(stale.json().error).toBe('SME_SIGNOFF_SUBMISSION_MISMATCH');
     expect((await post(smeCookie, path, { ...body, attest: false })).statusCode).toBe(400);
+    const unpinnedCoverage = await post(smeCookie, path, { ...body, scope: 'coverage_attestation' });
+    expect(unpinnedCoverage.statusCode).toBe(409);
+    expect(unpinnedCoverage.json().error).toBe('SME_SIGNOFF_COVERAGE_UNVERIFIED');
     const signed = await post(smeCookie, path, body);
     expect(signed.statusCode, signed.body).toBe(201);
     const { sha256, ...identity } = signed.json();
@@ -401,7 +410,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
   });
 
-  it('REQ-R5 REQ-I5 REQ-E5 promotes the SME-signed bundle and exchanges a pinned v3 export without a push', async () => {
+  it('REQ-R5 REQ-I5 REQ-E5 REQ-B3 promotes the SME-signed bundle and exchanges a pinned v3 export without a push', async () => {
     const existing = await qualifiedTemplate();
     const seedProject = await readyProject(existing.id);
     const openTask = await db.taskInstance.findFirstOrThrow({ where: { projectId: seedProject } });
@@ -423,6 +432,12 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       bundle_sha256, common: [{ id: 'triage', text: 'Confirm what triggered the alert.' }],
       types: ['screening'], output: [{ name: 'decision', description: 'Report the disposition.' }],
     });
+    const projection = { bundle_sha256, rows: [
+      { coverage_row_id: 'screening', label: 'Approved synthetic screening', type_section_key: 'screening', check_ids: ['find-evidence'], approval_status: 'approved', approval_revision: 1 },
+    ] };
+    const coverageSha256 = jcsSha256(projection);
+    const coverageURL = `${contentRoot}/coverage-rows`;
+    studioCoverage.set(coverageURL, { bytes: jcs(projection), sha256: '0'.repeat(64) });
     const created = await post(admin, '/projects', {
       name: 'V3 SME review', review_only: { ...ref, sme_user_ids: [sme.smeUserId], reason: 'Approve the assigned SME for the review scope.' },
     });
@@ -433,7 +448,15 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     const path = `/me/tasks/${task.id}`;
     const view = await get(sme.cookie, path);
     expect(view.statusCode, view.body).toBe(200);
-    expect(view.json()).toMatchObject({ studioV3: true, studio: { review_only: true, releaseView: { types: ['screening'] } } });
+    expect(view.json()).toMatchObject({ studioV3: true, studio: { review_only: true, releaseView: { types: ['screening'] }, coverage: null } });
+    const withDraft = { ...projection, rows: [{ ...projection.rows[0], approval_status: 'draft' }] };
+    studioCoverage.set(coverageURL, { bytes: jcs(withDraft), sha256: jcsSha256(withDraft) });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toBeNull();
+    const wrongBundle = { ...projection, bundle_sha256: '1'.repeat(64) };
+    studioCoverage.set(coverageURL, { bytes: jcs(wrongBundle), sha256: jcsSha256(wrongBundle) });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toBeNull();
+    studioCoverage.set(coverageURL, { bytes: jcs(projection), sha256: coverageSha256 });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toEqual({ ...projection, sha256: coverageSha256 });
     expect((await post(sme.cookie, `${path}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
     const authored = {
       title: 'Synthetic screening review', scenario: 'An internal fixture alert is waiting for review.',
@@ -444,11 +467,16 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     };
     const barred = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: { ...authored, rubric: {} } });
     expect(barred.statusCode, barred.body).toBe(422);
-    const saved = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: authored });
+    const invalid = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: { ...authored, coverage: ['draft-only'] } });
+    expect(invalid.statusCode, invalid.body).toBe(200);
+    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: false, studioIssues: [{ path: 'coverage', blocking: true }] });
+    const saved = await call(app, 'PUT', sme.cookie, path, { expectedRevision: invalid.json().revision, output: authored });
     expect(saved.statusCode, saved.body).toBe(200);
-    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: true, studioIssues: [] });
+    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: true, studioIssues: [], coverageSha256 });
     const submitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: saved.json().revision, syntheticDeclaration: true });
     expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json().coverageRowsSha256).toBe(coverageSha256);
+    expect((await get(sme.cookie, path)).json().submittedCoverageSha256).toBe(coverageSha256);
     const signed = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'procedure', submission_version: submitted.json().version, attest: true });
     expect(signed.statusCode, signed.body).toBe(201);
     expect((await get(sme.cookie, path)).json()).toMatchObject({ submissionVersion: submitted.json().version, signedScopes: ['procedure'] });
@@ -499,6 +527,37 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     });
     expect(accepted.statusCode, accepted.body).toBe(200);
     expect(accepted.json().status).toBe('ACCEPTED');
+    const draftRead = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    expect(draftRead).toMatchObject({ studioV3: true, canCorrect: false, versions: [{ version: submitted.json().version }] });
+    expect(draftRead.checklist.map((row: { key: string }) => row.key)).toEqual(['procedureUnderPolicy', 'humanReviewIdentified', 'coverageSupported']);
+    const dashboardPath = `/projects/${project.id}/dashboard`;
+    expect((await get(admin, dashboardPath)).json()).toMatchObject({ benchmark: { authored: 1, approved: 1, coverageApproved: 1, exported: 0, awaiting: null, lastReceipt: null } });
+
+    const candidate = await db.candidate.findUniqueOrThrow({ where: { smeUserId: sme.smeUserId }, select: { id: true } });
+    await db.projectAssignment.create({ data: { clientId, projectId: project.id, candidateId: candidate.id } });
+    await db.sourcedPerson.create({ data: {
+      clientId, projectId: project.id, role: 'SME', firstName: 'Fixture', lastName: 'SME', emailNorm: email,
+      smeUserId: sme.smeUserId, submittedById: owner.id, assignedAt: new Date(), assignedById: owner.id,
+    } });
+    const sentBack = await post(admin, `/projects/${project.id}/tasks/${task.id}/send-back`, { expectedRevision: draftRead.expectedRevision, notes: 'Provide a more precise scenario.' });
+    expect(sentBack.statusCode, sentBack.body).toBe(200);
+    const rework = await get(sme.cookie, path);
+    expect(rework.statusCode, rework.body).toBe(200);
+    const resaved = await call(app, 'PUT', sme.cookie, path, {
+      expectedRevision: rework.json().revision,
+      output: { ...authored, scenario: 'The second synthetic version clarifies the source.' },
+    });
+    expect(resaved.statusCode, resaved.body).toBe(200);
+    const resubmitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: resaved.json().revision, syntheticDeclaration: true });
+    expect(resubmitted.statusCode, resubmitted.body).toBe(200);
+    expect(resubmitted.json().version).toBe(2);
+    const secondView = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    const secondAccept = await post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
+      decision: 'APPROVE', expectedVersion: secondView.expectedVersion, expectedRevision: secondView.expectedRevision, notes: 'Second fixture review',
+      checklist: Object.fromEntries(((secondView.checklist ?? []) as { key: string }[]).map((entry) => [entry.key, true])),
+    });
+    expect(secondAccept.statusCode, secondAccept.body).toBe(200);
+    expect(await db.approvedTaskRecord.count({ where: { taskInstanceId: task.id } })).toBe(2);
 
     const opened = await post(admin, exportPath);
     expect(opened.statusCode, opened.body).toBe(201);
@@ -516,7 +575,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(Object.keys(body).sort()).toEqual(['policy_library', 'project_id', 'schema_version', 'sme_signoffs', 'tasks', 'template', 'values', 'workspace']);
     expect(body).toMatchObject({
       project_id: project.id, template: { bundle_sha256 }, policy_library: { revision: 1, sha256: jcsSha256(policy) },
-      tasks: [{ task_id: task.id, coverage_rows: ['screening'], dataset, revision_chain: [{ revision: submitted.json().version }] }],
+      tasks: [{ task_id: task.id, coverage_rows: ['screening'], dataset, revision_chain: [{ revision: 1 }, { revision: 2 }] }],
     });
     expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: false, v3: { state: 'ready_for_pull' } });
 
@@ -538,6 +597,9 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     gymReceipts.clear();
     expect((await notify(notification)).json()).toEqual(imported.json());
     expect(await db.benchmarkV3ExportReceipt.count({ where: { clientId } })).toBe(1);
+    expect((await get(admin, dashboardPath)).json()).toMatchObject({
+      benchmark: { coverageApproved: 1, exported: 1, lastReceipt: { sha256: notification.receipt_sha256, state: 'imported' } },
+    });
     expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: true, v3: { state: 'imported', receipt_sha256: notification.receipt_sha256 } });
 
   });

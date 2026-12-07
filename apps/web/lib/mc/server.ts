@@ -5,7 +5,6 @@ import type {
   ElicitationPresetDto,
   GenerationRunDto,
   ProjectDto,
-  SmeAuthoredTaskDto,
   StudioDeploymentDto,
   TemplateDirectoryResponse,
   TemplateDto,
@@ -48,5 +47,4 @@ export const mcServer = {
   deployments: (id: string) => get<{ items: StudioDeploymentDto[] }>(`/templates/${id}/deployments`),
   generation: (id: string) => get<GenerationRunDto>(`/generations/${id}`),
   verification: (id: string) => get<VerificationRunDto>(`/verifications/${id}`),
-  studioTasks: () => get<{ items: SmeAuthoredTaskDto[] }>('/studio-tasks'),
 };

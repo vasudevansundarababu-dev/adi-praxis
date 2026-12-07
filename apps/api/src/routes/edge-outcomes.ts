@@ -45,7 +45,9 @@ export const edgeOutcomeRoutes: FastifyPluginAsyncZod<{ db: Db; studio: StudioCl
         where: { clientId: p.clientId, projectId: p.id }, orderBy: { createdAt: 'desc' },
         select: { id: true, caseId: true, label: true, createdAt: true },
       });
-      return { mode: 'blind_truth', batches: batches.map((batch) => blindBatchView(batch)), disputes, agreement: p.truthSpotAgreement };
+      const matched = batches.reduce((count, batch) => count + batch.matchedCount, 0);
+      const compared = batches.reduce((count, batch) => count + batch.comparedCount, 0);
+      return { mode: 'blind_truth', batches: batches.map((batch) => blindBatchView(batch)), disputes, agreement: { matched, compared, rate: compared ? matched / compared : null } };
     }
     const cat = await familyCatalog(db, p.template, studio, { fresh: true });
     const batches = await db.outcomeBatch.findMany({ where: { projectId: p.id, clientId: req.actor!.clientId }, orderBy: { createdAt: 'desc' }, include: { items: true } });

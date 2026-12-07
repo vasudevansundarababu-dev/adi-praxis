@@ -1,3 +1,5 @@
+import { verifiedCoverageProjection } from '../benchmark-v3/coverage-rows';
+import { snapshotTask } from '../policy/task-policy';
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
 import { caseScriptOverridesOf, storedCaseKeysOf } from '@praxis/shared';
 import { jobCasesView } from '../tasks/case-keys';
@@ -144,21 +146,40 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     }
   };
 
+  const coverageOf = async (bundle: string) => verifiedCoverageProjection(bundle, await studioAuthoring?.coverageRows?.(bundle) ?? null);
+
   const checkStudio = async (output: unknown, bundleSha256: string) => {
     const authored = StudioTaskDraft.safeParse(output);
     if (!authored.success) {
       return { authored: null, receipt: null, issues: authored.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message, blocking: true })) };
     }
     const issues = studioDraftProblems(authored.data);
-    if (issues.length) return { authored: authored.data, receipt: null, issues };
+    if (issues.length) return { authored: authored.data, receipt: null, issues, coverageSha256: null };
     if (!studioAuthoring) throw new AppError(503, 'STUDIO_COMPILE_UNAVAILABLE', 'Studio procedure validation is unavailable.');
     const request = { rows_sha256: jcsSha256(authored.data.procedure_rows), rows: authored.data.procedure_rows };
-    const verified = studioCompileResult(await studioAuthoring.compile(bundleSha256, request));
+    const [validation, coverage] = await Promise.all([
+      studioAuthoring.compile(bundleSha256, request),
+      authored.data.coverage.length ? coverageOf(bundleSha256) : null,
+    ]);
+    const verified = studioCompileResult(validation);
     if (!verified || verified.receipt.bundle_sha256 !== bundleSha256 || verified.receipt.rows_sha256 !== request.rows_sha256 ||
       jcsSha256({ bundle_sha256: bundleSha256, rows_sha256: request.rows_sha256, issues: verified.issues }) !== verified.receipt.receipt_sha256) {
       throw new AppError(502, 'STUDIO_COMPILE_MISMATCH', 'Studio did not validate the exact procedure rows and bundle.');
     }
-    return { authored: authored.data, receipt: verified.receipt, issues: verified.issues };
+    const selections = new Set(authored.data.coverage);
+    const eligible = new Set(coverage?.rows.map((row) => row.coverage_row_id));
+    const coverageIssues = !selections.size ? [] : !coverage ? [
+      { path: 'coverage', message: 'Approved coverage is unavailable. The procedure can be submitted for review. Coverage cannot be attested.', blocking: false },
+    ] : [
+      ...[...selections].filter((id) => !eligible.has(id)).map((id) => ({
+        path: 'coverage', message: `Coverage row ${id} is not approved for this bundle.`, blocking: true,
+      })),
+      ...(selections.size !== authored.data.coverage.length ? [{ path: 'coverage', message: 'Choose each approved coverage row once.', blocking: true }] : []),
+    ];
+    return {
+      authored: authored.data, receipt: verified.receipt, issues: [...verified.issues, ...coverageIssues],
+      coverageSha256: selections.size && !coverageIssues.length ? coverage?.sha256 ?? null : null,
+    };
   };
 
   app.post('/me/invites/redeem', { config: { access: 'candidate', rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { tags: ['work'], body: z.object({ token: z.string().min(20).max(200) }) } }, async (req, reply) => {
@@ -217,14 +238,16 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     if (isStudioTemplateV3(t.project.template)) {
       const scope = await studioContext(db, t, req.candidate!);
-      const fetched = studioAuthoring ? studioAuthoringView(await studioAuthoring.view(scope.pin.bundleSha256)) : null;
+      const [rawView, coverage] = await Promise.all([studioAuthoring?.view(scope.pin.bundleSha256), coverageOf(scope.pin.bundleSha256)]);
+      const fetched = studioAuthoringView(rawView);
       const releaseView = fetched?.bundle_sha256 === scope.pin.bundleSha256 ? fetched : null;
       const latest = ['SUBMITTED', 'ACCEPTED'].includes(t.status) ? await db.taskSubmission.findFirst({
         where: { clientId: t.clientId, taskInstanceId: t.id },
         orderBy: { version: 'desc' },
         select: { id: true, version: true, output: true },
       }) : null;
-      const pinned = latest && StudioTaskSubmission.safeParse(latest.output).data?.bundle_sha256 === scope.pin.bundleSha256 ? latest : null;
+      const submission = StudioTaskSubmission.safeParse(latest?.output).data;
+      const pinned = latest && submission?.bundle_sha256 === scope.pin.bundleSha256 ? latest : null;
       const signed = pinned ? await db.benchmarkSmeSignoff.findMany({
         where: { clientId: t.clientId, submissionId: pinned.id, signerSmeUserId: req.candidate!.smeUserId, bundleSha256: scope.pin.bundleSha256 },
         select: { scope: true },
@@ -234,8 +257,9 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         readOnly: scope.readOnly || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
         authConsent: chatOf(t).consent?.version === AUTHORSHIP_VERSION,
         submissionVersion: pinned?.version ?? null,
-        signedScopes: signed.map((row) => row.scope).filter((scope) => scope === 'procedure' || scope === 'coverage_attestation'),
-        studio: { key: scope.pin.templateKey, version: scope.pin.templateVersion, bundle_sha256: scope.pin.bundleSha256, review_only: scope.reviewOnly, releaseView },
+        submittedCoverageSha256: pinned ? submission?.coverage_rows_sha256 ?? null : null,
+        signedScopes: signed.map((row) => row.scope).filter((scope) => scope === 'procedure' || (scope === 'coverage_attestation' && !!submission?.coverage_rows_sha256)),
+        studio: { key: scope.pin.templateKey, version: scope.pin.templateVersion, bundle_sha256: scope.pin.bundleSha256, review_only: scope.reviewOnly, releaseView, coverage },
         output: t.quarantinedAt ? null : StudioTaskPatch.safeParse(t.output).data ?? null,
       };
     }
@@ -436,7 +460,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     if (isStudioTemplateV3(t.project.template)) {
       const scope = await studioContext(db, t, req.candidate!);
       const result = await checkStudio(t.output, scope.pin.bundleSha256);
-      return { studioIssues: result.issues, valid: !!result.receipt && !result.issues.some((issue) => issue.blocking), checks: [], flags: [], similar: [] };
+      return { studioIssues: result.issues, coverageSha256: result.coverageSha256 ?? null, valid: !!result.receipt && !result.issues.some((issue) => issue.blocking), checks: [], flags: [], similar: [] };
     }
     const ev = await evaluateTask(db, t, { rubricChecks: rubricEnabled, suggestionChecks: suggestionsEnabled });
     let similar: { brief: string | null; score: number; flagged: boolean }[] = [];
@@ -473,9 +497,9 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
           if (!result.authored || !result.receipt || result.issues.some((issue) => issue.blocking)) {
             throw new AppError(422, 'STUDIO_COMPILE_BLOCKED', 'Resolve the procedure issues before submitting.', { issues: result.issues });
           }
-          return { authored: result.authored, receipt: result.receipt };
+          return { authored: result.authored, receipt: result.receipt, coverageSha256: result.coverageSha256 ?? null };
         },
-        async ({ tx, actor, audit, emit }, { authored, receipt }) => {
+        async ({ tx, actor, audit, emit }, { authored, receipt, coverageSha256 }) => {
           await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${pre.projectId}::uuid FOR UPDATE`;
           await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${pre.id}::uuid FOR UPDATE`;
           const task = await ownTask(tx, pre.id, actor.smeUserId);
@@ -488,10 +512,14 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
             where: { taskInstanceId: task.id, clientId: actor.clientId }, orderBy: { version: 'desc' }, select: { version: true },
           });
           const version = (latest?.version ?? 0) + 1;
+          const policy = await snapshotTask(tx, {
+            clientId: task.clientId, task: { id: task.id, projectId: task.projectId },
+            actorId: 'task-submission', studioBundleSha256: receipt.bundle_sha256,
+          });
           await tx.taskSubmission.create({
             data: {
-              clientId: actor.clientId, taskInstanceId: task.id, version,
-              output: { bundle_sha256: receipt.bundle_sha256, authored },
+              clientId: actor.clientId, taskInstanceId: task.id, version, policySnapshotId: policy?.snapshot.id ?? null,
+              output: { bundle_sha256: receipt.bundle_sha256, authored, ...(coverageSha256 ? { coverage_rows_sha256: coverageSha256 } : {}) },
               coverageTags: { rows: authored.coverage }, checks: receipt,
             },
           });
@@ -504,12 +532,12 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
           });
           await audit({
             entityType: 'TaskInstance', entityId: task.id, action: 'task.studio_procedure_submitted',
-            after: { version, bundleSha256: receipt.bundle_sha256, procedureRowsSha256: receipt.rows_sha256 },
+            after: { version, bundleSha256: receipt.bundle_sha256, procedureRowsSha256: receipt.rows_sha256, coverageRowsSha256: coverageSha256 },
           });
           if (!scope.reviewOnly) {
             await emit({ name: 'task.submitted', aggregateType: 'TaskInstance', aggregateId: task.id, payload: { taskId: task.id, projectId: task.projectId, version, flaggedDuplicate: false } });
           }
-          return { status: 200, body: { status: 'SUBMITTED', version } };
+          return { status: 200, body: { status: 'SUBMITTED', version, coverageRowsSha256: coverageSha256 } };
         },
       );
       return reply;

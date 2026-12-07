@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { pageTitle } from '@praxis/shared/theme';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { RunReviews } from '@/components/forge/run-reviews';
 import { api, getMe } from '@/lib/api';
@@ -14,6 +15,7 @@ export default async function RunReviewsPage() {
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold tracking-tight">Run reviews</h1>
+      <Link href="/edge-outcomes" className="text-sm text-link hover:underline">Truth spot reviews</Link>
       <p className="max-w-3xl text-sm text-fg-muted">
         The benchmark ran your tasks and sent these episodes back for a person to check. Decide each one with a rationale. “Task needs correction” sends the task back to you in Rework; the corrected version is approved and sent again.
       </p>

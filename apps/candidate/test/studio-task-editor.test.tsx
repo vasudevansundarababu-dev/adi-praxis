@@ -48,11 +48,25 @@ describe('REQ-R5 REQ-O4 ADI Forge Studio task editor', () => {
 
   it('resumes explicit sign-offs only for a supplied submission version', () => {
     const page = renderToStaticMarkup(<StudioTaskEditor task={{
-      ...task, status: 'SUBMITTED', readOnly: true, submissionVersion: 3, signedScopes: ['procedure'],
+      ...task, status: 'SUBMITTED', readOnly: true, submissionVersion: 3, signedScopes: ['procedure'], submittedCoverageSha256: 'b'.repeat(64),
     }} />);
     expect(page).toContain('Sign-off for submission 3');
     expect(page).toContain('Signed.');
     expect(page).toMatch(/<button[^>]+disabled=""[^>]*>Record coverage attestation<\/button>/);
     expect(page).not.toContain('Submit task');
   });
+});
+
+it('REQ-R5 REQ-I5 lists approved coverage for the bound bundle and leaves unverified selections visible', () => {
+  const coverage = {
+    sha256: 'b'.repeat(64), bundle_sha256: bundle,
+    rows: [{ coverage_row_id: 'approved-row', label: 'Approved case-free coverage', type_section_key: 'reporting', check_ids: ['deadline'], approval_status: 'approved' as const, approval_revision: 2 }],
+  };
+  const ready = renderToStaticMarkup(<StudioTaskEditor task={{ ...task, studio: { ...task.studio, coverage } }} />);
+  expect(ready).toContain('Approved case-free coverage');
+  expect(ready).toContain('approval r2');
+  expect(ready).toContain('saved selection awaiting verification');
+  const unavailable = renderToStaticMarkup(<StudioTaskEditor task={{ ...task, status: 'SUBMITTED', submissionVersion: 2 }} />);
+  expect(unavailable).toContain('Approved coverage rows are unavailable');
+  expect(unavailable).not.toContain('Record coverage attestation');
 });

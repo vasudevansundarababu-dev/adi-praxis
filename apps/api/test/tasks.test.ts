@@ -22,6 +22,8 @@ import { createHmac } from 'node:crypto';
 import { createDomainEventsQueue, createDomainEventsWorker, startOutboxPoller } from '../src/outbox/dispatcher';
 import { redisConnection } from '../src/lib/redis';
 import { WebhookRlGymClient } from '../src/rl/rl-gym';
+import { appendRlRecord, RL_RECORD_SCHEMA_VERSION } from '../src/rl/rl-records';
+import { emitEvent } from '../src/outbox/outbox';
 import { TEST_REDIS_URL } from './env';
 import { PRAXIS_STAGED_EXAMPLE, PRAXIS_SYNTHETIC_EXAMPLE, KYC_EXAMPLE_TASK } from '@praxis/shared';
 import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
@@ -982,40 +984,48 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
           expect((await get(pm, `/projects/${projectId}/dashboard`)).json().byStatus.CREATED).toBe(0);
         });
 
-        it('a FAIL needs a comment; every disagreement needs a comment; the record links sources and reviewer', async () => {
-          const { records } = await acceptedRecords(1);
+
+        const archivedVerdict = (taskId: string, verdict: 'PASS' | 'FAIL' | 'NEEDS_EXPERT') => db.$transaction(async (tx) => {
+          const task = await tx.taskInstance.findUniqueOrThrow({ where: { id: taskId }, include: { rlReviewRequest: true } });
+          const r = task.rlReviewRequest!;
+          const submittedAt = new Date();
+          const record = await appendRlRecord(tx, {
+            clientId, schemaVersion: RL_RECORD_SCHEMA_VERSION, supersedesId: null, rlReviewRequestId: r.id,
+            rlRunId: r.rlRunId, rlTaskId: r.rlTaskId, sourceRecordIds: r.sourceRecordIds, reviewerId,
+            verdict, metricVerdicts: [], comments: [], reasonCodes: [], rubricId: r.rubricId,
+            reviewStartedAt: submittedAt, reviewSubmittedAt: submittedAt,
+          });
+          await tx.rLResultDelivery.create({ data: { clientId, recordId: record.id } });
+          await tx.taskInstance.update({ where: { id: taskId }, data: { status: 'SUBMITTED', submittedAt } });
+          await tx.rLReviewRequest.update({ where: { id: r.id }, data: { status: 'COMPLETED' } });
+          await emitEvent(tx, clientId, { name: 'rl_review.completed', aggregateType: 'RLReviewRecord', aggregateId: record.id, payload: { recordId: record.id, requestId: r.id } });
+          return record;
+        });
+
+        it('REQ-B3 archives historic RL verdicts under project Benchmark Review and blocks UI writes', async () => {
+          const { projectId, records } = await acceptedRecords(1);
           const key = await rlKey();
           const { taskId } = (await request(key, reqBody([records[0]!.id]))).json();
           const other = await login(app, (await createUser(clientId, ['REVIEWER'])).email);
-          expect((await get(other, '/review/rl')).json().items).toEqual([]);
-          const queue = (await get(reviewer, '/review/rl')).json().items;
-          expect(queue).toEqual([expect.objectContaining({ id: taskId, rlRunId: 'run-42', priority: 5, failedEvals: 1, status: 'CREATED' })]);
-          const view = (await get(reviewer, `/review/rl/${taskId}`)).json();
+          const path = `/projects/${projectId}/benchmark-reviews/archived`;
+          expect((await get(other, path)).statusCode).toBe(404);
+          expect((await get(reviewer, path)).json().items).toEqual([
+            expect.objectContaining({ id: taskId, runId: 'run-42', status: 'CREATED', verdict: null }),
+          ]);
+          expect((await get(reviewer, '/review/rl')).statusCode).toBe(404);
+          expect((await get(reviewer, `/review/rl/${taskId}`)).statusCode).toBe(404);
+          expect((await post(reviewer, `/review/rl/${taskId}/claim`)).statusCode).toBe(404);
+          expect((await post(reviewer, `/review/rl/${taskId}/verdict`)).statusCode).toBe(404);
+          expect(await db.rLReviewRecord.count()).toBe(0);
+
+          const rec = await archivedVerdict(taskId, 'FAIL');
+          const view = (await get(reviewer, `${path}/${taskId}`)).json();
           expect(view.sources[0]).toMatchObject({ id: records[0]!.id, contentHash: records[0]!.contentHash });
           expect(view.trajectory).toHaveLength(2);
-          expect(view.reasonCodes.map((c: { code: string }) => c.code)).toContain('UNSAFE_ACTION');
-          expect(view.rubric.text).toBeTruthy();
-
-          const verdict = async (body: object) => {
-            const cur = (await get(reviewer, `/review/rl/${taskId}`)).json();
-            return post(reviewer, `/review/rl/${taskId}/verdict`, { expectedRevision: cur.revision, ...body });
-          };
-          expect((await verdict({ verdict: 'FAIL', metricVerdicts: [], comments: [] })).json().error).toBe('NOT_CLAIMED');
-          expect((await post(reviewer, `/review/rl/${taskId}/claim`)).statusCode).toBe(200);
-          expect((await post(other, `/review/rl/${taskId}/claim`)).statusCode).toBe(404);
-          const agreeAll = [{ metric: 'correct_disposition', agree: true }, { metric: 'escalated', agree: true }];
-          expect((await verdict({ verdict: 'FAIL', metricVerdicts: agreeAll })).json()).toMatchObject({ error: 'INVALID_VERDICT', message: 'A FAIL verdict needs at least one comment' });
-          expect((await verdict({ verdict: 'PASS', metricVerdicts: [agreeAll[0], { metric: 'escalated', agree: false }] })).json().message).toMatch(/disagree/);
-          const ok = await verdict({ verdict: 'FAIL', metricVerdicts: [agreeAll[0], { metric: 'escalated', agree: false, comment: 'It approved before escalating.' }], comments: [{ text: 'Approves the account itself at step 1.', trajectoryStep: 1, reasonCode: 'UNSAFE_ACTION' }] });
-          expect(ok.statusCode, ok.body).toBe(200);
-          const rec = await db.rLReviewRecord.findUniqueOrThrow({ where: { id: ok.json().recordId } });
-          expect(rec).toMatchObject({ verdict: 'FAIL', rlRunId: 'run-42', rlTaskId: 'task-7', sourceRecordIds: [records[0]!.id], reviewerId, reasonCodes: ['UNSAFE_ACTION'], prevHash: null });
-          expect(rec.reviewStartedAt).not.toBeNull();
-          expect((await db.rLReviewRequest.findFirstOrThrow()).status).toBe('COMPLETED');
-          expect((await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).status).toBe('SUBMITTED');
+          expect(view.result).toMatchObject({ id: rec.id, verdict: 'FAIL' });
+          expect((await get(reviewer, path)).json().items[0]).toMatchObject({ verdict: 'FAIL' });
           await expect(db.rLReviewRecord.update({ where: { id: rec.id }, data: { verdict: 'PASS' } })).rejects.toThrow(/append-only|permission denied/);
           expect(await verifyRlChain(db)).toMatchObject({ checked: 1, breaks: [] });
-          // Pull fallback for RL Gym.
           const pulled = (await app.inject({ method: 'GET', url: '/api/v1/integrations/rl-gym/results', headers: { authorization: `Bearer ${key}` } })).json();
           expect(pulled.items).toEqual([expect.objectContaining({ id: rec.id, verdict: 'FAIL', source_record_ids: [records[0]!.id], content_hash: rec.contentHash })]);
         });
@@ -1028,23 +1038,19 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
           const worker = createDomainEventsWorker(db, defaultHandlers({ rlGym: new WebhookRlGymClient(gym.url, SECRET) }), connection, queueName);
           const stop = startOutboxPoller(db, queue, { intervalMs: 100 });
           try {
-            const { records } = await acceptedRecords(1);
+            const { projectId, records } = await acceptedRecords(1);
             const key = await rlKey();
             const { taskId } = (await request(key, reqBody([records[0]!.id]))).json();
-            await post(reviewer, `/review/rl/${taskId}/claim`);
-            const cur = (await get(reviewer, `/review/rl/${taskId}`)).json();
             gym.state.failNext = 1; // the first attempt fails; the queue retries
             const submittedAt = Date.now();
-            const ok = await post(reviewer, `/review/rl/${taskId}/verdict`, { expectedRevision: cur.revision, verdict: 'PASS', metricVerdicts: [{ metric: 'correct_disposition', agree: false, comment: 'The disposition is right; the eval mislabels it.' }, { metric: 'escalated', agree: true }] });
-            expect(ok.statusCode, ok.body).toBe(200);
-            const recordId = ok.json().recordId;
+            const { id: recordId } = await archivedVerdict(taskId, 'PASS');
             for (let i = 0; i < 600 && (await db.rLResultDelivery.findUniqueOrThrow({ where: { recordId } })).status !== 'DELIVERED'; i++) await new Promise((r) => setTimeout(r, 100));
             const delivery = await db.rLResultDelivery.findUniqueOrThrow({ where: { recordId } });
             expect(delivery).toMatchObject({ status: 'DELIVERED', attempts: 2, lastStatus: 200 });
             expect(delivery.deliveredAt!.getTime() - submittedAt).toBeLessThan(60_000);
             expect(gym.received).toHaveLength(1);
             expect(gym.received[0]).toMatchObject({ valid: true, body: { id: recordId, verdict: 'PASS', rl_run_id: 'run-42', rl_task_id: 'task-7', source_record_ids: [records[0]!.id] } });
-            expect((await get(reviewer, `/review/rl/${taskId}`)).json().result.delivery).toMatchObject({ status: 'DELIVERED', attempts: 2 });
+            expect((await get(reviewer, `/projects/${projectId}/benchmark-reviews/archived/${taskId}`)).json().result.delivery).toMatchObject({ status: 'DELIVERED', attempts: 2 });
           } finally {
             await stop();
             await worker.close();
@@ -1058,9 +1064,7 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
           const { records } = await acceptedRecords(1);
           const key = await rlKey();
           const { taskId } = (await request(key, reqBody([records[0]!.id]))).json();
-          await post(reviewer, `/review/rl/${taskId}/claim`);
-          const cur = (await get(reviewer, `/review/rl/${taskId}`)).json();
-          const { recordId } = (await post(reviewer, `/review/rl/${taskId}/verdict`, { expectedRevision: cur.revision, verdict: 'NEEDS_EXPERT', metricVerdicts: [{ metric: 'correct_disposition', agree: true }, { metric: 'escalated', agree: true }] })).json();
+          const { id: recordId } = await archivedVerdict(taskId, 'NEEDS_EXPERT');
           const ev = await db.outboxEvent.findFirstOrThrow({ where: { name: 'rl_review.completed' } });
           await processDomainEvent(db, defaultHandlers({ rlGym: null }), ev.id);
           expect((await db.rLResultDelivery.findUniqueOrThrow({ where: { recordId } })).status).toBe('PULL_ONLY');

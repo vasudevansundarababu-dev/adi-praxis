@@ -14,6 +14,7 @@ import { promoteSignedReviewBindings } from '../benchmark-v3/project-review-bind
 import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
+import { toTemplateDto } from './templates';
 import { jcsSha256 } from '../anvil/jcs';
 import { checkJointProposal, EXECUTION_SCHEMAS, isJointProposal, JOINT_KEYS, JOINT_TEMPLATE_SPEC, jointHashes, jointTemplateSpec, jointToolIds, type StoredJointParts } from '../anvil/joint-template';
 
@@ -357,13 +358,17 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     const clientId = req.actor!.clientId;
     const releases = await db.studioTemplateRelease.findMany({
       where: { clientId, template: { status: 'PUBLISHED' } },
+      include: { template: { include: { domain: true } } },
       orderBy: [{ templateKey: 'asc' }, { template: { version: 'desc' } }],
     });
     const rows = await db.templateQualification.findMany({
       where: { clientId, templateId: { in: releases.map((pin) => pin.templateId) } },
       orderBy: { createdAt: 'asc' },
     });
-    return { items: releases.map((pin) => studioReleaseView(pin, rows.filter((row) => row.templateId === pin.templateId && row.templateVersionHash === pin.templateSha256))) };
+    return { items: releases.map((pin) => ({
+      ...studioReleaseView(pin, rows.filter((row) => row.templateId === pin.templateId && row.templateVersionHash === pin.templateSha256)),
+      template: toTemplateDto(pin.template),
+    })) };
   });
 
   /** Console: whether a template version is Anvil-ready for benchmarks (published and qualified for its exact hash). */

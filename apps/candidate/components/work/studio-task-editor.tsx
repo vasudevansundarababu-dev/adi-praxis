@@ -22,9 +22,14 @@ type ReleaseView = {
   types: string[];
   output: { name: string; description: string }[];
 };
+type CoverageView = {
+  sha256: string;
+  bundle_sha256: string;
+  rows: { coverage_row_id: string; label: string; type_section_key: string; check_ids: string[]; approval_status: 'approved'; approval_revision: number }[];
+};
 type SignoffScope = 'procedure' | 'coverage_attestation';
 type Issue = { path: string; message: string; blocking: boolean };
-type Check = { valid: boolean; studioIssues: Issue[] };
+type Check = { valid: boolean; studioIssues: Issue[]; coverageSha256?: string | null };
 
 export type StudioTaskView = Pick<TaskSummary, 'id' | 'revision' | 'status'> & {
   studioV3: true;
@@ -33,13 +38,15 @@ export type StudioTaskView = Pick<TaskSummary, 'id' | 'revision' | 'status'> & {
   authConsent: boolean;
   studio: {
     key: string;
-    version: number;
+    version: string | number;
     bundle_sha256: string;
     review_only: boolean;
     releaseView: ReleaseView | null;
+    coverage?: CoverageView | null;
   };
   output: Partial<Draft> | null;
   submissionVersion?: number | null;
+  submittedCoverageSha256?: string | null;
   signedScopes?: SignoffScope[];
 };
 
@@ -100,10 +107,11 @@ function CommonProposal({ path, items }: { path: string; items: ReleaseView['com
   );
 }
 
-function DraftFields({ draft, view, disabled, edit }: {
-  draft: Draft; view: ReleaseView; disabled: boolean; edit: (changes: Partial<Draft>) => void;
+function DraftFields({ draft, view, coverage, disabled, edit }: {
+  draft: Draft; view: ReleaseView; coverage: CoverageView | null; disabled: boolean; edit: (changes: Partial<Draft>) => void;
 }) {
-  const [coverageIds] = useState(() => draft.coverage);
+  const rows = coverage?.rows ?? [];
+  const unverifiedSelections = draft.coverage.filter((id) => !rows.some((row) => row.coverage_row_id === id));
   return (
     <fieldset disabled={disabled} className="grid gap-6 min-w-0">
       <section aria-labelledby="task-basics" className="grid gap-3">
@@ -171,9 +179,21 @@ function DraftFields({ draft, view, disabled, edit }: {
 
       <section aria-labelledby="coverage" className="grid gap-2">
         <h2 id="coverage" className="font-semibold">Coverage</h2>
-        {coverageIds.length ? coverageIds.map(id => (
-          <label key={id} className="flex items-center gap-2"><input type="checkbox" checked={draft.coverage.includes(id)} onChange={e => edit({ coverage: e.target.checked ? [...draft.coverage, id] : draft.coverage.filter(item => item !== id) })} />{id}</label>
-        )) : <p className="text-sm text-fg-muted">Coverage rows are unavailable for this Studio bundle.</p>}
+        {!rows.length && <p className="text-sm text-fg-muted">Approved coverage rows are unavailable for this Studio bundle.</p>}
+        {rows.map((row) => (
+          <label key={row.coverage_row_id} className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={draft.coverage.includes(row.coverage_row_id)} onChange={event => edit({
+              coverage: event.target.checked ? [...draft.coverage, row.coverage_row_id] : draft.coverage.filter((id) => id !== row.coverage_row_id),
+            })} />
+            <span>{row.label}<span className="block text-xs text-fg-muted">{row.type_section_key} · {row.check_ids.join(', ')} · approval r{row.approval_revision}</span></span>
+          </label>
+        ))}
+        {unverifiedSelections.map((id) => (
+          <div key={id} className="flex items-center gap-2 text-sm">
+            <span>{id} · saved selection awaiting verification</span>
+            <button type="button" className={BUTTON} aria-label={`Remove saved coverage row ${id}`} onClick={() => edit({ coverage: draft.coverage.filter((selected) => selected !== id) })}>Remove</button>
+          </div>
+        ))}
       </section>
     </fieldset>
   );
@@ -182,10 +202,12 @@ function DraftFields({ draft, view, disabled, edit }: {
 export function StudioTaskEditor({ task }: { task: StudioTaskView }) {
   const path = `/me/tasks/${task.id}`;
   const view = task.studio.releaseView;
+  const coverage = task.studio.coverage?.bundle_sha256 === task.studio.bundle_sha256 ? task.studio.coverage : null;
   const [draft, setDraft] = useState<Draft>(() => ({ ...EMPTY_DRAFT, ...task.output }));
   const [revision, setRevision] = useState(task.revision);
   const [consent, setConsent] = useState(task.authConsent);
   const [submission, setSubmission] = useState(task.submissionVersion ?? null);
+  const [submittedCoverage, setSubmittedCoverage] = useState(task.submittedCoverageSha256 ?? null);
   const [status, setStatus] = useState(task.status);
   const [signed, setSigned] = useState(task.signedScopes ?? []);
   const [attested, setAttested] = useState<Partial<Record<SignoffScope, boolean>>>({});
@@ -251,13 +273,14 @@ export function StudioTaskEditor({ task }: { task: StudioTaskView }) {
   }
 
   async function submit() {
-    const response = await call<{ version: number }>('POST', `${path}/submit`, { expectedRevision: revision, syntheticDeclaration: true });
+    const response = await call<{ version: number; coverageRowsSha256?: string | null }>('POST', `${path}/submit`, { expectedRevision: revision, syntheticDeclaration: true });
     if (!response.data || !response.ok) {
       setCheck(undefined);
       setError(response.error ?? 'Could not submit this revision.');
       return;
     }
     setSubmission(response.data.version);
+    setSubmittedCoverage(response.data.coverageRowsSha256 ?? null);
     setSigned([]);
     setAttested({});
     setStatus('SUBMITTED');
@@ -292,7 +315,7 @@ export function StudioTaskEditor({ task }: { task: StudioTaskView }) {
           <dl>{view.common.map(row => <div className="mb-2" key={row.id}><dt className="font-medium">{row.id}</dt><dd>{row.text}</dd></div>)}</dl>
           {editable && <CommonProposal path={path} items={view.common} />}
         </section>
-        <DraftFields draft={draft} view={view} disabled={!editable || busy} edit={edit} />
+        <DraftFields draft={draft} view={view} coverage={coverage} disabled={!editable || busy} edit={edit} />
         <section aria-labelledby="studio-output">
           <h2 id="studio-output" className="font-semibold">Output description</h2>
           <dl>{view.output.map(row => <div className="mb-2" key={row.name}><dt className="font-medium">{row.name}</dt><dd>{row.description}</dd></div>)}</dl>
@@ -311,7 +334,7 @@ export function StudioTaskEditor({ task }: { task: StudioTaskView }) {
         <h2 id="sign-off" className="font-semibold">Sign-off for submission {submission}</h2>
         {([
           ['procedure', 'Procedure', draft.procedure_rows.length > 0],
-          ['coverage_attestation', 'Coverage attestation', draft.coverage.length > 0],
+          ['coverage_attestation', 'Coverage attestation', draft.coverage.length > 0 && !!submittedCoverage],
         ] as const).map(([scope, label, hasEvidence]) => (
           <div key={scope} className="rounded border border-line p-3">
             <h3 className="font-medium">{label}</h3>

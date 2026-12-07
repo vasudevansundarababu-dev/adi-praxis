@@ -1,4 +1,5 @@
 import type { FetchLike } from './rlgym-client';
+import type { StudioCoverageRead } from '../benchmark-v3/coverage-rows';
 import type { StudioProcedureRows } from '../benchmark-v3/task-draft';
 
 /**
@@ -85,6 +86,19 @@ export class StudioClient {
   async validateV3Procedure(bundleSha256: string, input: { rows_sha256: string; rows: StudioProcedureRows }) {
     const response = await this.call('POST', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/procedure-validations`, input);
     return response.ok ? response.data : null;
+  }
+
+  async readV3CoverageRows(bundleSha256: string): Promise<StudioCoverageRead | null> {
+    const path = `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/coverage-rows`;
+    try {
+      const response = await this.fetchImpl(`${this.settings.apiUrl.replace(/\/$/, '')}${path}`, {
+        method: 'GET', headers: this.headers(), signal: AbortSignal.timeout(this.timeoutMs),
+      });
+      if (response.status !== 200) return null;
+      return { bytes: await response.text(), sha256: response.headers?.get('X-ADI-Content-SHA256') ?? null };
+    } catch {
+      return null;
+    }
   }
 
   async readProjectValueRequirements(bundleSha256: string) {

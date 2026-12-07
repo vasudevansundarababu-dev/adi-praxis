@@ -1,3 +1,4 @@
+import type { StudioCoverageRead } from './coverage-rows';
 import { z } from 'zod';
 
 const Id = z.string().trim().min(1).max(200);
@@ -28,6 +29,7 @@ export type StudioTaskDraft = z.infer<typeof StudioTaskDraft>;
 
 export const StudioTaskSubmission = z.object({
   bundle_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  coverage_rows_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   authored: StudioTaskDraft,
 }).strict();
 
@@ -41,18 +43,21 @@ const AuthoringView = z.object({
 }).strict();
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
+export const StudioValidationReceipt = z.object({ receipt_sha256: Hash, bundle_sha256: Hash, rows_sha256: Hash }).strict();
+
 const CompileResult = z.object({
   issues: z.array(z.object({
     code: Id, path: z.string(), message: z.string(), blocking: z.boolean(),
     owner: Id, action: z.string(), evidence: z.unknown().optional(),
   }).passthrough()),
-  receipt: z.object({ receipt_sha256: Hash, bundle_sha256: Hash, rows_sha256: Hash }).strict(),
+  receipt: StudioValidationReceipt,
 }).strict();
 
 export type StudioProcedureRows = StudioTaskDraft['procedure_rows'];
 
 export type StudioTaskAuthoring = {
   view: (bundleSha256: string) => Promise<unknown>;
+  coverageRows?: (bundleSha256: string) => Promise<StudioCoverageRead | null>;
   compile: (bundleSha256: string, request: { rows_sha256: string; rows: StudioProcedureRows }) => Promise<unknown>;
   proposeCommon?: (request: { bundle_sha256: string; task_id: string; common_id: string; proposed_text: string; rationale: string }, idempotencyKey: string) => Promise<unknown>;
 };

@@ -154,7 +154,7 @@ describe('Praxis template API for Anvil', () => {
     expect(await db.studioTemplateRelease.count({ where: { clientId } })).toBe(0);
   });
 
-  it('REQ-R2 REQ-E5 pins a qualified release and audits a same-project rebind', async () => {
+  it('REQ-B3 REQ-R2 REQ-E5 pins a qualified release and audits a same-project rebind', async () => {
     async function register(version: number) {
       const { ref, template } = releaseFixture(undefined, version);
       const created = await anvil('POST', '/proposals', ref);
@@ -176,6 +176,10 @@ describe('Praxis template API for Anvil', () => {
     expect(before.statusCode, before.body).toBe(409);
     expect(before.json().error).toBe('STUDIO_TEMPLATE_NOT_QUALIFIED');
     expect((await anvil('POST', '/qualifications', initial.qualification)).statusCode).toBe(201);
+    expect((await staff('GET', '/templates/studio-releases')).json().items).toContainEqual(expect.objectContaining({
+      id: initial.id, key: initial.pin.key, version: '7', bundleSha256: initial.pin.bundle_sha256, qualification: 'qualified',
+      template: expect.objectContaining({ id: initial.id, status: 'PUBLISHED' }),
+    }));
     const wrong = await staff('POST', '/projects', { name: 'Pinned KYC', template: { ...initial.pin, bundle_sha256: '0'.repeat(64) } });
     expect(wrong.json().error).toBe('STUDIO_TEMPLATE_PIN_MISMATCH');
 
@@ -186,9 +190,11 @@ describe('Praxis template API for Anvil', () => {
     const id = made.json().id;
     expect(made.json().template).toEqual({ ...initial.pin, version: '7' });
     const next = await register(8);
+    expect((await staff('GET', `/projects/${id}/setup/move`)).json().targets).toEqual([]);
     expect((await anvil('POST', '/qualifications', next.qualification)).statusCode).toBe(201);
 
     const change = `/projects/${id}/setup/move`;
+    expect((await staff('GET', change)).json().targets).toEqual([{ ...next.pin, version: '8' }]);
     const noReason = await staff('POST', change, { template: next.pin });
     expect(noReason.statusCode, noReason.body).toBe(400);
     const patch = await staff('PATCH', `/projects/${id}`, { templateId: next.id });
@@ -203,7 +209,7 @@ describe('Praxis template API for Anvil', () => {
     expect(recorded.before).toMatchObject({ template: { ...initial.pin, version: '7' } });
   });
 
-  it('REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval', async () => {
+  it('REQ-B3 REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval', async () => {
     const { ref, template } = releaseFixture();
     const registered = await anvil('POST', '/proposals', ref);
     expect(registered.statusCode, registered.body).toBe(201);
@@ -230,6 +236,9 @@ describe('Praxis template API for Anvil', () => {
     studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: '0'.repeat(64), requirements: requires });
     expect((await staff(pm, 'POST', imports, { ...submit, values: {} })).json().error).toBe('VALUES_REQUIREMENTS_MISMATCH');
     studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires });
+    expect((await staff(pm, 'GET', `/projects/${id}/setup/value-requirements`)).json()).toEqual({
+      bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires,
+    });
     const blocked = await staff(pm, 'POST', imports, { ...submit, values: { clause_map: { 'K1-TRIAGE': 'BANK-1' } } });
     expect(blocked.statusCode, blocked.body).toBe(201);
     expect(blocked.json()).toMatchObject({ revision: 1, state: 'blocked', unmapped: ['clause:K-MINOR-AGE', 'reviewer_role:independent-review', 'threshold:adult_age_years'] });

@@ -54,7 +54,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
     if (templateStatus === 404) notFound();
     return (
       <div>
-        <McHeader isAdmin={isAdmin} />
+        <McHeader />
         <p role="alert" data-template-error={templateStatus} className="mt-6 text-error">
           Could not load this template ({templateStatus}). Try again in a moment.
         </p>
@@ -91,7 +91,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
   if (!isAdmin) {
     return (
       <div>
-        <McHeader isAdmin={false} active={{ workflowName: t.workflowName, version: t.version }} />
+        <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
         {heading}
         <TutorialSettings template={t} canEdit={false} />
         {details}
@@ -114,7 +114,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
 
   return (
     <div>
-      <McHeader isAdmin active={{ workflowName: t.workflowName, version: t.version }} />
+      <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
       {heading}
       {/* keyed on updatedAt so stale action errors clear after a save */}
       <TemplateActions key={t.updatedAt} template={t} hasDraft={versions.some((v) => v.status === 'DRAFT')} forms={forms} />

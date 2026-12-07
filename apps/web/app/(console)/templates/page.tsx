@@ -44,7 +44,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
   }
   return (
     <div>
-      <McHeader isAdmin={isAdmin} />
+      <McHeader />
       <h1 className="mt-4 text-2xl font-semibold">Harbor Templates Directory</h1>
       <p className="mt-1 text-sm text-fg-muted">
         {isAdmin

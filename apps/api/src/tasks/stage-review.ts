@@ -205,7 +205,7 @@ export async function decideStageFor(tx: Tx, t: StageTask, reviewer: ReviewerIde
 
   if (body.decision === 'PASS') {
     const isOpen = t.slot?.isOpen ?? false;
-    if (isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before passing to PM approval.');
+    if (!isStudioTemplateV3(t.project.template) && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before passing to PM approval.');
     const blocked = await revalidated();
     if (blocked) return blocked;
     await record('PASS', { duplicateDecision: flaggedDuplicate ? 'ACCEPT_AS_DISTINCT' : null });
@@ -349,9 +349,13 @@ export async function stageView(db: Db | Tx, a: ReviewAccess) {
   const inForce = passInForce(t);
   const actions: string[] = [];
   if (a.twoStage && t.status === 'SUBMITTED') {
-    if (t.reviewStage === 'EXPERT_REVIEW' && a.canExpert) actions.push('PASS', 'REWORK', 'REJECT', 'EDIT');
+    const studioV3 = isStudioTemplateV3(t.project.template);
+    if (t.reviewStage === 'EXPERT_REVIEW' && a.canExpert) {
+      actions.push('PASS', 'REWORK', 'REJECT');
+      if (!studioV3) actions.push('EDIT');
+    }
     if (t.reviewStage === 'PM_APPROVAL' && a.canPm) actions.push(...(inForce ? ['APPROVE'] : []), 'REWORK', 'REJECT');
-    if (t.reviewStage === 'PM_APPROVAL' && a.canExpert) actions.push('EDIT');
+    if (t.reviewStage === 'PM_APPROVAL' && a.canExpert && !studioV3) actions.push('EDIT');
   }
   return {
     reviewRoute: t.project.reviewRoute,

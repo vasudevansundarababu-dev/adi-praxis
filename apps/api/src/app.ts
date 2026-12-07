@@ -127,7 +127,6 @@ import { anvilTemplateRoutes } from './routes/anvil-templates';
 import { metaCompilerRoutes } from './routes/meta-compiler';
 import { metaCompilerRunRoutes } from './routes/meta-compiler-runs';
 import { metaCompilerAssistantRoutes } from './routes/meta-compiler-assistant';
-import { metaCompilerStoreRoutes } from './routes/meta-compiler-store';
 import { metaCompilerTestSetupRoutes } from './routes/meta-compiler-test-setup';
 import { candidateStudioRoutes } from './routes/candidate-studio';
 import { resolveDeps } from './meta-compiler/deps';
@@ -438,7 +437,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const runner = deps.metaCompiler?.runner ?? defaultRunner(deps.config, storage);
       await v1.register(metaCompilerRunRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(metaCompilerAssistantRoutes, { db: deps.db, config: deps.config, drafters });
-      await v1.register(metaCompilerStoreRoutes, { db: deps.db, storage });
       await v1.register(metaCompilerTestSetupRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
@@ -470,6 +468,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         studioAuthoring: deps.studioTaskAuthoring ?? (studio ? {
           view: (bundle) => studio.readV3AuthoringView(bundle),
           compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
+          coverageRows: (bundle) => studio.readV3CoverageRows(bundle),
         } : undefined),
       });
       await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });

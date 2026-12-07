@@ -125,6 +125,43 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     if (!p) throw notFound('Policy library not found');
     return p;
   };
+  const QualificationLibraryQuery = z.object({ project_id: z.string().uuid() }).strict();
+  const QualificationDigest = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+  const PublishedLibraryIdentity = z.object({
+    export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
+    rules: z.array(z.object({ rule_id: z.string().min(1) })),
+  });
+  async function qualifiedLibrary(clientId: string | undefined, projectId: string, sha256?: string) {
+    const project = await studioProject(clientId, projectId);
+    const row = await db.policyLibraryExport.findFirst({
+      where: { clientId, projectId: project.id, bytesSha256: sha256 },
+      orderBy: { revision: 'desc' },
+    });
+    if (!row) throw notFound('Published policy library not found');
+    const hash = createHash('sha256').update(row.bytes, 'utf8').digest('hex');
+    if (hash !== row.bytesSha256) throw new AppError(409, 'POLICY_LIBRARY_HASH_MISMATCH', 'The published policy library bytes did not match their SHA-256.');
+    const library = PublishedLibraryIdentity.safeParse(JSON.parse(row.bytes) as unknown);
+    if (!library.success || library.data.export.project_id !== project.id || library.data.export.library_revision !== row.revision) {
+      throw new AppError(409, 'POLICY_LIBRARY_BINDING_MISMATCH', 'The published policy library does not match its project and revision.');
+    }
+    const clauseIds = [...new Set(library.data.rules.map((rule) => rule.rule_id))].sort();
+    return { row, clauseIds };
+  }
+
+  app.get('/integrations/studio/policy-library', {
+    config: { access: STUDIO }, schema: { tags: ['anvil'], querystring: QualificationLibraryQuery },
+  }, async (req, reply) => {
+    const { row, clauseIds } = await qualifiedLibrary(req.apiClient?.clientId, req.query.project_id);
+    return reply.header('Cache-Control', 'no-store').send({ library_version: row.revision, sha256: row.bytesSha256, clause_ids: clauseIds });
+  });
+
+  app.get('/integrations/studio/policy-library/:sha256', {
+    config: { access: STUDIO }, schema: { tags: ['anvil'], params: QualificationDigest, querystring: QualificationLibraryQuery },
+  }, async (req, reply) => {
+    const { row } = await qualifiedLibrary(req.apiClient?.clientId, req.query.project_id, req.params.sha256);
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', row.bytesSha256).type('application/json').send(row.bytes);
+  });
+
   app.get('/integrations/studio/policy-libraries/:projectId/revisions', { config: { access: STUDIO }, schema: { tags: ['anvil'], params: z.object({ projectId: z.string() }) } }, async (req, reply) => {
     const p = await studioProject(req.apiClient?.clientId, req.params.projectId);
     if (p.template.studioRelease) {

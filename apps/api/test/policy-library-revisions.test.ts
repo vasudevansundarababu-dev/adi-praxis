@@ -101,6 +101,27 @@ describe('E-012 §3.1: library revisions', () => {
     expect((await db.policyLibraryExport.findFirstOrThrow({ where: { id: row.id } })).rules).toBe(1);
   });
 
+  it('REQ-I5 returns the published qualification pin and immutable content by SHA within the project', async () => {
+    const headers = await studioKey();
+    const read = (path: string, auth = headers) => app.inject({ method: 'GET', url: `/api/v1/integrations/studio/policy-library${path}?project_id=${projectId}`, headers: auth });
+    expect((await read('')).statusCode).toBe(404);
+    await approved('R-TIN', 1);
+    expect((await read('')).statusCode).toBe(404);
+    const published = (await publish()).json();
+    const pin = await read('');
+    expect(pin.statusCode, pin.body).toBe(200);
+    expect(pin.json()).toEqual({ library_version: 1, sha256: published.sha256, clause_ids: ['R-TIN'] });
+    await approved('R-COPY', 2);
+    const second = (await publish()).json();
+    expect((await read('')).json()).toEqual({ library_version: 2, sha256: second.sha256, clause_ids: ['R-COPY', 'R-TIN'] });
+    const contents = await read(`/${published.sha256}`);
+    expect(contents.statusCode, contents.body).toBe(200);
+    expect(contents.body).toBe(jcs(published.library));
+    expect(contents.headers['x-adi-content-sha256']).toBe(sha(contents.body));
+    expect((await read(`/${published.sha256}`, await studioKey((await createClient()).id))).statusCode).toBe(404);
+    expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
+  });
+
   it('Studio pulls a revision by number with its key: the exact bytes, their SHA-256 in a header; other clients and people get nothing', async () => {
     await approved('R-TIN', 1);
     const pub = (await publish()).json();

@@ -14,6 +14,7 @@ import type { Actor } from '../auth/actor';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, isAdmin, policyProject } from '../policy/access';
+import { publishedLibrary } from '../policy/library-publication';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion } from '../policy/documents';
 import { environmentFamilyOf, OWN_STORE_KINDS, profileBodyProblems, projectFormV2, sectionContentProblems, setupState } from '../projects/setup';
@@ -355,7 +356,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     const [docs, approvals, latestRev, imports, allIds] = await Promise.all([
       db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop', archivedAt: null }, orderBy: { sopId: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } }),
       db.projectContentApproval.findMany({ where: { projectId: p.id, contentType: 'sop' } }),
-      db.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' }, select: { revision: true, bytes: true } }),
+      db.policyLibraryExport.findFirst({ where: { ...publishedLibrary, projectId: p.id }, orderBy: { revision: 'desc' }, select: { revision: true, bytes: true } }),
       designImportsOf(db, req.actor!.clientId, p.id),
       db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop' }, select: { sopId: true } }),
     ]);

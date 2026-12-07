@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
+import { publishedLibrary } from '../policy/library-publication';
 import { anvilReadiness } from '../routes/anvil-templates';
 import { hasVerifiedCoverageSignoff } from './coverage-signoff';
 import { StudioCoverageApproval } from './approved-task';
@@ -33,7 +34,7 @@ async function v3ExportPins(db: Db | Tx, project: ExportProject) {
     throw notExportable('Approve complete project values for the current bundle.');
   }
   const policy = await db.policyLibraryExport.findFirst({
-    where: { clientId: project.clientId, projectId: project.id }, orderBy: { revision: 'desc' },
+    where: { ...publishedLibrary, clientId: project.clientId, projectId: project.id }, orderBy: { revision: 'desc' },
   });
   if (!policy) throw notExportable('Publish the project’s policy library.');
   const policyError = () => notExportable('The published policy library did not match its project, revision and hash.');

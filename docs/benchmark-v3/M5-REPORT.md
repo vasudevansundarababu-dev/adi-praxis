@@ -9,7 +9,7 @@ Status is partial. Local build and API evidence are available. G5 and joint G3-R
 | Repository | `vasudevansundarababu-dev/adi-praxis` |
 | Branch and target | `forge-v3/m5-authoring` into `forge-v3-authoring` |
 | Branch base | `2b7794110942a42b0a0ef9e6e0bbc2a39acff58c`, reviewed M1 draft |
-| Product verification head | `a5c3888b4150ebe7985de805ab382bcf7d328d68` |
+| Product verification head | `b7be6e66df7f402735d65fa1df56b186b72906e7` |
 | Draft | [adi-praxis #114](https://github.com/vasudevansundarababu-dev/adi-praxis/pull/114) |
 | Session | 7 December 2026 |
 | Brief | `M5-authoring.md`, SHA-256 `0dd721d883c4a597ec01ba33f56a1fa08d21c0b2156662d3da06f21a9ac408b9` |
@@ -392,14 +392,35 @@ The API typecheck also exited 0 at the same source tree.
 > tsc --noEmit
 ```
 
+### A-67 focused verification
+
+```sh
+TEST_DATABASE_URL="$PRAXIS_M5_TEST_DB_URL" REDIS_URL=redis://127.0.0.1:63504 pnpm --filter @praxis/api exec vitest run test/g3-r-fixture-approvals.test.ts test/anvil-templates.test.ts test/policy-library-revisions.test.ts
+```
+
+Exit 0.
+
+```text
+RUN  v3.2.7 /Users/vasudevansundarababu/Documents/Codex/2026-12-05/this-chat-is-named-coordinator-wait/work/benchmark-v3/authoring/apps/api
+
+ ✓ test/anvil-templates.test.ts (13 tests) 1906ms
+ ✓ test/policy-library-revisions.test.ts (9 tests) 1219ms
+ ✓ test/g3-r-fixture-approvals.test.ts (3 tests) 238ms
+
+ Test Files  3 passed (3)
+      Tests  25 passed (25)
+   Start at  12:18:54
+   Duration  7.81s (transform 1.13s, setup 0ms, collect 3.27s, tests 3.36s, environment 0ms, prepare 80ms)
+```
+
 ## 6. Removed
 
 The two `rg` checks in [REMOVED.md](REMOVED.md) found no route references in the active API or console paths. The runtime tests verify 404 for retired routes while legacy archive reads continue. The old grading and rubric edit controls remain unavailable for v3 tasks.
 
 ## 7. Pending, stubs and deviations
 
-- The latest actual loopback Authoring binds hold all eight v6 bundles in review-only with exact A-57 coverage hashes. All eight A-65 fact catalogs are present and verified on readback. Six v6 values revisions contain complete clause and reviewer mappings. AML UC1 and KYC K1 still show explicit source gaps. UC1 and K1 source-link receipts exist for both v5 and v6. These intermediate policy receipts do not establish a complete v6 clause mapping or qualify either tuple.
-- A-61 exact source links preserve UC1's nine rules and K1's 201 rules across 248 versions. The six other projects hold 57 verified draft rules. A-64 adds two UC1 and three K1 source-backed supplemental drafts with original source digest and locators. K1 funding-match is unresolved. The supplemental revisions require complete typed applicability. Six exact conditions are staged. The C1 full-set proof on v6 refused all six primary draft and both supplemental libraries. A-66 requires sourced model facts and typed GoZen functions for the 56 remaining conditions. The dependent cases remain deferred as missing-fact evidence. No rule with an unconfirmed condition was dropped from its library to obtain a pass.
+- All eight actual v7 Authoring projects are bound review-only to exact Studio A-57 coverage digests and verified A-65 fact catalogs. All 62 sourced predicate drafts were checked against v7 and retained as drafts. The C1 fixture path generated six complete primary policy libraries and the two separate A-64 supplements. UC1's earlier nine-rule and K1's 201-rule, 248-version reviewed source libraries were re-enveloped and linked into the same v7 projects without changing the published source bytes.
+- Eight A-59/A-67 fixture receipts were sealed, and all eight scoped receipt and value digests and ten policy byte hashes were verified through actual loopback HTTP. Each project's normal policy read and real SME procedure sign-off returned 404. The two supplemental bundles include exactly the still-unmapped UC1 and K1 clause keys as source gaps. These receipts are Authoring evidence. The real joint G3-R-M needs Studio's actual case manifest and scoped exclusion proof, plus Gym replay and missing-fact count.
 - The product Common suggestion intake, qualified case truth/task bindings, and authoritative v3 review/governed-pilot source paths are pending approved producer integration. Code and fixture proof fail closed with missing or mismatched pins. Partial scope selections and known stubs are recorded in the shared handover.
 - Real SME attestations, real coverage approval, four blinded K1 determinations, and real in-force policy dates are human dependencies. The fixture simulation epoch is a labelled local scenario input. It leaves actual dates unset. No production policy, contributor approval, paid call, merge or deploy occurred.
 
@@ -407,15 +428,32 @@ The two `rg` checks in [REMOVED.md](REMOVED.md) found no route references in the
 
 - Q-M5-05: authoritative scoped truth case mapping and Common suggestion intake wiring.
 - Q-M5-06: production cross-service project export and task evidence repeat verification beyond contract fixtures.
-- Q-M5-08 and Q-G3-R-M-A65-PREDICATES: A-65 settles the catalogue and simulation date mechanism. A-66 requires additional sourced antecedent facts and derived functions before the deferred cases are rerun.
-- A-63/A-64: missing or ambiguous logical-clause mappings remain explicit source gaps. The exact list is available in the v6 values readbacks and the shared pilot-dependencies file.
+- Q-M5-08 and Q-G3-R-M-A65-PREDICATES: A-65 and A-66 inputs are implemented and exact v7 draft conditions and libraries are verified. Await the joint evidence on per-case missing facts and replays.
+- A-67: six unresolved logical clauses appear in fixture receipts and the pilot-dependencies file. Studio owns exact release-case exclusions and Gym owns replay outcomes.
 
 ## 9. Gate G5 and joint G3-R-M
 
 | Gate item | Evidence | Status |
 |---|---|---|
-| Every family exports and Gym imports | `REQ-R5 REQ-I5 REQ-E5 REQ-B3` local fixture and immutable Authoring export contract. Eight v6 review-only binds are exact. | Open for the actual eight-family chain |
+| Every family exports and Gym imports | `REQ-R5 REQ-I5 REQ-E5 REQ-B3` local fixture and immutable Authoring export contract. All eight v7 review-only binds and Authoring fixture receipts are exact. | Open for the actual eight-family chain |
 | SME field split enforced | scoped editor, `e021-export-move` and `studio-task-editor` | Passed locally |
 | Test Guide §3 and removal evidence | UI and API changes plus named tests and [REMOVED.md](REMOVED.md). End-to-end role walkthrough and real protected data not yet verified. | Partial |
 | TRACE updated | [TRACE.md](TRACE.md) | Updated |
-| Joint G3-R-M of A-59 | exact fixture reads and rules evidence in `/private/tmp/authoring-m5-evidence`. Policy applicability, source gaps and complete cross-product tuple replay remain. | Open |
+| Joint G3-R-M of A-59 | exact fixture reads and rules evidence in `/private/tmp/authoring-m5-evidence`. Eight scoped Authoring proofs and exact source-gap declarations are complete. Studio case-exclusion proof and Gym replay remain. | Open |
+
+### A-67 per-family evidence
+
+Source-gap counts below are unmapped Authoring clause IDs. Case-level missing-fact and fixture-parameter-use counts depend on actual Studio release proof and Gym replay. The authorized fixture-parameter column lists distinct A-67 parameter kinds, before measuring case use.
+
+| Family | Authoring source-gap clauses | Case missing-fact count | A-67 authorized fixture-parameter kinds | Authoring loopback proof |
+|---|---:|---|---:|---|
+| AML UC1 | 2 | Pending joint replay | 0 | v7 exact binding, library and supplement, values and coverage |
+| AML UC2 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
+| AML UC3 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
+| AML UC4 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
+| KYC K1 | 4 | Pending joint replay | 2 | v7 exact binding, library and supplement, values and coverage |
+| KYC K2 | 0 | Pending joint replay | 1 | v7 exact binding, library, values and coverage |
+| KYC K3 | 0 | Pending joint replay | 0 | v7 exact binding, library, values and coverage |
+| KYC K4 | 0 | Pending joint replay | 1 | v7 exact binding, library, values and coverage |
+
+The combined source and fixture-policy pins are in `/private/tmp/authoring-m5-evidence/A67-v7-authoring-approval-all.json`. HTTP verification results are in `/private/tmp/authoring-m5-evidence/A67-v7-http-readback.json`.

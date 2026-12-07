@@ -673,6 +673,7 @@ model Project {
   sourcedPeople          SourcedPerson[]
   valuesRevisions        ProjectValuesRevision[]
   studioBindingEvents    ProjectStudioBindingEvent[]
+  truthSpotAgreement     Json?                      @map("truth_spot_agreement")
 
   @@unique([clientId, name])
   @@index([ownerId])
@@ -4075,6 +4076,11 @@ model OutcomeBatch {
   sendOutcome       String?            @map("send_outcome")
   sendResponse      Json?              @map("send_response")
   requestSha256     String?            @map("request_sha256")
+  mode              String             @default("legacy")
+  bundleSha256      String?            @map("bundle_sha256")
+  environmentSha256 String?            @map("environment_sha256")
+  matchedCount      Int                @default(0) @map("matched_count")
+  comparedCount     Int                @default(0) @map("compared_count")
   items             OutcomeBatchItem[]
 
   @@index([projectId, createdAt])
@@ -4094,6 +4100,9 @@ model OutcomeBatchItem {
   boundary        String?
   /// The outcome on record when the batch was made (to confirm or change), if any.
   proposedOutcome Json?        @map("proposed_outcome")
+  blindEvidenceRefs String[]   @default([]) @map("blind_evidence_refs")
+  blindTruthRef     Json?      @map("blind_truth_ref")
+  blindComparison   Json?      @map("blind_comparison")
   /// {verdict: confirm|reject|cannot_decide, decision, fields, rationale, evidence}.
   answer          Json?
   answeredById    String?      @map("answered_by_id") @db.Uuid
@@ -4107,6 +4116,19 @@ model OutcomeBatchItem {
   batch           OutcomeBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
   @@unique([batchId, variantId])
+}
+
+/// Disagreement with the computed decision. Does not authorize changing the source truth.
+model ComputedTruthDispute {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  projectId    String   @map("project_id") @db.Uuid
+  batchItemId  String   @unique @map("batch_item_id") @db.Uuid
+  caseId       String   @map("case_id")
+  label        String   @default("computed truth")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
 }
 
 /// Owner and Jose, 27 Nov 2026: an open question's answer on a rule, stored verbatim with who answered and when, and

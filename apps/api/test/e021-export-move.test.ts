@@ -503,6 +503,78 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(audits[0]!.after).toMatchObject({ projectId, bundleSha256, environmentSha256: envSha256 });
   });
 
+  it('REQ-V6 keeps spot review blind, stores agreement and never resolves A-45 disputes automatically', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(projectId, 'SME', { email });
+    expect((await assign(projectId, person.id, task.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+    const bundleSha256 = jcsSha256({ fixture: 'blind-bundle' });
+    const envSha256 = jcsSha256({ fixture: 'blind-environment' });
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'kyc-k1', templateVersion: '3.3',
+        templateSha256: jcsSha256({ fixture: 'blind-spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'blind-protocol' }),
+      },
+    });
+    await db.projectStudioBindingEvent.create({
+      data: { clientId, projectId, templateId: template.id, bundleSha256, state: 'review_only', smeUserIds: [sme.smeUserId], reason: 'Fixture review scope' },
+    });
+    const disputed = ['kj-404155163d', 'kj-7cf6e83c08', 'kj-c03f9be3fb', 'kj-a1d26f29b9'];
+    const pending = { case_id: 'fixture-unavailable', decision: 'request_information', expected: [] };
+    const regular = ['fixture-match', 'fixture-disagreement'];
+    const decisions = regular.map((id) => ({ case_id: id, decision: 'manual_review', expected: [] }));
+    const scoped = (id: string, sha256: string) => `${STUDIO}/api/v1/integrations/authoring/projects/${projectId}/registry/versions/fixture-registry/cases/${id}/truth?sha256=${sha256}&bundle_sha256=${bundleSha256}&environment_sha256=${envSha256}`;
+    for (const doc of decisions) studioEvidence.set(scoped(doc.case_id, jcsSha256(doc)), doc);
+    const references = [
+      ...decisions.map((doc) => ({ case_id: doc.case_id, case_truth_sha256: jcsSha256(doc), disputed: false })),
+      { case_id: pending.case_id, case_truth_sha256: jcsSha256(pending), disputed: false },
+      ...disputed.map((case_id) => ({ case_id, case_truth_sha256: null, disputed: true })),
+    ].map((entry) => ({ ...entry, version_id: 'fixture-registry', evidence_refs: [`vetted:${entry.case_id}`] }));
+    await db.taskInstance.update({
+      where: { id: task.id },
+      data: { input: { studio_case_truth: { bundle_sha256: bundleSha256, environment_sha256: envSha256, cases: references } } },
+    });
+    const created = await post(admin, `/projects/${projectId}/edge-outcomes/batches`, {
+      mode: 'blind_truth', task_id: task.id, assignee_sme_user_id: sme.smeUserId, case_ids: references.map((ref) => ref.case_id),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const batch = created.json();
+    const initial = await get(sme.cookie, '/me/edge-outcomes');
+    expect(initial.body).toContain('vetted:fixture-match');
+    expect(initial.body).not.toContain('manual_review');
+    expect(initial.body).not.toContain('case_truth_sha256');
+    expect(studioReads).toEqual([]);
+    for (const item of batch.items) {
+      const saved = await call(app, 'PUT', sme.cookie, `/me/edge-outcomes/${batch.id}/items/${item.id}`, {
+        mode: 'blind_truth', decision: item.case_id === 'fixture-match' ? 'manual_review' : 'request_information',
+        rationale: 'The vetted evidence supports this judgment.', evidence_refs: item.evidence_refs,
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    expect(studioReads).toEqual([]);
+    const submitted = await post(sme.cookie, `/me/edge-outcomes/${batch.id}/submit`, {});
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ state: 'pending_truth', matched: 1, compared: 2 });
+    const items = submitted.json().items as { case_id: string; comparison: { state: string; computed_decision?: string } }[];
+    expect(items.find((item) => item.case_id === 'fixture-match')?.comparison).toEqual({ state: 'matched', computed_decision: 'manual_review' });
+    expect(items.filter((item) => disputed.includes(item.case_id)).every((item) => item.comparison.state === 'disputed' && !item.comparison.computed_decision)).toBe(true);
+    expect(studioReads).toHaveLength(3);
+    expect(studioReads.every((url) => disputed.every((id) => !url.includes(id)))).toBe(true);
+    const stored = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { truthSpotAgreement: true } });
+    expect(stored.truthSpotAgreement).toEqual({ matched: 1, compared: 2, rate: 0.5 });
+    expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+    const comparePath = `/projects/${projectId}/edge-outcomes/batches/${batch.id}/compare`;
+    expect((await post(pm, comparePath)).statusCode).toBe(403);
+    studioEvidence.set(scoped(pending.case_id, jcsSha256(pending)), pending);
+    const retried = await post(admin, comparePath);
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(retried.json()).toMatchObject({ state: 'submitted', matched: 2, compared: 3 });
+    expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+  });
+
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {
     const { pid } = await exportableProject();
     expect((await get(pm, `/projects/${pid}/export-target`)).json()).toMatchObject({ workspace: null, defaultWorkspace: 'adi-labs-research', effective: 'adi-labs-research' });

@@ -1,4 +1,4 @@
-# M1 report — authoring (M1-T0 checkpoint)
+# M1 report — Authoring
 
 ## 1. Identity
 
@@ -12,18 +12,19 @@
 |---|---|---|---|
 | REQ-B1 | partial | M1-T0 | Target ref verified on GitHub. Draft PR and complete trace pending. |
 | REQ-B2 | met | M1-T3 | REQ-B2 archive integration test, stored download and idempotency. |
-| REQ-B4 | partial | M1-T1 | Route, Prisma model and Vitest ID snapshots generated. |
-| REQ-B5 | partial | M1-T2 | Traceability files created and verified present. |
+| REQ-B4 | met | M1-T1 | 807 method/path pairs, 165 Prisma models and 2,943 Vitest IDs. Route regeneration matches byte for byte. |
+| REQ-B5 | met | M1-T2 | Traceability files created and verified present. |
 | REQ-G3 | met | M1-T7 | Two REQ-G3 deny-list tests passed. |
-| REQ-T1 | not done | pending | No qualifying test run. |
-| REQ-T2 | not done | pending | No qualifying test run. |
-| REQ-T3 | not done | pending | No qualifying test run. |
-| REQ-P2 | not done | pending | No qualifying test run. |
-| REQ-E5 | not done | pending | No qualifying test run. |
+| REQ-T1 | partial | M1-T6 | Pinned schema identity and exact forbidden tool field rejection. |
+| REQ-T2 | partial | M1-T6 | Pinned schema identity and exact unknown result-type rejection. Studio owns the full enum test. |
+| REQ-T3 | partial | M1-T6 | Pinned schema shape checked. Runtime case-management separation is outside this milestone. |
+| REQ-P2 | met | M1-T6 | Plan shape and declared dependency order validated in all eight fixture sets. |
+| REQ-E5 | partial | M1-T6 | Wire schema checked. Live conformance and run binding are later milestones. |
 | REQ-I1 | not done | pending | No qualifying test run. |
-| REQ-I2 | not done | pending | No qualifying test run. |
-| REQ-I3 | not done | pending | No qualifying test run. |
-| REQ-I4 | not done | pending | No qualifying test run. |
+| REQ-I2 | met | M1-T6 | 85 exact canonical files, eight fixture sets and four exact negative controls. |
+| REQ-I3 | partial | M1-T1, Studio M1-T8 | T1 route snapshot retained unchanged. Cross-repo client check is Studio T8. |
+| REQ-I4 | partial | M1-T3 | Archive migration retry changes zero rows. Endpoint-wide checks follow each future mutation. |
+| REQ-I5 | not started | M3–M6 | A-13 requires hash-pinned API handoffs. Local vendoring is contract-test input only. |
 | REQ-O3 | partial | M1-T7 | A-1 tracked-file check passed. Draft PR readback pending. |
 
 ## 3. What was built, per task
@@ -55,17 +56,23 @@ The archive fixture checks the following methods and paths with valid request sh
 
 The generic guard also applies to adjacent scoped writes that match the project, template and task prefixes. The tests exercise each explicit action above. Migration replay changes zero rows. Stored task, approval and export receipt objects remain equal. The stored export download retains its recorded SHA.
 
+### M1-T6 Studio contract parity (REQ-I2)
+
+Vendored 85 files with byte-exact matches against Studio commit `16f8884d743e816a73789b4b2e080bab065a8201`. The canonical manifest SHA-256 is `f4357c6eb3b60e5ecbdf93b379d2cad2afc4abb0c90124f453019ab76ca172dd`. See `contracts/studio-v3/SOURCE.json` for the provenance pin.
+
+Authoring validates 56 schema-checked documents across AML UC1–UC4 and KYC K1–K4, with eight valid and eight invalid plan-order checks. The four schema-negative expected results are root `required`, `/result_type` enum, root `additionalProperties`, and `/calls/0/effect` enum. All 16 schema documents compile in Ajv Draft 2020-12. The corrected Studio pack adds the unchanged common schema to close the transitive compiled-bundle dependency. A bundle with a nonempty release gate issue passes, and an invalid issue owner fails at `/release_gate_results/0/owner` with the `enum` keyword.
+
 ### M1-T7 domain deny-list (REQ-G3)
 
 The test scans the new core paths in CORE-PATHS.txt, excludes fixture, data, plugin and test directories, and reports forbidden terms with file and line. A separate assertion verifies case-insensitive matching and word boundaries.
 
 ## 4. Diff against SNAPSHOT-BASE
 
-M1-T1 defines the baseline. M1-T3 changes no method/path pairs. It adds two migrations and a shared request guard.
+M1-T1 defines the baseline. M1-T3 adds two migrations and a shared request guard. Regenerating the final route capture matches the baseline byte for byte. T6 adds test inputs and a test only.
 
 ## 5. Tests run (exact)
 
-Product tests run: **0**. Read-only baseline and branch commands exited 0.
+Read-only baseline and branch commands exited 0. Later task test runs are recorded below.
 
 ```text
 $ git fetch origin
@@ -158,7 +165,7 @@ apps/api typecheck: Done
 Exit 0
 ```
 
-The full workspace typecheck was attempted before narrowing the selection. The isolated dependency copy lacks the auxiliary mcp-replay workspace links, so that wider command could not verify the package. API and both web applications passed the focused command.
+The initial wider command was missing auxiliary mcp-replay workspace links. The final workspace typecheck below includes that package.
 
 ### M1-T7 deny-list and tracked-file checks
 
@@ -177,13 +184,84 @@ $ git ls-files | grep -E '(^|/)\.env($|\.)|(^|/)\.claude/' | grep -vE '\.env\.ex
 No output. grep exits 1 for no matches (A-1 pass).
 ```
 
+### M1-T6 fixture, archive, and isolation checks
+
+```text
+$ (cd contracts/studio-v3 && shasum -a 256 -c SHA256SUMS)
+85 checked files (last 30 output lines)
+fixtures/v3/kyc-k3/plan.ok.json: OK
+fixtures/v3/kyc-k3/template.json: OK
+fixtures/v3/kyc-k3/trace.pass.json: OK
+fixtures/v3/kyc-k3/trace.right-for-wrong-reason.json: OK
+fixtures/v3/kyc-k3/verdict.pass.expected.json: OK
+fixtures/v3/kyc-k3/verdict.rfwr.expected.json: OK
+fixtures/v3/kyc-k4/README.md: OK
+fixtures/v3/kyc-k4/plan.invalid-order.json: OK
+fixtures/v3/kyc-k4/plan.ok.json: OK
+fixtures/v3/kyc-k4/template.json: OK
+fixtures/v3/kyc-k4/trace.pass.json: OK
+fixtures/v3/kyc-k4/trace.right-for-wrong-reason.json: OK
+fixtures/v3/kyc-k4/verdict.pass.expected.json: OK
+fixtures/v3/kyc-k4/verdict.rfwr.expected.json: OK
+schemas/case-review.v1.schema.json: OK
+schemas/case-truth.v1.schema.json: OK
+schemas/check.v1.schema.json: OK
+schemas/common.v1.schema.json: OK
+schemas/compiled-bundle.v1.schema.json: OK
+schemas/conformance.v1.schema.json: OK
+schemas/effective-binding.v2.schema.json: OK
+schemas/metric-observation.v1.schema.json: OK
+schemas/plan.v1.schema.json: OK
+schemas/rlgym.enterprise-metrics.v1.schema.json: OK
+schemas/skill-run.v1.schema.json: OK
+schemas/template.v3.schema.json: OK
+schemas/tool-catalog.v1.schema.json: OK
+schemas/trace.v1.schema.json: OK
+schemas/validation-issue.v1.schema.json: OK
+schemas/verdict.v1.schema.json: OK
+Exit 0
+$ shasum -a 256 contracts/studio-v3/SHA256SUMS
+f4357c6eb3b60e5ecbdf93b379d2cad2afc4abb0c90124f453019ab76ca172dd  contracts/studio-v3/SHA256SUMS
+Exit 0
+$ env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test npm_config_offline=true TEST_DATABASE_URL="$snapshot_test_url" pnpm --filter @praxis/api exec vitest run test/benchmark-v3-contracts.test.ts test/benchmark-v3-archive.test.ts test/benchmark-v3-core.test.ts test/phase-a-data-safety.test.ts
+RUN  v3.2.7 /Users/vasudevansundarababu/Documents/Codex/2026-12-05/this-chat-is-named-coordinator-wait/work/benchmark-v3/authoring/apps/api
+
+ ✓ test/benchmark-v3-archive.test.ts (1 test) 532ms
+   ✓ REQ-B2 Authoring archive > REQ-B2 archives both parent types once, preserves stored task data, and blocks archive writes  344ms
+ ✓ test/benchmark-v3-contracts.test.ts (13 tests) 247ms
+ ✓ test/phase-a-data-safety.test.ts (2 tests) 33ms
+ ✓ test/benchmark-v3-core.test.ts (2 tests) 2ms
+
+ Test Files  4 passed (4)
+      Tests  18 passed (18)
+   Start at  19:05:44
+   Duration  6.11s (transform 1.26s, setup 0ms, collect 3.09s, tests 813ms, environment 0ms, prepare 101ms)
+Exit 0
+$ pnpm -r typecheck
+Scope: 5 of 6 workspace projects
+packages/shared typecheck$ tsc --noEmit
+packages/shared typecheck: Done
+apps/api typecheck$ tsc --noEmit
+apps/web typecheck$ tsc --noEmit
+apps/candidate typecheck$ tsc --noEmit
+packages/mcp-replay typecheck$ tsc --noEmit
+apps/candidate typecheck: Done
+apps/web typecheck: Done
+packages/mcp-replay typecheck: Done
+apps/api typecheck: Done
+Exit 0
+$ git diff --exit-code -- docs/benchmark-v3/SNAPSHOT-BASE/routes.json
+No output
+Exit 0
+```
+
 ## 6. Removed
 
 None.
 
 ## 7. Not done, stubs, deviations
 
-M1-T6 remains pending in Authoring. Per A-11 and A-12, wait for Studio’s exact finalized eight-folder contract receipt. Studio owns canonical contracts and route checks. No fixtures have been vendored or accepted in Authoring yet. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
+Studio owns the canonical contract bytes, cross-repo route checks and skill snapshot. The M1 archive guard adds no route. A-13 is tracked for M3–M6. The existing configuration sample is permitted by A-1. No live product calls, deployment, paid runs or merge occurred.
 
 ## 8. Questions
 
@@ -191,4 +269,13 @@ Q-1 through Q-7 are in shared comms and summarized in `M1-ASSUMPTIONS.md`.
 
 ## 9. Gate checklist
 
-Target branch and source ancestry verified. Snapshot, contracts, fixtures, archive, route parity, core lint, requirement tests, and literal tracked-name gate remain pending.
+| G1 item | Authoring evidence |
+|---|---|
+| 1. Branch/base | Verified target source and assigned topic branch. |
+| 2. Snapshots | 807 routes, 165 tables/models and 2,943 test IDs committed with capture script. Auxiliary replay-package tests were not in the T1 selection. |
+| 3. Fixtures | 85 exact checksums, eight case folders, four matching schema-negative controls. Other repos supply their own receipts. |
+| 4. Archive | Isolated migration and request tests pass, stored payloads unchanged, no deletion or second-run updates. |
+| 5. Client route parity | Route manifest delivered and independently regenerated. Studio T8 compares clients against pinned routes. |
+| 6. Deny-list | Both tests pass. |
+| 7. Trace | All brief requirements have a row and tested scope or pending dependency. |
+| 8. Tracked names | A-1 scan produced zero matches. |

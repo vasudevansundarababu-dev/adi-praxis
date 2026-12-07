@@ -14,7 +14,7 @@
 | REQ-B2 | met | M1-T3 | REQ-B2 archive integration test, stored download and idempotency. |
 | REQ-B4 | partial | M1-T1 | Route, Prisma model and Vitest ID snapshots generated. |
 | REQ-B5 | partial | M1-T2 | Traceability files created and verified present. |
-| REQ-G3 | not done | pending | No qualifying test run. |
+| REQ-G3 | met | M1-T7 | Two REQ-G3 deny-list tests passed. |
 | REQ-T1 | not done | pending | No qualifying test run. |
 | REQ-T2 | not done | pending | No qualifying test run. |
 | REQ-T3 | not done | pending | No qualifying test run. |
@@ -24,7 +24,7 @@
 | REQ-I2 | not done | pending | No qualifying test run. |
 | REQ-I3 | not done | pending | No qualifying test run. |
 | REQ-I4 | not done | pending | No qualifying test run. |
-| REQ-O3 | not done | pending | No qualifying test run. |
+| REQ-O3 | partial | M1-T7 | A-1 tracked-file check passed. Draft PR readback pending. |
 
 ## 3. What was built, per task
 
@@ -54,6 +54,10 @@ The archive fixture checks the following methods and paths with valid request sh
 | POST | /dataset/records/:id/corrections, /generations/:id/verifications, /templates/:id/retire |
 
 The generic guard also applies to adjacent scoped writes that match the project, template and task prefixes. The tests exercise each explicit action above. Migration replay changes zero rows. Stored task, approval and export receipt objects remain equal. The stored export download retains its recorded SHA.
+
+### M1-T7 domain deny-list (REQ-G3)
+
+The test scans the new core paths in CORE-PATHS.txt, excludes fixture, data, plugin and test directories, and reports forbidden terms with file and line. A separate assertion verifies case-insensitive matching and word boundaries.
 
 ## 4. Diff against SNAPSHOT-BASE
 
@@ -156,13 +160,30 @@ Exit 0
 
 The full workspace typecheck was attempted before narrowing the selection. The isolated dependency copy lacks the auxiliary mcp-replay workspace links, so that wider command could not verify the package. API and both web applications passed the focused command.
 
+### M1-T7 deny-list and tracked-file checks
+
+```text
+$ env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test npm_config_offline=true TEST_DATABASE_URL="$snapshot_test_url" pnpm --filter @praxis/api exec vitest run test/benchmark-v3-core.test.ts
+RUN  v3.2.7 /Users/vasudevansundarababu/Documents/Codex/2026-12-05/this-chat-is-named-coordinator-wait/work/benchmark-v3/authoring/apps/api
+
+ ✓ test/benchmark-v3-core.test.ts (2 tests) 3ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+   Start at  18:57:57
+   Duration  1.84s (transform 26ms, setup 0ms, collect 14ms, tests 3ms, environment 0ms, prepare 36ms)
+Exit 0
+$ git ls-files | grep -E '(^|/)\.env($|\.)|(^|/)\.claude/' | grep -vE '\.env\.example$'
+No output. grep exits 1 for no matches (A-1 pass).
+```
+
 ## 6. Removed
 
 None.
 
 ## 7. Not done, stubs, deviations
 
-M1-T6 and M1-T7 remain pending in Authoring. Studio owns canonical contracts and route checks. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
+M1-T6 remains pending in Authoring. Per A-11 and A-12, wait for Studio’s exact finalized eight-folder contract receipt. Studio owns canonical contracts and route checks. No fixtures have been vendored or accepted in Authoring yet. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
 
 ## 8. Questions
 

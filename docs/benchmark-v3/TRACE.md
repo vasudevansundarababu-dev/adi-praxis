@@ -8,7 +8,7 @@
 | REQ-B4 | M1-T1 | SNAPSHOT-BASE/ | — | not started |
 | REQ-B5 | M1-T2 | TRACE.md | — | not started |
 | REQ-G1 | M5, M6 | — | — | not started |
-| REQ-G3 | M1-T7 | CORE-PATHS.txt | — | not started |
+| REQ-G3 | M1-T7 | CORE-PATHS.txt, apps/api/test/benchmark-v3-core.test.ts | REQ-G3 checks every configured core directory; REQ-G3 reports a term with its file and line | met |
 | REQ-G4 | M6 | — | — | not started |
 | REQ-G5 | M5, M6 | — | — | not started |
 | REQ-R1 | M5 | — | — | not started |

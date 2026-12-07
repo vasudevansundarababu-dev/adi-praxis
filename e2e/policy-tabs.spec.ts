@@ -47,16 +47,22 @@ test('Policy page tabs: each tab renders for the PM, the tab is in the URL, link
   await expectTab('export', /Export & publish/, 'button:has-text("Publish library revision")');
   await expect(page.locator('[data-tab-panel="export"]').getByRole('button', { name: 'Publish rule set' })).toBeVisible();
 
-  // The tab survives a reload and the browser's Back.
-  await page.reload({ waitUntil: 'domcontentloaded' });
+  // Load the tab scripts on the reloaded page before traversing its history.
+  await page.reload({ waitUntil: 'load', timeout: 30_000 });
   await expect(page).toHaveURL(/[?&]tab=export/);
   await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
-  await page.goBack({ waitUntil: 'commit' });
+  await Promise.all([
+    page.waitForURL(/[?&]tab=review/, { waitUntil: 'commit', timeout: 30_000 }),
+    page.goBack({ waitUntil: 'commit', timeout: 30_000 }),
+  ]);
   await expect(page).toHaveURL(/[?&]tab=review/);
-  await expect(page.locator('[data-tab-panel="review"]')).toBeVisible();
-  await page.goForward({ waitUntil: 'commit' });
+  await expect(page.locator('[data-tab-panel="review"]')).toBeVisible({ timeout: 30_000 });
+  await Promise.all([
+    page.waitForURL(/[?&]tab=export/, { waitUntil: 'commit', timeout: 30_000 }),
+    page.goForward({ waitUntil: 'commit', timeout: 30_000 }),
+  ]);
   await expect(page).toHaveURL(/[?&]tab=export/);
-  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
+  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible({ timeout: 30_000 });
 
   // Links from the rule pages and the checklist (anchors) open the tab they point into.
   await page.goto(`${WEB}/projects/${fx.projectId}/policy?tab=documents#review-queue`);

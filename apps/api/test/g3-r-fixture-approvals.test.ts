@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
+import { FixtureValues, missingFixtureClauseSources } from '../src/benchmark-v3/fixture-approval';
 import { sha256 } from '../src/lib/crypto';
 import { createClient, createUser, db, resetDb, testConfig } from './helpers';
 
@@ -17,7 +18,26 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     { clientId: fixture.id, name: 'fixture transport', kind: 'ANVIL', keyHash: sha256(fixtureKey), issuedById: fixtureAdmin.id },
     { clientId: other.id, name: 'other test tenant', kind: 'ANVIL', keyHash: sha256(otherKey), issuedById: otherAdmin.id },
   ] });
-  const projectId = randomUUID();
+  const domain = await db.domain.create({ data: { clientId: fixture.id, name: 'Isolated review' } });
+  const template = await db.template.create({
+    data: { clientId: fixture.id, domainId: domain.id, lineageId: randomUUID(), workflowName: 'Isolated review' },
+  });
+  const projectId = (await db.project.create({
+    data: { clientId: fixture.id, ownerId: fixtureAdmin.id, templateId: template.id, templateVersion: 1, name: 'Isolated review', testOnly: true },
+  })).id;
+  const bundleSha = 'a'.repeat(64);
+  await db.studioTemplateRelease.create({
+    data: { clientId: fixture.id, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'fixture', templateVersion: '1',
+      templateSha256: '7'.repeat(64), bundleSha256: bundleSha, metricProtocolSha256: '8'.repeat(64) },
+  });
+  const values = FixtureValues.parse({
+    clause_map: { A: 'FIXTURE-01' }, clause_sources: { A: { sha256: 'd'.repeat(64), locator: 'Fixture SOP line 1' } },
+  });
+  const valuesSha = jcsSha256(values);
+  await db.projectValuesRevision.create({ data: {
+    clientId: fixture.id, projectId, templateId: template.id, revision: 1, sha256: valuesSha,
+    values, unmapped: [], requirementsSha256: '9'.repeat(64), sources: [], proposerId: fixtureAdmin.id, proposedBy: 'admin',
+  } });
   const policy = { export: { project_id: projectId, library_revision: 1 }, rules: [{ rule_id: 'FIXTURE-01' }] };
   const policySha = jcsSha256(policy);
   await db.policyLibraryExport.create({ data: {
@@ -26,8 +46,9 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
   } });
   const payload = {
     schema_version: 'adi.forge.g3-r-fixture-approval.v1',
-    project_id: projectId, bundle_sha256: 'a'.repeat(64), coverage_rows_sha256: 'b'.repeat(64),
+    project_id: projectId, bundle_sha256: bundleSha, coverage_rows_sha256: 'b'.repeat(64),
     policy_library: { revision: 1, sha256: policySha },
+    project_values: { revision: 1, sha256: valuesSha },
     approvals: ['coverage_approval', 'procedure', 'coverage_attestation'].map((scope) => ({
       scope, approver_kind: 'fixture', role: 'fixture_admin', fixture_approver_id: 'g3-r-fixture-admin',
     })),
@@ -58,9 +79,35 @@ it('REQ-I5 serves fixture approvals only in the isolated tenant and never create
     expect(policyRead.headers['x-adi-content-sha256']).toBe(policySha);
     expect(policyRead.body).toBe(jcs(policy));
     expect((await request(normal, fixtureKey, policyURL)).statusCode).toBe(404);
+    const valuesURL = path.replace('?project_id', '/project-values?project_id');
+    const valuesRead = await request(scoped, fixtureKey, valuesURL);
+    expect(valuesRead.statusCode, valuesRead.body).toBe(200);
+    expect(valuesRead.headers['x-adi-content-sha256']).toBe(valuesSha);
+    expect(valuesRead.body).toBe(jcs({ schema_version: 'adi.forge.project-values.v1', project_id: projectId,
+      bundle_sha256: bundleSha, revision: 1, sha256: valuesSha, values }));
+    expect((await request(normal, fixtureKey, valuesURL)).statusCode).toBe(404);
+    expect((await request(scoped, otherKey, valuesURL)).statusCode).toBe(404);
+    const ordinaryValues = await request(scoped, fixtureKey, `/api/v1/integrations/studio/policy-libraries/${projectId}/revisions/1`);
+    expect(ordinaryValues.json()).not.toHaveProperty('values');
+    expect(await db.projectValuesApproval.count()).toBe(0);
     await expect(db.benchmarkV3FixtureApproval.delete({ where: { id: row.id } })).rejects.toThrow(/append.only|permission denied/i);
     expect(await db.benchmarkSmeSignoff.count()).toBe(0);
   } finally {
     await Promise.all([scoped.close(), normal.close()]);
   }
+});
+
+it('REQ-R2 rejects clause mappings that lack the pinned policy document source', () => {
+  const sha256 = 'c'.repeat(64);
+  const library = {
+    documents: [{ document_id: 'sop', document_version: 1, sha256 }],
+    rules: [{ rule_id: 'P-1', versions: [{ source: { document_id: 'sop', document_version: 1 } }] }],
+  };
+  const values = FixtureValues.parse({
+    clause_map: { correct: 'P-1', bad: 'P-1', unknown: 'P-2', excluded: { status: 'not_applicable', reason: 'Outside case scope' } },
+    clause_sources: {
+      correct: { sha256, locator: 'Section 1' }, bad: { sha256: 'b'.repeat(64), locator: 'Section 2' }, unknown: { sha256, locator: 'Section 3' },
+    },
+  });
+  expect(missingFixtureClauseSources(library, values)).toEqual(['bad', 'unknown']);
 });

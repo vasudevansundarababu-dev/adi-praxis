@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { jcsSha256 } from '../anvil/jcs';
+import { ProjectValueImport } from './project-values';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const FixturePolicyRef = z.object({ revision: z.number().int().positive(), sha256: Hash }).strict();
@@ -8,6 +10,7 @@ export const FixtureApproval = z.object({
   project_id: z.string().uuid(),
   bundle_sha256: Hash,
   policy_library: FixturePolicyRef,
+  project_values: FixturePolicyRef.optional(),
   coverage_rows_sha256: Hash,
   approvals: z.array(z.object({
     scope: z.enum(['coverage_approval', 'procedure', 'coverage_attestation']),
@@ -21,3 +24,43 @@ export const FixturePolicyIdentity = z.object({
   export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
   rules: z.array(z.object({ rule_id: z.string().min(1) })).min(1),
 });
+
+const ClauseSource = z.object({ sha256: Hash, locator: z.string().trim().min(1).max(600) }).strict();
+export const FixtureValues = ProjectValueImport.innerType().shape.values.extend({
+  clause_sources: z.record(z.string().min(1), ClauseSource),
+});
+
+export function fixtureValuesProjection(
+  approval: z.infer<typeof FixtureApproval>,
+  row: { revision: number; sha256: string; values: unknown; unmapped: string[]; release: { bundleSha256: string } },
+) {
+  const ref = approval.project_values;
+  const parsed = FixtureValues.safeParse(row.values);
+  if (!ref || row.revision !== ref.revision || row.sha256 !== ref.sha256 || row.unmapped.length ||
+    row.release.bundleSha256 !== approval.bundle_sha256 || !parsed.success || jcsSha256(parsed.data) !== ref.sha256) return null;
+  if (Object.entries(parsed.data.clause_map).some(([clause, value]) => typeof value === 'string' && !parsed.data.clause_sources[clause])) return null;
+  return {
+    schema_version: 'adi.forge.project-values.v1', project_id: approval.project_id, bundle_sha256: approval.bundle_sha256,
+    revision: ref.revision, sha256: ref.sha256, values: parsed.data,
+  };
+}
+
+const PolicyRuleSources = z.object({
+  documents: z.array(z.object({ document_id: z.string(), document_version: z.number(), sha256: Hash })),
+  rules: z.array(z.object({
+    rule_id: z.string(),
+    versions: z.array(z.object({ source: z.object({ document_id: z.string(), document_version: z.number() }) })),
+  })),
+});
+
+export function missingFixtureClauseSources(library: unknown, values: z.infer<typeof FixtureValues>) {
+  const parsed = PolicyRuleSources.safeParse(library);
+  const docs = new Map(parsed.data?.documents.map((doc) => [`${doc.document_id}@${doc.document_version}`, doc.sha256]));
+  const rules = new Map(parsed.data?.rules.map((rule) => [rule.rule_id, rule.versions]));
+  return Object.entries(values.clause_map).flatMap(([clause, rule]) => {
+    if (typeof rule !== 'string') return [];
+    const sha = values.clause_sources[clause]?.sha256;
+    const matched = sha && rules.get(rule)?.some(({ source }) => docs.get(`${source.document_id}@${source.document_version}`) === sha);
+    return matched ? [] : [clause];
+  });
+}

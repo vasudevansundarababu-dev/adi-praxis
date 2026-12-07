@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
+import { buildPolicyLibrary } from '../src/policy/library-export';
 import { diffWords, revisionDiff } from '../src/policy/library-revisions';
 import { checkPackages } from '../src/policy/rule-check';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
@@ -71,6 +72,28 @@ async function studioKey(forClient = clientId) {
 }
 
 describe('E-012 §3.1: library revisions', () => {
+  it('REQ-I5 projects only the exact sourced fixture draft through the C1 builder without approving it', async () => {
+    const quote = line(1);
+    const draft = await api.post(`/projects/${projectId}/policy/rules`, {
+      documentVersionId, ruleKey: 'R-TIN', body: { ...BASE, title: 'Taxpayer ID', requirement: quote, library: LIB },
+      citations: [{ fieldPath: 'requirement', role: 'supports', quote }],
+    });
+    expect(draft.statusCode, draft.body).toBe(201);
+    const source = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: documentVersionId } });
+    const pin = { versionId: draft.json().versionId, contentHash: draft.json().contentHash, sourceSha256: source.sha256 };
+    const fixture = { approver: 'g3-r-fixture-admin' as const, at: new Date('2026-12-07T12:00:00Z') };
+    const build = (sourceSha256: string) => buildPolicyLibrary(db, clientId, projectId, {
+      fixtureReview: { ...fixture, rules: new Map([['R-TIN', { ...pin, sourceSha256 }]]) },
+    });
+    const verified = await build(source.sha256);
+    expect(verified.problems).toEqual([]);
+    expect(verified.content.rules[0]?.versions[0]?.approval).toMatchObject({ approved_by: fixture.approver });
+    const bad = await build('f'.repeat(64));
+    expect(bad.problems).toContain('R-TIN: exact latest sourced draft version required for fixture review.');
+    expect((await publish()).statusCode).toBe(422);
+    expect((await db.policyRuleVersion.findUniqueOrThrow({ where: { id: pin.versionId } })).state).toBe('DRAFT');
+  });
+
   it('publishing makes the next numbered revision; the list shows who, when, the full hash, the rule count and the change', async () => {
     await approved('R-TIN', 1);
     await approved('R-COPY', 2);

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
-import { FixtureApproval, FixturePolicyIdentity } from '../benchmark-v3/fixture-approval';
+import { FixtureApproval, FixturePolicyIdentity, fixtureValuesProjection } from '../benchmark-v3/fixture-approval';
 import type { Db } from '../db';
 import { sha256 } from '../lib/crypto';
 import { AppError, notFound } from '../lib/errors';
@@ -48,5 +48,19 @@ export const g3rFixtureApprovalRoutes: FastifyPluginAsyncZod<{ db: Db; tenantId:
       throw invalid();
     }
     return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', reference.sha256).type('application/json').send(row.bytes);
+  });
+
+  app.get(`${endpoint}/project-values`, { config: { access }, schema: { tags: ['anvil'], params: Params, querystring: Query } }, async (req, reply) => {
+    const body = await verify(req, req.query.project_id, req.params.sha256);
+    const reference = body.project_values;
+    if (!reference) throw notFound('Fixture project values not found');
+    const row = await db.projectValuesRevision.findFirst({
+      where: { clientId: tenantId, projectId: body.project_id, revision: reference.revision, sha256: reference.sha256 },
+      include: { release: { select: { bundleSha256: true } } },
+    });
+    if (!row) throw notFound('Fixture project values not found');
+    const projection = fixtureValuesProjection(body, row);
+    if (!projection) throw new AppError(409, 'FIXTURE_VALUES_HASH_MISMATCH', 'The fixture project values did not match their pinned scope and SHA-256.');
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', reference.sha256).type('application/json').send(jcs(projection));
   });
 };

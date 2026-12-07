@@ -18,3 +18,26 @@ The isolated local fixture harness may expose `GET /api/v1/integrations/studio/g
 ```
 
 The labelled seed verifies the project’s exact review-only binding, published source-linked draft policy bytes and approved Studio coverage projection before adding a row. The fixture-approved target draft remains outside normal published-library reads. An authenticated fixture caller can pull its exact bytes at `GET /api/v1/integrations/studio/g3-r-fixture-approvals/{sha256}/policy-library?project_id={projectId}`. It never writes SME sign-offs. Admission uses fixture evidence for `dry_run` only.
+
+A-63 extends the append-only receipt with an optional `project_values: { revision, sha256 }` pin. A receipt without that pin is intermediate evidence. Mechanical qualification requires the pin. The scoped `GET /api/v1/integrations/studio/g3-r-fixture-approvals/{sha256}/project-values?project_id={projectId}` returns canonical JSON.
+
+```json
+{
+  "schema_version": "adi.forge.project-values.v1",
+  "project_id": "<Authoring project UUID>",
+  "bundle_sha256": "<Studio bundle SHA-256>",
+  "revision": 2,
+  "sha256": "<SHA-256 of canonical values>",
+  "values": {
+    "clause_map": { "logical-clause": "authoring-rule-id" },
+    "clause_sources": { "logical-clause": { "sha256": "<source document SHA-256>", "locator": "<SOP locator>" } },
+    "thresholds": {},
+    "escalation_roles": {},
+    "extra_bank_gates": []
+  }
+}
+```
+
+The response's `X-ADI-Content-SHA256` hashes the canonical `values` object in the ordinary Project Values revision. Verify the envelope's project, bundle and revision against the immutable receipt. The fixture seed validates the Studio requirements digest and the source document hash of each mapped policy rule. The ordinary Admin approval table remains empty.
+
+For policy drafts, `stage-fixture-library` runs the normal C1 builder over exact latest draft version, content and source hashes. The builder reports unresolved fields and writes no revision when validation fails. A completed fixture draft export is isolated and retains `DRAFT` visibility. The fixture approval read is the only service path that exposes it. Authorship and policy state remain in the original draft records.

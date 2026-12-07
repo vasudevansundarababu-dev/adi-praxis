@@ -12,7 +12,7 @@
 |---|---|---|---|
 | REQ-B1 | partial | M1-T0 | Target ref verified on GitHub. Draft PR and complete trace pending. |
 | REQ-B2 | not done | pending | No qualifying test run. |
-| REQ-B4 | not done | pending | No qualifying test run. |
+| REQ-B4 | partial | M1-T1 | Route, Prisma model and Vitest ID snapshots generated. |
 | REQ-B5 | not done | pending | No qualifying test run. |
 | REQ-G3 | not done | pending | No qualifying test run. |
 | REQ-T1 | not done | pending | No qualifying test run. |
@@ -30,9 +30,13 @@
 
 M1-T0 created the requested branch exactly at the freshly fetched main commit. Anvil PR #24 read back as `MERGED` into `main` at `dab62c9fc8c8baa2b4fdb457c0184358e2c4b2a7`. Studio is the future canonical schema and untouched skill-baseline location.
 
+### M1-T1 baseline (REQ-B4)
+
+The real Fastify factory registers the route inventory before listening (API bootstrap `apps/api/src/app.ts:276`). The snapshot uses the installed Fastify initialization channel and collects full method/path pairs, including automatic HEAD, documentation and partner routes. It enables the local feature-gated routes. The single mocked persistence read returns an empty uploaded-profile list (`apps/api/src/templates/uploaded-profiles.ts:9`); other database access and outbound HTTP fail closed.
+
 ## 4. Diff against SNAPSHOT-BASE
 
-M1-T1 has not started. No product source changes.
+M1-T1 defines the baseline. It adds only the snapshot and its generator.
 
 ## 5. Tests run (exact)
 
@@ -53,13 +57,30 @@ $ gh api repos/vasudevansundarababu-dev/adi-anvil/compare/7de05353f3b9029a7d775f
 ahead
 ```
 
+### M1-T1 capture
+
+A disposable pgvector PostgreSQL container supplied the existing Vitest collection setup (Prisma migration only). The route-only capture then runs without a database. Vitest `list` collected identifiers; it did not execute tests.
+
+```text
+$ env -i PATH="$PATH" HOME="$HOME" NODE_ENV=test npm_config_offline=true TEST_DATABASE_URL="$snapshot_test_url" pnpm --filter @praxis/api exec node --import tsx ../../docs/benchmark-v3/SNAPSHOT-BASE/make_snapshot.mts
+REQ-B4 snapshot: 807 routes, 165 Prisma models, 2943 Vitest IDs
+Exit 0
+$ shasum -a 256 docs/benchmark-v3/SNAPSHOT-BASE/{routes.json,tables.txt,tests.txt}
+7051bb1ad4e6ce75b84baf847080a4aa95a5f4f166f177e1b4f92638b8a97dca  docs/benchmark-v3/SNAPSHOT-BASE/routes.json
+e1cd6e80e65491900aa14ac2125a970421c45f82729b92b738d9532a99f2b28d  docs/benchmark-v3/SNAPSHOT-BASE/tables.txt
+4678866837674925544bd966083a6dcc8b2c4eeff6564c7e0f6d3f7d99056837  docs/benchmark-v3/SNAPSHOT-BASE/tests.txt
+Exit 0
+```
+
+Earlier collection attempt without a disposable database failed at Vitest's existing Prisma setup. The initial route capture with an entirely closed database stub failed at the documented uploaded-profile boot read. These were resolved for the successful capture above.
+
 ## 6. Removed
 
 None.
 
 ## 7. Not done, stubs, deviations
 
-M1-T1 to M1-T8 and the unattended skill snapshot remain pending the assumptions review. No live product calls, deployment, paid runs, or merge. Existing tracked `.env.example` is a filename-only observation; gate G1 item 8 is unresolved.
+M1-T2 to M1-T8 remain pending. Studio owns the skill snapshot. No live product calls, deployment, paid runs, or merge. A-1 permits the existing configuration sample by filename. Its contents were not read.
 
 ## 8. Questions
 

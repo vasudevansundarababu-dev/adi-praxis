@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { buildApp } from '../src/app';
 import { MemoryStorage } from '../src/candidate/storage';
+import { buildPolicyLibrary } from '../src/policy/library-export';
 import { diffWords, revisionDiff } from '../src/policy/library-revisions';
 import { checkPackages } from '../src/policy/rule-check';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
@@ -71,6 +72,28 @@ async function studioKey(forClient = clientId) {
 }
 
 describe('E-012 §3.1: library revisions', () => {
+  it('REQ-I5 projects only the exact sourced fixture draft through the C1 builder without approving it', async () => {
+    const quote = line(1);
+    const draft = await api.post(`/projects/${projectId}/policy/rules`, {
+      documentVersionId, ruleKey: 'R-TIN', body: { ...BASE, title: 'Taxpayer ID', requirement: quote, library: LIB },
+      citations: [{ fieldPath: 'requirement', role: 'supports', quote }],
+    });
+    expect(draft.statusCode, draft.body).toBe(201);
+    const source = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: documentVersionId } });
+    const pin = { versionId: draft.json().versionId, contentHash: draft.json().contentHash, sourceSha256: source.sha256 };
+    const fixture = { approver: 'g3-r-fixture-admin' as const, at: new Date('2026-12-07T12:00:00Z') };
+    const build = (sourceSha256: string) => buildPolicyLibrary(db, clientId, projectId, {
+      fixtureReview: { ...fixture, rules: new Map([['R-TIN', { ...pin, sourceSha256 }]]) },
+    });
+    const verified = await build(source.sha256);
+    expect(verified.problems).toEqual([]);
+    expect(verified.content.rules[0]?.versions[0]?.approval).toMatchObject({ approved_by: fixture.approver });
+    const bad = await build('f'.repeat(64));
+    expect(bad.problems).toContain('R-TIN: exact latest sourced draft version required for fixture review.');
+    expect((await publish()).statusCode).toBe(422);
+    expect((await db.policyRuleVersion.findUniqueOrThrow({ where: { id: pin.versionId } })).state).toBe('DRAFT');
+  });
+
   it('publishing makes the next numbered revision; the list shows who, when, the full hash, the rule count and the change', async () => {
     await approved('R-TIN', 1);
     await approved('R-COPY', 2);
@@ -99,6 +122,96 @@ describe('E-012 §3.1: library revisions', () => {
     await expect(db.policyLibraryExport.update({ where: { id: row.id }, data: { rules: 99 } })).rejects.toThrow();
     await expect(db.policyLibraryExport.delete({ where: { id: row.id } })).rejects.toThrow();
     expect((await db.policyLibraryExport.findFirstOrThrow({ where: { id: row.id } })).rules).toBe(1);
+  });
+
+  it('REQ-I5 returns the published qualification pin and immutable content by SHA within the project', async () => {
+    const headers = await studioKey();
+    const read = (path: string, auth = headers) => app.inject({ method: 'GET', url: `/api/v1/integrations/studio/policy-library${path}?project_id=${projectId}`, headers: auth });
+    expect((await read('')).statusCode).toBe(404);
+    await approved('R-TIN', 1);
+    expect((await read('')).statusCode).toBe(404);
+    const published = (await publish()).json();
+    const pin = await read('');
+    expect(pin.statusCode, pin.body).toBe(200);
+    expect(pin.json()).toEqual({ library_version: 1, sha256: published.sha256, clause_ids: ['R-TIN'] });
+    await approved('R-COPY', 2);
+    const second = (await publish()).json();
+    expect((await read('')).json()).toEqual({ library_version: 2, sha256: second.sha256, clause_ids: ['R-COPY', 'R-TIN'] });
+    const contents = await read(`/${published.sha256}`);
+    expect(contents.statusCode, contents.body).toBe(200);
+    expect(contents.body).toBe(jcs(published.library));
+    expect(contents.headers['x-adi-content-sha256']).toBe(sha(contents.body));
+    expect((await read(`/${published.sha256}`, await studioKey((await createClient()).id))).statusCode).toBe(404);
+    expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
+  });
+
+  it.each(['1.1', '1.2', '1.3'])('REQ-I5 A61 links exact reviewed v%s bytes to an isolated draft', async (version) => {
+    await approved('R-TIN', 1);
+    const source = (await publish()).json();
+    const sourceProject = await db.project.findUniqueOrThrow({ where: { id: projectId } });
+    if (version !== '1.1') {
+      const before = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId } });
+      const { export: previous, ...content } = source.library;
+      const added = version === '1.2' ? { sops: [{ sop_id: 'SOP-1', version: 1 }] } : {
+        sops: [], regulations: [{ id: 'REG-1' }], tables: [{ key: 'bank-routing' }],
+      };
+      const body = { ...content, ...added, schema_version: `adi.utility.policy-library.v${version}` };
+      const library = { ...body, export: { ...previous, library_revision: 2, export_id: 'source-r2' } };
+      const bytes = jcs(library);
+      await db.policyLibraryExport.create({ data: {
+        clientId, projectId, revision: 2, exportId: 'source-r2', bytes, bytesSha256: sha(bytes),
+        contentSha256: jcsSha256(body), rules: before.rules, versions: before.versions, publishedRole: 'ADMIN',
+        createdById: before.createdById,
+      } });
+      Object.assign(source, { library, sha256: sha(bytes) });
+    }
+    const target = await db.project.create({ data: {
+      clientId, ownerId: sourceProject.ownerId, name: 'Review-only target',
+      templateId: sourceProject.templateId, templateVersion: sourceProject.templateVersion,
+    } });
+    const admin = await createUser(clientId, ['ADMIN']);
+    const adminCookie = await login(app, admin.email);
+    const otherAdminCookie = await login(app, (await createUser((await createClient()).id, ['ADMIN'])).email);
+    const pin = { source_project_id: projectId, revision: source.library.export.library_revision as number, export_sha256: source.sha256 as string };
+    const link = (payload = pin, actorCookie = adminCookie, idempotency = idem()) => app.inject({
+      method: 'POST', url: `/api/v1/projects/${target.id}/policy/library-exports/source-link`,
+      headers: { cookie: actorCookie, ...idempotency }, payload,
+    });
+    expect((await link()).statusCode).toBe(409);
+    await db.projectStudioBindingEvent.create({ data: {
+      clientId, projectId: target.id, templateId: target.templateId, bundleSha256: 'a'.repeat(64),
+      state: 'review_only', reason: 'Review the exact target bundle', smeUserIds: [],
+    } });
+    expect((await link(pin, cookie)).statusCode).toBe(403);
+    expect((await link(pin, otherAdminCookie)).statusCode).toBe(404);
+    expect((await link({ ...pin, export_sha256: 'b'.repeat(64) })).statusCode).toBe(409);
+    const headers = idem();
+    const linked = await link(pin, adminCookie, headers);
+    expect(linked.statusCode, linked.body).toBe(201);
+    expect((await link(pin, adminCookie, headers)).json()).toEqual(linked.json());
+    expect(linked.json()).toMatchObject({ revision: 1, state: 'draft', derived_from: pin, rules: 1 });
+    const saved = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: target.id } });
+    expect(saved.publishedRole).toBe('DRAFT');
+    expect(saved.bytesSha256).toBe(sha(saved.bytes));
+    expect(saved.bytesSha256).not.toBe(source.sha256);
+    const { export: sourceExport, library_id: sourceId, ...sourceContent } = source.library;
+    const { export: targetExport, library_id: targetId, ...targetContent } = JSON.parse(saved.bytes);
+    expect(sourceExport.project_id).toBe(projectId);
+    expect(sourceId).not.toBe(targetId);
+    expect(targetExport.project_id).toBe(target.id);
+    expect(targetContent).toEqual(sourceContent);
+    const audit = await db.auditEvent.findFirstOrThrow({ where: { entityId: saved.id, action: 'policy.library_source_linked' } });
+    expect(audit.after).toMatchObject({ derived_from: pin, sha256: saved.bytesSha256, bundle_sha256: 'a'.repeat(64) });
+    const authorization = await studioKey();
+    for (const route of [
+      `/integrations/studio/policy-library?project_id=${target.id}`,
+      `/integrations/studio/policy-library/${saved.bytesSha256}?project_id=${target.id}`,
+      `/integrations/studio/policy-libraries/${target.id}/revisions/1`,
+      `/content/by-hash/${saved.bytesSha256}`,
+    ]) {
+      expect((await app.inject({ method: 'GET', url: `/api/v1${route}`, headers: authorization })).statusCode, route).toBe(404);
+    }
+    expect(await db.policyLibraryExport.count({ where: { projectId: target.id } })).toBe(1);
   });
 
   it('Studio pulls a revision by number with its key: the exact bytes, their SHA-256 in a header; other clients and people get nothing', async () => {

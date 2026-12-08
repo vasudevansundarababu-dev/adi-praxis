@@ -1,3 +1,4 @@
+import { guardArchiveWrite } from './benchmark-v3/archive';
 import { conversationRoutes } from './routes/conversation';
 import { modelProviderRoutes } from './routes/model-providers';
 import cookie from '@fastify/cookie';
@@ -66,6 +67,7 @@ import { ClaudeVertexCurriculumGenerator, MockCurriculumGenerator, type Curricul
 import { MockSelfieCheck, StripeSelfieCheck, type SelfieCheck } from './cert/selfie';
 import { ClaudeVertexTaskDrafter, MockTaskDrafter, type TaskDrafter } from './tasks/drafting/drafter';
 import { rlRoutes } from './routes/rl';
+import { g3rFixtureApprovalRoutes } from './routes/g3-r-fixture-approvals';
 import { workRoutes } from './routes/work';
 import { rubricRoutes } from './routes/rubric';
 import { defaultRubricAssistant, type RubricAssistant } from './tasks/rubric/assistant';
@@ -78,6 +80,10 @@ import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coa
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
 import { policyLibraryRoutes } from './routes/policy-library';
 import { projectSetupRoutes } from './routes/project-setup';
+import { projectValueRoutes } from './routes/project-values';
+import { smeSignoffRoutes } from './routes/sme-signoffs';
+import type { StudioTaskAuthoring } from './benchmark-v3/task-draft';
+import type { V3RunReviewClient } from './benchmark-v3/run-review';
 import { contentRoutes } from './routes/content';
 import { edgeCaseRequestRoutes } from './routes/edge-case-requests';
 import { allowedWorkspaces, exportTargetRoutes } from './projects/export-target';
@@ -104,6 +110,8 @@ import { benchmarkRoutes } from './routes/benchmark';
 import { edgeOutcomeRoutes } from './routes/edge-outcomes';
 import { RlGymClient, rlGymConnected, type FetchLike as OutboundFetch } from './anvil/rlgym-client';
 import { StudioClient, studioConnected } from './anvil/studio-client';
+import { StudioTruthClient } from './anvil/studio-truth-client';
+import { taskTruthRoutes } from './routes/task-truth';
 import { AnvilGatedValidator, PraxisPrecheckValidator, type AnvilTaskValidator } from './anvil/validator';
 import { AnvilExportClient } from './anvil/export-client';
 import { SearchService } from './search/service';
@@ -120,7 +128,6 @@ import { anvilTemplateRoutes } from './routes/anvil-templates';
 import { metaCompilerRoutes } from './routes/meta-compiler';
 import { metaCompilerRunRoutes } from './routes/meta-compiler-runs';
 import { metaCompilerAssistantRoutes } from './routes/meta-compiler-assistant';
-import { metaCompilerStoreRoutes } from './routes/meta-compiler-store';
 import { metaCompilerTestSetupRoutes } from './routes/meta-compiler-test-setup';
 import { candidateStudioRoutes } from './routes/candidate-studio';
 import { resolveDeps } from './meta-compiler/deps';
@@ -190,6 +197,9 @@ export interface AppDeps {
   stepTranslator?: StepTranslator;
   /** E-001/E-002: Studio's coverage check (Validate). Not connected until Studio defines its endpoint. */
   coverageClient?: StudioCoverageClient;
+  studioTaskAuthoring?: StudioTaskAuthoring;
+  g3rFixtureTenantId?: string;
+  v3RunReviewClient?: V3RunReviewClient;
   /** E-002 §1.3: suggested dispositions for candidate rules. */
   dispositionSuggester?: DispositionSuggester;
   /** D-027: field examples and "Check this" (model in vertex mode; null = rule-based only). */
@@ -384,6 +394,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     : undefined);
   await app.register(rbacPlugin, { db: deps.db, anvilIdentity, anvilPilotStop: deps.config.ANVIL_CREDENTIAL_NOT_AFTER ? new Date(deps.config.ANVIL_CREDENTIAL_NOT_AFTER) : null });
 
+  app.addHook('preHandler', async (req) => guardArchiveWrite(deps.db, req));
+
   await app.register(healthRoutes, { db: deps.db, pingRedis: deps.pingRedis });
   await app.register(
     async (v1) => {
@@ -407,28 +419,33 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(smeNeedRoutes, { db: deps.db, studio: legacyStudio });
       await v1.register(templateProfileRoutes, { db: deps.db });
       await v1.register(taskPackageRoutes, { db: deps.db });
+      const st = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
+      const studio = studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null;
+      const truthKey = deps.config.STUDIO_AUTHORING_TRUTH_KEY;
+      const studioTruth = st.apiUrl && truthKey ? new StudioTruthClient(st.apiUrl, truthKey, deps.studioFetch ?? deps.outboundFetch) : null;
       {
         const rl = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };
-        const st = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
-        await v1.register(benchmarkRoutes, { db: deps.db, workspaces: allowedWorkspaces(deps.config), pilotEvidence: deps.config.RLGYM_PILOT_EVIDENCE, rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
+        await v1.register(benchmarkRoutes, { db: deps.db, v3ReviewClient: deps.v3RunReviewClient, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
         await v1.register(contentRoutes, { db: deps.db });
-        await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
-        await v1.register(edgeOutcomeRoutes, { db: deps.db, studio: studioConnected(st) ? new StudioClient(st, deps.outboundFetch) : null });
+        await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio });
+        await v1.register(edgeOutcomeRoutes, { db: deps.db, studio, truth: studioTruth });
+        await v1.register(anvilTemplateRoutes, { db: deps.db, studio, anvil: { environment: deps.config.ANVIL_ENVIRONMENT, exportBaseUrl: deps.config.ANVIL_EXPORT_BASE_URL } });
       }
-      await v1.register(anvilTemplateRoutes, { db: deps.db, anvil: { environment: deps.config.ANVIL_ENVIRONMENT, exportBaseUrl: deps.config.ANVIL_EXPORT_BASE_URL } });
+      if (deps.config.NODE_ENV === 'test' && deps.g3rFixtureTenantId) {
+        await v1.register(g3rFixtureApprovalRoutes, { db: deps.db, tenantId: deps.g3rFixtureTenantId });
+      }
       await v1.register(metaCompilerRoutes, { db: deps.db, config: deps.config });
       const drafters = deps.metaCompiler?.drafters ?? defaultDrafterFactory(deps.config);
       const mcDeps = resolveDeps(deps.metaCompiler?.deps);
       const runner = deps.metaCompiler?.runner ?? defaultRunner(deps.config, storage);
       await v1.register(metaCompilerRunRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(metaCompilerAssistantRoutes, { db: deps.db, config: deps.config, drafters });
-      await v1.register(metaCompilerStoreRoutes, { db: deps.db, storage });
       await v1.register(metaCompilerTestSetupRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
-      await v1.register(projectRoutes, { db: deps.db, search: idSearch });
+      await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio });
       await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,
@@ -450,7 +467,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       });
       await v1.register(reviewRoutes, { db: deps.db, evaluator: deps.evaluator ?? defaultEvaluator(deps.config), storage });
       await v1.register(journeyRoutes, { db: deps.db, config: deps.config, selectionGate });
-      await v1.register(workRoutes, { db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config), rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
+      await v1.register(workRoutes, {
+        db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config),
+        rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED,
+        studioAuthoring: deps.studioTaskAuthoring ?? (studio ? {
+          view: (bundle) => studio.readV3AuthoringView(bundle),
+          compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
+          coverageRows: (bundle) => studio.readV3CoverageRows(bundle),
+        } : undefined),
+      });
       await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });
       await v1.register(stepTranslateRoutes, { db: deps.db, translator: deps.stepTranslator ?? defaultStepTranslator(deps.config) });
       if (deps.config.FIELD_SUGGESTIONS_ENABLED) await v1.register(suggestionRoutes, { db: deps.db, selectionGate, suggester: deps.fieldSuggester ?? defaultFieldSuggester(deps.config) });
@@ -462,7 +487,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       await v1.register(policyLibraryRoutes, { db: deps.db, storage });
-      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
+      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
+      await v1.register(smeSignoffRoutes, { db: deps.db });
+      await v1.register(taskTruthRoutes, { db: deps.db, truth: studioTruth });
+      await v1.register(projectValueRoutes, {
+        db: deps.db,
+        requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
+      });
       await v1.register(policyClauseRoutes, { db: deps.db, storage, dispositions: deps.dispositionSuggester ?? defaultDispositionSuggester(deps.config), coverage: deps.coverageClient ?? coverageFromConfig(deps.config, deps.outboundFetch) });
       await v1.register(policyRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, adapters: deps.policyAdapters ?? defaultAdapters(deps.config.policy), assistant: deps.ruleAssistant ?? defaultRuleAssistant(deps.config) });
       await v1.register(policyAnswerRoutes, { db: deps.db, config: deps.config, storage, ...(deps.answerFiller ? { filler: deps.answerFiller } : {}) });

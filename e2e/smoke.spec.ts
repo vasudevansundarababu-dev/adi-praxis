@@ -97,8 +97,11 @@ test('a prepared synthetic project exposes its unapproved draft download in the 
   const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
   const project = await call('POST', '/projects', { authoringExperience: 'BOTH', templateId: template.id, name: `SYNTHETIC TEST — staged UI ${randomUUID().slice(0, 8)}`, distinctTarget: 1, maxPerExpert: 1, tptMinutes: 30, startDate: date(1), endDate: date(30), jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: false }] });
   await call('POST', `/projects/${project.id}/submit`);
-  await page.goto(`${WEB}/projects/${project.id}`);
+  const projectUrl = `${WEB}/projects/${project.id}`;
+  await page.goto(projectUrl, { waitUntil: 'domcontentloaded' });
   await page.getByRole('link', { name: 'Tasks and invites' }).click();
+  await expect(page).toHaveURL(`${projectUrl}/tasks`, { timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Tasks and invites', level: 1 })).toBeVisible({ timeout: 30_000 });
   const download = page.getByRole('link', { name: 'Download synthetic draft for RL Gym qualification' });
   await expect(download).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Tasks (0)', exact: true })).toBeVisible();
@@ -214,7 +217,9 @@ test.describe('user administration', () => {
     await page.getByLabel('Email').fill(ADMIN.email);
     await page.getByLabel('Password').fill(ADMIN.password);
     await page.getByRole('button', { name: /sign in/i }).click();
+    await expect(page).toHaveURL(`${WEB}/`);
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click();
+    await expect(page).toHaveURL(`${WEB}/users`, { timeout: 30_000 });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Users');
     const email = `new.validator.${Date.now()}@e2e.local`;
     await page.locator('#new-user-name').fill('Nina Validator');

@@ -4,7 +4,7 @@ import { ElicitationAssistant } from '@/components/templates/compiler/assistant'
 import { BlueprintSummary } from '@/components/templates/compiler/blueprint-summary';
 import { CustomFieldForm } from '@/components/templates/compiler/custom-field-dialog';
 import { Inspector, StageNav } from '@/components/templates/compiler/inspector';
-import { canGenerate, MetaCompiler, type MetaCompilerProps } from '@/components/templates/compiler/meta-compiler';
+import { MetaCompiler, type MetaCompilerProps } from '@/components/templates/compiler/meta-compiler';
 import { StageEditor } from '@/components/templates/compiler/stage-editors';
 import { generateArtifacts, stableStringify } from '@/lib/mc/artifacts';
 import { coerceDefault, coupleWeights, distribute, edit, fieldProblems, insertPreset, uniqueFieldId, upsertField } from '@/lib/mc/editor';
@@ -146,18 +146,14 @@ describe('U2 mock routes (contract behaviour the UI relies on)', () => {
 });
 
 describe('U2 Screen 2 rendering', () => {
-  it('S2-07, S2-17: n/6 Valid counter; Generate → is a link only when 6/6 valid and saved', () => {
+  it('REQ-B3 S2-07 displays validation counters with the retired generation route removed', () => {
     const markup = html(<MetaCompiler {...props(response(bp()))} />);
     expect(text(markup)).toContain('6/6 Valid');
-    expect(markup).toMatch(/href="\/templates\/[\w-]+\/generate"[^>]*>Generate →/);
+    expect(markup).not.toContain('/generate"');
     const broken = edit(bp(), (d) => void (d.step_5_default_rubric.milestones[0]!.weight = 10));
     const bad = html(<MetaCompiler {...props(response(broken))} />);
     expect(text(bad)).toContain('5/6 Valid');
     expect(bad).not.toContain('/generate"');
-    expect(bad).toMatch(/<button type="button" disabled="" aria-describedby="generate-hint"[^>]*>Generate →/);
-    expect(canGenerate(6, true)).toBe(false);
-    expect(canGenerate(6, false)).toBe(true);
-    expect(canGenerate(5, false)).toBe(false);
   });
 
   it('S2-01, S2-18: switcher shows Domain // Workflow (vN) and panel 0 Catalog & Staffing opens first', () => {

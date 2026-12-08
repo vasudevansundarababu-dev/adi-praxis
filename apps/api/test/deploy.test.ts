@@ -24,7 +24,17 @@ describe('M8 runtime database role (SPEC Security)', () => {
     app = new PrismaClient({ datasources: { db: { url: url.toString() } } });
     // Privileges are checked before any row is touched, so even a no-op statement is refused.
     for (const t of APPEND_ONLY_TABLES) {
-      await expect(app.$executeRawUnsafe(`UPDATE "${t}" SET id = id WHERE false`), t).rejects.toThrow(/permission denied/);
+      const [key] = await db.$queryRaw<{ column_name: string }[]>`
+        SELECT k.column_name
+        FROM information_schema.table_constraints c
+        JOIN information_schema.key_column_usage k
+          USING (constraint_schema, constraint_name, table_schema, table_name)
+        WHERE c.table_schema = 'public' AND c.table_name = ${t} AND c.constraint_type = 'PRIMARY KEY'
+        ORDER BY k.ordinal_position
+        LIMIT 1`;
+      expect(key, t).toBeDefined();
+      const primaryKey = key!.column_name;
+      await expect(app.$executeRawUnsafe(`UPDATE "${t}" SET "${primaryKey}" = "${primaryKey}" WHERE false`), t).rejects.toThrow(/permission denied/);
       await expect(app.$executeRawUnsafe(`DELETE FROM "${t}" WHERE false`), t).rejects.toThrow(/permission denied/);
       await expect(app.$queryRawUnsafe(`SELECT count(*) FROM "${t}"`)).resolves.toBeTruthy();
     }

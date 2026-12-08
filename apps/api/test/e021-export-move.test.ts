@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -32,6 +33,7 @@ import { e01Output, INDIA_BANK, NEXT_BANK_INDIA, NEXT_BANK_US, US_BANK, i01Outpu
  */
 const SECRET = 'test-identity-secret-32-bytes-long!!';
 const RLGYM = 'http://127.0.0.1:8070';
+const STUDIO = 'http://127.0.0.1:8071';
 
 describe('E-021: per-project export target, v2 export, content API, move by kind', () => {
   let app: FastifyInstance;
@@ -40,10 +42,45 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   let admin: string;
   let pm: string;
   let gymKey: string;
-  const pilotEvidence: TrustedPilotEvidence[] = [];
   let gymBlocksPilot = false;
   const calls: { url: string; body: any }[] = [];
+  const gymReceipts = new Map<string, { bytes: string; sha256: string }>();
+  const studioCoverage = new Map<string, { bytes: string; sha256: string }>();
+  const studioEvidence = new Map<string, object>();
+  const studioReads: string[] = [];
+  const gymVerdicts = new Map<string, unknown>();
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+    if (url.startsWith(STUDIO)) {
+      if (url.includes('/integrations/authoring/projects/')) {
+        expect(init.method).toBe('GET');
+        expect(init.headers.Authorization).toBe('Bearer studio-truth-test');
+        studioReads.push(url);
+        const document = studioEvidence.get(url);
+        const hash = new URL(url).searchParams.get('sha256');
+        return { status: document ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': hash ?? '' }), text: async () => JSON.stringify(document ?? { code: 'NOT_FOUND' }) };
+      }
+      expect(init.headers.Authorization).toBe('Bearer studio-test-read');
+      studioReads.push(url);
+      if (init.method === 'POST' && url.endsWith('/procedure-validations')) {
+        const { rows, rows_sha256 } = JSON.parse(init.body!);
+        expect(jcsSha256(rows)).toBe(rows_sha256);
+        const bundle_sha256 = new URL(url).pathname.split('/').at(-2)!;
+        const identity = { bundle_sha256, rows_sha256, issues: [] };
+        return { status: 200, text: async () => JSON.stringify({ issues: [], receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256(identity) } }) };
+      }
+      expect(init.method).toBe('GET');
+      if (url.endsWith('/coverage-rows')) {
+        const fixture = studioCoverage.get(url);
+        return { status: fixture ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': fixture?.sha256 ?? '' }), text: async () => fixture?.bytes ?? '' };
+      }
+      const evidence = studioEvidence.get(url);
+      return { status: evidence ? 200 : 404, text: async () => JSON.stringify(evidence ?? { code: 'NOT_FOUND' }) };
+    }
+    if (init.method === 'GET' && url.endsWith('/receipt')) {
+      expect(init.headers.Authorization).toBe('Bearer test-rlgym-forge-key');
+      const result = gymReceipts.get(url);
+      return { status: result ? 200 : 404, headers: new Headers({ 'X-ADI-Content-SHA256': result?.sha256 ?? '' }), text: async () => result?.bytes ?? '' };
+    }
     const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ url, body });
     const pilot = body?.pilot_protocol ? { pilot_preparation: gymBlocksPilot ? { status: 'blocked', message: 'Fixture temporarily unavailable.' } : { status: 'prepared', suite_version_id: 'suite-v1' } } : {};
@@ -56,7 +93,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
 
   beforeAll(async () => {
     app = await buildApp({
-      config: { ...testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }), RLGYM_PILOT_EVIDENCE: pilotEvidence },
+      config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 60 * 86_400_000).toISOString(), RLGYM_API_URL: RLGYM, RLGYM_WORKSPACE: 'adi-labs-research', RLGYM_WORKSPACES: 'it-e2e-d84cdd91', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key', STUDIO_API_URL: STUDIO, STUDIO_INBOX_KEY: 'studio-test-read', STUDIO_AUTHORING_TRUTH_KEY: 'studio-truth-test' }),
       db,
       pingRedis: async () => true,
       google,
@@ -66,12 +103,17 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
       email: new MemoryEmailSender(),
       embeddings: new HashingEmbeddingProvider(),
       outboundFetch: fetchMock,
+      v3RunReviewClient: { readVerdict: async ({ runId, sha256 }) => gymVerdicts.get(`${runId}:${sha256}`) },
     });
   });
   beforeEach(async () => {
     await resetDb();
     calls.length = 0;
-    pilotEvidence.length = 0;
+    studioReads.length = 0;
+    studioEvidence.clear();
+    studioCoverage.clear();
+    gymVerdicts.clear();
+    gymReceipts.clear();
     gymBlocksPilot = false;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -235,7 +277,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     await expect(db.$executeRaw`UPDATE "BenchmarkCoverageApproval" SET "sha256" = ${'b'.repeat(64)} WHERE "record_id" = ${record.id}::uuid`).rejects.toThrow();
   });
 
-  it('re-exports frozen eight-case coverage with trusted evidence and records the preparation receipt', async () => {
+  it('REQ-I5 pulls a Studio pilot reference by hash before recording it for export', async () => {
     const t = await qualifiedTemplate();
     const pid = await readyProject(t.id);
     const output = i01Output();
@@ -262,7 +304,28 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
         case_id: row.case_id, fixture_case_id: row.case_ref.case_id, sha256: row.case_ref.sha256, script_sha256: jcsSha256(row.script),
       })),
     };
-    pilotEvidence.push(evidence);
+    const endpoint = `/api/v1/integrations/studio/projects/${pid}/pilot-evidence`;
+    const payload = { sha256: jcsSha256(evidence), source_evidence_id: 'fixture-evidence-1' };
+    const studioUrl = (ref: typeof payload) => `${STUDIO}/api/v1/pilot-evidence/${ref.sha256}?source_evidence_id=${ref.source_evidence_id}`;
+    const headers = { authorization: `Bearer ${gymKey}`, ...idem() };
+    const pushed = await app.inject({ method: 'POST', url: endpoint, headers, payload: { ...payload, evidence } });
+    expect(pushed.statusCode, pushed.body).toBe(400);
+    expect(studioReads).toEqual([]);
+    const badRef = { ...payload, sha256: '0'.repeat(64) };
+    studioEvidence.set(studioUrl(badRef), evidence);
+    const rejected = await app.inject({ method: 'POST', url: endpoint, headers, payload: badRef });
+    expect(rejected.statusCode, rejected.body).toBe(422);
+    expect(rejected.json().error).toBe('PILOT_EVIDENCE_MISMATCH');
+    studioEvidence.set(studioUrl(payload), evidence);
+    const handoff = await app.inject({ method: 'POST', url: endpoint, headers, payload });
+    expect(handoff.statusCode, handoff.body).toBe(201);
+    expect(handoff.json()).toMatchObject({ sha256: payload.sha256 });
+    const replay = await app.inject({ method: 'POST', url: endpoint, headers, payload });
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(replay.json()).toEqual(handoff.json());
+    expect(studioReads).toEqual([studioUrl(badRef), studioUrl(payload)]);
+    expect(await db.benchmarkPilotEvidence.count({ where: { projectId: pid } })).toBe(1);
+    await expect(db.benchmarkPilotEvidence.delete({ where: { id: handoff.json().id } })).rejects.toThrow(/append.only/i);
     gymBlocksPilot = true;
     const firstAttempt = await post(pm, path);
     expect(firstAttempt.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
@@ -282,11 +345,463 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     });
     await post(pm, path);
     expect(calls[3]!.body).toEqual(calls[2]!.body);
-    evidence.cases.reverse();
+    const reversed = { ...evidence, cases: [...evidence.cases].reverse() };
+    const reversedRef = { sha256: jcsSha256(reversed), source_evidence_id: 'fixture-evidence-2' };
+    studioEvidence.set(studioUrl(reversedRef), reversed);
+    const mismatch = await app.inject({
+      method: 'POST', url: endpoint, headers: { authorization: `Bearer ${gymKey}`, ...idem() },
+      payload: reversedRef,
+    });
+    expect(mismatch.statusCode, mismatch.body).toBe(201);
     const blocked = await post(pm, path);
     expect(blocked.json()).toMatchObject({ outcome: 'received', receipt: { pilotPreparation: { status: 'blocked' } } });
     expect(calls[4]!.body).not.toHaveProperty('pilot_protocol');
     expect(calls[4]!.body.export_id).not.toBe(wire.export_id);
+  });
+
+  it('REQ-I5 records only explicit SME sign-off of a pinned immutable submission', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    let smeCookie = '';
+    const { taskId } = await authorAndApprove(projectId, i01Output(), async (_task, candidateCookie) => {
+      smeCookie = candidateCookie;
+    });
+    const bundleSha256 = jcsSha256({ fixture: 'signoff-bundle' });
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc2', templateVersion: '3.1',
+        templateSha256: jcsSha256({ fixture: 'spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'protocol' }),
+      },
+    });
+    const procedure = {
+      title: 'Fixture screening', scenario: 'Synthetic screening workflow',
+      type_sections: [{ type: 'screening', recognise: 'A screening alert', decision_rule: 'Use the reviewed alert procedure.' }],
+      procedure_rows: [{ check: 'review', clause: 'P-1', needs_first: [], result_type: 'decision' }],
+      human_reviews: [{ role: 'reviewer', before_action: 'close', evidence_package: ['alert-id'] }],
+      coverage: ['screening-false-positive'],
+    };
+    await db.taskSubmission.create({ data: { clientId, taskInstanceId: taskId, version: 2, output: { bundle_sha256: bundleSha256, authored: procedure } } });
+    const path = `/me/tasks/${taskId}/signoffs`;
+    const read = (scope: string, project = projectId) => asGym(`/integrations/studio/signoffs?bundle_sha256=${bundleSha256}&scope=${scope}&project_id=${project}`);
+    const body = { scope: 'procedure', bundle_sha256: bundleSha256, submission_version: 2, attest: true };
+    expect((await read('procedure')).statusCode).toBe(404);
+    expect((await post(admin, path, body)).statusCode).toBeGreaterThanOrEqual(400);
+    const stale = await post(smeCookie, path, { ...body, submission_version: 1 });
+    expect(stale.json().error).toBe('SME_SIGNOFF_SUBMISSION_MISMATCH');
+    expect((await post(smeCookie, path, { ...body, attest: false })).statusCode).toBe(400);
+    const unpinnedCoverage = await post(smeCookie, path, { ...body, scope: 'coverage_attestation' });
+    expect(unpinnedCoverage.statusCode).toBe(409);
+    expect(unpinnedCoverage.json().error).toBe('SME_SIGNOFF_COVERAGE_UNVERIFIED');
+    const signed = await post(smeCookie, path, body);
+    expect(signed.statusCode, signed.body).toBe(201);
+    const { sha256, ...identity } = signed.json();
+    expect(sha256).toBe(jcsSha256(identity));
+    expect(identity).toMatchObject({ signer_role: 'SME', scope: 'procedure', bundle_sha256: bundleSha256 });
+    const receipt = await read('procedure');
+    expect(receipt.statusCode, receipt.body).toBe(200);
+    expect(receipt.headers['x-signoff-sha256']).toBe(sha256);
+    expect(receipt.json()).toEqual(signed.json());
+    expect((await read('coverage_attestation')).statusCode).toBe(404);
+    expect((await read('procedure', randomUUID())).statusCode).toBe(404);
+    const repeat = await post(smeCookie, path, body);
+    expect(repeat.statusCode, repeat.body).toBe(200);
+    expect(repeat.json()).toEqual(signed.json());
+    expect(await db.benchmarkSmeSignoff.count({ where: { taskId } })).toBe(1);
+    await expect(db.benchmarkSmeSignoff.delete({ where: { id: identity.signoff_id } })).rejects.toThrow(/append.only/i);
+  });
+
+  it.each(['aml-uc1', 'aml-uc2', 'aml-uc3', 'aml-uc4', 'kyc-k1', 'kyc-k2', 'kyc-k3', 'kyc-k4'])(
+  'REQ-R5 REQ-I5 REQ-E5 REQ-B3 %s binds the qualified Studio dataset through the ordinary task and export flow', async (family) => {
+    const existing = await qualifiedTemplate();
+    const seedProject = await readyProject(existing.id);
+    const openTask = await db.taskInstance.findFirstOrThrow({ where: { projectId: seedProject } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(seedProject, 'SME', { email });
+    expect((await assign(seedProject, person.id, openTask.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+
+    const template = { key: family, version: 3, sha256: jcsSha256({ fixture: 'v3-spec', family }) };
+    const unsigned = { template, compiler_version: 'fixture', release_gate_results: [] };
+    const bundle_sha256 = jcsSha256(unsigned);
+    const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: bundle_sha256 };
+    const metric_protocol_ref = { sha256: jcsSha256(protocol) };
+    const ref = { template_version_id: randomUUID(), bundle_sha256, metric_protocol_ref };
+    const contentRoot = `${STUDIO}/api/v1/compiled-bundles/${bundle_sha256}`;
+    studioEvidence.set(contentRoot, { ...unsigned, metric_protocol_ref });
+    studioEvidence.set(`${STUDIO}/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, protocol);
+    studioEvidence.set(`${contentRoot}/authoring-view`, {
+      bundle_sha256, common: [{ id: 'triage', text: 'Confirm what triggered the alert.' }],
+      types: ['screening'], output: [{ name: 'decision', description: 'Report the disposition.' }],
+    });
+    const projection = { bundle_sha256, rows: [
+      { coverage_row_id: 'screening', label: 'Approved synthetic screening', type_section_key: 'screening', check_ids: ['find-evidence'], approval_status: 'approved', approval_revision: 1 },
+    ] };
+    const coverageSha256 = jcsSha256(projection);
+    const coverageURL = `${contentRoot}/coverage-rows`;
+    studioCoverage.set(coverageURL, { bytes: jcs(projection), sha256: '0'.repeat(64) });
+    const created = await post(admin, '/projects', {
+      name: 'V3 SME review', review_only: { ...ref, sme_user_ids: [sme.smeUserId], reason: 'Approve the assigned SME for the review scope.' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const project = created.json();
+    expect(project.benchmark_binding.state).toBe('review_only');
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId: project.id } });
+    const path = `/me/tasks/${task.id}`;
+    const view = await get(sme.cookie, path);
+    expect(view.statusCode, view.body).toBe(200);
+    expect(view.json()).toMatchObject({ studioV3: true, studio: { review_only: true, releaseView: { types: ['screening'] }, coverage: null } });
+    const withDraft = { ...projection, rows: [{ ...projection.rows[0], approval_status: 'draft' }] };
+    studioCoverage.set(coverageURL, { bytes: jcs(withDraft), sha256: jcsSha256(withDraft) });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toBeNull();
+    const wrongBundle = { ...projection, bundle_sha256: '1'.repeat(64) };
+    studioCoverage.set(coverageURL, { bytes: jcs(wrongBundle), sha256: jcsSha256(wrongBundle) });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toBeNull();
+    studioCoverage.set(coverageURL, { bytes: jcs(projection), sha256: coverageSha256 });
+    expect((await get(sme.cookie, path)).json().studio.coverage).toEqual({ ...projection, sha256: coverageSha256 });
+    expect((await post(sme.cookie, `${path}/conversation/consent`, { version: AUTHORSHIP_VERSION, accepted: true })).statusCode).toBe(200);
+    const authored = {
+      title: 'Synthetic screening review', scenario: 'An internal fixture alert is waiting for review.',
+      type_sections: [{ type: 'screening', recognise: 'A screening alert with a source.', decision_rule: 'Check the evidence before deciding.' }],
+      procedure_rows: [{ check: 'find-evidence', clause: 'P-1', needs_first: [], result_type: 'decision' }],
+      human_reviews: [],
+      coverage: ['screening'],
+    };
+    const barred = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: { ...authored, rubric: {} } });
+    expect(barred.statusCode, barred.body).toBe(422);
+    const invalid = await call(app, 'PUT', sme.cookie, path, { expectedRevision: task.revision, output: { ...authored, coverage: ['draft-only'] } });
+    expect(invalid.statusCode, invalid.body).toBe(200);
+    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: false, studioIssues: [{ path: 'coverage', blocking: true }] });
+    const saved = await call(app, 'PUT', sme.cookie, path, { expectedRevision: invalid.json().revision, output: authored });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: true, studioIssues: [], coverageSha256 });
+    const submitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: saved.json().revision, syntheticDeclaration: true });
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json().coverageRowsSha256).toBe(coverageSha256);
+    expect((await get(sme.cookie, path)).json().submittedCoverageSha256).toBe(coverageSha256);
+    const signed = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'procedure', submission_version: submitted.json().version, attest: true });
+    expect(signed.statusCode, signed.body).toBe(201);
+    expect((await get(sme.cookie, path)).json()).toMatchObject({ submissionVersion: submitted.json().version, signedScopes: ['procedure'] });
+
+    const integrationPost = (url: string, payload: object) =>
+      app.inject({ method: 'POST', url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${gymKey}`, ...idem() }, payload });
+    const registered = await integrationPost('/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    expect(registered.json().data.template_version_id).toBe(project.templateId);
+    const { template_id, version } = registered.json().data;
+    const qualified = await integrationPost('/qualifications', {
+      template_id, version, template_version_hash: template.sha256, status: 'QUALIFIED', receipt_id: 'fixture-v3-approval', receipt: { bundle_sha256 },
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const rebound = await get(admin, `/projects/${project.id}`);
+    expect(rebound.json()).toMatchObject({ id: project.id, benchmark_binding: { state: 'qualified', bundle_sha256 } });
+    const history = await get(admin, `/projects/${project.id}/setup/review-bindings`);
+    expect(history.json().items.map((event: { state: string }) => event.state)).toEqual(['review_only', 'qualified']);
+    expect(await db.benchmarkSmeSignoff.count({ where: { projectId: project.id } })).toBe(1);
+    const coverage = await post(sme.cookie, `${path}/signoffs`, { bundle_sha256, scope: 'coverage_attestation', submission_version: submitted.json().version, attest: true });
+    expect(coverage.statusCode, coverage.body).toBe(201);
+    const exportPath = `/projects/${project.id}/rlgym-exports`;
+    const owner = await db.user.findFirstOrThrow({ where: { clientId, email: 'admin@test.local' } });
+    await db.project.update({ where: { id: project.id }, data: { status: 'IN_PROGRESS' } });
+    const missing = await post(admin, exportPath);
+    expect(missing.statusCode, missing.body).toBe(409);
+    expect(missing.body).toContain('project values');
+
+    const values = { reviewer_roles: ['SME'] };
+    await db.projectValuesRevision.create({ data: {
+      clientId, projectId: project.id, templateId: project.templateId, revision: 1, sha256: jcsSha256(values),
+      values, unmapped: [], requirementsSha256: jcsSha256({}), sources: [], proposerId: owner.id, proposedBy: 'admin',
+      approval: { create: { clientId, approvedById: owner.id } },
+    } });
+    const policy = { export: { project_id: project.id, library_revision: 1 }, rules: [{ rule_id: 'P-1' }] };
+    await db.policyLibraryExport.create({ data: {
+      clientId, projectId: project.id, revision: 1, exportId: randomUUID(), contentSha256: jcsSha256(policy.rules),
+      bytes: jcs(policy), bytesSha256: jcsSha256(policy), rules: 1, versions: 1, createdById: owner.id, publishedRole: 'ADMIN',
+    } });
+    const datasetBody = { case_ids: [`${family}-fixture-case`] };
+    const dataset = { alias: `v3-test-fixture-${family}`, version: 3, sha256: jcsSha256(datasetBody) };
+    const delivered = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/dataset-versions',
+      headers: { authorization: `Bearer ${gymKey}`, ...idem() },
+      payload: { schema_version: 'adi.content.v1', content_type: 'dataset_version', id: dataset.alias, version: String(dataset.version),
+        sha256: dataset.sha256, owner_app: 'studio', approval: { state: 'approved' }, body: datasetBody },
+    });
+    expect(delivered.statusCode, delivered.body).toBe(201);
+
+    const release_sha256 = jcsSha256({ bundle_sha256, fixture: 'qualified studio release' });
+    const sourcePath = `${STUDIO}/api/v1/releases/${release_sha256}/dataset-ref`;
+    const bindingRequest = { project_id: project.id, template_version_id: project.templateId, bundle_sha256, release_sha256 };
+    const bind = () => integrationPost('/qualifications/dataset-bindings', bindingRequest);
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_REF_MISSING');
+
+    const required = { bundle_sha256, release_sha256,
+      template_revision: { revision_id: randomUUID(), template_key: family, spec_sha256: template.sha256 }, dataset };
+    const differentBundle = { ...required, bundle_sha256: 'd'.repeat(64) };
+    studioEvidence.set(sourcePath, { ...differentBundle, canonical_digest: jcsSha256(differentBundle) });
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_REF_MISMATCH');
+    const wrong = { ...required, dataset: { ...dataset, sha256: 'e'.repeat(64) } };
+    studioEvidence.set(sourcePath, { ...wrong, canonical_digest: jcsSha256(wrong) });
+    expect((await bind()).json().error).toBe('STUDIO_DATASET_HASH_MISMATCH');
+    expect(await db.projectStudioDatasetBinding.count({ where: { projectId: project.id } })).toBe(0);
+
+    const taskList = await get(admin, `/projects/${project.id}/tasks`);
+    expect(taskList.statusCode, taskList.body).toBe(200);
+    expect(taskList.json().items).toEqual(expect.arrayContaining([expect.objectContaining({ id: task.id })]));
+    const taskView = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    const decide = () => post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
+      decision: 'APPROVE', expectedVersion: taskView.expectedVersion, expectedRevision: taskView.expectedRevision, notes: 'Test fixture review',
+      checklist: Object.fromEntries(((taskView.checklist ?? []) as { key: string }[]).map((entry) => [entry.key, true])),
+    });
+    const refused = await decide();
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().error).toBe('STUDIO_DATASET_BINDING_REQUIRED');
+    expect(await db.approvedTaskRecord.count({ where: { taskInstanceId: task.id } })).toBe(0);
+
+    const proof = { ...required, canonical_digest: jcsSha256(required) };
+    studioEvidence.set(sourcePath, proof);
+    const binding = await bind();
+    expect(binding.statusCode, binding.body).toBe(201);
+    expect(binding.json()).toMatchObject({ ...bindingRequest, ...proof });
+    expect((await bind()).statusCode).toBe(200);
+    expect(await db.projectStudioDatasetBinding.count({ where: { projectId: project.id } })).toBe(1);
+    await expect(db.projectStudioDatasetBinding.update({ where: { id: binding.json().binding_id },
+      data: { datasetSha256: 'f'.repeat(64) },
+    })).rejects.toThrow(/append.only|permission denied/i);
+    expect((await db.taskInstance.findUniqueOrThrow({ where: { id: task.id } })).input).not.toHaveProperty('studio_dataset_v3');
+    const accepted = await decide();
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.json().status).toBe('ACCEPTED');
+    const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { taskInstanceId: task.id } });
+    const frozenCoverage = await db.benchmarkCoverageApproval.findUniqueOrThrow({ where: { recordId_clientId: { recordId: record.id, clientId } } });
+    expect(frozenCoverage.content).toMatchObject({ bundle_sha256, dataset, coverage_rows_sha256: coverageSha256 });
+    const draftRead = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    expect(draftRead).toMatchObject({ studioV3: true, canCorrect: false, versions: [{ version: submitted.json().version }] });
+    expect(draftRead.checklist.map((row: { key: string }) => row.key)).toEqual(['procedureUnderPolicy', 'humanReviewIdentified', 'coverageSupported']);
+    const dashboardPath = `/projects/${project.id}/dashboard`;
+    expect((await get(admin, dashboardPath)).json()).toMatchObject({ benchmark: { authored: 1, approved: 1, coverageApproved: 1, exported: 0, awaiting: null, lastReceipt: null } });
+
+    const candidate = await db.candidate.findUniqueOrThrow({ where: { smeUserId: sme.smeUserId }, select: { id: true } });
+    await db.projectAssignment.create({ data: { clientId, projectId: project.id, candidateId: candidate.id } });
+    await db.sourcedPerson.create({ data: {
+      clientId, projectId: project.id, role: 'SME', firstName: 'Fixture', lastName: 'SME', emailNorm: email,
+      smeUserId: sme.smeUserId, submittedById: owner.id, assignedAt: new Date(), assignedById: owner.id,
+    } });
+    const sentBack = await post(admin, `/projects/${project.id}/tasks/${task.id}/send-back`, { expectedRevision: draftRead.expectedRevision, notes: 'Provide a more precise scenario.' });
+    expect(sentBack.statusCode, sentBack.body).toBe(200);
+    const rework = await get(sme.cookie, path);
+    expect(rework.statusCode, rework.body).toBe(200);
+    const resaved = await call(app, 'PUT', sme.cookie, path, {
+      expectedRevision: rework.json().revision,
+      output: { ...authored, scenario: 'The second synthetic version clarifies the source.' },
+    });
+    expect(resaved.statusCode, resaved.body).toBe(200);
+    const resubmitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: resaved.json().revision, syntheticDeclaration: true });
+    expect(resubmitted.statusCode, resubmitted.body).toBe(200);
+    expect(resubmitted.json().version).toBe(2);
+    const secondView = (await get(admin, `/projects/${project.id}/forge-tasks/${task.id}`)).json();
+    const secondAccept = await post(admin, `/projects/${project.id}/tasks/${task.id}/decision`, {
+      decision: 'APPROVE', expectedVersion: secondView.expectedVersion, expectedRevision: secondView.expectedRevision, notes: 'Second fixture review',
+      checklist: Object.fromEntries(((secondView.checklist ?? []) as { key: string }[]).map((entry) => [entry.key, true])),
+    });
+    expect(secondAccept.statusCode, secondAccept.body).toBe(200);
+    expect(await db.approvedTaskRecord.count({ where: { taskInstanceId: task.id } })).toBe(2);
+
+    const opened = await post(admin, exportPath);
+    expect(opened.statusCode, opened.body).toBe(201);
+    const { export_sha256 } = opened.json();
+    expect(opened.json()).toEqual({ export_sha256, state: 'ready_for_pull', tasks: 1 });
+    expect(calls).toEqual([]);
+    const readPath = `/integrations/anvil/exports/projects/${project.id}/${export_sha256}`;
+    expect((await asGym(readPath)).headers['x-adi-content-sha256']).toBe(export_sha256);
+    expect((await asGym(readPath.replace(export_sha256, '1'.repeat(64)))).statusCode).toBe(404);
+    expect((await asGym(readPath.replace(project.id, randomUUID()))).statusCode).toBe(404);
+    const frozen = await asGym(readPath);
+    const body = frozen.json();
+    expect(frozen.body).toBe(jcs(body));
+    expect(jcsSha256(body)).toBe(export_sha256);
+    expect(Object.keys(body).sort()).toEqual(['policy_library', 'project_id', 'schema_version', 'sme_signoffs', 'tasks', 'template', 'values', 'workspace']);
+    expect(body).toMatchObject({
+      project_id: project.id, template: { bundle_sha256 }, policy_library: { revision: 1, sha256: jcsSha256(policy) },
+      tasks: [{ task_id: task.id, coverage_rows: ['screening'], dataset, revision_chain: [{ revision: 1 }, { revision: 2 }] }],
+    });
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: false, v3: { state: 'ready_for_pull' } });
+
+    const receipt = { export_sha256, receipt_id: 'fixture-v3-gym-receipt', state: 'imported' };
+    const notification = { export_sha256, receipt_id: receipt.receipt_id, receipt_sha256: jcsSha256(receipt) };
+    const notify = (payload: object) => app.inject({
+      method: 'POST', url: '/api/v1/integrations/rl-gym/export-receipts', headers: { authorization: `Bearer ${gymKey}` }, payload,
+    });
+    const receiptURL = `${RLGYM}/api/v1/workspaces/adi-labs-research/projects/${rlgymProjectId(project.id)}/exports/${export_sha256}/receipt`;
+    expect((await notify({ ...notification, state: 'imported' })).statusCode).toBe(400);
+    gymReceipts.set(receiptURL, { bytes: jcs({ ...receipt, state: 'unchanged' }), sha256: notification.receipt_sha256 });
+    expect((await notify(notification)).statusCode).toBe(409);
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: false, v3: { state: 'ready_for_pull' } });
+
+    gymReceipts.set(receiptURL, { bytes: jcs(receipt), sha256: notification.receipt_sha256 });
+    const imported = await notify(notification);
+    expect(imported.statusCode, imported.body).toBe(201);
+    expect(imported.json()).toMatchObject({ ...notification, state: 'imported' });
+    gymReceipts.clear();
+    expect((await notify(notification)).json()).toEqual(imported.json());
+    expect(await db.benchmarkV3ExportReceipt.count({ where: { clientId } })).toBe(1);
+    expect((await get(admin, dashboardPath)).json()).toMatchObject({
+      benchmark: { coverageApproved: 1, exported: 1, lastReceipt: { sha256: notification.receipt_sha256, state: 'imported' } },
+    });
+    expect((await get(admin, `/projects/${project.id}/rlgym-export`)).json()).toMatchObject({ exported: true, v3: { state: 'imported', receipt_sha256: notification.receipt_sha256 } });
+
+  });
+
+  it('REQ-V3 REQ-I5 scopes Admin truth to the task’s exact project, environment and case pins', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const bundleSha256 = jcsSha256({ fixture: 'truth-bundle' });
+    const envSha256 = jcsSha256({ fixture: 'environment' });
+    const truth = { case_id: 'fixture-case', decision: 'manual_review', expected: [] };
+    const truthSha256 = jcsSha256(truth);
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc2', templateVersion: '3.2',
+        templateSha256: jcsSha256({ fixture: 'truth-spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'truth-protocol' }),
+      },
+    });
+    await db.projectStudioBindingEvent.create({
+      data: {
+        clientId, projectId, templateId: template.id, bundleSha256, state: 'review_only',
+        smeUserIds: [], reason: 'The pre-existing synthetic project binding.',
+      },
+    });
+    const path = `/tasks/${task.id}/truth`;
+    expect((await get(pm, path)).statusCode).toBe(403);
+    expect((await get(admin, path)).json().error).toBe('STUDIO_TRUTH_REFERENCE_REQUIRED');
+    expect(studioReads).toEqual([]);
+    await db.taskInstance.update({
+      where: { id: task.id },
+      data: { input: { studio_case_truth: { bundle_sha256: bundleSha256, environment_sha256: envSha256, cases: [
+        { version_id: 'fixture-registry', case_id: 'fixture-case', case_truth_sha256: truthSha256 },
+      ] } } },
+    });
+    expect((await get(admin, `${path}?case_id=wrong-case`)).statusCode).toBe(404);
+    const scope = `sha256=${truthSha256}&bundle_sha256=${bundleSha256}&environment_sha256=${envSha256}`;
+    const upstream = `${STUDIO}/api/v1/integrations/authoring/projects/${projectId}/registry/versions/fixture-registry/cases/fixture-case/truth?${scope}`;
+    studioEvidence.set(upstream, truth);
+    const visible = await get(admin, path);
+    expect(visible.statusCode, visible.body).toBe(200);
+    expect(visible.json()).toMatchObject({ items: [{ case_truth_sha256: truthSha256, truth }], next_offset: null });
+    expect(studioReads).toEqual([upstream]);
+    studioEvidence.set(upstream, { ...truth, decision: 'changed' });
+    expect((await get(admin, path)).json().error).toBe('STUDIO_TRUTH_MISMATCH');
+    const audits = await db.auditEvent.findMany({ where: { clientId, entityId: task.id, action: 'benchmark.truth_read_requested' } });
+    expect(audits).toHaveLength(2);
+    expect(audits[0]!.after).toMatchObject({ projectId, bundleSha256, environmentSha256: envSha256 });
+  });
+
+  it('REQ-V6 keeps spot review blind, stores agreement and never resolves A-45 disputes automatically', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(projectId, 'SME', { email });
+    expect((await assign(projectId, person.id, task.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+    const bundleSha256 = jcsSha256({ fixture: 'blind-bundle' });
+    const envSha256 = jcsSha256({ fixture: 'blind-environment' });
+    await db.studioTemplateRelease.create({
+      data: {
+        clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'kyc-k1', templateVersion: '3.3',
+        templateSha256: jcsSha256({ fixture: 'blind-spec' }), bundleSha256, metricProtocolSha256: jcsSha256({ fixture: 'blind-protocol' }),
+      },
+    });
+    await db.projectStudioBindingEvent.create({
+      data: { clientId, projectId, templateId: template.id, bundleSha256, state: 'review_only', smeUserIds: [sme.smeUserId], reason: 'Fixture review scope' },
+    });
+    const disputed = ['kj-404155163d', 'kj-7cf6e83c08', 'kj-c03f9be3fb', 'kj-a1d26f29b9'];
+    const pending = { case_id: 'fixture-unavailable', decision: 'request_information', expected: [] };
+    const regular = ['fixture-match', 'fixture-disagreement'];
+    const decisions = regular.map((id) => ({ case_id: id, decision: 'manual_review', expected: [] }));
+    const scoped = (id: string, sha256: string) => `${STUDIO}/api/v1/integrations/authoring/projects/${projectId}/registry/versions/fixture-registry/cases/${id}/truth?sha256=${sha256}&bundle_sha256=${bundleSha256}&environment_sha256=${envSha256}`;
+    for (const doc of decisions) studioEvidence.set(scoped(doc.case_id, jcsSha256(doc)), doc);
+    const references = [
+      ...decisions.map((doc) => ({ case_id: doc.case_id, case_truth_sha256: jcsSha256(doc), disputed: false })),
+      { case_id: pending.case_id, case_truth_sha256: jcsSha256(pending), disputed: false },
+      ...disputed.map((case_id) => ({ case_id, case_truth_sha256: null, disputed: true })),
+    ].map((entry) => ({ ...entry, version_id: 'fixture-registry', evidence_refs: [`vetted:${entry.case_id}`] }));
+    await db.taskInstance.update({
+      where: { id: task.id },
+      data: { input: { studio_case_truth: { bundle_sha256: bundleSha256, environment_sha256: envSha256, cases: references } } },
+    });
+    const created = await post(admin, `/projects/${projectId}/edge-outcomes/batches`, {
+      mode: 'blind_truth', task_id: task.id, assignee_sme_user_id: sme.smeUserId, case_ids: references.map((ref) => ref.case_id),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const batch = created.json();
+    const initial = await get(sme.cookie, '/me/edge-outcomes');
+    expect(initial.body).toContain('vetted:fixture-match');
+    expect(initial.body).not.toContain('manual_review');
+    expect(initial.body).not.toContain('case_truth_sha256');
+    expect(studioReads).toEqual([]);
+    for (const item of batch.items) {
+      const saved = await call(app, 'PUT', sme.cookie, `/me/edge-outcomes/${batch.id}/items/${item.id}`, {
+        mode: 'blind_truth', decision: item.case_id === 'fixture-match' ? 'manual_review' : 'request_information',
+        rationale: 'The vetted evidence supports this judgment.', evidence_refs: item.evidence_refs,
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+    }
+    expect(studioReads).toEqual([]);
+    const submitted = await post(sme.cookie, `/me/edge-outcomes/${batch.id}/submit`, {});
+    expect(submitted.statusCode, submitted.body).toBe(200);
+    expect(submitted.json()).toMatchObject({ state: 'pending_truth', matched: 1, compared: 2 });
+    const items = submitted.json().items as { case_id: string; comparison: { state: string; computed_decision?: string } }[];
+    expect(items.find((item) => item.case_id === 'fixture-match')?.comparison).toEqual({ state: 'matched', computed_decision: 'manual_review' });
+    expect(items.filter((item) => disputed.includes(item.case_id)).every((item) => item.comparison.state === 'disputed' && !item.comparison.computed_decision)).toBe(true);
+    expect(studioReads).toHaveLength(3);
+    expect(studioReads.every((url) => disputed.every((id) => !url.includes(id)))).toBe(true);
+    const stored = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { truthSpotAgreement: true } });
+    expect(stored.truthSpotAgreement).toEqual({ matched: 1, compared: 2, rate: 0.5 });
+    expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+    const comparePath = `/projects/${projectId}/edge-outcomes/batches/${batch.id}/compare`;
+    expect((await post(pm, comparePath)).statusCode).toBe(403);
+    studioEvidence.set(scoped(pending.case_id, jcsSha256(pending)), pending);
+    const retried = await post(admin, comparePath);
+    expect(retried.statusCode, retried.body).toBe(200);
+    expect(retried.json()).toMatchObject({ state: 'submitted', matched: 2, compared: 3 });
+    expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+  });
+
+  it('REQ-V6 records a v3 judgment beside an unchanged sealed verdict without any scoring write', async () => {
+    const template = await qualifiedTemplate();
+    const projectId = await readyProject(template.id);
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+    const email = `${randomUUID().slice(0, 8)}@gmail.test`;
+    const person = await source(projectId, 'SME', { email });
+    expect((await assign(projectId, person.id, task.id)).statusCode).toBe(200);
+    const sme = await signIn(email);
+    const verdict = JSON.parse(readFileSync(new URL('../../../contracts/studio-v3/fixtures/v3/aml-uc1/verdict.pass.expected.json', import.meta.url), 'utf8'));
+    const digest = jcsSha256(verdict);
+    const runId = 'fixture-v3-scored-run';
+    const forgeBatchRef = 'fixture-v3-review';
+    const scope = `${runId}:${digest}`;
+    const body = { decision_wire: 'v3_proposal_fixture', tasks: [{ task_id: task.id, episodes: [{ item_id: 'case-1-attempt-1', evidence_sha256: digest }] }] };
+    const principal = await db.apiClient.findFirstOrThrow({ where: { clientId, kind: 'ANVIL' }, select: { id: true } });
+    const batch = await db.runReviewBatch.create({
+      data: { clientId, projectId, batchId: 'fixture-v3-review', forgeBatchRef, runId, body, bodySha256: jcsSha256(body), apiClientId: principal.id },
+    });
+    await db.runReviewAssignment.create({
+      data: { clientId, taskId: task.id, batchRowId: batch.id, smeUserId: sme.smeUserId, assignedById: (await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } })).id },
+    });
+    const path = `/me/run-reviews/${forgeBatchRef}/decisions`;
+    const judgment = { decisions: [{ itemId: 'case-1-attempt-1', decision: 'grader_wrong', rationale: 'The fixture evidence merits manual review.', evidenceSha256: digest, criterionId: verdict.checks[0].check_id }] };
+    const originalCallCount = calls.length;
+    gymVerdicts.set(scope, { ...verdict, case: { ...verdict.case, case_pass: !verdict.case.case_pass } });
+    expect((await post(sme.cookie, path, judgment)).json().error).toBe('V3_VERDICT_MISMATCH');
+    expect(await db.runReviewDecision.count({ where: { batchRowId: batch.id } })).toBe(0);
+    gymVerdicts.set(scope, verdict);
+    expect((await post(sme.cookie, path, { ...judgment, scorePass: 1 })).json().error).toBe('V3_REVIEW_SCORE_FORBIDDEN');
+    const recorded = await post(sme.cookie, path, judgment);
+    expect(recorded.statusCode, recorded.body).toBe(201);
+    expect(recorded.json()).toEqual({ decisions: [{ itemId: 'case-1-attempt-1', decision: 'grader_wrong', evidenceSha256: digest }] });
+    expect(await db.runReviewDecision.findFirstOrThrow({ where: { batchRowId: batch.id } })).toMatchObject({ scorePass: null, evidenceSha256: digest, sendOutcome: 'kept_in_forge' });
+    expect(jcsSha256(gymVerdicts.get(scope))).toBe(digest);
+    expect(await db.runReviewBatch.findUnique({ where: { id: batch.id } })).toEqual(batch);
+    expect(calls).toHaveLength(originalCallCount);
   });
 
   it('each project has its own RL Gym workspace; without one, exports go to the configured workspace', async () => {

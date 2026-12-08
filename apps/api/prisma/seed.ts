@@ -14,7 +14,7 @@ export { seedCatalogV2 };
  * Local/staging seed (synthetic data only). Safe to run repeatedly.
  * - the single v1 client
  * - the first Admin user (credentials from SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD)
- * - FLOW 4 failure reason codes (SPEC: "seeded, Admin-editable")
+ * - archived tenant failure reason codes for FLOW 4
  * - the demographic taxonomy: SPEC's 8 attributes with standard value lists (ISO 3166, ISO 639, CEFR, ISCED, IANA)
  * - the template catalog from docs/Taskflow.xlsx (or TASKFLOW_PATH), all as drafts, then the Meta-Compiler catalog
  *   (seedCatalogV2, PRD D15): Digital Marketing and the 12 mockup Banking workflows, with the full blueprints published.

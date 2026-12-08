@@ -13,8 +13,12 @@ import { TutorialVideoPanel } from '@/components/templates/tutorial-video-panel'
 import { apiGet, getCurrentUser } from '@/lib/api';
 import { mcServer } from '@/lib/mc/server';
 
+const TEMPLATE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
-  const { data } = await mcServer.template((await params).id);
+  const { id } = await params;
+  if (!TEMPLATE_ID.test(id)) notFound();
+  const { data } = await mcServer.template(id);
   return { title: data ? `${data.workflowName} v${data.version}` : 'Template' };
 }
 
@@ -45,6 +49,7 @@ function DetailsUnavailable({ status, templateId, isAdmin }: { status: number; t
 /** Screen 2 for Admins (PRD §5.2); read-only blueprint summary for PMs (S1-15). */
 export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  if (!TEMPLATE_ID.test(id)) notFound();
   const user = (await getCurrentUser())!;
   const isAdmin = user.roles.includes('ADMIN');
   const [{ data: t, status: templateStatus }, { data: bp, status: detailsStatus }, { data: anvil }, { data: benchmark }] = await Promise.all([mcServer.template(id), mcServer.blueprint(id), apiGet<AnvilReadiness>(`/templates/${id}/anvil`), apiGet<TemplateBenchmarkDto>(`/templates/${id}/benchmark`)]);
@@ -54,13 +59,28 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
     if (templateStatus === 404) notFound();
     return (
       <div>
-        <McHeader isAdmin={isAdmin} />
+        <McHeader />
         <p role="alert" data-template-error={templateStatus} className="mt-6 text-error">
           Could not load this template ({templateStatus}). Try again in a moment.
         </p>
       </div>
     );
   }
+  if (anvil?.studioRelease) {
+    const { key, version, bundleSha256, receiptId } = anvil.studioRelease;
+    return (
+      <div>
+        <Link href="/templates" className="text-sm text-link hover:underline">Templates</Link>
+        <h1 className="mt-3 text-2xl font-semibold">{key}</h1>
+        <dl className="card mt-4 grid grid-cols-[auto_1fr] gap-3 p-4 text-sm">
+          <dt>Studio version</dt><dd>{version}</dd>
+          <dt>Bundle SHA-256</dt><dd className="break-all font-mono">{bundleSha256}</dd>
+          <dt>Qualification receipt</dt><dd>{receiptId ?? 'Pending qualification'}</dd>
+        </dl>
+      </div>
+    );
+  }
+
   const details = bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />;
 
   const heading = (
@@ -76,7 +96,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
   if (!isAdmin) {
     return (
       <div>
-        <McHeader isAdmin={false} active={{ workflowName: t.workflowName, version: t.version }} />
+        <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
         {heading}
         <TutorialSettings template={t} canEdit={false} />
         {details}
@@ -99,7 +119,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
 
   return (
     <div>
-      <McHeader isAdmin active={{ workflowName: t.workflowName, version: t.version }} />
+      <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
       {heading}
       {/* keyed on updatedAt so stale action errors clear after a save */}
       <TemplateActions key={t.updatedAt} template={t} hasDraft={versions.some((v) => v.status === 'DRAFT')} forms={forms} />

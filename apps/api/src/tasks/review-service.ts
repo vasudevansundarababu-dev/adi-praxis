@@ -1,3 +1,5 @@
+import { studioApprovalSubmission } from '../benchmark-v3/approved-task';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { hasQuotas } from './definitions';
 import { Prisma } from '@prisma/client';
 import { coverageStatus, CoverageDimensions, CoverageQuotas, effectiveCoverage, mayApprove, type CoverageTags } from '@praxis/shared';
@@ -36,6 +38,12 @@ export const CHECKLIST_V2 = [
   { key: 'distinct', label: 'Distinct from the closest existing tasks' },
   { key: 'rubricCatches', label: 'Rubric would catch the listed failure modes' },
 ] as const;
+export const CHECKLIST_V3 = [
+  { key: 'procedureUnderPolicy', label: 'The procedure follows the project’s policy.' },
+  { key: 'humanReviewIdentified', label: 'The procedure names the required human review.' },
+  { key: 'coverageSupported', label: 'The selected coverage follows from the task.' },
+] as const;
+
 /** The approval checklist for a task: its form's (D-166). */
 export const checklistFor = (v2Form: boolean) => (v2Form ? CHECKLIST_V2 : CHECKLIST);
 
@@ -43,7 +51,10 @@ export const TaskDecisionRequest = z
   .object({
     decision: z.enum(['ACCEPT', 'REWORK', 'REJECT']),
     expectedRevision: z.number().int().min(0),
-    checklist: z.object(Object.fromEntries(CHECKLIST.map((c) => [c.key, z.boolean()])) as Record<(typeof CHECKLIST)[number]['key'], z.ZodBoolean>),
+    checklist: z.union([
+      z.object(Object.fromEntries(CHECKLIST.map((c) => [c.key, z.boolean()])) as Record<(typeof CHECKLIST)[number]['key'], z.ZodBoolean>),
+      z.object(Object.fromEntries(CHECKLIST_V3.map((c) => [c.key, z.boolean()])) as Record<(typeof CHECKLIST_V3)[number]['key'], z.ZodBoolean>).strict(),
+    ]),
     rejectReason: z.enum(['DUPLICATE', 'NOT_REALISTIC', 'INCORRECT', 'REAL_DATA']).optional(),
     duplicateDecision: z.enum(['ACCEPT_AS_DISTINCT', 'REWORK', 'REJECT_DUPLICATE']).optional(),
     /** Rework comments pinned to workbench sections (W01 to W06). */
@@ -101,6 +112,10 @@ export async function decideTask(tx: Tx, actor: InternalActor, taskId: string, b
   if (t.project.reviewRoute === 'SME_EXPERT_PM') throw new AppError(409, 'STAGE_DECISION_REQUIRED', 'This project uses Expert review then PM approval; record a stage decision instead.');
   if (t.status !== 'SUBMITTED') throw new AppError(409, 'NOT_AWAITING_REVIEW', `This task is ${t.status.toLowerCase()}, not awaiting review.`);
   if (t.revision !== body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'The task changed; reload before deciding.');
+  const expectedChecklist = isStudioTemplateV3(t.project.template) ? CHECKLIST_V3 : CHECKLIST;
+  if (expectedChecklist.some(({ key }) => !Object.hasOwn(body.checklist, key))) {
+    throw new AppError(400, 'CHECKLIST_INCOMPLETE', 'Answer each checklist item for the current template.');
+  }
   return decideOneStep(tx, t, { id: actor.userId, kind: 'USER' }, body, { version: t.submissions.at(-1)?.version ?? 1 }, audit, emit);
 }
 
@@ -140,8 +155,10 @@ export async function decideOneStep(
   const extra = opts.auditExtra ?? {};
   const now = new Date();
   const isOpen = t.slot?.isOpen ?? false;
-  if (body.decision === 'ACCEPT' && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before accepting.');
-  if (body.decision === 'ACCEPT') {
+  if (body.decision === 'ACCEPT' && !isStudioTemplateV3(t.project.template) && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before accepting.');
+  if (body.decision === 'ACCEPT' && isStudioTemplateV3(t.project.template)) {
+    await studioApprovalSubmission(tx, t);
+  } else if (body.decision === 'ACCEPT') {
     // D18: the approval re-runs the submit and export checks; a blocking failure sends the task back to its author.
     const notExportable = await approvalExportBlocker(tx, t.project.template, t, authoredContent(t.output));
     if (notExportable) throw new AppError(409, 'NOT_EXPORTABLE', notExportable);

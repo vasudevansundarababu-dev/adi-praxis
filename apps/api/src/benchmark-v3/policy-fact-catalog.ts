@@ -4,7 +4,7 @@ import { jcs, jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 
-const Pack = z.enum(['aml@3', 'aml@4', 'kyc@3']);
+const Pack = z.string().max(100).regex(/^[a-z][a-z0-9_-]*@[1-9][0-9]*$/);
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Path = z.string().regex(/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/).max(500);
 const Projection = z.object({
@@ -44,7 +44,7 @@ export async function archivedPolicyFactCatalog(tx: Db | Tx, clientId: string, l
 }
 
 export function verifiedPolicyFactCatalog(
-  bundleSha256: string, family: string, projectionSha256: string, read: PolicyFactProjectionRead | null,
+  bundleSha256: string, pack: string, projectionSha256: string, read: PolicyFactProjectionRead | null,
 ) {
   const mismatch = () => new AppError(409, 'POLICY_FACT_PROJECTION_MISMATCH', 'Studio did not issue this exact typed fact catalog for the compiled bundle.');
   if (!read) throw new AppError(503, 'POLICY_FACT_PROJECTION_UNAVAILABLE', 'The typed Studio fact projection is unavailable.');
@@ -55,7 +55,6 @@ export function verifiedPolicyFactCatalog(
     throw mismatch();
   }
   const projection = Projection.safeParse(json).data;
-  const pack = family === 'aml-uc2' ? 'aml@4' : family.startsWith('aml-') ? 'aml@3' : 'kyc@3';
   if (!projection || read.sha256 !== projectionSha256 || projection.bundle_sha256 !== bundleSha256 ||
       projection.pack_ref !== pack || jcs(projection) !== read.bytes || jcsSha256(projection) !== projectionSha256) throw mismatch();
   const { fields } = projection;

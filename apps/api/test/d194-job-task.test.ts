@@ -111,6 +111,19 @@ describe('D-194: a job task, its cases loaded from the case keys', () => {
     return { ...o, sections: { ...o.sections, cases: {} } };
   };
 
+  it('REQ-I5 version 3 reads Studio truth and refuses case-key files', async () => {
+    const { pid, taskId, templateId } = await jobTask();
+    await db.template.update({
+      where: { id: templateId },
+      data: { anvilSpec: { requirement: { utility_template: { schema_version: 'adi.utility.template.v3' } } } },
+    });
+    const url = `/projects/${pid}/tasks/${taskId}/case-keys`;
+    expect((await get(admin, url)).json()).toEqual({ applies: false, keys: null, canLoad: false });
+    const blocked = await post(admin, url, FILE);
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.json().error).toBe('USE_API_HANDOFF');
+  });
+
   it('only an Admin loads keys; a bad file loads nothing and says why; the same file twice changes nothing', async () => {
     const { pid, taskId } = await jobTask();
     const url = `/projects/${pid}/tasks/${taskId}/case-keys`;

@@ -97,8 +97,11 @@ test('a prepared synthetic project exposes its unapproved draft download in the 
   const date = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
   const project = await call('POST', '/projects', { authoringExperience: 'BOTH', templateId: template.id, name: `SYNTHETIC TEST — staged UI ${randomUUID().slice(0, 8)}`, distinctTarget: 1, maxPerExpert: 1, tptMinutes: 30, startDate: date(1), endDate: date(30), jobDescriptionId: jd.id, demographicFilters: [{ attributeKey: 'country', operator: 'IN', values: ['GB'], required: false }] });
   await call('POST', `/projects/${project.id}/submit`);
-  await page.goto(`${WEB}/projects/${project.id}`);
+  const projectUrl = `${WEB}/projects/${project.id}`;
+  await page.goto(projectUrl, { waitUntil: 'domcontentloaded' });
   await page.getByRole('link', { name: 'Tasks and invites' }).click();
+  await expect(page).toHaveURL(`${projectUrl}/tasks`, { timeout: 30_000 });
+  await expect(page.getByRole('heading', { name: 'Tasks and invites', level: 1 })).toBeVisible({ timeout: 30_000 });
   const download = page.getByRole('link', { name: 'Download synthetic draft for RL Gym qualification' });
   await expect(download).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Tasks (0)', exact: true })).toBeVisible();
@@ -142,7 +145,7 @@ const tutorialsOn = ['true', '1'].includes((process.env.TUTORIALS_ENABLED ?? '')
 
 test.describe('tutorials hidden (TUTORIALS_ENABLED off)', () => {
   test.skip(tutorialsOn, 'Tutorials is on for this run');
-  test('no Tutorials link in the console or the SME app; /tutorials goes Home; the files are not served', async ({ page, request }) => {
+  test('no Tutorials link in the console; /tutorials goes Home; the files are not served', async ({ page, request }) => {
     expect((await request.get(`${WEB}/tutorials/files/01-getting-started.mp4`)).status()).toBe(404);
     await page.goto(`${WEB}/login`);
     await page.waitForLoadState('networkidle');
@@ -155,13 +158,6 @@ test.describe('tutorials hidden (TUTORIALS_ENABLED off)', () => {
     await page.goto(`${WEB}/tutorials`);
     await expect(page).toHaveURL(`${WEB}/`);
     expect((await page.request.get(`${WEB}/tutorials/files/03-program-manager.mp4`)).status()).toBe(404);
-    await page.goto(`${CANDIDATE}/opportunities`);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opportunities');
-    await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
-    await page.goto(`${CANDIDATE}/tutorials`);
-    await expect(page).toHaveURL(`${CANDIDATE}/`);
-    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Ftutorials`)).status()).toBe(404);
-    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Fsign-in`)).status()).toBe(200);
   });
 });
 
@@ -180,7 +176,8 @@ test.describe('tutorials', () => {
     const mine = page.getByRole('region', { name: 'Videos for your role' });
     await expect(mine.getByRole('heading', { name: 'Getting started' })).toBeVisible();
     await expect(mine.getByRole('heading', { name: 'Program Manager' })).toBeVisible();
-    await expect(page.locator('video')).toHaveCount(7);
+    await expect(page.locator('video')).toHaveCount(6);
+    expect((await page.request.get(`${WEB}/tutorials/files/07-expert-sme.mp4`)).status()).toBe(404);
     // Range requests let the video seek; the guide opens as a PDF.
     const part = await page.request.get(`${WEB}/tutorials/files/03-program-manager.mp4`, { headers: { range: 'bytes=0-1023' } });
     expect(part.status()).toBe(206);
@@ -191,18 +188,22 @@ test.describe('tutorials', () => {
     expect(pdf.headers()['content-type']).toBe('application/pdf');
     expect((await page.request.get(`${WEB}/tutorials/files/../../package.json`)).status()).not.toBe(200);
   });
+});
 
-  test('the candidate app has a public Tutorials page with the expert video and guide', async ({ page }) => {
-    await page.goto(`${CANDIDATE}/opportunities`);
-    await page.getByRole('link', { name: 'Tutorials' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Tutorials');
-    await expect(page.locator('video')).toHaveCount(1);
-    const video = await page.request.get(`${CANDIDATE}${await page.locator('video').getAttribute('src')}`, { headers: { range: 'bytes=0-99' } });
-    expect([200, 206]).toContain(video.status());
-    const pdf = await page.request.get(`${CANDIDATE}${await page.getByRole('link', { name: 'Open the guide' }).getAttribute('href')}`);
-    expect(pdf.status()).toBe(200);
-    expect(pdf.headers()['content-type']).toContain('application/pdf');
-  });
+test('REQ-O4 active SME navigation, help and public files exclude historical template resources', async ({ page, request }) => {
+  await page.goto(`${CANDIDATE}/opportunities`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opportunities');
+  await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
+  for (const path of [
+    '/tutorials',
+    '/tutorials/07-expert-sme.mp4',
+    '/tutorials/ADI-Praxis-Expert-Guide.pdf',
+    '/template-instructions/kyc-onboarding-and-refresh-instructions.pdf',
+    '/api/v1/help/public?app=sme&path=%2Ftutorials',
+  ]) {
+    expect((await request.get(`${CANDIDATE}${path}`, { maxRedirects: 0 })).status(), path).toBe(404);
+  }
+  expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Fsign-in`)).status()).toBe(200);
 });
 
 test.describe('user administration', () => {
@@ -214,7 +215,9 @@ test.describe('user administration', () => {
     await page.getByLabel('Email').fill(ADMIN.email);
     await page.getByLabel('Password').fill(ADMIN.password);
     await page.getByRole('button', { name: /sign in/i }).click();
+    await expect(page).toHaveURL(`${WEB}/`);
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click();
+    await expect(page).toHaveURL(`${WEB}/users`, { timeout: 30_000 });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Users');
     const email = `new.validator.${Date.now()}@e2e.local`;
     await page.locator('#new-user-name').fill('Nina Validator');

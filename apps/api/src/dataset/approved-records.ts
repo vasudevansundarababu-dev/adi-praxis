@@ -1,3 +1,5 @@
+import { freezeStudioCoverage, studioApprovalSubmission } from '../benchmark-v3/approved-task';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { approvalProblems } from '../anvil/benchmark';
 import { praxisContractIssues, EXECUTABLE_WORKFLOW } from '@praxis/shared';
 import { AppError } from '../lib/errors';
@@ -35,9 +37,10 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
     include: { project: { include: { template: { include: { domain: true } } } }, slot: true, inputBatch: true, assignedTo: true, projectAssignment: { include: { smeAssignment: true } }, benchmarkCoverage: true },
   });
   if (!t.assignedTo || !t.submittedAt || !t.output) throw new Error('Only a submitted, assigned task can be recorded');
+  const v3 = isStudioTemplateV3(t.project.template) ? await studioApprovalSubmission(tx, t) : null;
   // AUTHORING-SPEC 2.4: a task on a template whose expected values come from SMEs is not approved with a required
   // expected result empty, a value outside its choices or a state check the template does not allow.
-  if (t.taskType === 'AUTHORING') {
+  if (t.taskType === 'AUTHORING' && !v3) {
     const problems = approvalProblems(t.project.template, t.benchmark);
     if (problems.length) throw new AppError(422, 'BENCHMARK_INPUT_INCOMPLETE', `This task can't be approved yet: ${problems.join(' ')}`, { problems });
   }
@@ -53,7 +56,7 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
 
   // E-021 (D11): a template-driven task is approved with the exact versions it was just checked against (the D18
   // revalidation runs in this transaction before this point): its library revision, profile, environment and dataset.
-  const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
+  const formV2 = t.taskType === 'AUTHORING' && !v3 ? await formV2Of(tx, t.project.template) : null;
   // D-194: a job task's record holds every case of its case keys, with its expected values (the task_cases envelope).
   const keys = formV2 ? storedCaseKeysOf(t.caseKeys) : null;
   const withJob = formV2 && keys && appliesV2(formV2, t.output) ? withJobCases(formV2, t.output, keys) : t.output;
@@ -68,7 +71,7 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
     taskInstanceId: t.id,
     taskMode: t.taskType,
     input: t.input as Prisma.JsonValue,
-    output: approvedOutput as Prisma.JsonValue,
+    output: (v3?.latest.output ?? approvedOutput) as Prisma.JsonValue,
     activeSeconds: t.activeSeconds,
     submittedAt: t.submittedAt,
     slotId: t.slotId,
@@ -101,7 +104,9 @@ export async function writeApprovedRecord(tx: Tx, args: { taskId: string; review
     provenance: (await provenanceFor(tx, t, t.project.template.workflowName)) as Prisma.JsonValue,
   };
 
-  return appendRecord(tx, base, t.benchmarkCoverage?.content, keys);
+  const record = await appendRecord(tx, base, v3 ? undefined : t.benchmarkCoverage?.content, keys);
+  if (v3) await freezeStudioCoverage(tx, record, v3.latest);
+  return record;
 }
 
 type RecordBase = Omit<ApprovedTaskRecord, 'id' | 'seq' | 'createdAt' | 'contentHash' | 'prevHash'>;
@@ -132,7 +137,8 @@ export async function appendRecord(tx: Tx, base: RecordBase, coverage?: unknown,
     },
   });
   // E-022: a template-driven record issues its task, task_cases and rubric envelopes now (served by version and by hash).
-  const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true } });
+  const template = await tx.template.findUnique({ where: { id: record.templateId }, select: { workflowName: true, profileId: true, lineageId: true, version: true, anvilSpec: true } });
+  if (template && isStudioTemplateV3(template)) return record;
   const formV2 = template ? await formV2Of(tx, template) : null;
   const activeForm = formV2 && appliesV2(formV2, record.output) ? formV2 : null;
   const reporting = coverage === undefined ? undefined : await snapshotBenchmarkCoverage(tx, record, coverage, activeForm, keys);

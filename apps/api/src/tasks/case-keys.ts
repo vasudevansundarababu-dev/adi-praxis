@@ -1,3 +1,4 @@
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { createHash } from 'node:crypto';
 import { appliesV2, caseKeysTimeLayer, caseScriptOverridesOf, emptyTaskOutputV2, keyPartsProblems, parseCaseKeys, runCaseCount, storedCaseKeysOf, taskProblemsV2, taskSectionsOf, taskTimeZoneOf, withDatasetCaseScripts, withJobCases, type CaseScriptOverrides, type JobCasesView, type StoredCaseKeys, type TaskContextV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import type { Prisma } from '@prisma/client';
@@ -73,9 +74,13 @@ const refuse = (message: string, problems: string[]) => new AppError(422, 'CASE_
  * task's approval runs). The same file again changes nothing; a new file replaces the keys.
  */
 export async function loadCaseKeys(tx: Tx, actor: Actor, projectId: string, taskId: string, body: { fileName: string; content: string }, audit: Audit) {
+  await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
   await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${taskId}::uuid FOR UPDATE`;
   const t = await tx.taskInstance.findFirst({ where: { id: taskId, projectId, clientId: actor.clientId }, include: { project: { include: { template: true } } } });
   if (!t) throw notFound('Task not found');
+  if (isStudioTemplateV3(t.project.template)) {
+    throw new AppError(409, 'USE_API_HANDOFF', 'This project reads verified case truth from Studio.');
+  }
   const form = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
   const casesKey = form ? taskSectionsOf(form).find((s) => s.kind === 'cases')?.key : undefined;
   if (!form || !casesKey) throw new AppError(409, 'NOT_A_JOB_TEMPLATE', 'Case keys load only onto a task whose template has a Cases section (sections by kind).');

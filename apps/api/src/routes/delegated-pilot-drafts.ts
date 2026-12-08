@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Candidate, ProjectStudioBindingEvent, SmeUser, StudioTemplateRelease, TaskInstance } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
@@ -11,6 +12,8 @@ import { checkedDelegatedTaskSignoff, delegatedTaskSignoff, DELEGATED_SME_SIGNOF
 import { checkStudioDraft } from '../benchmark-v3/studio-draft-check';
 import type { StudioTaskAuthoring } from '../benchmark-v3/task-draft';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
+import { verifiedConsumedTaskReservation } from '../benchmark-v3/task-reservation';
+import { AdministrativeAssignment } from '../benchmark-v3/task-reservation-contract';
 import type { Db, Tx } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared } from '../platform/command';
@@ -25,6 +28,42 @@ const DRAFT_SCOPE = 'authoring.task_draft.save';
 const ACCESS = ['ADMIN'] as const;
 const refuse = () => new AppError(403, 'DELEGATED_PILOT_REFUSED', 'A scoped delegated pilot session is required.');
 
+type BoundTask = Pick<TaskInstance, 'id' | 'projectId' | 'input' | 'assignedToId'> & {
+  assignedTo: (Candidate & { smeUser: SmeUser }) | null;
+};
+
+function administrativeAssignment(input: TaskInstance['input']) {
+  const pin = input as { studio_administrative_assignment?: unknown } | null;
+  return AdministrativeAssignment.safeParse(pin?.studio_administrative_assignment).data;
+}
+
+async function reviewTaskAssignment(
+  db: Db | Tx, actor: Actor, pilot: DelegatedPilotContext, release: StudioTemplateRelease,
+  binding: ProjectStudioBindingEvent | null, task: BoundTask,
+) {
+  const pin = task.input as { studio_review_binding_id?: unknown; studio_review_bundle_sha256?: unknown; studio_task_reservation_sha256?: unknown } | null;
+  const refused = () => new AppError(409, 'DELEGATED_PILOT_SME_SCOPE_REQUIRED', 'The draft needs the exact scoped assignee and review binding.');
+  if (binding?.state !== 'review_only' || pin?.studio_review_binding_id !== binding.id ||
+      pin.studio_review_bundle_sha256 !== release.bundleSha256) throw refused();
+  const target = delegatedPilotProjectPin(pilot.config, {
+    projectId: task.projectId, family: release.templateKey, bundleSha256: release.bundleSha256,
+  });
+  const assignment = administrativeAssignment(task.input);
+  if (target?.administrative_actor_id) {
+    if (!assignment || assignment.actor_id !== actor.userId || assignment.actor_id !== target.administrative_actor_id ||
+        task.assignedToId !== null || binding.smeUserIds.length || !target.task_reservation_sha256 ||
+        pin.studio_task_reservation_sha256 !== target.task_reservation_sha256) throw refused();
+    await verifiedConsumedTaskReservation(
+      db, actor.clientId, task.projectId, release, task.id, 1, pin.studio_task_reservation_sha256, assignment,
+    );
+    return assignment;
+  }
+  const assignee = task.assignedTo;
+  if (assignment || !assignee || assignee.deletedAt || assignee.clientId !== actor.clientId ||
+      assignee.smeUser.accountStatus !== 'ACTIVE' || !binding.smeUserIds.includes(assignee.smeUserId)) throw refused();
+  return undefined;
+}
+
 async function signedDraftSubject(
   db: Db | Tx, actor: Actor, pilot: DelegatedPilotContext, projectId: string, taskId: string, pin: z.infer<typeof Sign>,
 ) {
@@ -36,20 +75,14 @@ async function signedDraftSubject(
     include: { assignedTo: { include: { smeUser: true } } },
   });
   if (!task) throw notFound('Task not found');
-  const scope = task.input as { studio_review_binding_id?: unknown; studio_review_bundle_sha256?: unknown } | null;
-  const assignee = task.assignedTo;
-  if (binding?.state !== 'review_only' || !assignee || assignee.deletedAt || assignee.clientId !== actor.clientId ||
-      assignee.smeUser.accountStatus !== 'ACTIVE' || !binding.smeUserIds.includes(assignee.smeUserId) ||
-      scope?.studio_review_binding_id !== binding.id || scope.studio_review_bundle_sha256 !== release.bundleSha256) {
-    throw new AppError(409, 'DELEGATED_PILOT_SME_SCOPE_REQUIRED', 'The sign-off needs the current real assignee and exact review binding.');
-  }
+  const assignment = await reviewTaskAssignment(db, actor, pilot, release, binding, task);
   const draft = persistedDelegatedTaskDraft(task.drafting);
   if (!draft || task.status !== 'ASSIGNED' || task.revision !== pin.expected_revision || pin.bundle_sha256 !== release.bundleSha256 ||
       draft.actor_id !== actor.userId || draft.revision !== task.revision || draft.bundle_sha256 !== release.bundleSha256 ||
       draft.output_sha256 !== pin.output_sha256 || jcsSha256(task.output) !== pin.output_sha256) {
     throw new AppError(409, 'DELEGATED_PILOT_DRAFT_PINS_CHANGED', 'The delegated draft, revision or bundle changed before sign-off.');
   }
-  return task;
+  return { task, assignment };
 }
 
 export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authoring?: StudioTaskAuthoring }> = async (app, { db, authoring }) => {
@@ -62,7 +95,7 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
     const reviewBinding = pilot ? await projectBindingOf(db, project.id, project.clientId) : null;
     const tasks = await db.taskInstance.findMany({
       where: { clientId: project.clientId, projectId: project.id, taskType: 'AUTHORING' },
-      select: { id: true, revision: true, drafting: true },
+      select: { id: true, revision: true, drafting: true, input: true },
       orderBy: { id: 'asc' }, take: 50,
     });
     const review = reviewBinding?.state === 'review_only';
@@ -78,7 +111,10 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
     return {
       ...(review ? {
         project_id: project.id, bundle_sha256: reviewBinding.bundleSha256,
-        tasks: tasks.map((task) => ({ task_id: task.id, revision: task.revision })), signoffs,
+        tasks: tasks.map((task) => {
+          const assignment = administrativeAssignment(task.input);
+          return { task_id: task.id, revision: task.revision, ...(assignment ? { administrative_assignment: assignment } : {}) };
+        }), signoffs,
       } : {}),
       items: tasks.flatMap((task) => {
         const provenance = persistedDelegatedTaskDraft(task.drafting);
@@ -113,12 +149,7 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
         include: { assignedTo: { include: { smeUser: true } } },
       });
       if (!task) throw notFound('Task not found');
-      const assignee = task.assignedTo;
-      const input = task.input as { studio_review_bundle_sha256?: unknown; studio_review_binding_id?: unknown } | null;
-      if (!assignee || assignee.deletedAt || assignee.clientId !== actor.clientId || assignee.smeUser.accountStatus !== 'ACTIVE' ||
-          !binding.smeUserIds.includes(assignee.smeUserId) || input?.studio_review_bundle_sha256 !== bundle_sha256 || input.studio_review_binding_id !== binding.id) {
-        throw new AppError(409, 'DELEGATED_PILOT_SME_SCOPE_REQUIRED', 'The draft needs the current real assignee and exact review binding.');
-      }
+      const assignment = await reviewTaskAssignment(tx, actor, pilot, release, binding, task);
       if (task.revision !== expected_revision) throw new AppError(409, 'STALE_REVISION', 'Reload the exact draft revision before editing.');
       const signed = await tx.benchmarkDelegatedTaskEvidence.findFirst({
         where: { clientId: actor.clientId, taskId: task.id, draftRevision: task.revision, bundleSha256: bundle_sha256 },
@@ -143,9 +174,9 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
       });
       await audit({
         entityType: 'TaskInstance', entityId: task.id, action: 'task.delegated_pilot_draft_saved',
-        after: { projectId: project.id, taskId: task.id, ...provenance },
+        after: { projectId: project.id, taskId: task.id, ...provenance, ...(assignment ? { administrative_assignment: assignment } : {}) },
       });
-      return { status: 201, body: { task_id: task.id, ...provenance } };
+      return { status: 201, body: { task_id: task.id, ...provenance, ...(assignment ? { administrative_assignment: assignment } : {}) } };
     });
     return reply;
   });
@@ -159,7 +190,7 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
     const pin = req.body;
     await signedDraftSubject(db, req.actor!, pilot, projectId, taskId, pin);
     await runCommandPrepared(db, req, reply, async (actor) => {
-      const task = await signedDraftSubject(db, actor, pilot, projectId, taskId, pin);
+      const { task } = await signedDraftSubject(db, actor, pilot, projectId, taskId, pin);
       const result = await checkStudioDraft(authoring, task.output, pin.bundle_sha256);
       if (!result.authored || !result.receipt || !result.coverageSha256 || !result.authored.procedure_rows.length ||
           result.issues.some((issue) => issue.blocking)) {
@@ -169,16 +200,19 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
     }, async ({ tx, actor, audit }, result) => {
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${taskId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
-      await signedDraftSubject(tx, actor, pilot, projectId, taskId, pin);
+      const { assignment } = await signedDraftSubject(tx, actor, pilot, projectId, taskId, pin);
+      const assignmentMetadata = assignment ? { administrative_assignment: assignment } : {};
       const prior = await tx.benchmarkDelegatedTaskEvidence.findFirst({
         where: { clientId: actor.clientId, projectId, taskId, draftRevision: pin.expected_revision, bundleSha256: pin.bundle_sha256 },
       });
       if (prior) {
         await audit({
           entityType: 'BenchmarkDelegatedTaskEvidence', entityId: prior.id, action: 'benchmark.delegated_signoffs_reused',
-          after: { projectId, taskId, bundle_sha256: pin.bundle_sha256, approval_provenance: delegatedApprovalProof(pilot.proof, DELEGATED_SME_SIGNOFF_SCOPE) },
+          after: { projectId, taskId, bundle_sha256: pin.bundle_sha256,
+            approval_provenance: delegatedApprovalProof(pilot.proof, DELEGATED_SME_SIGNOFF_SCOPE), ...assignmentMetadata },
         });
-        return { status: 200, body: { procedure: checkedDelegatedTaskSignoff(prior.procedureSignoff), coverage_attestation: checkedDelegatedTaskSignoff(prior.coverageSignoff) } };
+        return { status: 200, body: { procedure: checkedDelegatedTaskSignoff(prior.procedureSignoff),
+          coverage_attestation: checkedDelegatedTaskSignoff(prior.coverageSignoff), ...assignmentMetadata } };
       }
       const { authored, receipt, coverageSha256 } = result;
       const submission = { bundle_sha256: pin.bundle_sha256, authored, coverage_rows_sha256: coverageSha256 };
@@ -207,9 +241,9 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
       });
       await audit({
         entityType: 'BenchmarkDelegatedTaskEvidence', entityId: id, action: 'benchmark.delegated_signoffs_recorded',
-        after: { ...actorEvidence, procedure_sha256: procedure.sha256, coverage_sha256: coverageAttestation.sha256 },
+        after: { ...actorEvidence, procedure_sha256: procedure.sha256, coverage_sha256: coverageAttestation.sha256, ...assignmentMetadata },
       });
-      return { status: 201, body: { procedure, coverage_attestation: coverageAttestation } };
+      return { status: 201, body: { procedure, coverage_attestation: coverageAttestation, ...assignmentMetadata } };
     });
     return reply;
   });

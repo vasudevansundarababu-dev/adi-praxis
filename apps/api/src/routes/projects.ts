@@ -52,6 +52,13 @@ type ProjectFull = Project & {
 };
 
 const DELEGATED_PROJECT_CREATE_SCOPE = 'authoring.project.create';
+const StandardReviewProject = CreateProjectRequest.options[0];
+const AdministrativeReviewProject = StandardReviewProject.extend({
+  review_only: StandardReviewProject.shape.review_only.omit({ sme_user_ids: true }).extend({
+    administrative_actor_id: z.string().uuid(),
+    task_reservation_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }).strict(),
+}).strict();
 
 const INCLUDE = {
   template: { include: { domain: true, studioRelease: true } },
@@ -273,7 +280,9 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
   app.post(
     '/projects',
     { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: {
-      tags: ['projects'], body: z.union([z.object({ task_reservation: TaskReservationRequest }).strict(), CreateProjectRequest]),
+      tags: ['projects'], body: z.union([
+        z.object({ task_reservation: TaskReservationRequest }).strict(), AdministrativeReviewProject, CreateProjectRequest,
+      ]),
       response: { 200: TaskReservationResult, 201: z.union([ProjectDto, TaskReservationResult]) },
     } },
     async (req, reply) => {
@@ -294,7 +303,8 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
       if ('review_only' in input) {
         const { bundle_sha256, task_reservation_sha256 } = input.review_only;
         const target = pilot?.config.targets.find((row) => row.stage === 'review_only' && row.bundle_sha256 === bundle_sha256);
-        if (task_reservation_sha256 !== target?.task_reservation_sha256) {
+        const administrativeActorId = 'administrative_actor_id' in input.review_only ? input.review_only.administrative_actor_id : undefined;
+        if (task_reservation_sha256 !== target?.task_reservation_sha256 || administrativeActorId !== target?.administrative_actor_id) {
           throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose the exact task reservation for this pilot target.');
         }
       }
@@ -310,14 +320,16 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           return null;
         }
         if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
-        const { template_version_id, bundle_sha256, metric_protocol_ref, sme_user_ids, task_reservation_sha256 } = input.review_only;
+        const { template_version_id, bundle_sha256, metric_protocol_ref, task_reservation_sha256 } = input.review_only;
+        const smeUserIds = 'sme_user_ids' in input.review_only ? input.review_only.sme_user_ids : [];
+        const administrativeActorId = 'administrative_actor_id' in input.review_only ? input.review_only.administrative_actor_id : undefined;
         const reservation = pilot && task_reservation_sha256
-          ? await prepareTaskReservation(db, actor.clientId, actor.userId, pilot, task_reservation_sha256, sme_user_ids)
+          ? await prepareTaskReservation(db, actor.clientId, actor.userId, pilot, task_reservation_sha256, smeUserIds, administrativeActorId)
           : undefined;
         const identity = await verifyStudioRelease(
-          studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true, reservation,
+          studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true, reservation?.receipt,
         );
-        if (pilot) delegatedPilotProjectReservation(pilot.config, { family: identity.key, bundleSha256: bundle_sha256, stage: 'review_only', smeUserIds: sme_user_ids });
+        if (pilot) delegatedPilotProjectReservation(pilot.config, { family: identity.key, bundleSha256: bundle_sha256, stage: 'review_only', smeUserIds, administrativeActorId });
         return { identity, reservation };
       }, async (ctx, prepared) => {
         const { tx, actor, audit } = ctx;
@@ -334,7 +346,9 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         const pilotRelease = qualified ?? pending?.release;
         const reservedId = pilot && pilotRelease ? delegatedPilotProjectReservation(pilot.config, {
           family: pilotRelease.templateKey, bundleSha256: pilotRelease.bundleSha256, stage,
-          smeUserIds: 'review_only' in input ? input.review_only.sme_user_ids : undefined,
+          smeUserIds: 'review_only' in input && 'sme_user_ids' in input.review_only ? input.review_only.sme_user_ids : undefined,
+          administrativeActorId: 'review_only' in input && 'administrative_actor_id' in input.review_only
+            ? input.review_only.administrative_actor_id : undefined,
         }) : undefined;
         if (reservedId) {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reservedId}))`;
@@ -386,11 +400,13 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           const reservation = prepared?.reservation;
           const digest = input.review_only.task_reservation_sha256;
           if (pilot && reservation && digest) {
-            await consumeTaskReservation(ctx, pilot.proof, digest, reservation, created.id, pending.release);
+            await consumeTaskReservation(ctx, pilot.proof, digest, reservation.receipt, created.id, pending.release, reservation.assignment);
           }
           await recordReviewOnlyBinding(tx, actor, created, pending.release, {
-            ...input.review_only,
-            ...(reservation && digest ? { reserved_task: { id: reservation.task_id, reservation_sha256: digest } } : {}),
+            reason: input.review_only.reason,
+            sme_user_ids: 'sme_user_ids' in input.review_only ? input.review_only.sme_user_ids : [],
+            ...(reservation && digest ? { reserved_task: { id: reservation.receipt.task_id, reservation_sha256: digest,
+              administrative_assignment: reservation.assignment } } : {}),
           }, audit);
         }
         if (input.demographicFilters?.length) await replaceFilters(tx, created, input.demographicFilters);

@@ -6,7 +6,7 @@ import { K1_PILOT_WORKBOOK } from '../policy/k1-pilot-workbook';
 import { AppError } from '../lib/errors';
 import { PilotPolicyPublication, PilotPolicySourceIntake, pilotPublicSourceAllowsFamily } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
-import { TaskReservationRequest } from '../benchmark-v3/task-reservation-contract';
+import { A211Families, TaskReservationRequest } from '../benchmark-v3/task-reservation-contract';
 
 const ACCOUNT = 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)';
 const GRANT_ID = 'A-116';
@@ -44,6 +44,7 @@ const Target = z.object({
   bundle_sha256: Hash,
   stage: z.enum(['review_only', 'ordinary']).optional(),
   sme_user_ids: z.array(z.string().uuid()).min(1).max(50).optional(),
+  administrative_actor_id: z.string().uuid().optional(),
   values_import_sha256: Hash.optional(),
   task_draft_sha256: Hash.optional(),
   task_reservation_sha256: Hash.optional(),
@@ -56,9 +57,10 @@ const Target = z.object({
     revision: z.number().int().positive(),
     export_sha256: Hash,
   }).strict().optional(),
-}).strict().refine(({ stage, sme_user_ids, family, task_reservation_sha256, policy_workbook_sha256, policy_source_intakes: sources }) => {
-  if ((stage === 'review_only') !== Boolean(sme_user_ids)) return false;
-  if (task_reservation_sha256 && (stage !== 'review_only' || sme_user_ids?.length !== 1)) return false;
+}).strict().refine(({ stage, sme_user_ids, administrative_actor_id, family, task_reservation_sha256, policy_workbook_sha256, policy_source_intakes: sources }) => {
+  if (administrative_actor_id && (stage !== 'review_only' || sme_user_ids || !task_reservation_sha256 || !A211Families.safeParse(family).success)) return false;
+  if ((stage === 'review_only') !== Boolean(sme_user_ids || administrative_actor_id)) return false;
+  if (task_reservation_sha256 && (stage !== 'review_only' || (!administrative_actor_id && sme_user_ids?.length !== 1))) return false;
   if (policy_workbook_sha256 && (stage !== 'review_only' || family !== 'kyc-k1')) return false;
   if (!sources) return true;
   return stage === 'review_only' && new Set(sources.map((source) => source.raw_sha256)).size === sources.length &&
@@ -86,6 +88,8 @@ const Grant = z.object({
       new Set(reservations.map((pin) => pin.family)).size !== reservations.length ||
       new Set(reservations.map((pin) => pin.studio_template_version_id)).size !== reservations.length)) return false;
   if (new Set(grant.operations).size !== grant.operations.length || grant.actor_id === grant.owner_id || new Set(grant.targets.map((target) => target.project_id)).size !== grant.targets.length) return false;
+  if (reservations.some((pin) => 'administrative_actor_id' in pin && pin.administrative_actor_id !== grant.actor_id) ||
+      grant.targets.some((pin) => pin.administrative_actor_id && pin.administrative_actor_id !== grant.actor_id)) return false;
   for (const family of Family.options) {
     const targets = grant.targets.filter((target) => target.family === family);
     const reserved = targets.filter((target) => target.stage);
@@ -159,12 +163,13 @@ export function delegatedPilotTarget(
 
 export function delegatedPilotProjectReservation(
   config: PilotGrantConfig,
-  input: { family: string; bundleSha256: string; stage: 'review_only' | 'ordinary'; smeUserIds?: string[] },
+  input: { family: string; bundleSha256: string; stage: 'review_only' | 'ordinary'; smeUserIds?: string[]; administrativeActorId?: string },
 ) {
   const target = config.targets.find((pin) => pin.family === input.family && pin.bundle_sha256 === input.bundleSha256 && pin.stage === input.stage);
   const requested = input.smeUserIds ? [...new Set(input.smeUserIds)].sort() : [];
   const permitted = target?.sme_user_ids ? [...new Set(target.sme_user_ids)].sort() : [];
-  if (!target || jcsSha256(requested) !== jcsSha256(permitted) || (input.smeUserIds && input.smeUserIds.length !== requested.length)) {
+  if (!target || target.administrative_actor_id !== input.administrativeActorId ||
+      jcsSha256(requested) !== jcsSha256(permitted) || (input.smeUserIds && input.smeUserIds.length !== requested.length)) {
     throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The delegated pilot grant does not cover this reserved project.');
   }
   return target.project_id;

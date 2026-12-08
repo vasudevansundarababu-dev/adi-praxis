@@ -3,6 +3,7 @@ import type { Actor } from '../auth/actor';
 import type { Db, Tx } from '../db';
 import { AppError, forbidden } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
+import type { AdministrativeAssignment } from './task-reservation-contract';
 
 export async function projectBindingOf(db: Db | Tx, projectId: string, clientId: string) {
   return db.projectStudioBindingEvent.findFirst({ where: { projectId, clientId }, orderBy: { sequence: 'desc' } });
@@ -22,11 +23,17 @@ export async function recordReviewOnlyBinding(
   actor: Actor,
   project: Pick<Project, 'id' | 'clientId' | 'templateId'>,
   pin: StudioTemplateRelease,
-  scope: { sme_user_ids: string[]; reason: string; reserved_task?: { id: string; reservation_sha256: string } },
+  scope: { sme_user_ids: string[]; reason: string; reserved_task?: {
+    id: string; reservation_sha256: string; administrative_assignment?: AdministrativeAssignment;
+  } },
   audit: (input: AuditInput) => Promise<void>,
 ) {
   if (!actor.roles.includes('ADMIN')) throw forbidden('Only an Admin can approve SME scope for review-only setup.');
   const ids = [...new Set(scope.sme_user_ids)];
+  const administrative = scope.reserved_task?.administrative_assignment;
+  if (administrative && (ids.length || administrative.actor_id !== actor.userId)) {
+    throw forbidden('The administrative review slot must match the scoped delegated actor.');
+  }
   const candidates = await tx.candidate.findMany({
     where: { clientId: actor.clientId, smeUserId: { in: ids }, deletedAt: null, smeUser: { accountStatus: 'ACTIVE' } },
     select: { id: true, smeUserId: true },
@@ -35,7 +42,9 @@ export async function recordReviewOnlyBinding(
   const event = await tx.projectStudioBindingEvent.create({
     data: {
       clientId: project.clientId, projectId: project.id, templateId: pin.templateId, bundleSha256: pin.bundleSha256,
-      state: 'review_only', reason: scope.reason, smeUserIds: ids,
+      state: 'review_only',
+      reason: administrative ? 'Delegated administrative assignment (A-211). Independent SME review pending.' : scope.reason,
+      smeUserIds: ids,
     },
   });
   const existing = await tx.taskInstance.findMany({
@@ -44,6 +53,16 @@ export async function recordReviewOnlyBinding(
   });
   const assigned = new Set(existing.map((task) => task.assignedToId));
   const now = new Date();
+  if (administrative && scope.reserved_task) {
+    await tx.taskInstance.create({ data: {
+      id: scope.reserved_task.id, clientId: actor.clientId, projectId: project.id, taskType: 'AUTHORING',
+      assignedAt: now, status: 'ASSIGNED', input: {
+        studio_review_bundle_sha256: pin.bundleSha256, studio_review_binding_id: event.id,
+        studio_task_reservation_sha256: scope.reserved_task.reservation_sha256,
+        studio_administrative_assignment: administrative,
+      },
+    } });
+  }
   await tx.taskInstance.createMany({
     data: candidates.filter((candidate) => !assigned.has(candidate.id)).map((candidate) => ({
       ...(scope.reserved_task ? { id: scope.reserved_task.id } : {}),
@@ -56,7 +75,8 @@ export async function recordReviewOnlyBinding(
   });
   await audit({
     entityType: 'Project', entityId: project.id, action: 'project.studio_review_only',
-    after: { ...bindingView(event), smeUserIds: ids, templateId: pin.templateId },
+    after: { ...bindingView(event), smeUserIds: ids, templateId: pin.templateId,
+      ...(administrative ? { administrative_assignment: administrative } : {}) },
   });
   return event;
 }

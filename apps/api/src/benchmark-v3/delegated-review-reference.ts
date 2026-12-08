@@ -13,6 +13,7 @@ import { verifyDeliveredDataset, verifyReleaseDataset } from './project-dataset-
 import { projectBindingOf } from './project-review-binding';
 import { PROJECT_VALUES_APPROVAL_SCOPE } from './project-values';
 import { verifiedConsumedTaskReservation } from './task-reservation';
+import { AdministrativeAssignment } from './task-reservation-contract';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const AttachDelegatedReview = z.object({
@@ -116,9 +117,13 @@ export async function buildDelegatedReviewReference(
   if (policy.bytesSha256 !== review.policy_library.sha256 || !verifiedPolicyContent(policy)) throw mismatch();
 
   await verifyDeliveredDataset(db, source.clientId, proof.dataset);
+  const taskInput = task.input as { studio_task_reservation_sha256?: unknown; studio_administrative_assignment?: unknown } | null;
+  const assignment = AdministrativeAssignment.safeParse(taskInput?.studio_administrative_assignment).data;
+  if ((sourceBinding.smeUserIds.length === 0) !== Boolean(assignment) ||
+      (assignment && assignment.actor_id !== procedure.actor_id)) throw mismatch();
   const reservationDigest = await verifiedConsumedTaskReservation(
     db, source.clientId, source.id, release, evidence.taskId, evidence.draftRevision,
-    (task.input as { studio_task_reservation_sha256?: unknown } | null)?.studio_task_reservation_sha256,
+    taskInput?.studio_task_reservation_sha256, assignment,
   );
   const actorTask = { title: authored.title, assignment: authored.scenario };
   const body = {

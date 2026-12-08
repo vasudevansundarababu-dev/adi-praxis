@@ -221,6 +221,119 @@ describe('Praxis template API for Anvil', () => {
     }
   });
 
+  it('A211 REQ-I5 reserves for the scoped administrative delegate without creating an SME identity', async () => {
+    const { ref, template } = releaseFixture(undefined, 9, 'aml-uc3');
+    const owner = await db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } });
+    const delegate = await createUser(clientId, ['ADMIN']);
+    await db.user.update({ where: { id: delegate.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
+    const requested = {
+      family: 'aml-uc3', studio_template_version_id: ref.template_version_id,
+      template_sha256: template.sha256, administrative_actor_id: delegate.id,
+    };
+    const projectId = randomUUID();
+    const sourcedDraft = {
+      output: { title: 'Administrative review fixture', scenario: 'Synthetic case', type_sections: [], human_reviews: [],
+        procedure_rows: [{ check: 'scope', clause: 'SOP-01', needs_first: [], result_type: 'decision' }], coverage: ['base'] },
+      sources: [{ check: 'scope', document: 'Fixture source', section: 'SOP-01', sha256: 'd'.repeat(64) }],
+    };
+    const make = (targets: object[]) => buildApp({
+      config: testConfig({ APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
+        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ grant_id: 'A-116', tenant_id: clientId, actor_id: delegate.id,
+          owner_id: owner.id, operations: ['POST /projects', 'GET /projects/:id/automation-task-drafts',
+            'POST /projects/:id/automation-task-drafts', 'POST /projects/:id/automation-task-drafts/:taskId/signoffs'],
+          targets, task_reservations: [requested] }),
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      outboundFetch: async (url) => {
+        const body = studio.get(new URL(url).pathname);
+        return { status: body ? 200 : 404, text: async () => JSON.stringify(body ?? {}) };
+      },
+      studioTaskAuthoring: {
+        view: async () => null,
+        compile: async (bundle_sha256, { rows_sha256 }) => {
+          const issues: never[] = [];
+          return { issues, receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256({ bundle_sha256, rows_sha256, issues }) } };
+        },
+        coverageRows: async (bundle_sha256) => {
+          const projection = { bundle_sha256, rows: [
+            { coverage_row_id: 'base', label: 'Fixture', type_section_key: 'test', check_ids: ['scope'], approval_status: 'approved', approval_revision: 1 },
+          ] };
+          return { bytes: jcs(projection), sha256: jcsSha256(projection) };
+        },
+      },
+    });
+    const server = await make([]);
+    let consuming: FastifyInstance | undefined;
+    try {
+      const cookie = await login(server, delegate.email);
+      const post = (reservation: object, session = cookie, headers = idem()) => server.inject({
+        method: 'POST', url: '/api/v1/projects', headers: { cookie: session, ...headers },
+        payload: { task_reservation: reservation },
+      });
+      const key = idem();
+      const created = await post(requested, cookie, key);
+      expect(created.statusCode, created.body).toBe(201);
+      const saved = created.json();
+      expect(saved.administrative_assignment).toEqual({
+        actor_id: delegate.id, kind: 'delegated_administrative', independent_sme_review: 'pending',
+      });
+      expect(saved.sha256).toBe(jcsSha256(saved.reservation));
+      expect((await post(requested, cookie, key)).json()).toEqual(saved);
+      expect((await post(requested)).json()).toEqual(saved);
+      expect((await post({ ...requested, administrative_actor_id: owner.id })).statusCode).toBe(403);
+      expect((await post(requested, admin)).statusCode).toBe(403);
+      const pulled = await app.inject({
+        method: 'GET', url: `/api/v1/integrations/studio/task-reservations/${saved.sha256}`,
+        headers: { authorization: `Bearer ${anvilKey}` },
+      });
+      expect(pulled.statusCode, pulled.body).toBe(200);
+      expect(pulled.headers['x-adi-content-sha256']).toBe(saved.sha256);
+      expect(pulled.json()).toEqual(saved.reservation);
+      const taskId = saved.reservation.task_id;
+      const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: ref.bundle_sha256,
+        cases: Array.from({ length: 16 }, (_, index) => ({ task_id: taskId, revision: 1, case_id: `case-${index}` })) };
+      const metric_protocol_ref = { sha256: jcsSha256(protocol) };
+      const compiledPath = `/api/v1/compiled-bundles/${ref.bundle_sha256}`;
+      studio.set(compiledPath, { ...studio.get(compiledPath), metric_protocol_ref });
+      studio.set(`/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, protocol);
+      consuming = await make([{ project_id: projectId, family: requested.family, stage: 'review_only',
+        bundle_sha256: ref.bundle_sha256, administrative_actor_id: delegate.id,
+        task_reservation_sha256: saved.sha256, task_draft_sha256: jcsSha256(sourcedDraft) }]);
+      const create = { ...ref, metric_protocol_ref, reason: 'A211 administrative review fixture',
+        administrative_actor_id: delegate.id, task_reservation_sha256: saved.sha256 };
+      const request = (method: 'GET' | 'POST', path: string, payload?: object, session = cookie) =>
+        consuming!.inject({ method, url: `/api/v1${path}`, headers: { cookie: session, ...idem() }, ...(payload ? { payload } : {}) });
+      expect((await request('POST', '/projects', { name: 'Wrong actor', review_only: { ...create, administrative_actor_id: owner.id } })).statusCode).toBe(403);
+      const project = await request('POST', '/projects', { name: 'Exact A211 review fixture', review_only: create });
+      expect(project.statusCode, project.body).toBe(201);
+      expect(project.json()).toMatchObject({ id: projectId,
+        benchmark_binding: { state: 'review_only', reason: 'Delegated administrative assignment (A-211). Independent SME review pending.' } });
+      expect(await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({
+        projectId, assignedToId: null, status: 'ASSIGNED', input: { studio_administrative_assignment: saved.administrative_assignment },
+      });
+      expect(await db.projectStudioBindingEvent.findFirst({ where: { projectId } })).toMatchObject({ smeUserIds: [] });
+      const draftPath = `/projects/${projectId}/automation-task-drafts`;
+      const draft = await request('POST', draftPath, { task_id: taskId, expected_revision: 0, bundle_sha256: ref.bundle_sha256, ...sourcedDraft });
+      expect(draft.statusCode, draft.body).toBe(201);
+      expect(draft.json().administrative_assignment).toEqual(saved.administrative_assignment);
+      expect((await request('GET', draftPath)).json().tasks).toEqual([{ task_id: taskId, revision: 1, administrative_assignment: saved.administrative_assignment }]);
+      const signBody = { expected_revision: 1, bundle_sha256: ref.bundle_sha256, output_sha256: draft.json().output_sha256 };
+      expect((await request('POST', `/me/tasks/${taskId}/signoffs`, { ...signBody, scope: 'procedure' })).statusCode).toBeGreaterThanOrEqual(400);
+      const signed = await request('POST', `${draftPath}/${taskId}/signoffs`, signBody);
+      expect(signed.statusCode, signed.body).toBe(201);
+      expect(signed.json()).toMatchObject({ procedure: { signer_role: 'delegated_automation' },
+        coverage_attestation: { signer_role: 'delegated_automation' }, administrative_assignment: saved.administrative_assignment });
+      expect(await db.benchmarkSmeSignoff.count({ where: { taskId } })).toBe(0);
+      expect(await db.taskSubmission.count({ where: { taskInstanceId: taskId } })).toBe(0);
+      expect(await db.candidate.findFirst({ where: { clientId, smeUserId: delegate.id } })).toBeNull();
+      expect(await db.smeUser.findUnique({ where: { id: delegate.id } })).toBeNull();
+    } finally {
+      await server.close();
+      await consuming?.close();
+    }
+  });
+
   it('REQ-I2 REQ-I5 registers a read-only Studio template and qualifies its exact hash', async () => {
     const { ref, template } = releaseFixture();
     const once = idem();

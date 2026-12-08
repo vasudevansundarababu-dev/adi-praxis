@@ -155,12 +155,21 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     }
     const issues = studioDraftProblems(authored.data);
     if (issues.length) return { authored: authored.data, receipt: null, issues, coverageSha256: null };
-    if (!studioAuthoring) throw new AppError(503, 'STUDIO_COMPILE_UNAVAILABLE', 'Studio procedure validation is unavailable.');
     const request = { rows_sha256: jcsSha256(authored.data.procedure_rows), rows: authored.data.procedure_rows };
     const [validation, coverage] = await Promise.all([
-      studioAuthoring.compile(bundleSha256, request),
+      studioAuthoring?.compile(bundleSha256, request) ?? null,
       authored.data.coverage.length ? coverageOf(bundleSha256) : null,
     ]);
+    if (validation === null) {
+      return {
+        authored: authored.data, receipt: null, coverageSha256: null,
+        issues: [{
+          path: 'procedure_rows',
+          message: 'Local procedure checks passed. Studio validation for this bundle is unavailable.',
+          blocking: true,
+        }],
+      };
+    }
     const verified = studioCompileResult(validation);
     if (!verified || verified.receipt.bundle_sha256 !== bundleSha256 || verified.receipt.rows_sha256 !== request.rows_sha256 ||
       jcsSha256({ bundle_sha256: bundleSha256, rows_sha256: request.rows_sha256, issues: verified.issues }) !== verified.receipt.receipt_sha256) {

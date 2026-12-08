@@ -55,6 +55,9 @@ export async function createBlindBatch(
   const refs = pin && truthBindingOf(task?.input, pin.bundleSha256);
   if (!pin || !refs) throw new AppError(409, 'BLIND_CASES_NOT_PINNED', 'Selected cases need verified task evidence and environment references.');
   const active = await projectBindingOf(tx, project.id, project.clientId);
+  if (active && (active.templateId !== pin.templateId || active.bundleSha256 !== refs.bundle_sha256)) {
+    throw new AppError(409, 'BLIND_REVIEW_BINDING_CHANGED', 'The spot review’s project binding is no longer current.');
+  }
   const member = await tx.candidate.findFirst({
     where: { clientId: project.clientId, smeUserId: input.assignee_sme_user_id, deletedAt: null, smeUser: { accountStatus: 'ACTIVE' } },
     select: { id: true },
@@ -99,6 +102,9 @@ export async function loadBlindBatch(db: Db | Tx, clientId: string, batchId: str
     throw new AppError(409, 'BLIND_REVIEW_BINDING_CHANGED', 'The spot review’s project binding is no longer current.');
   }
   const active = await projectBindingOf(db, batch.projectId, clientId);
+  if (active && (active.templateId !== batch.templateId || active.bundleSha256 !== batch.bundleSha256)) {
+    throw new AppError(409, 'BLIND_REVIEW_BINDING_CHANGED', 'The spot review’s project binding is no longer current.');
+  }
   if (active?.state === 'review_only' && !active.smeUserIds.includes(smeUserId)) throw notFound('Spot review not found');
   return batch;
 }

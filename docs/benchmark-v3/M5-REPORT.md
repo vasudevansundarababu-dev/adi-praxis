@@ -146,7 +146,7 @@ StudioTemplateRelease
 
 </details>
 
-Vitest IDs 2944 → 2978. Added 61, removed 27.
+The snapshot grew from 2,943 to 2,977 distinct Vitest IDs. Added 61, removed 27. The text files have 2,944 and 2,978 lines because one unchanged parameterized test name contains a newline. See the [M6 inventory reconciliation](M6-AUTHORING-INVENTORY.md).
 
 <details><summary>Vitest IDs added</summary>
 

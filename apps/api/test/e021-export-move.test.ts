@@ -48,6 +48,7 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
   const studioCoverage = new Map<string, { bytes: string; sha256: string }>();
   const studioEvidence = new Map<string, object>();
   const studioReads: string[] = [];
+  let studioProcedureMode: 'available' | 'unavailable' | 'mismatched' = 'available';
   const gymVerdicts = new Map<string, unknown>();
   const fetchMock = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
     if (url.startsWith(STUDIO)) {
@@ -65,8 +66,10 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
         const { rows, rows_sha256 } = JSON.parse(init.body!);
         expect(jcsSha256(rows)).toBe(rows_sha256);
         const bundle_sha256 = new URL(url).pathname.split('/').at(-2)!;
-        const identity = { bundle_sha256, rows_sha256, issues: [] };
-        return { status: 200, text: async () => JSON.stringify({ issues: [], receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256(identity) } }) };
+        if (studioProcedureMode === 'unavailable') return { status: 503, text: async () => '{}' };
+        const validatedRows = studioProcedureMode === 'mismatched' ? '1'.repeat(64) : rows_sha256;
+        const identity = { bundle_sha256, rows_sha256: validatedRows, issues: [] };
+        return { status: 200, text: async () => JSON.stringify({ issues: [], receipt: { bundle_sha256, rows_sha256: validatedRows, receipt_sha256: jcsSha256(identity) } }) };
       }
       expect(init.method).toBe('GET');
       if (url.endsWith('/coverage-rows')) {
@@ -473,6 +476,28 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: false, studioIssues: [{ path: 'coverage', blocking: true }] });
     const saved = await call(app, 'PUT', sme.cookie, path, { expectedRevision: invalid.json().revision, output: authored });
     expect(saved.statusCode, saved.body).toBe(200);
+    if (family === 'aml-uc1') {
+      const request = { expectedRevision: saved.json().revision, syntheticDeclaration: true };
+      try {
+        studioProcedureMode = 'unavailable';
+        const localChecks = await post(sme.cookie, `${path}/check`);
+        expect(localChecks.statusCode, localChecks.body).toBe(200);
+        expect(localChecks.json()).toMatchObject({
+          valid: false, coverageSha256: null,
+          studioIssues: [{ path: 'procedure_rows', message: 'Local procedure checks passed. Studio validation for this bundle is unavailable.', blocking: true }],
+        });
+        const blocked = await post(sme.cookie, `${path}/submit`, request);
+        expect(blocked.statusCode, blocked.body).toBe(422);
+        expect(blocked.json().error).toBe('STUDIO_COMPILE_BLOCKED');
+        expect(await db.taskSubmission.count({ where: { taskInstanceId: task.id } })).toBe(0);
+        studioProcedureMode = 'mismatched';
+        const mismatched = await post(sme.cookie, `${path}/check`);
+        expect(mismatched.statusCode, mismatched.body).toBe(502);
+        expect(mismatched.json().error).toBe('STUDIO_COMPILE_MISMATCH');
+      } finally {
+        studioProcedureMode = 'available';
+      }
+    }
     expect((await post(sme.cookie, `${path}/check`)).json()).toMatchObject({ valid: true, studioIssues: [], coverageSha256 });
     const submitted = await post(sme.cookie, `${path}/submit`, { expectedRevision: saved.json().revision, syntheticDeclaration: true });
     expect(submitted.statusCode, submitted.body).toBe(200);
@@ -764,6 +789,19 @@ describe('E-021: per-project export target, v2 export, content API, move by kind
     expect(retried.statusCode, retried.body).toBe(200);
     expect(retried.json()).toMatchObject({ state: 'submitted', matched: 2, compared: 3 });
     expect(await db.computedTruthDispute.count({ where: { clientId, projectId, label: 'computed truth' } })).toBe(5);
+    await db.projectStudioBindingEvent.create({
+      data: {
+        clientId, projectId, templateId: template.id, bundleSha256: '8'.repeat(64),
+        state: 'review_only', smeUserIds: [sme.smeUserId], reason: 'Synthetic binding mismatch',
+      },
+    });
+    const sourceReads = studioReads.length;
+    const differentBundle = await post(admin, `/projects/${projectId}/edge-outcomes/batches`, {
+      mode: 'blind_truth', task_id: task.id, assignee_sme_user_id: sme.smeUserId, case_ids: [regular[0]],
+    });
+    expect(differentBundle.statusCode, differentBundle.body).toBe(409);
+    expect((await post(sme.cookie, `/me/edge-outcomes/${batch.id}/submit`, {})).statusCode).toBe(409);
+    expect(studioReads).toHaveLength(sourceReads);
   });
 
   it('REQ-V6 records a v3 judgment beside an unchanged sealed verdict without any scoring write', async () => {

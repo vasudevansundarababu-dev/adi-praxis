@@ -11,13 +11,12 @@ import { TemplateActions, type FormOption } from '@/components/templates/templat
 import { TutorialSettings } from '@/components/templates/tutorial-settings';
 import { TutorialVideoPanel } from '@/components/templates/tutorial-video-panel';
 import { apiGet, getCurrentUser } from '@/lib/api';
+import { archivedSmeResources, knownTemplateId } from '@/lib/archived-sme-resources';
 import { mcServer } from '@/lib/mc/server';
-
-const TEMPLATE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
-  if (!TEMPLATE_ID.test(id)) notFound();
+  if (!knownTemplateId.test(id)) notFound();
   const { data } = await mcServer.template(id);
   return { title: data ? `${data.workflowName} v${data.version}` : 'Template' };
 }
@@ -49,7 +48,7 @@ function DetailsUnavailable({ status, templateId, isAdmin }: { status: number; t
 /** Screen 2 for Admins (PRD §5.2); read-only blueprint summary for PMs (S1-15). */
 export default async function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!TEMPLATE_ID.test(id)) notFound();
+  if (!knownTemplateId.test(id)) notFound();
   const user = (await getCurrentUser())!;
   const isAdmin = user.roles.includes('ADMIN');
   const [{ data: t, status: templateStatus }, { data: bp, status: detailsStatus }, { data: anvil }, { data: benchmark }] = await Promise.all([mcServer.template(id), mcServer.blueprint(id), apiGet<AnvilReadiness>(`/templates/${id}/anvil`), apiGet<TemplateBenchmarkDto>(`/templates/${id}/benchmark`)]);
@@ -92,6 +91,25 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
       {anvil && <AnvilReadinessBadge r={anvil} />}
     </div>
   );
+
+  if (t.status === 'ARCHIVED') {
+    return (
+      <div>
+        <Link href="/templates?archived=true" className="text-sm text-link hover:underline">Archived templates</Link>
+        {heading}
+        {anvil && (
+          <section className="card mt-4 p-4" aria-label="Archived (v1)">
+            <h2 className="font-semibold">Archived (v1)</h2>
+            <ul className="mt-2 space-y-1">
+              {archivedSmeResources(t.workflowName).map(({ file, label }) => (
+                <li key={file}><a href={`/templates/${t.id}/archived/${encodeURIComponent(file)}`} className="text-link hover:underline">{label}</a></li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+    );
+  }
 
   if (!isAdmin) {
     return (

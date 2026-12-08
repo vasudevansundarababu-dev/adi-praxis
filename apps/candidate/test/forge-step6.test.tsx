@@ -1,7 +1,12 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ForgotPasswordForm, SetPasswordForm } from '@/components/forge/password-forms';
 import { SignInForm } from '@/components/sign-in-form';
+import { TemplateInstructions } from '@/components/work/template-instructions';
+import { TEMPLATE_INSTRUCTIONS } from '@praxis/shared';
+import { pageTitle } from '@/lib/brand';
 import { FORGOT_SENT, newPasswordProblem, ONLINE_NEW_HERE, signInVariant } from '@/lib/forge';
 import { a11yProblems } from './a11y';
 
@@ -10,6 +15,35 @@ vi.mock('next/script', () => ({ default: () => null }));
 
 const text = (m: string) => m.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim();
 const BANNED = /Praxis|Anvil|ADI[- ]?Labs/;
+
+it('REQ-O4 uses public product names in SME titles and every built-in instruction guide', () => {
+  expect(pageTitle('My tasks')).toBe('My tasks · Authoring · ADI Forge');
+  for (const { name } of TEMPLATE_INSTRUCTIONS) {
+    for (const audience of ['author', 'reviewer'] as const) {
+      const rendered = text(renderToStaticMarkup(<TemplateInstructions workflow={name} audience={audience} />));
+      expect(rendered).not.toMatch(BANNED);
+      if (audience === 'reviewer') expect(rendered).toContain('RL Gym export');
+    }
+  }
+});
+
+it('REQ-O4 leaves no archive download or standalone tutorial links in active SME routes, navigation or help', () => {
+  const sources = [
+    ...['../app/', '../components/', '../lib/'].flatMap((directory) => {
+      const source = new URL(directory, import.meta.url);
+      return readdirSync(source, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.tsx?$/.test(entry.name))
+        .map((entry) => path.join(entry.parentPath, entry.name));
+    }),
+    new URL('../../api/src/support/sme-help.ts', import.meta.url),
+    new URL('../../api/src/support/public-help.ts', import.meta.url),
+  ];
+  const archivedLink = /\/tutorials(?:\b|\/)|\/template-instructions\/|ADI-Praxis-Expert-Guide\.pdf|07-expert-sme\.mp4/;
+  for (const source of sources) expect(readFileSync(source, 'utf8'), String(source)).not.toMatch(archivedLink);
+  expect(existsSync(new URL('../public/template-instructions', import.meta.url))).toBe(false);
+  expect(existsSync(new URL('../public/tutorials/ADI-Praxis-Expert-Guide.pdf', import.meta.url))).toBe(false);
+  expect(existsSync(new URL('../public/tutorials/07-expert-sme.mp4', import.meta.url))).toBe(false);
+});
 
 describe('MVP1 step 6: sign-in form variant', () => {
   it('new flow Online is email and password; new flow Offline is the simulated form; new flow off is unchanged', () => {

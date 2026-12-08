@@ -32,3 +32,14 @@ export const PilotPolicyPublication = z.object({
 
 export type PilotPolicyPublication = z.infer<typeof PilotPolicyPublication>;
 export const PilotPolicyPublicationRef = z.object({ manifest_sha256: Hash }).strict();
+
+export const PilotPolicySourceIntake = z.object({
+  source_class: z.enum(['owner_aml_v4', 'owner_kyc_sop_v2', 'owner_a121_sop']),
+  file_name: z.string().min(1).max(180).regex(/^[^/\\\u0000]+\.(docx|pdf|txt|md)$/i),
+  format: z.enum(['docx', 'pdf', 'txt', 'md']),
+  title: z.string().min(1).max(300),
+  jurisdiction: z.string().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/),
+  effective_from: z.string().date().optional(),
+  raw_sha256: Hash,
+  text_sha256: Hash,
+}).strict();

@@ -1,4 +1,4 @@
-import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto } from '@praxis/shared';
+import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
 import { ForgeDashboardTab, type DashboardNumbers } from '@/components/forge/dashboard-tab';
 import { ForgePeopleTab, type WithoutTask } from '@/components/forge/people-tab';
 import { ForgeProjectShell } from '@/components/forge/project-shell';
@@ -11,6 +11,7 @@ import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, 
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import type { ExportState } from '@/components/projects/export-panel';
 import { TemplateMovePanel, type TemplateMoveState } from '@/components/projects/template-move-panel';
+import { StudioProjectSetup, type LibraryRevision, type ReviewedRequirements, type SavedValues } from '@/components/projects/setup/studio-values';
 import { ProjectSetupTab, type SetupData } from '@/components/projects/setup/setup-tab';
 import type { SearchParams } from '@/components/pager';
 import { apiGet, getCurrentUser } from '@/lib/api';
@@ -37,20 +38,34 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
   const reviewRoute: ReviewRoute = peopleRes.data?.reviewRoute ?? tasksRes.data?.reviewRoute ?? project.reviewRoute ?? 'SME_PM';
   const requiredWorkers = peopleRes.data?.requiredWorkers ?? project.requiredWorkers ?? null;
   const ruleSet = setsRes.data?.items[0] ?? null;
-  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
+  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(project.template ? { setup: project.values?.state ?? 'missing' } : setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
   const failed = !peopleRes.data || !tasksRes.data;
 
   let body: React.ReactNode;
-  if (tab === 'setup') {
+  if (tab === 'setup' && project.template) {
+    const [values, requirements, policy, moves, me] = await Promise.all([
+      apiGet<SavedValues>(`/projects/${id}/setup/values`),
+      apiGet<{ bundle_sha256: string; requirements: ReviewedRequirements }>(`/projects/${id}/setup/value-requirements`),
+      apiGet<{ items: LibraryRevision[] }>(`/projects/${id}/policy/library-exports`),
+      apiGet<{ targets: StudioProjectPin[] }>(`/projects/${id}/setup/move`),
+      getCurrentUser(),
+    ]);
+    body = <StudioProjectSetup
+      key={`${project.template.bundle_sha256}:${values.data?.revision ?? 0}`}
+      project={{ ...project, template: project.template }} saved={values.data}
+      requirements={requirements.data?.bundle_sha256 === project.template.bundle_sha256 ? requirements.data.requirements : null}
+      library={policy.data?.items[0] ?? null} targets={moves.data?.targets ?? []} isAdmin={me?.roles.includes('ADMIN') ?? false}
+    />;
+  } else if (tab === 'setup') {
     const section = typeof searchParams.section === 'string' ? searchParams.section : undefined;
     body = setup ? <ProjectSetupTab projectId={id} setup={setup} section={section} /> : <p className="card p-4 text-sm text-fg-muted">This project’s template has the fixed S1–S8 form, so it has no setup sections. Its policies are on the Policies tab.</p>;
   } else if (tab === 'people') {
     body = <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
-    const { data: exportState } = await apiGet<ExportState>(`/projects/${id}/export`);
+    const exportState = project.template ? null : (await apiGet<ExportState>(`/projects/${id}/export`)).data;
     body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} />;
   } else if (tab === 'benchmark') {
-    body = <BenchmarkSection projectId={id} />;
+    body = <BenchmarkSection projectId={id} studioV3={!!project.template} />;
   } else if (tab === 'legacy-benchmark') {
     const [reviews, legacyExport] = await Promise.all([
       apiGet<{ items: BatchSummaryDto[]; connected: boolean }>(`/projects/${id}/benchmark-reviews`),
@@ -99,13 +114,13 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
   } else {
     const [dash, exp, a, j, me] = await Promise.all([
       apiGet<DashboardNumbers>(`/projects/${id}/dashboard`),
-      apiGet<ExportState>(`/projects/${id}/export`),
+      project.template ? null : apiGet<ExportState>(`/projects/${id}/export`),
       apiGet<{ items: DemographicAttributeDto[] }>('/demographic-attributes'),
       apiGet<{ items: JobDescriptionDto[] }>('/job-descriptions'),
       getCurrentUser(),
     ]);
     // D-131: an Admin may move a submitted project to a newer version of the same use case.
-    const move = me?.roles.includes('ADMIN') && project.status !== 'DRAFT' ? (await apiGet<TemplateMoveState>(`/projects/${id}/template-move`)).data : null;
+    const move = !project.template && me?.roles.includes('ADMIN') && project.status !== 'DRAFT' ? (await apiGet<TemplateMoveState>(`/projects/${id}/template-move`)).data : null;
     body = (
       <>
         {move && (move.successor || move.waiting?.length) ? <TemplateMovePanel projectId={id} state={move} /> : null}
@@ -117,7 +132,7 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
           people={people}
           dashboard={dash.data}
           ruleSet={ruleSet}
-          exportState={exp.data}
+          exportState={exp?.data ?? null}
           attributes={a.data?.items ?? []}
           jobDescriptions={j.data?.items ?? []}
           searchParams={searchParams}

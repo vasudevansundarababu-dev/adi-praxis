@@ -1,6 +1,6 @@
 import type { ForgeTermsView } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { redirect } from 'next/navigation';
 import { WelcomeForm } from '@/components/forge/welcome-form';
 import { api, getForgeSettings, getMeSafe } from '@/lib/api';

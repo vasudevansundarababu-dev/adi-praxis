@@ -1,7 +1,8 @@
-import { roleLabel } from '@praxis/shared';
+import { roleLabel, type ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { apiGet, getCurrentUser } from '@/lib/api';
+import type { DashboardNumbers } from '@/components/forge/dashboard-tab';
 import { benchmarkReviewTile, type WaitingBatch } from '@/lib/benchmark-waiting';
 
 export const metadata: Metadata = { title: 'Home' };
@@ -15,11 +16,10 @@ export default async function HomePage() {
   const count = async (path: string) => (await apiGet<{ items: unknown[] }>(path)).data?.items.length;
   const tiles: Tile[] = [];
   if (has('REVIEWER') || has('ADMIN')) {
-    const [apps, tasks, rl] = await Promise.all([count('/review/enrollments'), count('/review/tasks'), count('/review/rl')]);
+    const [apps, tasks] = await Promise.all([count('/review/enrollments'), count('/review/tasks')]);
     tiles.push(
       { label: 'Applications to decide', count: apps, hint: 'Select experts for a pool, or ask for more information.', href: '/review/applications' },
       { label: 'Tasks to review', count: tasks, hint: 'Accept, request rework or reject submitted tasks.', href: '/review/tasks' },
-      { label: 'RL reviews', count: rl, hint: 'Give verdicts on RL Gym results.', href: '/review/rl' },
     );
   }
   // SME -> Expert -> PM projects: a PM (who is not also a Validator) sees what waits for PM approval.
@@ -27,11 +27,24 @@ export default async function HomePage() {
     tiles.push({ label: 'Tasks awaiting PM approval', count: await count('/review/tasks'), hint: 'Approve the exact version the Expert passed, or return it.', href: '/review/tasks' });
   }
   if (has('PM') || has('ADMIN')) {
-    const projects = (await apiGet<{ items: { status: string }[] }>('/projects')).data?.items ?? [];
+    const projects = (await apiGet<{ items: ProjectDto[] }>('/projects')).data?.items ?? [];
     tiles.push(
       { label: 'Projects staffing', count: projects.filter((p) => p.status === 'STAFFING' || p.status === 'READY_FOR_STAFFING').length, hint: 'Assign selected experts and launch sourcing.', href: '/projects' },
       { label: 'Projects in progress', count: projects.filter((p) => p.status === 'IN_PROGRESS' || p.status === 'STAFFED').length, hint: 'Follow coverage and accepted tasks.', href: '/projects' },
     );
+    const studioProjects = projects.filter((project) => project.template && !['ARCHIVED', 'CANCELLED'].includes(project.status));
+    const dashboards = await Promise.all(studioProjects.map((project) => apiGet<DashboardNumbers>(`/projects/${project.id}/dashboard`)));
+    for (const [index, project] of studioProjects.entries()) {
+      const data = dashboards[index]?.data;
+      const benchmark = data?.benchmark;
+      if (!benchmark) continue;
+      const href = `/projects/${project.id}?tab=benchmark`;
+      if (data.byStatus?.SUBMITTED) tiles.push({ label: `Tasks to review · ${project.name}`, count: data.byStatus.SUBMITTED, hint: 'Open submitted tasks.', href: `/projects/${project.id}?tab=tasks` });
+      if (benchmark.openSpot) tiles.push({ label: `Truth spot reviews · ${project.name}`, count: benchmark.openSpot, hint: 'View SME judgments and comparison status.', href });
+      if (benchmark.awaiting || benchmark.lastReceipt?.state === 'blocked') {
+        tiles.push({ label: `Blocked benchmark export · ${project.name}`, hint: benchmark.awaiting ?? 'RL Gym returned a blocked receipt.', href });
+      }
+    }
   }
   // Owner, 23 Nov 2026: RL Gym review batches waiting for a decision, one tile per batch, straight to the project's Benchmark tab.
   if (has('PM') || has('ADMIN') || has('REVIEWER')) {

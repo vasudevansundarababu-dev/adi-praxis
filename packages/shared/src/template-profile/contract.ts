@@ -207,7 +207,7 @@ function compileSections(profile: TemplateProfile, output: Record<string, unknow
     const items = list(value(per.from));
     const itemDefs = itemFieldsOf(fieldOf(per.from).field);
     if (!items.length) b.block('MISSING_FIELD', per.from, 'Add at least one item');
-    if (items.length > per.maxItems) b.block('TOO_MANY_ITEMS', per.from, `At most ${per.maxItems} items can be graded in one task (Anvil allows 50 criteria); split the case`);
+    if (items.length > per.maxItems) b.block('TOO_MANY_ITEMS', per.from, `At most ${per.maxItems} items can be graded in one task (RL Gym allows 50 criteria); split the case`);
     items.slice(0, per.maxItems).forEach((item, i) => {
       if (!isObj(item)) return;
       const n = String(i + 1).padStart(2, '0');
@@ -289,7 +289,7 @@ function compileSections(profile: TemplateProfile, output: Record<string, unknow
 
   if (per && generated.length) {
     // The author's criteria keep their proportions within (100 - share)%; generated ones split share% evenly. Exact bps.
-    if (criteria.length + generated.length > 50) b.block('TOO_MANY_CRITERIA', map.criteria, `${criteria.length} rubric criteria plus ${generated.length} per-item checks exceed Anvil's 50; remove criteria or items`);
+    if (criteria.length + generated.length > 50) b.block('TOO_MANY_CRITERIA', map.criteria, `${criteria.length} rubric criteria plus ${generated.length} per-item checks exceed the RL Gym limit of 50; remove criteria or items`);
     const authoredTarget = (100 - per.weightShare) * 100;
     const authoredTotal = criteria.reduce((n, c) => n + c.weight_bps, 0);
     if (criteria.length && authoredTotal === 10000) {

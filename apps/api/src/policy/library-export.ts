@@ -44,6 +44,7 @@ export async function buildPolicyLibrary(
     loadText?: LoadText;
     fixtureReview?: FixtureReview;
     qualifyingDocumentVersionIds?: ReadonlySet<string>;
+    pinnedSourceText?: ReadonlyMap<string, string>;
   } = {},
 ) {
   const texts = new Map<string, Promise<string | null>>();
@@ -150,8 +151,9 @@ export async function buildPolicyLibrary(
       const exceptions = body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => ({ text: e.statement })).filter((e) => e.text) : [];
       // C1 source_text (owner, 25 Nov 2026, spec §16): the verbatim passage with its context; which text the environment
       // serves (requirement or source text) is the environment's setting, so both travel.
-      const full = quoted ? await docText(quoted.documentVersion) : null;
-      const sourceText = quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '';
+      const pinned = quoted && deps.pinnedSourceText?.get(quoted.documentVersion.id);
+      const full = quoted && !pinned ? await docText(quoted.documentVersion) : null;
+      const sourceText = pinned || (quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '');
       versions.push({
         version: v.version,
         ...(i > 0 ? { supersedes: chain[i - 1]!.version, ...(meta.change ? { change: meta.change } : {}) } : {}),

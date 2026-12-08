@@ -123,3 +123,10 @@ family scope and the required separate guidance reference. The presently
 reviewed UC2 actor catalog does not supply the two eligible scalar scope fields.
 Native operational publication remains held until the successor projection,
 owner bootstrap and ordinary approval inputs verify.
+
+For the UC2 fallback, the actor's primary C1 source text is the bounded
+§ 1020.320(a)(1)–(2) passage from the already verified native CFR document.
+The scoped publisher verifies its exact text digest before passing it through
+the existing C1 field. This avoids clipping off the governing provision when
+the same PDF page starts with the previous section. Other policy exports retain
+their ordinary passage selection.

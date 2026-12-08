@@ -6,7 +6,16 @@ const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Key = z.string().min(1).max(200);
 export const INDUSTRY_DEFAULT_LABEL = 'industry practice default, pending SME confirmation';
 export const SIGNATURE_DEFAULT_TEXT = 'When an applicable agreement requires a signature, inspect the authorized retained record for the signature and its recorded signing date or timestamp if available. Keep missing evidence unresolved. Do not reject a valid signature solely because it is electronic.';
-export const SAR_FILING_DEFAULT_TEXT = 'For an applicable U.S. bank transaction, assess mandatory reporting under 31 CFR 1020.320(a)(2). Verify the transaction was conducted or attempted by, at or through the bank, involved or aggregated at least $5,000 in funds or other assets, and the evidence supports at least one stated basis for suspicion. Document the applicable basis and supporting facts, including any reasonable explanation when applying (a)(2)(iii). Preserve unresolved scope or evidence under INV-01. Keep the internal recommendation, independent sign-off, handoff acceptance and filing separate. Use FinCEN narrative guidance to explain the parties, activity, timing, location, reasons and method. The mandatory test alone does not decide voluntary filing or closure.';
+export const SAR_FILING_DEFAULT_TEXT = [
+  'For an applicable U.S. bank transaction, assess mandatory reporting under 31 CFR 1020.320(a)(2).',
+  'Verify the transaction was conducted or attempted by, at or through the bank and involved or aggregated at least $5,000 in funds or other assets.',
+  'Record whether the bank knows, suspects or has reason to suspect illegal proceeds or their concealment, a design to evade applicable Bank Secrecy Act requirements, or apparent lack of purpose or customer atypicality.',
+  'For the third basis, establish both that the transaction lacks a business or apparent lawful purpose or is atypical for the customer, and that the bank knows of no reasonable explanation after reviewing the available facts.',
+  'Document the applicable basis and supporting facts. Preserve unresolved scope or evidence under INV-01.',
+  'Keep the internal recommendation, independent sign-off, handoff acceptance and filing separate.',
+  'Use FinCEN narrative guidance to explain the parties, activity, timing, location, reasons and method.',
+  'The mandatory test alone does not decide voluntary filing or closure.',
+].join(' ');
 const PublicClockAuthority = z.object({
   label: z.literal(INDUSTRY_DEFAULT_LABEL),
   url: z.literal('https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1020-320.pdf'),
@@ -43,6 +52,7 @@ export const sarSourcePins = {
     text_sha256: '4f96912e90006b26567a72e7c9897579e5e895a5e081d69d3e36615854613550',
     start_char: 2498,
     quote_sha256: 'c627aa0e6583daf83a7da0e5e7cbf5f6dafd4845cc1f7917d7550b77d5543198',
+    passage: { start_char: 1947, end_char: 3683, sha256: '6f4d49c1a75b9821a6820c0dc3efc5aa7491a67416f0e9f278469432f86f35a5' },
   },
   'FinCEN SAR Common Errors section 1': {
     raw_sha256: '305e2710b30e405d966497b516f7b14c03dc7587ff446fe954642acba2dad607',

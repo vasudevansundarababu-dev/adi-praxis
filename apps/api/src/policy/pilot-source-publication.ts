@@ -174,6 +174,7 @@ export async function buildPilotSourcePublication(
   const sources = new Map(nativeSources.map((item) => [item.documentVersion.id, item]));
   const sourceCitations = new Map<string, CitationEdit[]>();
   const qualifyingDocumentVersionIds = new Set<string>();
+  const pinnedSourceText = new Map<string, string>();
   for (const rule of manifest.rules) {
     const source = sources.get(rule.document_version_id);
     const fallback = rule.public_default;
@@ -221,12 +222,14 @@ export async function buildPilotSourcePublication(
     await requirePublicIntake(tx, actor, manifest.bundle_sha256, rule.document_version_id, authority, doc);
     if (sar) {
       const filing = sarSourcePins[fallback.section];
+      const passage = source.read.text.slice(filing.passage.start_char, filing.passage.end_char).trim();
       const { narrative_source: narrative } = fallback;
       const supporting = sources.get(narrative.document_version_id);
       if (rule.rule_id !== 'PIL-FR-01' || rule.body.applicability.actions.length !== 1 ||
           rule.body.applicability.actions[0] !== 'send_filing_review' ||
           rule.raw_sha256 !== filing.raw_sha256 || rule.text_sha256 !== filing.text_sha256 ||
           rule.start_char !== filing.start_char || textSha256(rule.quote) !== filing.quote_sha256 || !supporting ||
+          textSha256(passage) !== filing.passage.sha256 ||
           supporting.documentVersion.sha256 !== narrative.raw_sha256 || textSha256(supporting.read.text) !== narrative.text_sha256 ||
           supporting.read.text.indexOf(narrative.quote) !== narrative.start_char ||
           textSha256(narrative.quote) !== sarSourcePins[narrative.section].quote_sha256) throw publicMismatch();
@@ -234,6 +237,7 @@ export async function buildPilotSourcePublication(
       const guidanceAuthority = { label: narrative.label, section: narrative.section, url: narrative.url, retrieved_on: narrative.retrieved_on };
       await requirePublicIntake(tx, actor, manifest.bundle_sha256, narrative.document_version_id, guidanceAuthority, supporting.documentVersion.document);
       qualifyingDocumentVersionIds.add(narrative.document_version_id);
+      pinnedSourceText.set(rule.document_version_id, passage);
       sourceCitations.set(rule.rule_id, [
         { documentVersionId: rule.document_version_id, fieldPath: 'requirement', role: 'supports', quote: rule.quote, section: rule.locator },
         { documentVersionId: narrative.document_version_id, fieldPath: 'requirement', role: 'qualifies', quote: narrative.quote, section: narrative.section },
@@ -276,7 +280,7 @@ export async function buildPilotSourcePublication(
     } }));
   }
   const built = await buildPolicyLibrary(tx, actor.clientId, manifest.project_id, {
-    loadText: (version) => loadVersionText(storage, version), qualifyingDocumentVersionIds,
+    loadText: (version) => loadVersionText(storage, version), qualifyingDocumentVersionIds, pinnedSourceText,
   });
   if (built.problems.length) {
     throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', 'The exact source policy did not pass the standard library checks.', { problems: built.problems });

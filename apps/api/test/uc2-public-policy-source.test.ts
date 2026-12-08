@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pilotGrantConfig } from '../src/auth/delegated-pilot';
+import { PilotPolicyPublication, SAR_FILING_DEFAULT_TEXT, sarSourcePins } from '../src/policy/pilot-publication-manifest';
 
 const CFR = {
   source_class: 'public_a141',
@@ -61,8 +62,7 @@ describe('REQ-I5 REQ-R2 A161 UC2 public policy sources', () => {
 });
 
 describe('REQ-I5 REQ-R2 A161 UC2 rule manifest', () => {
-  it('retains the governing CFR and separately pinned FinCEN citation with explicit bank scope facts', async () => {
-    const { PilotPolicyPublication } = await import('../src/policy/pilot-publication-manifest');
+  it('retains the governing CFR and separately pinned FinCEN citation with explicit bank scope facts', () => {
     const primary = CFR.public_authority;
     const secondary = NARRATIVE.public_authority;
     const manifest = {
@@ -102,5 +102,15 @@ describe('REQ-I5 REQ-R2 A161 UC2 rule manifest', () => {
     const rule = manifest.rules[0]!;
     const withoutGuidance = { ...rule.public_default, narrative_source: undefined };
     expect(PilotPolicyPublication.safeParse({ ...manifest, rules: [{ ...rule, public_default: withoutGuidance }] }).success).toBe(false);
+  });
+
+  it('gives the actor the complete source-bounded filing criteria without granting approval or closure', () => {
+    const passage = sarSourcePins['31 CFR 1020.320(a)(1)-(2)'].passage;
+    expect(passage.start_char).toBeLessThan(2498);
+    expect(passage.end_char).toBeGreaterThan(2621);
+    expect(SAR_FILING_DEFAULT_TEXT).toContain('illegal proceeds');
+    expect(SAR_FILING_DEFAULT_TEXT).toContain('evade applicable Bank Secrecy Act requirements');
+    expect(SAR_FILING_DEFAULT_TEXT).toContain('no reasonable explanation');
+    expect(SAR_FILING_DEFAULT_TEXT).toContain('does not decide voluntary filing or closure');
   });
 });

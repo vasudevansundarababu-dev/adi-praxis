@@ -1,4 +1,8 @@
 import { ClauseCondition, FactCatalog, PolicyRuleBody } from '@praxis/shared';
+import { delegatedApprovalProof, delegatedPilotProjectPin } from '../auth/delegated-pilot';
+import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
+import { archivedPolicyFactCatalog, POLICY_FACT_CATALOG_SCOPE, verifiedPolicyFactCatalog, type PolicyFactProjectionSource } from '../benchmark-v3/policy-fact-catalog';
+import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import type { ObjectStorage } from '../candidate/storage';
 import { aiFailureKind, aiUnavailableMessage } from '../lib/ai-errors';
 import { notFound } from '../lib/errors';
@@ -11,9 +15,9 @@ import { templateEnvironmentKey, type StudioCoverageClient } from '../anvil/cove
 import { loadVersionText } from '../policy/documents';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import type { Db } from '../db';
+import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
-import { runCommand } from '../platform/command';
+import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { approvedClauses, conditionCatalog, projectFactCatalog, templateBoundFacts, templateCatalog } from '../policy/fact-catalog';
 import { projectFactRows } from '../policy/fact-table';
@@ -28,7 +32,9 @@ import { ownTask } from './work';
  */
 const ProjectParams = z.object({ projectId: z.string().uuid() });
 
-export const policyClauseRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; dispositions: DispositionSuggester; coverage?: StudioCoverageClient | null }> = async (app, { db, storage, dispositions, coverage = null }) => {
+export const policyClauseRoutes: FastifyPluginAsyncZod<{
+  db: Db; storage: ObjectStorage; dispositions: DispositionSuggester; coverage?: StudioCoverageClient | null; factProjection?: PolicyFactProjectionSource;
+}> = async (app, { db, storage, dispositions, coverage = null, factProjection }) => {
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
 
   // ── E-002 §1.3: suggested dispositions (never approvals). Manual review stays available when the AI fails. ──
@@ -242,9 +248,57 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
   });
 
   // A new version of the project's fact catalog (frozen and versioned; earlier versions stay).
-  app.put('/projects/:projectId/policy/fact-catalog', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: FactCatalog } }, async (req, reply) => {
-    await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
+  app.put('/projects/:projectId/policy/fact-catalog', {
+    config: { access: POLICY_ACCESS, delegatedPilot: 'PUT /projects/:projectId/policy/fact-catalog' },
+    schema: { tags: ['policy'], params: ProjectParams, body: FactCatalog },
+  }, async (req, reply) => {
+    const pilot = req.pilotGrant;
+    const actor = req.actor!;
+    const { projectId } = req.params;
+    const scope = async (tx: Db | Tx) => {
+      if (!pilot) return null;
+      const refused = () => new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this exact policy fact catalog.');
+      if (!pilot.config.targets.some((target) => target.project_id === projectId && target.stage === 'review_only')) throw refused();
+      const project = await policyProject(tx, actor, projectId);
+      const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);
+      const [binding, target] = await Promise.all([
+        projectBindingOf(tx, projectId, actor.clientId),
+        tx.project.findFirst({ where: { id: projectId, clientId: actor.clientId }, select: { testOnly: true } }),
+      ]);
+      const pin = delegatedPilotProjectPin(pilot.config, { projectId, family: release.templateKey, bundleSha256: release.bundleSha256 });
+      if (pin?.stage !== 'review_only' || binding?.state !== 'review_only' || !target || target.testOnly || !pin.policy_fact_catalog) throw refused();
+      return { family: release.templateKey, bundle_sha256: release.bundleSha256, ...pin.policy_fact_catalog };
+    };
+    const pin = await scope(db);
+    await runCommandPrepared(db, req, reply, async () => {
+      if (!pin || !pilot) return null;
+      const observed = await factProjection?.(pin.bundle_sha256) ?? null;
+      const catalog = verifiedPolicyFactCatalog(pin.bundle_sha256, pin.family, pin.projection_sha256, observed);
+      if (pin.family === 'aml-uc1' || pin.family === 'kyc-k1') {
+        if (!pin.derived_from) throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'Pin the exact archived source catalog before binding the successor.');
+        const legacy = await archivedPolicyFactCatalog(db, actor.clientId, pin.derived_from);
+        if (pin.family === 'kyc-k1') {
+          const unmatched = legacy.facts.filter((fact) => !catalog.facts.some((field) => field.id === fact.id && field.type === fact.type));
+          throw new AppError(409, 'POLICY_LEGACY_FACT_CATALOG_UNVERIFIED', 'Studio must validate the exact archived K1 aliases and types before publishing a supplement.', { unmatched_aliases: unmatched.map((fact) => fact.id) });
+        }
+        if (legacy.facts.length) throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'UC1 can derive a new catalog only from the pinned empty archived catalog.');
+      } else if (pin.derived_from) {
+        throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'This family needs a first ordinary Studio catalog.');
+      }
+      const catalog_sha256 = jcsSha256(catalog);
+      if (jcsSha256(req.body) !== catalog_sha256) {
+        throw new AppError(409, 'POLICY_FACT_CATALOG_MISMATCH', 'Use the exact typed catalog issued by Studio for this bundle.');
+      }
+      return { ...pin, catalog_sha256, approval_provenance: delegatedApprovalProof(pilot.proof, POLICY_FACT_CATALOG_SCOPE) };
+    }, async ({ tx, audit }, delegated) => {
+      if (delegated) {
+        await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+        const current = await scope(tx);
+        if (current?.bundle_sha256 !== delegated.bundle_sha256 || current.projection_sha256 !== delegated.projection_sha256) {
+          throw new AppError(409, 'POLICY_FACT_PROJECTION_MISMATCH', 'The Studio fact projection changed before binding.');
+        }
+      }
+      const p = await policyProject(tx, actor, projectId);
       // KYC Judgment v1 A1: the environment's own catalog (C2, owner environment_version) may be the project's, as it is.
       if (!(req.body.owner.kind === 'environment_version' || (req.body.owner.kind === 'project_scope' && req.body.owner.id === p.id))) throw new AppError(422, 'NOT_PROJECT_SCOPE', 'A project fact catalog has owner kind project_scope and this project’s ID, or is the environment’s catalog (owner kind environment_version).');
       const latest = await tx.projectFactCatalog.findFirst({ where: { projectId: p.id }, orderBy: { version: 'desc' } });
@@ -254,13 +308,14 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
       // project's own, so its version is that count.
       const own = req.body.owner.kind === 'project_scope';
       if (latest && jcsSha256({ ...(latest.catalog as Record<string, unknown>), version: 0 }) === jcsSha256({ ...content, version: 0 }) && (own || (latest.catalog as { version?: number }).version === given)) {
-        await audit({ entityType: 'ProjectFactCatalog', entityId: latest.id, action: 'policy.fact_catalog_unchanged', after: { version: latest.version } });
-        return { status: 200, body: { version: latest.version, unchanged: true } };
+        await audit({ entityType: 'ProjectFactCatalog', entityId: latest.id, action: 'policy.fact_catalog_unchanged', after: { version: latest.version, ...(delegated ?? {}) } });
+        return { status: 200, body: { version: latest.version, unchanged: true, ...(delegated ?? {}) } };
       }
+      if (delegated && latest) throw new AppError(409, 'POLICY_FACT_CATALOG_ALREADY_BOUND', 'The pilot can bind its initial exact catalog only.');
       const version = (latest?.version ?? 0) + 1;
       const row = await tx.projectFactCatalog.create({ data: { clientId: actor.clientId, projectId: p.id, version, catalog: { ...content, version: own ? version : given } as object, createdById: actor.userId } });
-      await audit({ entityType: 'ProjectFactCatalog', entityId: row.id, action: 'policy.fact_catalog_saved', after: { version, facts: req.body.facts.map((f) => f.id) } });
-      return { status: 201, body: { version } };
+      await audit({ entityType: 'ProjectFactCatalog', entityId: row.id, action: 'policy.fact_catalog_saved', after: { version, facts: req.body.facts.map((f) => f.id), ...(delegated ?? {}) } });
+      return { status: 201, body: { version, ...(delegated ?? {}) } };
     });
     return reply;
   });

@@ -23,7 +23,11 @@ let documentVersionId: string;
 const storage = new MemoryStorage();
 const studioReads = new Map<string, object>();
 const mockStudio = async (url: string) => {
-  const content = studioReads.get(new URL(url).pathname);
+  const pathname = new URL(url).pathname;
+  const content = studioReads.get(pathname);
+  if (pathname.endsWith('/policy-fact-catalog') && content) {
+    return { status: 200, text: async () => jcs(content), headers: new Headers({ 'X-ADI-Content-SHA256': jcsSha256(content) }) };
+  }
   return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? {}) };
 };
 const sha = (b: string) => createHash('sha256').update(Buffer.from(b, 'utf8')).digest('hex');
@@ -163,9 +167,21 @@ describe('E-012 §3.1: library revisions', () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
-  it.each([false, true])('A-137 REQ-I5 verifies exact native document hashes and publishes an append-only delegated policy (base %s)', async (supplement) => {
-    if (supplement) await approved('R-BASE', 1);
-    const base = supplement ? (await publish()).json() : undefined;
+  it.each([false, true])('A-137 A-154 A-155 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (base %s)', async (supplement) => {
+    const family = supplement ? 'aml-uc1' : 'kyc-k2';
+    const pack = supplement ? 'aml@3' : 'kyc@3';
+    const archivedCatalog = { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'aml-test.facts', version: 1,
+      owner: { kind: 'environment_version', id: 'archived-fixture' }, facts: [] };
+    type BasePublication = { revision: number; sha256: string; library: { rules: unknown[] } };
+    let base: BasePublication | undefined;
+    if (supplement) {
+      expect((await api.put(`/projects/${projectId}/policy/fact-catalog`, archivedCatalog)).statusCode).toBe(201);
+      await approved('R-BASE', 1);
+      const publication = await publish();
+      expect(publication.statusCode, publication.body).toBe(201);
+      base = publication.json<BasePublication>();
+      await db.project.update({ where: { id: projectId }, data: { status: 'ARCHIVED' } });
+    }
     const admin = await createUser(clientId, ['ADMIN']);
     const automation = await createUser(clientId, ['ADMIN']);
     await db.user.update({ where: { id: automation.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
@@ -173,7 +189,7 @@ describe('E-012 §3.1: library revisions', () => {
     const injectStaff = (method: 'POST' | 'PUT', path: string, payload: object) => app.inject({
       method, url: `/api/v1${path}`, headers: { cookie: auth, ...idem() }, payload,
     });
-    const identity = { key: 'kyc-k2', version: 9 };
+    const identity = { key: family, version: 9 };
     const template = { ...identity, sha256: jcsSha256(identity) };
     const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
     const bundle = jcsSha256(unsigned);
@@ -188,17 +204,35 @@ describe('E-012 §3.1: library revisions', () => {
     });
     expect(review.statusCode, review.body).toBe(201);
     const reviewId = review.json().id;
+    const factProjectionPath = `/api/v1/compiled-bundles/${bundle}/policy-fact-catalog`;
+    const projected = {
+      schema_version: 'studio.policy-fact-projection.v1', bundle_sha256: bundle, pack_ref: pack,
+      fields: [{ path: 'entity.account_id', alias: 'entity__account_id', type: 'string', pack_ref: pack }], unsupported_paths: [],
+    };
+    const projectedSha = jcsSha256(projected);
+    const studioCatalog = {
+      catalog_id: `studio.bundle.${bundle}.facts`, schema_version: 'adi.utility.fact-catalog.v1', version: 1,
+      owner: { kind: 'environment_version', id: bundle },
+      facts: [{ id: 'entity__account_id', type: 'string', availability: 'case_data', source: {
+        studio_field_path: 'entity.account_id', pack_ref: pack, bundle_sha256: bundle,
+      } }],
+    };
     const intake = {
-      source_class: 'owner_kyc_sop_v2', file_name: 'test-policy.txt', format: 'txt', title: 'Exact approved synthetic source',
+      source_class: supplement ? 'owner_aml_v4' : 'owner_kyc_sop_v2', file_name: 'test-policy.txt', format: 'txt', title: 'Exact approved synthetic source',
       jurisdiction: 'US', effective_from: '2026-01-01', raw_sha256: sha(TEXT), text_sha256: sha(TEXT),
     };
     const open = (trusted?: object, source = intake, enableIntake = true) => buildApp({
       config: testConfig({
         APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
         DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
-          operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications', ...(enableIntake ? ['POST /projects/:projectId/policy/pilot-source-intakes'] : [])],
-          targets: [{ project_id: reviewId, family: 'kyc-k2', bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id],
-            policy_publication: trusted, policy_source_intakes: [source],
+          operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications', ...(enableIntake ? ['POST /projects/:projectId/policy/pilot-source-intakes'] : []),
+            'PUT /projects/:projectId/policy/fact-catalog',
+          ],
+          targets: [{ project_id: reviewId, family, bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id],
+            policy_publication: trusted, policy_source_intakes: [source], policy_fact_catalog: { projection_sha256: projectedSha,
+              ...(supplement ? { derived_from: { source_project_id: projectId, catalog_id: archivedCatalog.catalog_id,
+                version: archivedCatalog.version, catalog_sha256: jcsSha256(archivedCatalog) } } : {}),
+            },
           }],
         }),
         STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read',
@@ -216,8 +250,27 @@ describe('E-012 §3.1: library revisions', () => {
         }));
       } finally { await server.close(); }
     };
-    const catalog = checkPackages().get('kyc-judgment-openenv.facts@1')!.fact_catalog;
-    expect((await injectStaff('PUT', `/projects/${reviewId}/policy/fact-catalog`, catalog)).statusCode).toBe(201);
+    {
+      const delegated = await open();
+      try {
+        const session = await login(delegated, automation.email);
+        const putCatalog = (payload = studioCatalog) => delegated.inject({
+          method: 'PUT', url: `/api/v1/projects/${reviewId}/policy/fact-catalog`, headers: { cookie: session, ...idem() }, payload,
+        });
+        expect((await putCatalog()).json().error).toBe('POLICY_FACT_PROJECTION_UNAVAILABLE');
+        studioReads.set(factProjectionPath, { ...projected, bundle_sha256: 'a'.repeat(64) });
+        expect((await putCatalog()).json().error).toBe('POLICY_FACT_PROJECTION_MISMATCH');
+        studioReads.set(factProjectionPath, projected);
+        expect((await putCatalog({ ...studioCatalog, facts: [] })).json().error).toBe('POLICY_FACT_CATALOG_MISMATCH');
+        expect(await db.projectFactCatalog.count({ where: { projectId: reviewId } })).toBe(0);
+        const saved = await putCatalog();
+        expect(saved.statusCode, saved.body).toBe(201);
+        expect(saved.json()).toMatchObject({ version: 1, projection_sha256: projectedSha,
+          catalog_sha256: jcsSha256(studioCatalog), approval_provenance: { actor_kind: 'delegated_automation', delegated_by: admin.id },
+        });
+        expect((await putCatalog()).json()).toMatchObject({ version: 1, unchanged: true, catalog_sha256: jcsSha256(studioCatalog) });
+      } finally { await delegated.close(); }
+    }
     await upload(await open(undefined, intake, false), intake, async (post) => {
       expect((await post()).statusCode).toBe(403);
     });
@@ -235,7 +288,8 @@ describe('E-012 §3.1: library revisions', () => {
       expect((await post({ intake_sha256: 'a'.repeat(64) })).statusCode).toBe(403);
       expect((await post({ file_base64: Buffer.from('a different document').toString('base64') })).json().error).toBe('POLICY_SOURCE_INTAKE_MISMATCH');
       expect((await post({ title: 'Untrusted supplied metadata' })).statusCode).toBe(400);
-      expect((await post({}, idem(), projectId)).statusCode).toBe(403);
+      const offScope = await post({}, idem(), projectId);
+      expect(offScope.json().error).toBe(supplement ? 'ARCHIVED_SCHEMA' : 'DELEGATED_PILOT_REFUSED');
       const key = idem();
       const fresh = await post({}, key);
       expect(fresh.statusCode, fresh.body).toBe(201);
@@ -260,7 +314,7 @@ describe('E-012 §3.1: library revisions', () => {
     const quote = line(2);
     const manifest = {
       schema_version: 'adi.forge.pilot-source-policy.v1',
-      family: 'kyc-k2', project_id: reviewId, bundle_sha256: bundle, requirements_sha256: requirementsSha,
+      family, project_id: reviewId, bundle_sha256: bundle, requirements_sha256: requirementsSha,
       clauses: { ...(supplement ? { base: 'R-BASE' } : {}), new: 'R-NEW' },
       blocking_gaps: [],
       ...(base ? { base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
@@ -321,6 +375,7 @@ describe('E-012 §3.1: library revisions', () => {
         source_pins: [{ raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText), locator: 'line 3' }] });
       const observed = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId: reviewId, revision: 1 } } });
       expect(sha(observed.bytes)).toBe(receipt.json().sha256);
+      expect(JSON.parse(observed.bytes).fact_catalog).toBe(`${studioCatalog.catalog_id}@1`);
       expect(JSON.parse(observed.bytes).rules.map((rule: {rule_id: string}) => rule.rule_id)).toEqual(supplement ? ['R-BASE','R-NEW'] : ['R-NEW']);
       if (base) {
         const original = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId, revision: base.revision } } });

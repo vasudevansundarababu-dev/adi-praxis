@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DelegatedApprovalProvenance } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
+import { PolicyFactCatalogLineage } from '../benchmark-v3/policy-fact-catalog';
 import { AppError } from '../lib/errors';
 import { PilotPolicyPublication, PilotPolicySourceIntake } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
@@ -17,6 +18,7 @@ const Operation = z.enum([
   'POST /projects/:projectId/policy/library-exports/source-link',
   'POST /projects/:projectId/policy/library-exports/pilot-source-publications',
   'POST /projects/:projectId/policy/pilot-source-intakes',
+  'PUT /projects/:projectId/policy/fact-catalog',
   'GET /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts/:taskId/signoffs',
@@ -37,6 +39,7 @@ const Target = z.object({
   task_draft_sha256: Hash.optional(),
   policy_publication: PilotPolicyPublication.optional(),
   policy_source_intakes: z.array(PilotPolicySourceIntake).min(1).max(20).optional(),
+  policy_fact_catalog: z.object({ projection_sha256: Hash, derived_from: PolicyFactCatalogLineage.optional() }).strict().optional(),
   source_policy: z.object({
     source_project_id: z.string().uuid(),
     revision: z.number().int().positive(),

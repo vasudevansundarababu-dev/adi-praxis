@@ -1,5 +1,6 @@
 import type { FetchLike } from './rlgym-client';
 import type { StudioCoverageRead } from '../benchmark-v3/coverage-rows';
+import type { PolicyFactProjectionRead } from '../benchmark-v3/policy-fact-catalog';
 import type { StudioProcedureRows } from '../benchmark-v3/task-draft';
 
 /**
@@ -89,7 +90,14 @@ export class StudioClient {
   }
 
   async readV3CoverageRows(bundleSha256: string): Promise<StudioCoverageRead | null> {
-    const path = `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/coverage-rows`;
+    return this.readHashedContent(`/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/coverage-rows`);
+  }
+
+  readV3PolicyFactProjection(bundleSha256: string): Promise<PolicyFactProjectionRead | null> {
+    return this.readHashedContent(`/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/policy-fact-catalog`);
+  }
+
+  private async readHashedContent(path: string) {
     try {
       const response = await this.fetchImpl(`${this.settings.apiUrl.replace(/\/$/, '')}${path}`, {
         method: 'GET', headers: this.headers(), signal: AbortSignal.timeout(this.timeoutMs),

@@ -7,6 +7,7 @@ import { delegatedApprovalProof, delegatedPilotProjectPin, readDelegatedApproval
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
 import { DELEGATED_POLICY_SCOPE } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
+import { POLICY_FACT_CATALOG_SCOPE } from '../benchmark-v3/policy-fact-catalog';
 import { projectValuesRequirements, projectValuesStatus, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
 import { PilotPolicyPublicationRef } from '../policy/pilot-publication-manifest';
 import { buildPilotSourcePublication } from '../policy/pilot-source-publication';
@@ -221,8 +222,9 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       if (verified.requirements_sha256 !== manifest.requirements_sha256) {
         throw new AppError(409, 'POLICY_SOURCE_REQUIREMENTS_CHANGED', 'The same-bundle clause requirements did not match the policy manifest.');
       }
-      return { manifest, clauseIds: verified.requirements.clause_ids };
-    }, async ({ tx, audit }, { manifest, clauseIds }) => {
+      if (!pin.policy_fact_catalog) throw new AppError(409, 'POLICY_FACT_CATALOG_UNBOUND', 'Bind the exact Studio fact catalog before policy publication.');
+      return { manifest, clauseIds: verified.requirements.clause_ids, catalogPin: pin.policy_fact_catalog };
+    }, async ({ tx, audit }, { manifest, clauseIds, catalogPin }) => {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
       const project = await policyProject(tx, actor, projectId);
       const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);
@@ -237,8 +239,22 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       if (await tx.policyLibraryExport.count({ where: { clientId: actor.clientId, projectId } })) {
         throw new AppError(409, 'POLICY_SOURCE_ALREADY_PUBLISHED', 'Use the existing immutable policy receipt for this review project.');
       }
+      const catalog = await tx.projectFactCatalog.findFirst({ where: { clientId: actor.clientId, projectId }, orderBy: { version: 'desc' } });
+      const catalogSha = catalog && jcsSha256(catalog.catalog);
+      const bound = catalog && await tx.auditEvent.findFirst({ where: {
+        clientId: actor.clientId, actorId: actor.userId, entityType: 'ProjectFactCatalog', entityId: catalog.id,
+        action: { in: ['policy.fact_catalog_saved', 'policy.fact_catalog_unchanged'] },
+        AND: [
+          { after: { path: ['catalog_sha256'], equals: catalogSha! } },
+          { after: { path: ['projection_sha256'], equals: catalogPin.projection_sha256 } },
+          { after: { path: ['bundle_sha256'], equals: release.bundleSha256 } },
+          { after: { path: ['approval_provenance', 'scope'], equals: POLICY_FACT_CATALOG_SCOPE } },
+          ...(catalogPin.derived_from ? [{ after: { path: ['derived_from'], equals: catalogPin.derived_from } }] : []),
+        ],
+      }, select: { id: true } });
+      if (!bound || !catalogSha) throw new AppError(409, 'POLICY_FACT_CATALOG_UNBOUND', 'Bind the exact Studio fact catalog before policy publication.');
       const approval_provenance = delegatedApprovalProof(pilot.proof, DELEGATED_POLICY_SCOPE);
-      const { content, rules, versions } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, (event) => audit({
+      const { content, rules, versions } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, catalogPin.derived_from, (event) => audit({
         ...event, after: { ...event.after as object, approval_provenance, manifest_sha256 },
       }));
       const contentSha256 = jcsSha256(content);
@@ -253,6 +269,8 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
         createdById: actor.userId, publishedRole: 'ADMIN', approvalProvenance: approval_provenance,
       } });
       const body = { revision, export_id: exportId, sha256, rules, versions, manifest_sha256, approval_provenance,
+        catalog_sha256: catalogSha, projection_sha256: catalogPin.projection_sha256,
+        ...(catalogPin.derived_from ? { catalog_derived_from: catalogPin.derived_from } : {}),
         state: 'published', ...(manifest.base ? { derived_from: manifest.base } : {}),
       };
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.pilot_source_published', after: {

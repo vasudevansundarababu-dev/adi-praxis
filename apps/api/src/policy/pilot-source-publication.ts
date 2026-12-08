@@ -1,4 +1,5 @@
 import { CandidateRule } from '@praxis/shared';
+import { A203_CA_CUTMA, a203PublicDefaultMatches, isA203Default } from './a203-public-defaults';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
@@ -101,7 +102,7 @@ async function resolveSourceVersion(tx: Tx, actor: Actor, manifest: PilotPolicyP
 async function requirePublicIntake(tx: Tx, actor: Actor, bundleSha: string, versionId: string, authority: Pick<PilotPublicAuthority, 'label' | 'url' | 'section' | 'retrieved_on'>, doc: {
   libraryKind: string | null; jurisdiction: string | null; captureSourceUrl: string | null; captureDownloadedOn: Date | null;
 }) {
-  if (doc.libraryKind !== 'official_text' || doc.jurisdiction !== 'US' || doc.captureSourceUrl !== authority.url ||
+  if (doc.libraryKind !== 'official_text' || doc.jurisdiction !== (authority.section === A203_CA_CUTMA ? 'US-CA' : 'US') || doc.captureSourceUrl !== authority.url ||
       doc.captureDownloadedOn?.toISOString().slice(0, 10) !== authority.retrieved_on) throw publicMismatch();
   const intake = await tx.auditEvent.findFirst({ where: {
     clientId: actor.clientId, actorId: actor.userId, entityId: versionId, action: 'policy.pilot_source_ingested',
@@ -234,6 +235,15 @@ export async function buildPilotSourcePublication(
     }
     const { clause_id, label, section, url, retrieved_on } = fallback;
     const authority = { label, section, url, retrieved_on };
+    if (isA203Default(fallback)) {
+      if (!a203PublicDefaultMatches(manifest.family, rule) || manifest.clauses[clause_id] !== rule.rule_id ||
+          Object.values(manifest.clauses).filter((id) => id === rule.rule_id).length !== 1) throw publicMismatch();
+      await requirePublicIntake(tx, actor, manifest.bundle_sha256, rule.document_version_id, authority, doc);
+      await scope.verifyProjectScope(fallback.project_values);
+      qualifyingDocumentVersionIds.add(rule.document_version_id);
+      pinnedSourceText.set(rule.document_version_id, rule.quote);
+      continue;
+    }
     const signature = fallback.owner_gap_ref === 'K1-APPLICATION-SIGNATURE-DATE';
     const sar = fallback.owner_gap_ref === 'PIL-FR-01';
     const requirement = sar ? SAR_FILING_DEFAULT_TEXT : signature ? SIGNATURE_DEFAULT_TEXT : rule.quote;

@@ -1,6 +1,9 @@
 import { FACT_ID, PolicyRuleBody } from '@praxis/shared';
 import { z } from 'zod';
 import { K1_PILOT_WORKBOOK } from './k1-pilot-workbook';
+import { A203_ACH, A203_CA_CUTMA, A203_CIP_CUSTOMER, A203_CIP_VERIFICATION, A203_RISK_CDD, A203PublicAuthority, A203PublicDefault,
+  a203PublicDefaultMatches, a203SourcePins, californiaPublisherPages, isA203Default } from './a203-public-defaults';
+export { a203CaliforniaConditionMatches, a203PublicDefaultMatches } from './a203-public-defaults';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Key = z.string().min(1).max(200);
@@ -62,6 +65,7 @@ function publicAuthority<Section extends string, Url extends string>(section: Se
 
 const PublicSourceAuthority = z.union([
   PublicClockAuthority, PublicSignatureAuthority, PublicSarFilingAuthority, PublicSarNarrativeAuthority,
+  A203PublicAuthority,
   publicAuthority(BENEFICIAL_OWNERSHIP_SECTION, 'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-230.pdf'),
   publicAuthority(CORRESPONDENT_SECTION, 'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-610.pdf'),
   publicAuthority(PERIODIC_REVIEW_SECTION, PERIODIC_REVIEW_URL),
@@ -76,6 +80,11 @@ const publicSourceFamilies: Record<z.infer<typeof PublicSourceAuthority>['sectio
   [BENEFICIAL_OWNERSHIP_SECTION]: ['kyc-k2', 'kyc-k4'],
   [CORRESPONDENT_SECTION]: ['kyc-k4'],
   [PERIODIC_REVIEW_SECTION]: ['kyc-k2', 'kyc-k3', 'kyc-k4'],
+  [A203_CIP_CUSTOMER]: a203SourcePins[A203_CIP_CUSTOMER].families,
+  [A203_CIP_VERIFICATION]: a203SourcePins[A203_CIP_VERIFICATION].families,
+  [A203_RISK_CDD]: a203SourcePins[A203_RISK_CDD].families,
+  [A203_ACH]: a203SourcePins[A203_ACH].families,
+  [A203_CA_CUTMA]: a203SourcePins[A203_CA_CUTMA].families,
   [FFIEC_OWNERSHIP_SECTION]: ['kyc-k2', 'kyc-k4'],
   [FFIEC_CORRESPONDENT_SECTION]: ['kyc-k4'],
 };
@@ -96,6 +105,7 @@ export const sarSourcePins = {
 } as const;
 const pinnedPublicAuthorityBytes: Record<string, { raw_sha256: string; text_sha256: string }> = {
   ...sarSourcePins,
+  ...a203SourcePins,
   [BENEFICIAL_OWNERSHIP_SECTION]: {
     raw_sha256: 'b31ec07417fe2cea7a67c4786e41f799e1e4bd96d1cfbb522cac77ecf67ce58f',
     text_sha256: '7265b81d7c43ac2fefa5e6108d0fe3da0899a80d1fa41707cb706c5c2dbbf0b9',
@@ -106,6 +116,7 @@ const pinnedPublicAuthorityBytes: Record<string, { raw_sha256: string; text_sha2
   },
 };
 const PublicDefault = z.union([
+  A203PublicDefault,
   PublicClockAuthority.extend({ owner_gap_ref: z.literal('RPT-TIME-US'), clause_id: Key, covered_report_fact_id: z.string().regex(FACT_ID) }).strict(),
   PublicSignatureAuthority.extend({ owner_gap_ref: z.literal('K1-APPLICATION-SIGNATURE-DATE'), clause_id: Key, requires_signature_fact_id: z.string().regex(FACT_ID) }).strict(),
   PublicSarFilingAuthority.extend({
@@ -152,7 +163,8 @@ export const PilotPolicyPublication = z.object({
     : !!rule.document_version_id || !!rule.workbook_source_sha256)).min(1).max(100),
 }).strict().refine((manifest) =>
   new Set(manifest.rules.map((rule) => rule.rule_id)).size === manifest.rules.length &&
-  (manifest.family === 'kyc-k1' || manifest.rules.every((rule) => !rule.workbook_source_sha256)));
+  (manifest.family === 'kyc-k1' || manifest.rules.every((rule) => !rule.workbook_source_sha256)) &&
+  manifest.rules.every((rule) => !isA203Default(rule.public_default) || a203PublicDefaultMatches(manifest.family, rule)));
 
 export type PilotPolicyPublication = z.infer<typeof PilotPolicyPublication>;
 export const PilotPolicyPublicationRef = z.object({ manifest_sha256: Hash }).strict();
@@ -169,7 +181,9 @@ export const PilotPolicySourceIntake = z.object({
   public_authority: PublicSourceAuthority.optional(),
 }).strict().refine((source) => {
   if (source.source_class !== 'public_a141') return !source.public_authority;
-  if (source.jurisdiction !== 'US' || !source.public_authority) return false;
+  if (!source.public_authority || source.jurisdiction !== (source.public_authority.section === A203_CA_CUTMA ? 'US-CA' : 'US')) return false;
+  const section = A203PublicAuthority.safeParse(source.public_authority);
+  if (section.success && section.data.url !== a203SourcePins[section.data.section].url) return false;
   const pins = pinnedPublicAuthorityBytes[source.public_authority.section];
   return !pins || (source.format === 'pdf' && source.raw_sha256 === pins.raw_sha256 && source.text_sha256 === pins.text_sha256);
 });
@@ -178,4 +192,24 @@ export type PilotPublicAuthority = NonNullable<z.infer<typeof PilotPolicySourceI
 
 export function pilotPublicSourceAllowsFamily(section: PilotPublicAuthority['section'], family: string) {
   return publicSourceFamilies[section].includes(family);
+}
+
+export function pilotSourcePageLimit(section: PilotPublicAuthority['section'] | undefined, source: { raw_sha256: string; text_sha256: string }, family: string, defaultPages: number) {
+  const ach = a203SourcePins[A203_ACH];
+  if (section === A203_ACH && family === 'kyc-k1' && source.raw_sha256 === ach.raw_sha256 && source.text_sha256 === ach.text_sha256) {
+    return Math.max(defaultPages, 24);
+  }
+  return defaultPages;
+}
+
+export const CaliforniaPilotExcerpt = z.object({
+  first_page: z.number().int().positive(), last_page: z.number().int().positive(), publisher_pages: z.number().int().positive(),
+  text_base64: z.string().max(6000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+}).strict();
+
+export function pilotCaliforniaExcerptMatches(section: PilotPublicAuthority['section'] | undefined, source: { raw_sha256: string; text_sha256: string }, family: string, pages: { first_page: number; last_page: number; publisher_pages: number }) {
+  const ca = a203SourcePins[A203_CA_CUTMA];
+  return section === A203_CA_CUTMA && family === 'kyc-k1' && source.raw_sha256 === ca.raw_sha256 &&
+    source.text_sha256 === ca.text_sha256 && pages.first_page === californiaPublisherPages.first_page &&
+    pages.last_page === californiaPublisherPages.last_page && pages.publisher_pages === californiaPublisherPages.publisher_pages;
 }

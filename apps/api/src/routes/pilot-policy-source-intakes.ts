@@ -11,10 +11,12 @@ import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 import { runCommandPrepared } from '../platform/command';
 import { policyProject } from '../policy/access';
-import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
+import { MAX_POLICY_BYTES, readPolicyDocument, type ReadPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion, loadVersionText } from '../policy/documents';
 import { K1_PILOT_WORKBOOK, K1_WORKBOOK_TEXT_NAME, normalizePilotWorkbook, workbookMismatch, workbookSourceStorageKey } from '../policy/k1-pilot-workbook';
 import { POLICY_SOURCE_INTAKE_SCOPE, POLICY_WORKBOOK_INTAKE_SCOPE, readPilotSourceReceipt } from '../policy/pilot-source-intake-receipt';
+import { A203_CA_CUTMA } from '../policy/a203-public-defaults';
+import { CaliforniaPilotExcerpt, pilotCaliforniaExcerptMatches, pilotSourcePageLimit } from '../policy/pilot-publication-manifest';
 import { textSha256 } from '../policy/text-hash';
 
 const encodedLimit = Math.ceil(MAX_POLICY_BYTES / 3) * 4;
@@ -79,16 +81,16 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
   });
 
   app.post('/projects/:projectId/policy/pilot-source-intakes', {
-    bodyLimit: encodedLimit + 512,
+    bodyLimit: encodedLimit + 8192,
     config: { access: ['ADMIN'], delegatedPilot: 'POST /projects/:projectId/policy/pilot-source-intakes' },
-    schema: { tags: ['policy'], params, body },
+    schema: { tags: ['policy'], params, body: body.extend({ california_excerpt: CaliforniaPilotExcerpt.optional() }) },
   }, async (req, reply) => {
     const unmatched = () => new AppError(409, 'POLICY_SOURCE_INTAKE_MISMATCH', 'The document did not match the pinned source bytes, format or readback.');
     const pilot = req.pilotGrant;
     if (!pilot) throw refused();
     const actor = req.actor!;
     const { projectId } = req.params;
-    const { intake_sha256, file_base64 } = req.body;
+    const { intake_sha256, file_base64, california_excerpt } = req.body;
     const scope = async (tx: Db | Tx) => {
       const { release, pin } = await reviewScope(tx, actor, pilot, projectId);
       const source = pin.policy_source_intakes?.find((item) => jcsSha256(item) === intake_sha256);
@@ -101,15 +103,29 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
     if (bytes.toString('base64') !== file_base64 || digest(bytes) !== source.raw_sha256) throw unmatched();
     const provenance = delegatedApprovalProof(pilot.proof, POLICY_SOURCE_INTAKE_SCOPE);
     const authority = source.public_authority;
+    let excerptRead: ReadPolicyDocument | undefined;
+    let source_capture: object | undefined;
+    if (authority?.section === A203_CA_CUTMA || california_excerpt) {
+      if (!california_excerpt || !pilotCaliforniaExcerptMatches(authority?.section, source, release.templateKey, california_excerpt)) throw unmatched();
+      const normalizedBytes = Buffer.from(california_excerpt.text_base64, 'base64');
+      const text = normalizedBytes.toString('utf8');
+      if (normalizedBytes.toString('base64') !== california_excerpt.text_base64 || textSha256(text) !== source.text_sha256) throw unmatched();
+      const { first_page, last_page, publisher_pages } = california_excerpt;
+      source_capture = { method: 'verified_poppler_excerpt', publisher_pages, first_page, last_page };
+      excerptRead = { text, pages: [], pageCount: publisher_pages, pageCountMethod: 'pdf_pages', locatorGranularity: 'section',
+        format: 'pdf', mediaType: 'application/pdf' };
+    }
     const libraryKind = authority ? 'official_text' : 'bank_policy';
     const evidence = {
       project_id: projectId, bundle_sha256: release.bundleSha256, family: release.templateKey, intake_sha256,
       raw_sha256: source.raw_sha256, text_sha256: source.text_sha256, source_class: source.source_class,
       approval_provenance: provenance,
       ...(authority ? { public_authority: authority } : {}),
+      ...(source_capture ? { source_capture } : {}),
     };
     await runCommandPrepared(db, req, reply, async () => {
-      const read = await readPolicyDocument(bytes, source.file_name, deps.maxPages);
+      const maxPages = pilotSourcePageLimit(authority?.section, source, release.templateKey, deps.maxPages);
+      const read = excerptRead ?? await readPolicyDocument(bytes, source.file_name, maxPages);
       if (read.format !== source.format || textSha256(read.text) !== source.text_sha256) throw unmatched();
       return read;
     }, async ({ tx, audit }, read) => {

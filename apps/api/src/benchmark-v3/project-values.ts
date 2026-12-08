@@ -157,9 +157,10 @@ export async function requirePublishedScopeValues(db: Db | Tx, row: {
       project_values: z.object({ revision: z.number().int().positive(), sha256: Hash }).optional(),
     })).optional(),
   }).safeParse(publication?.after).data;
-  const pinned = recorded?.public_defaults?.find((source) => source.owner_gap_ref === 'PIL-FR-01');
-  if ((publication && !recorded) || (pinned && (pinned.project_values?.revision !== row.revision || pinned.project_values.sha256 !== row.sha256))) {
-    throw new AppError(409, 'PILOT_PROJECT_SCOPE_MISMATCH', 'The approved Values must match the exact scope used to issue the UC2 policy.');
+  const scoped = recorded?.public_defaults?.filter((source) => source.project_values || source.owner_gap_ref === 'PIL-FR-01');
+  if ((publication && !recorded) || scoped?.some(({ project_values }) =>
+    project_values?.revision !== row.revision || project_values.sha256 !== row.sha256)) {
+    throw new AppError(409, 'PILOT_PROJECT_SCOPE_MISMATCH', 'The approved Values must match the exact scope used to issue the policy.');
   }
 }
 

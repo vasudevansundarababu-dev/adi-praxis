@@ -82,7 +82,7 @@ export const policyProposalRoutes: FastifyPluginAsyncZod<{ db: Db; config: Confi
   app.get('/projects/:projectId/policy/proposals/:proposalId/text', { config: { access: REVIEWERS }, schema: { tags: ['policy'], params: ProposalParams } }, async (req) => {
     await proposalAccess(db, req.actor!, req.params.projectId);
     const p = await loadProposal(db, req.params.projectId, req.params.proposalId);
-    if (!p.textStorageKey) throw notFound('Praxis could not read text from this file; open the original.');
+    if (!p.textStorageKey) throw notFound('ADI Forge could not read text from this file; open the original.');
     return JSON.parse((await storage.get(p.textStorageKey)).toString('utf8')) as { text: string; pages: string[] };
   });
 

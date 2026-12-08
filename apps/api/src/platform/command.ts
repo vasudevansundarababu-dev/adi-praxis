@@ -107,10 +107,20 @@ export async function runStaffOrServiceCommand<T>(
   reply: FastifyReply,
   handler: (ctx: CommandContext<Actor | ApiClientActor>) => Promise<CommandResult<T>>,
 ): Promise<void> {
-  if (req.actor) return execute<Actor | ApiClientActor, T>(db, req, reply, { actor: req.actor, actorId: req.actor.userId, actorType: 'USER', clientId: req.actor.clientId }, handler);
+  return runStaffOrServiceCommandPrepared(db, req, reply, undefined, handler);
+}
+
+export async function runStaffOrServiceCommandPrepared<P, T>(
+  db: Db,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  prepare: ((actor: Actor | ApiClientActor) => Promise<P>) | undefined,
+  handler: (ctx: CommandContext<Actor | ApiClientActor>, prepared: P) => Promise<CommandResult<T>>,
+): Promise<void> {
+  if (req.actor) return execute(db, req, reply, { actor: req.actor, actorId: req.actor.userId, actorType: 'USER', clientId: req.actor.clientId }, handler, prepare);
   const c = req.apiClient;
   if (!c) throw unauthorized();
-  return execute<Actor | ApiClientActor, T>(db, req, reply, { actor: c, actorId: `service:${c.apiClientId}`, actorType: 'SERVICE', clientId: c.clientId }, handler);
+  return execute(db, req, reply, { actor: c, actorId: `service:${c.apiClientId}`, actorType: 'SERVICE', clientId: c.clientId }, handler, prepare);
 }
 
 /**

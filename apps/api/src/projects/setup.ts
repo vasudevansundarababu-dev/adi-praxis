@@ -20,6 +20,7 @@ import {
 } from '@praxis/shared';
 import { templateEnvironmentKey } from '../anvil/coverage-client';
 import type { Db, Tx } from '../db';
+import { publishedLibrary } from '../policy/library-publication';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
 
 /**
@@ -134,7 +135,7 @@ export async function setupState(db: Db | Tx, clientId: string, project: { id: s
   if (!pf) return { model: 'v1' as const };
   const { form, template } = pf;
   const [latestRev, sopDocs, approvals, profiles, contents] = await Promise.all([
-    db.policyLibraryExport.findFirst({ where: { clientId, projectId: project.id }, orderBy: { revision: 'desc' } }),
+    db.policyLibraryExport.findFirst({ where: { ...publishedLibrary, clientId, projectId: project.id }, orderBy: { revision: 'desc' } }),
     db.policyDocument.findMany({ where: { clientId, projectId: project.id, libraryKind: 'sop', archivedAt: null }, orderBy: { sopId: 'asc' }, include: { versions: { orderBy: { version: 'desc' }, select: { id: true, version: true } } } }),
     db.projectContentApproval.findMany({ where: { clientId, projectId: project.id }, select: { contentType: true, contentId: true } }),
     db.projectProfile.findMany({ where: { clientId, projectId: project.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }], select: { id: true, profileKey: true, version: true, body: true } }),

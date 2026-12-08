@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db';
-import { notFound } from '../lib/errors';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { AppError, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { moveToSuccessor, templateMoveState } from '../projects/template-move';
 
@@ -16,6 +17,7 @@ export const templateMoveRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app,
       include: { template: true },
     });
     if (!p) throw notFound('Project not found');
+    if (isStudioTemplateV3(p.template)) throw new AppError(409, 'USE_PROJECT_REBIND', 'Choose the exact qualified Studio bundle in Setup.');
     return p;
   };
 

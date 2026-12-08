@@ -6,13 +6,13 @@ import { BRAND, PRODUCT_NAME } from '../../theme/tokens';
  * 3.3). `tone` "dark" sits on the navy header and sign-in page; "light" on white (PDFs, emails). `mark` is the shield
  * image, passed by each app (Next's Image is app-specific). `stacked` is the centred sign-in form.
  */
-export function BrandLockup({ mark, product = PRODUCT_NAME, tone = 'dark', stacked = false }: { mark: ReactNode; product?: string; tone?: 'dark' | 'light'; stacked?: boolean }) {
+export function BrandLockup({ mark, product = PRODUCT_NAME, tone = 'dark', stacked = false, shortFamilyName = false }: { mark: ReactNode; product?: string; tone?: 'dark' | 'light'; stacked?: boolean; shortFamilyName?: boolean }) {
   const dark = tone === 'dark';
   const word = { fontFamily: 'var(--font-display)', fontWeight: 700, textTransform: 'uppercase' as const, letterSpacing: '-0.01em' };
   const name = (
     <span style={word}>
-      <span style={{ color: dark ? '#ffffff' : BRAND.navy }}>ADI LABS</span>
-      <span style={{ color: dark ? BRAND.purpleLight : BRAND.purple }}>-FORGE</span>
+      <span style={{ color: dark ? '#ffffff' : BRAND.navy }}>{shortFamilyName ? 'ADI' : 'ADI LABS'}</span>
+      <span style={{ color: dark ? BRAND.purpleLight : BRAND.purple }}>{shortFamilyName ? ' Forge' : '-FORGE'}</span>
     </span>
   );
   const productText = (
@@ -27,7 +27,7 @@ export function BrandLockup({ mark, product = PRODUCT_NAME, tone = 'dark', stack
       </span>
     );
   return (
-    <span className="flex items-center gap-3" aria-label={`ADI Labs Forge ${product}`}>
+    <span className="flex items-center gap-3" aria-label={`${shortFamilyName ? 'ADI Forge' : 'ADI Labs Forge'} ${product}`}>
       {mark}
       <span className="text-base leading-none" aria-hidden="true">
         {name}

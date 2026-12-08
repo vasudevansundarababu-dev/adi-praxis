@@ -62,11 +62,12 @@ export function PolicyTabs({ tabs, initial, param = 'tab', label = 'Policy libra
       requestAnimationFrame(() => el.scrollIntoView({ block: 'start' }));
       return true;
     };
-    const hash = window.location.hash;
+    const { hash, pathname } = window.location;
     if (openFor(hash, true)) {
       // Write the tab to the URL again once the router has settled the first URL.
       timers.push(
         setTimeout(() => {
+          if (window.location.hash !== hash || window.location.pathname !== pathname) return;
           const key = document.getElementById(decodeURIComponent(hash.slice(1)))?.closest<HTMLElement>('[data-tab-panel]')?.dataset.tabPanel;
           if (key && new URLSearchParams(window.location.search).get(param) !== key) select(key, { replace: true, keepHash: true });
         }, 400),

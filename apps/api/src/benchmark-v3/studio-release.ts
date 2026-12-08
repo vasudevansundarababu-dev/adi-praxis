@@ -1,6 +1,7 @@
 import type { StudioTemplateRelease, Template } from '@prisma/client';
 import type { StudioReleaseReference } from '@praxis/shared';
 import { z } from 'zod';
+import type { TaskReservationReceipt } from './task-reservation-contract';
 import { jcsSha256 } from '../anvil/jcs';
 import type { StudioClient } from '../anvil/studio-client';
 import type { Tx } from '../db';
@@ -29,7 +30,9 @@ export function isStudioReleaseReference(body: Record<string, unknown>) {
   return 'bundle_sha256' in body || 'metric_protocol_ref' in body;
 }
 
-export async function verifyStudioRelease(studio: StudioClient | null, ref: StudioReleaseReference, reviewOnly = false) {
+export async function verifyStudioRelease(
+  studio: StudioClient | null, ref: StudioReleaseReference, reviewOnly = false, reservation?: TaskReservationReceipt,
+) {
   if (!studio) throw new AppError(503, 'STUDIO_NOT_CONNECTED', 'The Studio release could not be fetched.');
   const bundle = await studio.readCompiledBundle(ref.bundle_sha256);
   if (!bundle.ok) throw new AppError(503, 'STUDIO_BUNDLE_UNAVAILABLE', 'The pinned Studio bundle could not be fetched.');
@@ -49,6 +52,18 @@ export async function verifyStudioRelease(studio: StudioClient | null, ref: Stud
   if (!protocolIdentity.success || jcsSha256(protocol.data) !== ref.metric_protocol_ref.sha256 ||
     protocolIdentity.data.studio_evidence_sha256 !== ref.bundle_sha256) {
     throw new AppError(422, 'STUDIO_PROTOCOL_MISMATCH', 'The Studio metric protocol does not match the bundle and protocol pins.');
+  }
+  if (reservation) {
+    const rows = z.object({
+      cases: z.array(z.object({ task_id: z.string().uuid(), revision: z.number().int().positive(), case_id: z.string().min(1) })).min(1),
+    }).safeParse(protocol.data);
+    const template = checked.data.template;
+    if (!rows.success || reservation.studio_template_version_id !== ref.template_version_id ||
+        reservation.template_sha256 !== template.sha256 || reservation.family !== template.key ||
+        new Set(rows.data.cases.map((row) => row.case_id)).size !== rows.data.cases.length ||
+        rows.data.cases.some((row) => row.task_id !== reservation.task_id || row.revision !== reservation.revision)) {
+      throw new AppError(409, 'TASK_RESERVATION_MISMATCH', 'The signed Studio protocol does not match the reserved task and revision.');
+    }
   }
   return checked.data.template;
 }

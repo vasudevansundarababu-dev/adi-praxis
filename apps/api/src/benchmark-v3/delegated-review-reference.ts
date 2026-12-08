@@ -12,6 +12,7 @@ import { readDelegatedTaskEvidence } from './delegated-task-signoff';
 import { verifyDeliveredDataset, verifyReleaseDataset } from './project-dataset-binding';
 import { projectBindingOf } from './project-review-binding';
 import { PROJECT_VALUES_APPROVAL_SCOPE } from './project-values';
+import { verifiedConsumedTaskReservation } from './task-reservation';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const AttachDelegatedReview = z.object({
@@ -115,6 +116,10 @@ export async function buildDelegatedReviewReference(
   if (policy.bytesSha256 !== review.policy_library.sha256 || !verifiedPolicyContent(policy)) throw mismatch();
 
   await verifyDeliveredDataset(db, source.clientId, proof.dataset);
+  const reservationDigest = await verifiedConsumedTaskReservation(
+    db, source.clientId, source.id, release, evidence.taskId, evidence.draftRevision,
+    (task.input as { studio_task_reservation_sha256?: unknown } | null)?.studio_task_reservation_sha256,
+  );
   const actorTask = { title: authored.title, assignment: authored.scenario };
   const body = {
     schema_version: 'adi.forge.delegated-review-reference.v1' as const,
@@ -128,6 +133,7 @@ export async function buildDelegatedReviewReference(
       authored_sha256: review.authored_sha256, coverage_rows_sha256: review.coverage_rows_sha256,
       coverage_rows: authored.coverage, procedure_sha256: procedure.sha256, coverage_attestation_sha256: coverage.sha256,
       approval_provenance: procedure.approval_provenance,
+      ...(reservationDigest ? { task_reservation_sha256: reservationDigest } : {}),
     },
     values: { ...review.values, approval_provenance: valuesProvenance },
     policy_library: review.policy_library,

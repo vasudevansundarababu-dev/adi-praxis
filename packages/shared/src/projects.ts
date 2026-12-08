@@ -147,7 +147,7 @@ const StudioProjectCreateFields = ProjectFields.omit({ templateId: true }).exten
 });
 
 export const CreateProjectRequest = z.union([
-  StudioProjectCreateFields.extend({ review_only: StudioReviewOnlyBinding }).strict(),
+  StudioProjectCreateFields.extend({ review_only: StudioReviewOnlyBinding.extend({ task_reservation_sha256: StudioProjectHash.optional() }).strict() }).strict(),
   StudioProjectCreateFields.extend({ template: StudioProjectPin }).strict(),
   StudioProjectCreateFields.merge(StudioProjectPinFields).strict(),
   ProjectFields.extend({ testOnly: z.boolean().optional() }),

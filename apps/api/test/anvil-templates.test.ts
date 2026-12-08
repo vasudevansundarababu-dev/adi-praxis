@@ -100,6 +100,127 @@ describe('Praxis template API for Anvil', () => {
     return { ref, template };
   }
 
+  it('A200 REQ-I5 reserves once before compilation and consumes the exact native task on review-only setup', async () => {
+    const { ref, template } = releaseFixture(undefined, 9, 'aml-uc1');
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Scoped reservation fixture' } });
+    await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    const owner = await db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } });
+    const delegate = await createUser(clientId, ['ADMIN']);
+    await db.user.update({ where: { id: delegate.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
+    const reservation = {
+      family: 'aml-uc1', studio_template_version_id: ref.template_version_id,
+      template_sha256: template.sha256, sme_user_id: sme.id,
+    };
+    const projectId = randomUUID();
+    const make = (targets: object[]) => buildApp({
+      config: testConfig({
+        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({
+          grant_id: 'A-116', tenant_id: clientId, actor_id: delegate.id, owner_id: owner.id,
+          operations: ['POST /projects'], targets, task_reservations: [reservation],
+        }),
+        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      outboundFetch: async (url) => {
+        const body = studio.get(new URL(url).pathname);
+        return { status: body ? 200 : 404, text: async () => JSON.stringify(body ?? {}) };
+      },
+    });
+    const reserve = await make([]);
+    let consume: FastifyInstance | undefined;
+    try {
+      const cookie = await login(reserve, delegate.email);
+      const post = (server: FastifyInstance, payload: object, headers = idem()) => server.inject({
+        method: 'POST', url: '/api/v1/projects', headers: { cookie, ...headers }, payload,
+      });
+      const body = { task_reservation: reservation };
+      const key = idem();
+      const created = await post(reserve, body, key);
+      expect(created.statusCode, created.body).toBe(201);
+      const saved = created.json();
+      expect(saved.reservation).toMatchObject({
+        schema_version: 'adi.forge.task-reservation.v1', family: 'aml-uc1',
+        studio_template_version_id: ref.template_version_id, template_sha256: template.sha256,
+        logical_alias: 'ordinary-aml-uc1', revision: 1,
+      });
+      expect(saved.sha256).toBe(jcsSha256(saved.reservation));
+      expect((await post(reserve, body, key)).json()).toEqual(saved);
+      const changedBody = { task_reservation: { ...reservation, template_sha256: '0'.repeat(64) } };
+      expect((await post(reserve, changedBody, key)).statusCode).toBe(403);
+      const repeat = await post(reserve, body);
+      expect(repeat.statusCode, repeat.body).toBe(200);
+      expect(repeat.json()).toEqual(saved);
+      expect((await post(reserve, { task_reservation: { ...reservation, sme_user_id: randomUUID() } })).statusCode).toBe(403);
+      const pulled = await app.inject({
+        method: 'GET', url: `/api/v1/integrations/studio/task-reservations/${saved.sha256}`,
+        headers: { authorization: `Bearer ${anvilKey}` },
+      });
+      expect(pulled.statusCode, pulled.body).toBe(200);
+      expect(pulled.headers['x-adi-content-sha256']).toBe(saved.sha256);
+      expect(pulled.json()).toEqual(saved.reservation);
+      expect(await db.taskInstance.findUnique({ where: { id: saved.reservation.task_id } })).toBeNull();
+
+      const protocol = (task_id: string, revision: number) => ({
+        schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: ref.bundle_sha256,
+        cases: Array.from({ length: 16 }, (_, index) => ({ task_id, revision, case_id: `case-${index}` })),
+      });
+      const verifyWith = (p: object) => {
+        const metric_protocol_ref = { sha256: jcsSha256(p) };
+        const path = `/api/v1/compiled-bundles/${ref.bundle_sha256}`;
+        studio.set(path, { ...studio.get(path), metric_protocol_ref });
+        studio.set(`/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, p);
+        return { name: 'A200 exact scope', review_only: {
+          ...ref, metric_protocol_ref, sme_user_ids: [sme.id], reason: 'Scoped fixture',
+          task_reservation_sha256: saved.sha256,
+        } };
+      };
+      consume = await make([{ project_id: projectId, family: 'aml-uc1', stage: 'review_only',
+        bundle_sha256: ref.bundle_sha256, sme_user_ids: [sme.id], task_reservation_sha256: saved.sha256 }]);
+      for (const wrong of [protocol(saved.reservation.task_id, 2), protocol('ordinary-aml-uc1', 1)]) {
+        expect((await post(consume, verifyWith(wrong))).statusCode).toBe(409);
+      }
+      const exact = verifyWith(protocol(saved.reservation.task_id, 1));
+      expect((await post(consume, { ...exact, review_only: { ...exact.review_only, bundle_sha256: 'b'.repeat(64) } })).statusCode).toBe(403);
+      const completed = await post(consume, exact);
+      expect(completed.statusCode, completed.body).toBe(201);
+      expect(completed.json().id).toBe(projectId);
+      expect(await db.taskInstance.findUniqueOrThrow({ where: { id: saved.reservation.task_id } })).toMatchObject({
+        projectId, revision: 0, input: { studio_task_reservation_sha256: saved.sha256 },
+      });
+      expect((await post(consume, exact)).statusCode).toBe(409);
+      const anotherProject = randomUUID();
+      const other = await make([{ project_id: anotherProject, family: 'aml-uc1', stage: 'review_only',
+        bundle_sha256: ref.bundle_sha256, sme_user_ids: [sme.id], task_reservation_sha256: saved.sha256 }]);
+      try {
+        const refused = await post(other, { ...exact, name: 'A200 duplicated target' });
+        expect(refused.statusCode, refused.body).toBe(409);
+        expect(refused.json().error).toBe('TASK_RESERVATION_MISMATCH');
+        expect(await db.project.findUnique({ where: { id: anotherProject } })).toBeNull();
+      } finally {
+        await other.close();
+      }
+      const { verifiedConsumedTaskReservation } = await import('../src/benchmark-v3/task-reservation');
+      const verifiedRelease = {
+        templateKey: template.key, studioTemplateVersionId: ref.template_version_id,
+        templateSha256: template.sha256, bundleSha256: ref.bundle_sha256,
+      };
+      const taskId = saved.reservation.task_id;
+      await expect(verifiedConsumedTaskReservation(db, clientId, projectId, verifiedRelease, taskId, 1, saved.sha256))
+        .resolves.toBe(saved.sha256);
+      await expect(verifiedConsumedTaskReservation(db, clientId, projectId, verifiedRelease, taskId, 2, saved.sha256))
+        .rejects.toThrow('The task reservation does not match');
+      await expect(verifiedConsumedTaskReservation(db, clientId, projectId, verifiedRelease, taskId, 1, undefined))
+        .rejects.toThrow('The task reservation does not match');
+      const events = await db.auditEvent.findMany({ where: { clientId, entityType: 'TaskReservation' } });
+      expect(events.filter(({ action }) => action === 'benchmark.task_reserved')).toHaveLength(1);
+      expect(events.filter(({ action }) => action === 'benchmark.task_reservation_consumed')).toHaveLength(1);
+    } finally {
+      await reserve.close();
+      await consume?.close();
+    }
+  });
+
   it('REQ-I2 REQ-I5 registers a read-only Studio template and qualifies its exact hash', async () => {
     const { ref, template } = releaseFixture();
     const once = idem();

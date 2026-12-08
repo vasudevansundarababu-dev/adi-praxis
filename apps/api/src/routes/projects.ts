@@ -37,6 +37,8 @@ import { projectValuesStatus, type ProjectValuesVersion } from '../benchmark-v3/
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { ensureStudioReleasePin, verifyStudioRelease } from '../benchmark-v3/studio-release';
 import { bindingView, recordReviewOnlyBinding } from '../benchmark-v3/project-review-binding';
+import { consumeTaskReservation, prepareTaskReservation, requirePilotTaskReservation, reservePilotTask } from '../benchmark-v3/task-reservation';
+import { TaskReservationRequest, TaskReservationResult } from '../benchmark-v3/task-reservation-contract';
 import type { StudioClient } from '../anvil/studio-client';
 import { anvilReadiness } from './anvil-templates';
 
@@ -270,13 +272,31 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
 
   app.post(
     '/projects',
-    { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
+    { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: {
+      tags: ['projects'], body: z.union([z.object({ task_reservation: TaskReservationRequest }).strict(), CreateProjectRequest]),
+      response: { 200: TaskReservationResult, 201: z.union([ProjectDto, TaskReservationResult]) },
+    } },
     async (req, reply) => {
       const pilot = req.pilotGrant;
       const input = req.body;
+      if ('task_reservation' in input) {
+        if (!pilot) throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'A scoped delegated pilot session is required.');
+        const key = req.headers['idempotency-key'];
+        if (typeof key !== 'string' || !key || key.length > 200) throw badRequest('A single Idempotency-Key header is required.');
+        requirePilotTaskReservation(pilot, input.task_reservation);
+        await runCommand(db, req, reply, (ctx) => reservePilotTask(ctx, pilot, input.task_reservation, key));
+        return reply;
+      }
       const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
       if (pilot && ((!pin && !('review_only' in input)) || input.testOnly)) {
         throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose an exact ordinary pilot project or its pre-release review.');
+      }
+      if ('review_only' in input) {
+        const { bundle_sha256, task_reservation_sha256 } = input.review_only;
+        const target = pilot?.config.targets.find((row) => row.stage === 'review_only' && row.bundle_sha256 === bundle_sha256);
+        if (task_reservation_sha256 !== target?.task_reservation_sha256) {
+          throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose the exact task reservation for this pilot target.');
+        }
       }
       const benchmarkOnly = !!pilot && !!pin;
       if (benchmarkOnly && (input.jobDescriptionId || input.jdGenerated || input.startDate || input.endDate ||
@@ -290,11 +310,18 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           return null;
         }
         if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
-        const { template_version_id, bundle_sha256, metric_protocol_ref, sme_user_ids } = input.review_only;
-        const identity = await verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+        const { template_version_id, bundle_sha256, metric_protocol_ref, sme_user_ids, task_reservation_sha256 } = input.review_only;
+        const reservation = pilot && task_reservation_sha256
+          ? await prepareTaskReservation(db, actor.clientId, actor.userId, pilot, task_reservation_sha256, sme_user_ids)
+          : undefined;
+        const identity = await verifyStudioRelease(
+          studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true, reservation,
+        );
         if (pilot) delegatedPilotProjectReservation(pilot.config, { family: identity.key, bundleSha256: bundle_sha256, stage: 'review_only', smeUserIds: sme_user_ids });
-        return identity;
-      }, async ({ tx, actor, audit }, identity) => {
+        return { identity, reservation };
+      }, async (ctx, prepared) => {
+        const { tx, actor, audit } = ctx;
+        const identity = prepared?.identity;
         if ('client' in input && input.client && input.client !== actor.clientId) {
           const client = await tx.client.findUniqueOrThrow({ where: { id: actor.clientId }, select: { name: true } });
           if (input.client !== client.name) throw notFound('Project client not found');
@@ -316,17 +343,17 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           }
         }
         const t = 'templateId' in input ? await offerableTemplate(tx, input.templateId, actor.clientId) : release!.template;
-        await assertUniqueName(tx, actor.clientId, req.body.name);
-        await assertJd(tx, req.body.jobDescriptionId, actor.clientId);
-        const taskMode = req.body.taskMode ?? (t.taskModes.includes('AUTHORING') ? 'AUTHORING' : t.taskModes[0]!);
-        const authoringExperience = req.body.authoringExperience ?? (release ? 'CLASSIC' : undefined);
+        await assertUniqueName(tx, actor.clientId, input.name);
+        await assertJd(tx, input.jobDescriptionId, actor.clientId);
+        const taskMode = input.taskMode ?? (t.taskModes.includes('AUTHORING') ? 'AUTHORING' : t.taskModes[0]!);
+        const authoringExperience = input.authoringExperience ?? (release ? 'CLASSIC' : undefined);
         if (taskMode === 'AUTHORING' && !authoringExperience) throw new AppError(400, 'AUTHORING_EXPERIENCE_REQUIRED', 'Choose Classic, Chatbot or Both before creating an authoring project.');
-        assertReviewRouteEnabled(req.body.reviewRoute);
+        assertReviewRouteEnabled(input.reviewRoute);
         if (!t.taskModes.includes(taskMode)) throw badRequest(`This template does not allow ${taskMode.toLowerCase()} projects`);
 
         // D1: a case-selector template makes one task per value; the target can't be higher than that.
         const cases = caseSelectorOf(t.caseSelector);
-        assertTargetWithinCases(cases, req.body.distinctTarget);
+        assertTargetWithinCases(cases, input.distinctTarget);
         // Defaults come from the template; the PM's values override them.
         const created = await tx.project.create({
           data: {
@@ -336,8 +363,8 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
             tptMinutes: t.defaultTptMinutes,
             jobDescriptionId: t.defaultJdId,
             // New projects generate their JDs from the template unless the PM picks one.
-            jdGenerated: req.body.jdGenerated ?? !req.body.jobDescriptionId,
-            ...(scalarData(req.body) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
+            jdGenerated: input.jdGenerated ?? !input.jobDescriptionId,
+            ...(scalarData(input) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
             ...(reservedId ? { id: reservedId } : {}),
             ...(provenance ? { delegatedApprovalProvenance: provenance } : {}),
             ...(benchmarkOnly ? {
@@ -350,13 +377,23 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
             ownerId: actor.userId,
             templateId: t.id,
             templateVersion: t.version,
-            name: req.body.name,
+            name: input.name,
             // D-161: chosen once, here. An edit may resend it but never change it.
-            testOnly: req.body.testOnly ?? false,
+            testOnly: input.testOnly ?? false,
           },
         });
-        if (pending && 'review_only' in input) await recordReviewOnlyBinding(tx, actor, created, pending.release, input.review_only, audit);
-        if (req.body.demographicFilters?.length) await replaceFilters(tx, created, req.body.demographicFilters);
+        if (pending && 'review_only' in input) {
+          const reservation = prepared?.reservation;
+          const digest = input.review_only.task_reservation_sha256;
+          if (pilot && reservation && digest) {
+            await consumeTaskReservation(ctx, pilot.proof, digest, reservation, created.id, pending.release);
+          }
+          await recordReviewOnlyBinding(tx, actor, created, pending.release, {
+            ...input.review_only,
+            ...(reservation && digest ? { reserved_task: { id: reservation.task_id, reservation_sha256: digest } } : {}),
+          }, audit);
+        }
+        if (input.demographicFilters?.length) await replaceFilters(tx, created, input.demographicFilters);
         if (!benchmarkOnly) await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);

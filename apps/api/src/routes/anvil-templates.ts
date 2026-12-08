@@ -1,5 +1,6 @@
 import { StudioReleaseReference, anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
 import type { Prisma, StudioTemplateRelease, Template, TemplateQualification } from '@prisma/client';
+import { readTaskReservation } from '../benchmark-v3/task-reservation';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiClientActor } from '../auth/actor';
@@ -16,7 +17,7 @@ import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
 import { toTemplateDto } from './templates';
-import { jcsSha256 } from '../anvil/jcs';
+import { jcs, jcsSha256 } from '../anvil/jcs';
 import { checkJointProposal, EXECUTION_SCHEMAS, isJointProposal, JOINT_KEYS, JOINT_TEMPLATE_SPEC, jointHashes, jointTemplateSpec, jointToolIds, type StoredJointParts } from '../anvil/joint-template';
 
 /**
@@ -244,6 +245,15 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     if (!req.apiClient) throw new AppError(401, 'UNAUTHENTICATED', 'An Anvil API key is required.');
     return req.apiClient;
   };
+
+  app.get('/integrations/studio/task-reservations/:sha256', {
+    config: { access: ANVIL }, schema: { tags: ['anvil'], params: z.object({ sha256: Hash }) },
+  }, async (req, reply) => {
+    const c = client(req);
+    const reservation = await readTaskReservation(db, c.clientId, req.params.sha256);
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', req.params.sha256)
+      .type('application/json').send(jcs(reservation));
+  });
 
   app.get('/integrations/anvil/templates/contracts', { config: { access: ANVIL }, schema: { tags: ['anvil'] } }, async (req) =>
     envelope(req.id, {

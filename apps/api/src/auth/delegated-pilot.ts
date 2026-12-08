@@ -6,6 +6,7 @@ import { K1_PILOT_WORKBOOK } from '../policy/k1-pilot-workbook';
 import { AppError } from '../lib/errors';
 import { PilotPolicyPublication, PilotPolicySourceIntake, pilotPublicSourceAllowsFamily } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
+import { TaskReservationRequest } from '../benchmark-v3/task-reservation-contract';
 
 const ACCOUNT = 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)';
 const GRANT_ID = 'A-116';
@@ -45,6 +46,7 @@ const Target = z.object({
   sme_user_ids: z.array(z.string().uuid()).min(1).max(50).optional(),
   values_import_sha256: Hash.optional(),
   task_draft_sha256: Hash.optional(),
+  task_reservation_sha256: Hash.optional(),
   policy_publication: PilotPolicyPublication.optional(),
   policy_source_intakes: z.array(PilotPolicySourceIntake).min(1).max(20).optional(),
   policy_workbook_sha256: z.literal(K1_PILOT_WORKBOOK.raw_sha256).optional(),
@@ -54,8 +56,9 @@ const Target = z.object({
     revision: z.number().int().positive(),
     export_sha256: Hash,
   }).strict().optional(),
-}).strict().refine(({ stage, sme_user_ids, family, policy_workbook_sha256, policy_source_intakes: sources }) => {
+}).strict().refine(({ stage, sme_user_ids, family, task_reservation_sha256, policy_workbook_sha256, policy_source_intakes: sources }) => {
   if ((stage === 'review_only') !== Boolean(sme_user_ids)) return false;
+  if (task_reservation_sha256 && (stage !== 'review_only' || sme_user_ids?.length !== 1)) return false;
   if (policy_workbook_sha256 && (stage !== 'review_only' || family !== 'kyc-k1')) return false;
   if (!sources) return true;
   return stage === 'review_only' && new Set(sources.map((source) => source.raw_sha256)).size === sources.length &&
@@ -74,8 +77,14 @@ const Grant = z.object({
   tenant_id: z.string().uuid(),
   grant_id: z.literal(GRANT_ID),
   operations: z.array(Operation).min(1).max(Operation.options.length),
-  targets: z.array(Target).min(1).max(16),
+  targets: z.array(Target).max(16),
+  task_reservations: z.array(TaskReservationRequest).min(1).max(6).optional(),
 }).strict().refine((grant) => {
+  const reservations = grant.task_reservations ?? [];
+  if (!grant.targets.length && !reservations.length) return false;
+  if (reservations.length && (!grant.operations.includes('POST /projects') ||
+      new Set(reservations.map((pin) => pin.family)).size !== reservations.length ||
+      new Set(reservations.map((pin) => pin.studio_template_version_id)).size !== reservations.length)) return false;
   if (new Set(grant.operations).size !== grant.operations.length || grant.actor_id === grant.owner_id || new Set(grant.targets.map((target) => target.project_id)).size !== grant.targets.length) return false;
   for (const family of Family.options) {
     const targets = grant.targets.filter((target) => target.family === family);

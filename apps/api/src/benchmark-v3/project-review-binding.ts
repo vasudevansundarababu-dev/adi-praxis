@@ -22,7 +22,7 @@ export async function recordReviewOnlyBinding(
   actor: Actor,
   project: Pick<Project, 'id' | 'clientId' | 'templateId'>,
   pin: StudioTemplateRelease,
-  scope: { sme_user_ids: string[]; reason: string },
+  scope: { sme_user_ids: string[]; reason: string; reserved_task?: { id: string; reservation_sha256: string } },
   audit: (input: AuditInput) => Promise<void>,
 ) {
   if (!actor.roles.includes('ADMIN')) throw forbidden('Only an Admin can approve SME scope for review-only setup.');
@@ -46,8 +46,12 @@ export async function recordReviewOnlyBinding(
   const now = new Date();
   await tx.taskInstance.createMany({
     data: candidates.filter((candidate) => !assigned.has(candidate.id)).map((candidate) => ({
+      ...(scope.reserved_task ? { id: scope.reserved_task.id } : {}),
       clientId: project.clientId, projectId: project.id, taskType: 'AUTHORING', assignedToId: candidate.id,
-      assignedAt: now, status: 'ASSIGNED', input: { studio_review_bundle_sha256: pin.bundleSha256, studio_review_binding_id: event.id },
+      assignedAt: now, status: 'ASSIGNED', input: {
+        studio_review_bundle_sha256: pin.bundleSha256, studio_review_binding_id: event.id,
+        ...(scope.reserved_task ? { studio_task_reservation_sha256: scope.reserved_task.reservation_sha256 } : {}),
+      },
     })),
   });
   await audit({

@@ -36,7 +36,17 @@ export const isoJurisdiction = (j: string | null | undefined) => {
 /** Reads a document version's text (from storage), for C1 `source_text`. */
 export type LoadText = (dv: { textStorageKey: string }) => Promise<{ text: string }>;
 
-export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectId: string, deps: { loadText?: LoadText } = {}) {
+type FixtureDraft = { versionId: string; contentHash: string; sourceSha256: string };
+type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; simulationEpoch?: string; rules: Map<string, FixtureDraft> };
+
+export async function buildPolicyLibrary(
+  tx: Db | Tx, clientId: string, projectId: string, deps: {
+    loadText?: LoadText;
+    fixtureReview?: FixtureReview;
+    qualifyingDocumentVersionIds?: ReadonlySet<string>;
+    pinnedSourceText?: ReadonlyMap<string, string>;
+  } = {},
+) {
   const texts = new Map<string, Promise<string | null>>();
   const docText = (dv: { id: string; textStorageKey: string }) => {
     if (!deps.loadText) return Promise.resolve(null);
@@ -54,8 +64,23 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
 
   type Version = (typeof rules)[number]['versions'][number];
   const included: { rule: (typeof rules)[number]; chain: Version[] }[] = [];
+  const fixture = deps.fixtureReview;
+  if (fixture) for (const key of fixture.rules.keys()) {
+    if (!rules.some((rule) => rule.ruleKey === key)) problems.push(`${key}: no rule found for the exact fixture draft.`);
+  }
   for (const rule of rules) {
     const latest = rule.versions.at(-1);
+    if (fixture) {
+      const pin = fixture.rules.get(rule.ruleKey);
+      if (!pin) continue;
+      if (!latest || latest.state !== 'DRAFT' || latest.id !== pin.versionId || latest.contentHash !== pin.contentHash ||
+        !latest.citations.some((citation) => citation.documentVersion.sha256 === pin.sourceSha256 && citation.role === 'supports' && citation.resolution === 'RESOLVED')) {
+        problems.push(`${rule.ruleKey}: exact latest sourced draft version required for fixture review.`);
+        continue;
+      }
+      included.push({ rule, chain: [{ ...latest, reviewedById: fixture.approver, reviewedAt: fixture.at }] });
+      continue;
+    }
     if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) continue;
     const chain: Version[] = [];
     for (const v of rule.versions.filter((x) => x.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== v.contentHash) chain.push(v);
@@ -103,6 +128,12 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       if (vb && vb.kind !== 'document_quote' && !vb.by) problems.push(`${at}: approved without a recorded approver, so its expert backing can't be stated.`);
       if (!src) problems.push(`${at}: no source document (add a quote, or choose the document it comes from).`);
       else documents.set(`${src.documentVersion.documentId}@${src.documentVersion.version}`, src.documentVersion);
+      for (const citation of v.citations) {
+        const dv = citation.documentVersion;
+        if (citation.role === 'qualifies' && citation.resolution === 'RESOLVED' && deps.qualifyingDocumentVersionIds?.has(dv.id)) {
+          documents.set(`${dv.documentId}@${dv.version}`, dv);
+        }
+      }
       if (body.condition === undefined) problems.push(`${at}: the condition is not set (set one, or null for "always within its process").`);
       else for (const p of conditionProblems(body.condition, checkCatalog, `${at} condition`)) problems.push(p);
       let effective: Record<string, unknown>;
@@ -111,7 +142,7 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
         if (i === 0) problems.push(`${at}: the first version must be in force from a date, not scenario-only.`);
       } else {
         // D-090: the rule's own date wins; otherwise its document's (the same inheritance as the review queue).
-        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations));
+        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations) || fixture?.simulationEpoch);
         if (!from) problems.push(`${at}: no date it is in force from (on the rule or its document).`);
         effective = { mode: 'from_date', from: from ?? '' };
       }
@@ -120,8 +151,9 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
       const exceptions = body.exceptions.kind === 'listed' ? body.exceptions.items.map((e) => ({ text: e.statement })).filter((e) => e.text) : [];
       // C1 source_text (owner, 25 Nov 2026, spec §16): the verbatim passage with its context; which text the environment
       // serves (requirement or source text) is the environment's setting, so both travel.
-      const full = quoted ? await docText(quoted.documentVersion) : null;
-      const sourceText = quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '';
+      const pinned = quoted && deps.pinnedSourceText?.get(quoted.documentVersion.id);
+      const full = quoted && !pinned ? await docText(quoted.documentVersion) : null;
+      const sourceText = pinned || (quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '');
       versions.push({
         version: v.version,
         ...(i > 0 ? { supersedes: chain[i - 1]!.version, ...(meta.change ? { change: meta.change } : {}) } : {}),

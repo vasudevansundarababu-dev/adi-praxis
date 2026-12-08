@@ -1,3 +1,9 @@
+import { StudioValidationReceipt } from '../benchmark-v3/task-draft';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { StudioCoverageApproval } from '../benchmark-v3/approved-task';
+import { prepareV3ProjectExport } from '../benchmark-v3/project-export';
+import { currentRecords } from './benchmark';
+import { jcsSha256 } from '../anvil/jcs';
 import { CoverageDimensions, CoverageQuotas, coverageStatus, effectiveCoverage, type CoverageTags } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -10,7 +16,7 @@ import { runCommand } from '../platform/command';
 import { definitionFor } from '../tasks/definitions';
 import { draftingView } from '../tasks/drafting/service';
 import { documentDraftHistory } from '../tasks/document-draft/service';
-import { CHECKLIST, completionStatus, decideTask, TaskDecisionRequest } from '../tasks/review-service';
+import { CHECKLIST, CHECKLIST_V3, completionStatus, decideTask, TaskDecisionRequest } from '../tasks/review-service';
 import type { StoredChecks } from '../tasks/submission';
 import { EXPERT_TASK_TYPES, templateRef } from '../tasks/task-service';
 import { loadProject } from './projects';
@@ -85,6 +91,7 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
   app.get('/review/tasks/:id', { config: { access: STAGED }, schema: { tags: ['review'], params: IdParams } }, async (req) => {
     const access = await reviewAccess(db, req.actor!, req.params.id);
     const t = access.t;
+    const studioV3 = isStudioTemplateV3(t.project.template);
     const template = await templateRef(db, t.project.templateId);
     const def = definitionFor(template);
     const checks = t.checks as StoredChecks | null;
@@ -96,11 +103,12 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       status: t.status,
       revision: t.revision,
       taskType: t.taskType,
+      ...(studioV3 ? { studioV3: true, studioReceipt: StudioValidationReceipt.safeParse(versions.at(-1)?.checks).data ?? null } : {}),
       definition: def.key,
       project: { id: t.projectId, name: t.project.name, workflow: template.workflowName, verificationCriteria: t.project.template.verificationCriteria, humanGate: t.project.template.humanGate, tptMinutes: t.project.tptMinutes },
       slot: t.slot ? { brief: t.slot.brief, isOpen: t.slot.isOpen, ...(t.slot.coverageTags as object) } : null,
       author: t.assignedTo?.smeUser?.displayName ?? null,
-      input: t.input,
+      input: studioV3 ? {} : t.input,
       output: t.output,
       coverageTags: t.coverageTags,
       coverageDimensions: template.coverageDimensions,
@@ -108,7 +116,7 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       submittedAt: t.submittedAt?.toISOString() ?? null,
       reworkCount: t.reworkCount,
       checks: checks?.results ?? [],
-      exportStatus: shownExportStatus({ workflowName: template.workflowName, profileId: template.profileId }, checks?.export),
+      exportStatus: studioV3 ? null : shownExportStatus({ workflowName: template.workflowName, profileId: template.profileId }, checks?.export),
       flags: t.flags ?? [],
       embeddingModel: checks?.embeddingModel ?? null,
       similar: similar.map((m) => {
@@ -121,10 +129,10 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       reviews: t.reviews.map((r) => ({ decision: r.decision, comments: r.comments, notes: r.notes, rejectReason: r.rejectReason, at: r.createdAt.toISOString(), version: r.submissionVersion, stage: r.stage })),
       // Authoring v2.1 Wave 2: route, stage, stage history (who, decision, version, void), version diff, viewer actions.
       ...(await stageView(db, access)),
-      checklist: CHECKLIST,
+      checklist: studioV3 ? CHECKLIST_V3 : CHECKLIST,
       // M9 "How this task was made": sources (files open via /review/tasks/:id/sources/:sourceId/file), interview, drafts.
       // E-027 §7.1: and each "Author with AI from my document" run, with its times and the SME's marks per tab.
-      drafting: t.taskType === 'AUTHORING' ? { ...(await draftingView(db, t)), documentDrafts: await documentDraftHistory(db, t.id) } : null,
+      drafting: t.taskType === 'AUTHORING' && !studioV3 ? { ...(await draftingView(db, t)), documentDrafts: await documentDraftHistory(db, t.id) } : null,
     };
   });
 
@@ -182,6 +190,44 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       experts: [...perExpert.values()].sort((a, b) => b.accepted - a.accepted),
       updatedAt: new Date().toISOString(),
     };
+    const release = p.template.studioRelease;
+    if (release) {
+      const binding = { projectId: p.id, clientId: p.clientId };
+      const [records, spot, openSpot, lastReceipt] = await Promise.all([
+        currentRecords(db, p.clientId, p.id),
+        db.outcomeBatch.aggregate({
+          where: { ...binding, templateId: p.templateId, mode: 'blind_truth' },
+          _sum: { matchedCount: true, comparedCount: true },
+        }),
+        db.outcomeBatch.count({ where: { ...binding, templateId: p.templateId, mode: 'blind_truth', state: { in: ['open', 'pending_truth'] } } }),
+        db.benchmarkV3ExportReceipt.findFirst({
+          where: { clientId: p.clientId, export: { ...binding, body: { path: ['template', 'bundle_sha256'], equals: release.bundleSha256 } } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], include: { export: { select: { sha256: true, body: true } } },
+        }),
+      ]);
+      const pinned = records.filter((record) => record.templateId === p.templateId);
+      const coverage = await db.benchmarkCoverageApproval.findMany({ where: { clientId: p.clientId, recordId: { in: pinned.map((record) => record.id) } } });
+      const coverageApproved = coverage.filter((row) => StudioCoverageApproval.safeParse(row.content).data?.bundle_sha256 === release.bundleSha256 && jcsSha256(row.content) === row.sha256).length;
+      let awaiting: string | null = null;
+      try {
+        await prepareV3ProjectExport(db, p, records);
+      } catch (error) {
+        if (!(error instanceof AppError) || error.statusCode !== 409) throw error;
+        awaiting = error.message;
+      }
+      const matched = spot._sum.matchedCount ?? 0;
+      const compared = spot._sum.comparedCount ?? 0;
+      const successful = lastReceipt && ['imported', 'unchanged', 'superseding'].includes(lastReceipt.state);
+      const verified = lastReceipt && jcsSha256(lastReceipt.export.body) === lastReceipt.export.sha256;
+      const imported = verified && successful ? (lastReceipt.export.body as { tasks: unknown[] }).tasks.length : 0;
+      return {
+        ...base, coverage: null, benchmark: {
+          authored: everSubmitted.length, approved: pinned.length, coverageApproved, exported: imported,
+          awaiting, openSpot, agreement: { matched, compared, rate: compared ? matched / compared : null },
+          lastReceipt: verified ? { id: lastReceipt.receiptId, exportSha256: lastReceipt.export.sha256, sha256: lastReceipt.sha256, state: lastReceipt.state } : null,
+        },
+      };
+    }
     if (p.taskMode !== 'AUTHORING') return { ...base, coverage: null };
 
     const template = await db.template.findUniqueOrThrow({ where: { id: p.templateId } });

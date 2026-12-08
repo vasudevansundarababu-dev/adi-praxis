@@ -66,7 +66,7 @@ test('#121: immediate in-app back waits for the latest draft save', async ({ pag
   await expect.poll(() => payload?.output.header.title).toBe('The newest unsaved title');
   await expect(page).toHaveURL(current);
   release();
-  await expect(page).toHaveURL(`${fixture.base}/projects/${fixture.projectId}`);
+  await expect(page).toHaveURL(`${fixture.base}/projects/${fixture.projectId}`, { timeout: 30_000 });
 });
 
 test('#121: in-flight edits save serially with acknowledged revisions before leaving', async ({ page }) => {

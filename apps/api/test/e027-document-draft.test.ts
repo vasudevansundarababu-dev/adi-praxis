@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { applyDocItems, AUTHORSHIP_VERSION, ProjectRuleSetContent, profileV2ById, registerProfileV2, taskProblemsV2, type DocFit, type DocItem, type TaskContextV2 } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
@@ -93,7 +93,7 @@ describe('E-027 §7: Author with AI from my document', () => {
   let app: FastifyInstance;
   const google = new MockGoogleVerifier(SECRET);
   const author = new TestAuthor();
-  const jobs: Promise<void>[] = [];
+  const jobs: (() => Promise<void>)[] = [];
   let clientId: string;
   let admin: string;
   let pm: string;
@@ -101,7 +101,7 @@ describe('E-027 §7: Author with AI from my document', () => {
   const post = (cookie: string, url: string, payload: object = {}) => call(app, 'POST', cookie, url, payload);
   const get = (cookie: string, url: string) => call(app, 'GET', cookie, url);
   const settle = async () => {
-    while (jobs.length) await jobs.shift();
+    while (jobs.length) await jobs.shift()!();
   };
 
   beforeAll(async () => {
@@ -117,7 +117,8 @@ describe('E-027 §7: Author with AI from my document', () => {
       embeddings: new HashingEmbeddingProvider(),
       support: new MockSupportAssistant(),
       documentAuthor: author,
-      documentDraftBackground: (job) => void jobs.push(job()),
+      // Tests advance the background runner explicitly after checking the immediate response.
+      documentDraftBackground: (job) => void jobs.push(job),
     });
   });
   beforeEach(async () => {
@@ -132,8 +133,8 @@ describe('E-027 §7: Author with AI from my document', () => {
     pm = await login(app, (await createUser(clientId, ['PM'])).email);
     await setFlow(true);
   });
+  afterEach(settle);
   afterAll(async () => {
-    await settle();
     await app.close();
   });
 
@@ -296,10 +297,13 @@ describe('E-027 §7: Author with AI from my document', () => {
     const up = await upload(sme, taskId, await docxWithText(DOC));
     expect(up.statusCode).toBe(201);
     const first = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });
-    expect(first.statusCode).toBe(202);
+    expect(first.statusCode, first.body).toBe(202);
+    const firstId = first.json().id as string;
+    expect(await db.taskDocumentDraft.findUniqueOrThrow({ where: { id: firstId } })).toMatchObject({ status: 'RUNNING' });
     const second = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });
-    expect(second.statusCode).toBe(409);
-    expect(second.json().error).toBe('DRAFT_IN_PROGRESS');
+    expect(second.statusCode, second.body).toBe(409);
+    expect(second.json()).toMatchObject({ error: 'DRAFT_IN_PROGRESS', details: { runId: firstId } });
+    expect(jobs).toHaveLength(1);
     await settle();
     await db.taskInstance.update({ where: { id: taskId }, data: { status: 'SUBMITTED' } });
     const ro = await post(sme, `/me/tasks/${taskId}/document-drafts`, { sourceIds: [up.json().id] });

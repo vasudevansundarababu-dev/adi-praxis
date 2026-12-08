@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { TrustedPilotEvidenceConfig } from './anvil/pilot-export';
 
 const flag = z.enum(['true', 'false', '1', '0', '']).default('false').transform((v) => v === 'true' || v === '1');
 
@@ -11,6 +10,8 @@ const Env = z.object({
    * sign-in, identity, AI and email), synthetic data only, never real candidates.
    */
   APP_ENV: z.enum(['local', 'staging', 'production', 'demo']).optional(),
+  DELEGATED_PILOT_ACTOR_ENABLED: z.enum(['true', 'false']).default('false'),
+  DELEGATED_PILOT_ACTOR_GRANT: z.string().default(''),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(4000),
@@ -110,10 +111,10 @@ const Env = z.object({
   /** E-021 step 6 (D-153): the other RL Gym workspaces a project may export to, comma-separated slugs (none by default). */
   RLGYM_WORKSPACES: z.string().regex(/^$|^[a-z0-9][a-z0-9-]{0,62}(,[a-z0-9][a-z0-9-]{0,62})*$/, 'RLGYM_WORKSPACES must be RL Gym workspace slugs, comma-separated').default(''),
   RLGYM_FORGE_CLIENT_KEY: z.string().default(''),
-  RLGYM_PILOT_EVIDENCE: TrustedPilotEvidenceConfig,
   /** Studio's API (next-version inbox for SME needs) and Authoring's key for it. Either blank = Studio not connected. */
   STUDIO_API_URL: z.string().regex(/^$|^https:\/\/[^\s]+$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/, 'STUDIO_API_URL must be https (or http on localhost)').default(''),
   STUDIO_INBOX_KEY: z.string().default(''),
+  STUDIO_AUTHORING_TRUTH_KEY: z.string().default(''),
   /** Local Studio only: it trusts service headers. Tenant and actor UUIDs of a Studio service principal. */
   STUDIO_TENANT_ID: z.string().default(''),
   STUDIO_SERVICE_ACTOR_ID: z.string().regex(/^$|^[0-9a-f-]{36}$/i, 'STUDIO_SERVICE_ACTOR_ID must be a UUID').default(''),

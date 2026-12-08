@@ -1,6 +1,6 @@
 import { publicText } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { NextTaskButton } from '@/components/work/next-task';

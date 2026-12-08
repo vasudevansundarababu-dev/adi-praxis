@@ -1,4 +1,4 @@
-import { BLUEPRINT_SECTIONS, HarborBlueprint, sectionProblems, TemplateDirectoryResponse, validSectionCount, type CustomField, type SmeAuthoredTaskDto } from '@praxis/shared';
+import { BLUEPRINT_SECTIONS, HarborBlueprint, sectionProblems, TemplateDirectoryResponse, validSectionCount, type CustomField } from '@praxis/shared';
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { ElicitationAssistant } from '@/components/templates/compiler/assistant';
@@ -10,7 +10,6 @@ import { StageEditor } from '@/components/templates/compiler/stage-editors';
 import { Pipeline } from '@/components/templates/deploy/pipeline';
 import { DirectoryView } from '@/components/templates/directory/directory-view';
 import { McHeader } from '@/components/templates/mc-header';
-import { TaskStore } from '@/components/templates/tasks/task-store';
 import { generateArtifacts } from '@/lib/mc/artifacts';
 import { sampleBlueprintInput } from '@/lib/mc/fixtures';
 import { handleMock, resetMockStore } from '@/lib/mc/mock-backend';
@@ -48,7 +47,7 @@ describe('NFR-10 Screen 1 directory', () => {
       const data = TemplateDirectoryResponse.parse((await handleMock('GET', '/templates/directory', undefined, ctx(roles, source))).body);
       ok(<DirectoryView data={data} />);
     }
-    ok(<McHeader isAdmin active={{ workflowName: 'KYB', version: 2, href: '/templates/x' }} />);
+    ok(<McHeader active={{ workflowName: 'KYB', version: 2, href: '/templates/x' }} />);
   });
 });
 
@@ -81,7 +80,7 @@ describe('NFR-10 Screen 2 Meta-Compiler', () => {
   });
 });
 
-describe('NFR-10 Screen 3 pipeline and task store', () => {
+describe('NFR-10 Screen 3 pipeline', () => {
   const p = project();
   const targets = [{ id: p.id, name: p.name, templateVersion: 1, smes: [{ candidateId: '00000000-0000-4000-8000-0000000000e1', displayName: 'Synthetic SME', email: 'sme@example.test' }] }];
   const models = { items: [{ provider: 'claude' as const, model: 'claude-sonnet-5', label: 'Claude', available: true }], liveAi: true, codegenEnabled: false };
@@ -91,9 +90,4 @@ describe('NFR-10 Screen 3 pipeline and task store', () => {
     ok(<Pipeline templateId="00000000-0000-4000-8000-0000000000aa" models={models} targets={[]} deployments={[]} initialGeneration={null} initialVerification={null} />);
   });
 
-  it('task store', () => {
-    const task = { id: '00000000-0000-4000-8000-00000000a201', externalTaskId: 'TASK-1', title: 'Synthetic', workflowName: 'Launch', templateVersion: 1, projectName: 'P', authoredBy: null, bundleSha256: 'a'.repeat(64), zeroBaselineScore: 0, oracleScore: 1, dataClassification: 'SYNTHETIC', executionMode: 'HERMETIC_MCP', reviewStatus: 'SUBMITTED' } as SmeAuthoredTaskDto;
-    ok(<TaskStore tasks={[task]} />);
-    ok(<TaskStore tasks={[]} />);
-  });
 });

@@ -5,6 +5,7 @@ import { JD_ROLES, JdProfileLine } from './jd-generator';
 
 export const PROJECT_STATUSES = [
   'DRAFT',
+  'ACTIVE',
   'READY_FOR_STAFFING',
   'STAFFING',
   'STAFFED',
@@ -12,6 +13,7 @@ export const PROJECT_STATUSES = [
   'PAUSED',
   'COMPLETED',
   'CANCELLED',
+  'ARCHIVED',
 ] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 
@@ -108,7 +110,48 @@ export const ProjectFields = z.object({
  * D-161: whether a project is a test project is chosen once, when it is created. A test project's exports carry
  * test_only: true, so the RL Gym labels them TEST and never puts them on a leaderboard.
  */
-export const CreateProjectRequest = ProjectFields.extend({ testOnly: z.boolean().optional() });
+const StudioProjectVersion = z.union([z.number().int().positive(), z.string().min(1)]);
+const StudioProjectHash = z.string().regex(/^[0-9a-f]{64}$/);
+export const StudioReleaseReference = z.object({
+  template_version_id: z.string().uuid(),
+  bundle_sha256: StudioProjectHash,
+  metric_protocol_ref: z.object({ sha256: StudioProjectHash }).strict(),
+}).strict();
+export type StudioReleaseReference = z.infer<typeof StudioReleaseReference>;
+
+export const StudioReviewOnlyBinding = StudioReleaseReference.extend({
+  sme_user_ids: z.array(z.string().uuid()).min(1).max(50),
+  reason: z.string().trim().min(1).max(2000),
+}).strict();
+export type StudioReviewOnlyBinding = z.infer<typeof StudioReviewOnlyBinding>;
+
+export const StudioProjectPin = z.object({
+  key: z.string().min(1),
+  version: StudioProjectVersion,
+  bundle_sha256: StudioProjectHash,
+}).strict();
+export type StudioProjectPin = z.infer<typeof StudioProjectPin>;
+
+export const StudioProjectPinFields = z.object({
+  template_key: z.string().min(1),
+  template_version: StudioProjectVersion,
+  bundle_sha256: StudioProjectHash,
+});
+
+export const studioProjectPinFromFields = (body: z.infer<typeof StudioProjectPinFields>): StudioProjectPin =>
+  ({ key: body.template_key, version: body.template_version, bundle_sha256: body.bundle_sha256 });
+
+const StudioProjectCreateFields = ProjectFields.omit({ templateId: true }).extend({
+  testOnly: z.boolean().optional(),
+  client: z.string().trim().min(1).max(200).optional(),
+});
+
+export const CreateProjectRequest = z.union([
+  StudioProjectCreateFields.extend({ review_only: StudioReviewOnlyBinding.extend({ task_reservation_sha256: StudioProjectHash.optional() }).strict() }).strict(),
+  StudioProjectCreateFields.extend({ template: StudioProjectPin }).strict(),
+  StudioProjectCreateFields.merge(StudioProjectPinFields).strict(),
+  ProjectFields.extend({ testOnly: z.boolean().optional() }),
+]);
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 /** D-161: an edit may resend the project's testOnly value but never change it (409 TEST_PROJECT_FIXED). */
 export const UpdateProjectRequest = ProjectFields.partial().extend({ testOnly: z.boolean().optional() });
@@ -287,6 +330,15 @@ export function submitProblems(p: ProjectForSubmit, ctx: SubmitContext): { probl
   return { problems, warnings: figures.warnings };
 }
 
+export const DelegatedApprovalProvenance = z.object({
+  actor_kind: z.literal('delegated_automation'),
+  delegated_by: z.string().uuid(),
+  grant_id: z.literal('A-116'),
+  reason: z.literal('Delegated approval (automation on behalf of Vasudevan, owner grant A-116)'),
+  scope: z.string().min(1),
+  receipt_sha256: StudioProjectHash,
+}).strict();
+
 export const ProjectDto = z.object({
   authoringExperience: z.enum(AUTHORING_EXPERIENCES).nullable().optional(),
   reviewRoute: z.enum(REVIEW_ROUTES).optional(),
@@ -297,8 +349,24 @@ export const ProjectDto = z.object({
   description: z.string().nullable(),
   ownerId: z.string().uuid(),
   ownerName: z.string(),
+  approval_provenance: DelegatedApprovalProvenance.optional(),
   templateId: z.string().uuid(),
   templateVersion: z.number().int(),
+  template: StudioProjectPin.optional(),
+  benchmark_binding: z.object({
+    state: z.enum(['review_only', 'qualified']),
+    bundle_sha256: StudioProjectHash,
+    reason: z.string().optional(),
+    recorded_at: z.string().optional(),
+  }).optional(),
+  values: z.object({
+    revision: z.number().int().positive().nullable(),
+    sha256: StudioProjectHash.nullable(),
+    state: z.enum(['missing', 'blocked', 'draft', 'approved']),
+    approved_by: z.string().uuid().nullable(),
+    approval_provenance: DelegatedApprovalProvenance.optional(),
+    unmapped: z.array(z.string()),
+  }).optional(),
   workflowName: z.string(),
   domainName: z.string(),
   taskMode: z.enum(TASK_MODES),

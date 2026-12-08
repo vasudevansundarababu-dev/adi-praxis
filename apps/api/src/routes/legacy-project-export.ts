@@ -128,6 +128,7 @@ export const legacyProjectExportRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: R
       // Outside the transaction: check, store the packages (committed, so the RL Gym can fetch them), then call the RL Gym.
       async (actor) => {
         const p = await loadProject(db, req.params.id, actor);
+        if (p.template.studioRelease) throw new AppError(409, 'USE_API_HANDOFF', 'Prepare the Studio v3 package for RL Gym pull on the Benchmark tab.');
         const s = await state(actor.clientId, p);
         if (!s.e.canExport || !s.ref || !rlgym) throw new AppError(409, 'NOT_EXPORTABLE', s.e.reason ?? 'The project cannot be exported yet.');
         // D18: re-check every approved task first; if any fail, they go back to Rework and nothing is sent.

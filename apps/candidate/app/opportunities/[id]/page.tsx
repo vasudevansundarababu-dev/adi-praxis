@@ -1,6 +1,6 @@
 import { CONTRIBUTION_ROLE_LABELS, type PublicOpportunityDto } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { StartProfileButton } from '@/components/start-profile';

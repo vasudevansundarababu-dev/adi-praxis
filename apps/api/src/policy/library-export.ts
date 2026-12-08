@@ -36,7 +36,12 @@ export const isoJurisdiction = (j: string | null | undefined) => {
 /** Reads a document version's text (from storage), for C1 `source_text`. */
 export type LoadText = (dv: { textStorageKey: string }) => Promise<{ text: string }>;
 
-export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectId: string, deps: { loadText?: LoadText } = {}) {
+type FixtureDraft = { versionId: string; contentHash: string; sourceSha256: string };
+type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; simulationEpoch?: string; rules: Map<string, FixtureDraft> };
+
+export async function buildPolicyLibrary(
+  tx: Db | Tx, clientId: string, projectId: string, deps: { loadText?: LoadText; fixtureReview?: FixtureReview } = {},
+) {
   const texts = new Map<string, Promise<string | null>>();
   const docText = (dv: { id: string; textStorageKey: string }) => {
     if (!deps.loadText) return Promise.resolve(null);
@@ -54,8 +59,23 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
 
   type Version = (typeof rules)[number]['versions'][number];
   const included: { rule: (typeof rules)[number]; chain: Version[] }[] = [];
+  const fixture = deps.fixtureReview;
+  if (fixture) for (const key of fixture.rules.keys()) {
+    if (!rules.some((rule) => rule.ruleKey === key)) problems.push(`${key}: no rule found for the exact fixture draft.`);
+  }
   for (const rule of rules) {
     const latest = rule.versions.at(-1);
+    if (fixture) {
+      const pin = fixture.rules.get(rule.ruleKey);
+      if (!pin) continue;
+      if (!latest || latest.state !== 'DRAFT' || latest.id !== pin.versionId || latest.contentHash !== pin.contentHash ||
+        !latest.citations.some((citation) => citation.documentVersion.sha256 === pin.sourceSha256 && citation.role === 'supports' && citation.resolution === 'RESOLVED')) {
+        problems.push(`${rule.ruleKey}: exact latest sourced draft version required for fixture review.`);
+        continue;
+      }
+      included.push({ rule, chain: [{ ...latest, reviewedById: fixture.approver, reviewedAt: fixture.at }] });
+      continue;
+    }
     if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) continue;
     const chain: Version[] = [];
     for (const v of rule.versions.filter((x) => x.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== v.contentHash) chain.push(v);
@@ -111,7 +131,7 @@ export async function buildPolicyLibrary(tx: Db | Tx, clientId: string, projectI
         if (i === 0) problems.push(`${at}: the first version must be in force from a date, not scenario-only.`);
       } else {
         // D-090: the rule's own date wins; otherwise its document's (the same inheritance as the review queue).
-        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations));
+        const from = body.effective.from ?? (day(src?.documentVersion.document.effectiveFrom) || inheritedEffectiveFrom(v.citations) || fixture?.simulationEpoch);
         if (!from) problems.push(`${at}: no date it is in force from (on the rule or its document).`);
         effective = { mode: 'from_date', from: from ?? '' };
       }

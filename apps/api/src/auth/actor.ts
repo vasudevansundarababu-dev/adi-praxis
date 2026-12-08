@@ -1,9 +1,11 @@
 import type { InternalRole } from '@praxis/shared';
+import type { DelegatedPilotContext, DelegatedPilotOperation } from './delegated-pilot';
 
 /** An internal user (Admin, PM, Reviewer), resolved from the internal session cookie. */
 export interface InternalActor {
   type: 'USER';
   userId: string;
+  name?: string;
   clientId: string;
   roles: InternalRole[];
   sessionId: string;
@@ -75,12 +77,14 @@ export type AccessPolicy =
 declare module 'fastify' {
   interface FastifyRequest {
     actor: Actor | null;
+    pilotGrant: DelegatedPilotContext | null;
     candidate: CandidateActor | null;
     apiClient: ApiClientActor | null;
     partner: PartnerActor | null;
   }
   interface FastifyContextConfig {
     access?: AccessPolicy;
+    delegatedPilot?: DelegatedPilotOperation;
     /** Reachable while the user still has a temporary password (me, logout, change-password). */
     allowTemporaryPassword?: boolean;
   }

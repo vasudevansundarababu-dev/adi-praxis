@@ -46,6 +46,7 @@ export async function resolveInternalSession(db: Db, token: string): Promise<Int
   return {
     type: 'USER',
     userId: session.user.id,
+    name: session.user.name,
     clientId: session.user.clientId,
     roles: session.user.roles,
     sessionId: session.id,

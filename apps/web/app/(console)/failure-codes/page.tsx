@@ -8,12 +8,12 @@ export const metadata: Metadata = { title: 'Failure reason codes' };
 export default async function FailureCodesPage() {
   const user = (await getCurrentUser())!;
   if (!user.roles.includes('ADMIN')) return <NoAccess need="Admins" />;
-  const { data } = await apiGet<{ items: Code[] }>('/failure-reason-codes');
+  const { data } = await apiGet<{ items: Code[] }>('/benchmark/failure-reason-codes');
   return (
     <div className="max-w-2xl">
       <h1 className="text-2xl font-semibold">Failure reason codes</h1>
-      <p className="mt-1 text-sm text-fg-muted">Codes Validators attach to failures in RL reviews. Deactivating a code hides it from new reviews; past verdicts keep it.</p>
-      <FailureCodes initial={data?.items ?? []} />
+      <p className="mt-1 text-sm text-fg-muted">Failure categories shared by all benchmark projects.</p>
+      {data ? <FailureCodes items={data.items} /> : <p className="mt-4 text-sm text-fg-muted">Failure categories are unavailable.</p>}
     </div>
   );
 }

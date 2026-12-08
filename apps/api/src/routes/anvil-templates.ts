@@ -1,5 +1,5 @@
-import { anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
-import type { Prisma, Template } from '@prisma/client';
+import { StudioReleaseReference, anvilDefinition, checkGoldenPack, checkTemplateSpec, FIELD_TYPES, GOLDEN_PACK_SCHEMA_VERSION, PROFILE_SCHEMA_VERSION, profileById, TEMPLATE_SPEC_SCHEMA, TemplateSpec, templateStartingGraph, templateToolIds, templateVersionContent, type TemplateSpecCheck } from '@praxis/shared';
+import type { Prisma, StudioTemplateRelease, Template, TemplateQualification } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { ApiClientActor } from '../auth/actor';
@@ -7,9 +7,15 @@ import type { Db, Tx } from '../db';
 import { sha256, stableStringify } from '../lib/crypto';
 import { AppError, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
-import { runStaffOrServiceCommand } from '../platform/command';
+import { runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
+import { isStudioReleaseReference, storeStudioRelease, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import { studioTemplateV3Of } from '../benchmark-v3/studio-template';
+import { DatasetBindingRequest, datasetBindingDigest, datasetBindingDto, verifyDeliveredDataset, verifyReleaseDataset } from '../benchmark-v3/project-dataset-binding';
+import { projectBindingOf, promoteSignedReviewBindings } from '../benchmark-v3/project-review-binding';
+import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
 import { loadUploadedProfiles } from '../templates/uploaded-profiles';
+import { toTemplateDto } from './templates';
 import { jcsSha256 } from '../anvil/jcs';
 import { checkJointProposal, EXECUTION_SCHEMAS, isJointProposal, JOINT_KEYS, JOINT_TEMPLATE_SPEC, jointHashes, jointTemplateSpec, jointToolIds, type StoredJointParts } from '../anvil/joint-template';
 
@@ -146,6 +152,8 @@ export async function check(db: Db | Tx, clientId: string, body: unknown): Promi
  * whole-spec hash `template_sha256`; an earlier proposal keeps its original version hash.
  */
 export function templateVersionHash(t: Pick<Template, 'workflowName' | 'version' | 'profileId' | 'anvilSpec' | 'lineageId'>) {
+  const studio = studioTemplateV3Of(t);
+  if (studio?.template_sha256) return studio.template_sha256;
   const joint = jointTemplateSpec(t);
   if (joint) return jointHashes(joint).template_sha256;
   const spec = (t.anvilSpec ?? {}) as { execution?: unknown; skills?: unknown };
@@ -162,9 +170,7 @@ const revokedReceipt = (receipt: unknown) => {
  * Anvil readiness of one template version: its hash and whether a qualification for that exact hash still stands.
  * Revoking an old receipt never revokes an unrelated newer receipt.
  */
-export async function anvilReadiness(db: Db | Tx, t: Template) {
-  const versionHash = templateVersionHash(t);
-  const rows = await db.templateQualification.findMany({ where: { templateId: t.id, templateVersionHash: versionHash }, orderBy: { createdAt: 'asc' } });
+function currentQualification(rows: TemplateQualification[]) {
   let standing: typeof rows = [];
   for (const q of rows) {
     if (q.status === 'QUALIFIED') standing.push(q);
@@ -174,8 +180,24 @@ export async function anvilReadiness(db: Db | Tx, t: Template) {
     }
   }
   const current = standing.at(-1);
-  const qualification = current ? 'qualified' : rows.length ? 'revoked' : 'none';
-  return { versionHash, proposedByAnvil: !!t.anvilSpec, qualification, receiptId: current?.receiptId ?? null, qualifiedAt: current?.createdAt.toISOString() ?? null, anvilReady: t.status === 'PUBLISHED' && qualification === 'qualified' };
+  return { qualification: current ? 'qualified' as const : rows.length ? 'revoked' as const : 'none' as const, receiptId: current?.receiptId ?? null, qualifiedAt: current?.createdAt.toISOString() ?? null };
+}
+
+export async function anvilReadiness(db: Db | Tx, t: Template) {
+  const versionHash = templateVersionHash(t);
+  const rows = await db.templateQualification.findMany({ where: { templateId: t.id, templateVersionHash: versionHash }, orderBy: { createdAt: 'asc' } });
+  const standing = currentQualification(rows);
+  return { versionHash, proposedByAnvil: !!t.anvilSpec, ...standing, anvilReady: t.status === 'PUBLISHED' && standing.qualification === 'qualified' };
+}
+
+function studioReleaseView(pin: StudioTemplateRelease, rows: TemplateQualification[]) {
+  return {
+    id: pin.templateId,
+    key: pin.templateKey,
+    version: pin.templateVersion,
+    bundleSha256: pin.bundleSha256,
+    ...currentQualification(rows),
+  };
 }
 
 const proposalStatus = (t: Template | null) => (!t ? 'missing' : t.status === 'DRAFT' ? 'draft_created' : t.status === 'PUBLISHED' ? 'published' : 'retired');
@@ -217,7 +239,7 @@ const QualificationBody = z.union([
 /** The Anvil project this environment exports to (from ANVIL_EXPORT_BASE_URL, `/projects/{id}/...`). */
 const anvilProjectOf = (baseUrl: string) => /\/projects\/([0-9a-f-]{36})(\/|$)/i.exec(baseUrl)?.[1]?.toLowerCase() ?? null;
 
-export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { environment: string; exportBaseUrl: string } }> = async (app, { db, anvil: binding }) => {
+export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { environment: string; exportBaseUrl: string }; studio?: StudioClient | null }> = async (app, { db, anvil: binding, studio = null }) => {
   const client = (req: { apiClient: ApiClientActor | null }) => {
     if (!req.apiClient) throw new AppError(401, 'UNAUTHENTICATED', 'An Anvil API key is required.');
     return req.apiClient;
@@ -267,6 +289,21 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
 
   app.post('/integrations/anvil/templates/proposals', { config: { access: ANVIL }, bodyLimit: MAX_BYTES, schema: { tags: ['anvil'], body: z.record(z.string(), z.unknown()) } }, async (req, reply) => {
     const c = client(req);
+    if (isStudioReleaseReference(req.body)) {
+      const ref = StudioReleaseReference.safeParse(req.body);
+      if (!ref.success) throw new AppError(422, 'STUDIO_RELEASE_REFERENCE_INVALID', 'Send only the pinned Studio release reference.');
+      await asContract(() => runStaffOrServiceCommandPrepared(
+        db,
+        req,
+        reply,
+        () => verifyStudioRelease(studio, ref.data),
+        async ({ tx, audit }, identity) => {
+          const { proposal, template, release, created } = await storeStudioRelease(tx, c, ref.data, identity, audit);
+          return { status: created ? 201 : 200, body: envelope(req.id, studioProposalData(proposal.id, template, release)) };
+        },
+      ));
+      return reply;
+    }
     await asContract(() => runStaffOrServiceCommand(db, req, reply, async ({ tx, audit }) => {
       const r = await check(tx, c.clientId, req.body);
       if (!r.valid || (!r.spec && !r.joint)) {
@@ -289,6 +326,10 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     if (!p) throw notFound('Proposal not found');
     const t = await db.template.findUnique({ where: { id: p.templateId } });
     const ready = t ? await anvilReadiness(db, t) : null;
+    const studioRelease = t && await db.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+    if (t && studioRelease) {
+      return envelope(req.id, { ...studioProposalData(p.id, t, studioRelease), qualification: ready?.qualification ?? 'none' });
+    }
     const joint = t ? jointTemplateSpec(t) : null;
     if (t && joint) {
       // Four confirmations, point 1: the spec, its whole hash, the three part hashes and publication status, separately.
@@ -314,15 +355,35 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
     return envelope(req.id, { proposal_id: p.id, requirement_id: p.requirementId, status: proposalStatus(t), template_id: p.templateId, template_version: t?.version ?? null, profile_id: p.profileId, template_version_hash: t?.status === 'PUBLISHED' ? ready!.versionHash : null, qualification: ready?.qualification ?? 'none' });
   });
 
+  app.get('/templates/studio-releases', { config: { access: ['ADMIN', 'PM'] }, schema: { tags: ['templates'] } }, async (req) => {
+    const clientId = req.actor!.clientId;
+    const releases = await db.studioTemplateRelease.findMany({
+      where: { clientId, template: { status: 'PUBLISHED' } },
+      include: { template: { include: { domain: true } } },
+      orderBy: [{ templateKey: 'asc' }, { template: { version: 'desc' } }],
+    });
+    const rows = await db.templateQualification.findMany({
+      where: { clientId, templateId: { in: releases.map((pin) => pin.templateId) } },
+      orderBy: { createdAt: 'asc' },
+    });
+    return { items: releases.map((pin) => ({
+      ...studioReleaseView(pin, rows.filter((row) => row.templateId === pin.templateId && row.templateVersionHash === pin.templateSha256)),
+      template: toTemplateDto(pin.template),
+    })) };
+  });
+
   /** Console: whether a template version is Anvil-ready for benchmarks (published and qualified for its exact hash). */
   app.get('/templates/:id/anvil', { config: { access: ['ADMIN', 'PM'] }, schema: { tags: ['templates'], params: z.object({ id: z.string().uuid() }) } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
     if (!t) throw notFound('Template not found');
+    const pin = await db.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+    const readiness = await anvilReadiness(db, t);
     const spec = (t.anvilSpec ?? null) as { requirement?: { id?: string; channel?: string; reference?: string }; anvil_template_key?: string } | null;
     // Read-only summary of Anvil's parts for the template page ("Defined by Anvil" instead of the n/6 counter).
     const roleIds = (templateStartingGraph(t.workflowName, t.version, t.profileId)?.roles ?? []).map((r) => r.id);
     return {
-      ...(await anvilReadiness(db, t)),
+      ...readiness,
+      ...(pin ? { studioRelease: { id: t.id, key: pin.templateKey, version: pin.templateVersion, bundleSha256: pin.bundleSha256, receiptId: readiness.receiptId } } : {}),
       requirementId: spec?.requirement?.id ?? spec?.requirement?.reference ?? null,
       channel: spec?.requirement?.channel ?? null,
       anvilTemplateKey: spec?.anvil_template_key ?? null,
@@ -345,8 +406,66 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
       if (hash !== body.template_version_hash) throw new AppError(409, 'TEMPLATE_VERSION_MISMATCH', 'The receipt is for different template content than this version holds.', { expected: hash });
       const q = await tx.templateQualification.create({ data: { clientId: c.clientId, templateId: t.id, templateVersionHash: hash, status: body.status, receiptId: body.receipt_id, receipt: body.receipt as Prisma.InputJsonValue, apiClientId: c.apiClientId } });
       await audit({ entityType: 'Template', entityId: t.id, action: body.status === 'QUALIFIED' ? 'template.anvil_qualified' : 'template.anvil_qualification_revoked', after: { qualificationId: q.id, receiptId: q.receiptId, templateVersionHash: hash } });
+      if (body.status === 'QUALIFIED') {
+        const release = await tx.studioTemplateRelease.findUnique({ where: { templateId: t.id } });
+        if (release) await promoteSignedReviewBindings(tx, release, audit);
+      }
       return { status: 201, body: envelope(req.id, { qualification_id: q.id, template_id: body.version !== undefined ? t.lineageId : t.id, ...(body.version !== undefined ? { version: t.version, template_version_id: t.id } : {}), template_version_hash: hash, status: q.status, recorded_at: q.createdAt.toISOString() }) };
     }));
+    return reply;
+  });
+
+  app.post('/integrations/anvil/templates/qualifications/dataset-bindings', {
+    config: { access: ANVIL }, schema: { tags: ['anvil'], body: DatasetBindingRequest },
+  }, async (req, reply) => {
+    const request = req.body;
+    const { clientId } = client(req);
+
+    async function qualifiedScope(tx: Db | Tx) {
+      const project = await tx.project.findFirst({
+        where: { id: request.project_id, clientId, templateId: request.template_version_id },
+      });
+      const release = await tx.studioTemplateRelease.findFirst({
+        where: { templateId: request.template_version_id, clientId, bundleSha256: request.bundle_sha256 },
+        include: { template: true },
+      });
+      if (!project || !release) throw notFound('Qualified project template binding not found');
+      const mode = await projectBindingOf(tx, project.id, clientId);
+      if (mode?.state === 'review_only' || !(await anvilReadiness(tx, release.template)).anvilReady) {
+        throw new AppError(409, 'STUDIO_DATASET_QUALIFICATION_REQUIRED', 'Qualify the exact project template before binding its dataset.');
+      }
+      return release;
+    }
+
+    await asContract(() => runStaffOrServiceCommandPrepared(
+      db, req, reply,
+      async () => verifyReleaseDataset(studio, request, await qualifiedScope(db)),
+      async ({ tx, audit }, verified) => {
+        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${request.project_id}::uuid AND client_id = ${clientId}::uuid FOR UPDATE`;
+        await qualifiedScope(tx);
+        await verifyDeliveredDataset(tx, clientId, verified.dataset);
+        const existing = await tx.projectStudioDatasetBinding.findUnique({
+          where: { projectId_templateId: { projectId: request.project_id, templateId: request.template_version_id } },
+        });
+        if (existing) {
+          if (existing.clientId !== clientId || existing.canonicalDigest !== datasetBindingDigest(verified)) {
+            throw new AppError(409, 'STUDIO_DATASET_BINDING_FROZEN', 'This exact project/template already has a different dataset pin.');
+          }
+          await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: existing.id, action: 'studio.dataset_binding_reused', after: datasetBindingDto(existing) });
+          return { status: 200, body: datasetBindingDto(existing) };
+        }
+        const saved = await tx.projectStudioDatasetBinding.create({ data: {
+          clientId, projectId: request.project_id, templateId: request.template_version_id,
+          releaseSha256: verified.release_sha256, bundleSha256: verified.bundle_sha256,
+          templateRevisionId: verified.template_revision.revision_id, templateKey: verified.template_revision.template_key,
+          templateSpecSha256: verified.template_revision.spec_sha256, datasetAlias: verified.dataset.alias,
+          datasetVersion: verified.dataset.version, datasetSha256: verified.dataset.sha256, canonicalDigest: datasetBindingDigest(verified),
+        } });
+        const result = datasetBindingDto(saved);
+        await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: saved.id, action: 'studio.dataset_binding_saved', after: result });
+        return { status: 201, body: result };
+      },
+    ));
     return reply;
   });
 

@@ -19,11 +19,11 @@ describe('public page help', () => {
     expect(publicHelpFor('console', '/change-password')!.title).toBe('Change password');
   });
 
-  it('Tutorials has public help only while TUTORIALS_ENABLED is on (owner, 27 Nov 2026)', () => {
+  it('REQ-O4 no active SME help exposes archived tutorials even when staff Tutorials is enabled', () => {
     vi.stubEnv('TUTORIALS_ENABLED', '');
     expect(publicHelpFor('sme', '/tutorials')).toBeNull();
     vi.stubEnv('TUTORIALS_ENABLED', 'true');
-    expect(publicHelpFor('sme', '/tutorials')!.title).toBe('Tutorials');
+    expect(publicHelpFor('sme', '/tutorials')).toBeNull();
     vi.unstubAllEnvs();
   });
 

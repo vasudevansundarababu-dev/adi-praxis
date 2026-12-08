@@ -24,7 +24,6 @@ export const TUTORIAL_VIDEOS: TutorialVideo[] = [
   { file: '04-validator.mp4', title: 'Validator', length: '2:53', summary: 'Selecting applicants, reviewing and accepting a KYC task, and an RL Gym verdict.', roles: ['REVIEWER'], audiences: ['staff'] },
   { file: '05-finance.mp4', title: 'Finance', length: '1:56', summary: 'Rate cards, earnings and holds, the weekly pay run, reconciliation and partner statements.', roles: ['FINANCE'], audiences: ['staff'] },
   { file: '06-staffing-partner.mp4', title: 'Staffing partner', length: '1:32', summary: 'Reading a requisition, putting a candidate forward, tracking them, statements and the API page.', roles: [], audiences: ['staff', 'partner'] },
-  { file: '07-expert-sme.mp4', title: 'Expert (SME)', length: '8:33', summary: 'Invite, identity, profile chat, onboarding, writing a KYC task with the AI interview, the course and test, payments.', roles: [], audiences: ['staff'] },
 ];
 
 export const TUTORIAL_GUIDES: Record<Audience, { file: string; title: string; summary: string }> = {

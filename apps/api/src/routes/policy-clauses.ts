@@ -273,7 +273,8 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{
     await runCommandPrepared(db, req, reply, async () => {
       if (!pin || !pilot) return null;
       const observed = await factProjection?.(pin.bundle_sha256) ?? null;
-      const catalog = verifiedPolicyFactCatalog(pin.bundle_sha256, pin.family, pin.projection_sha256, observed);
+      const pack = pin.family === 'aml-uc2' ? 'aml@4' : pin.family.startsWith('aml-') ? 'aml@3' : 'kyc@3';
+      const catalog = verifiedPolicyFactCatalog(pin.bundle_sha256, pack, pin.projection_sha256, observed);
       if (pin.family === 'aml-uc1' || pin.family === 'kyc-k1') {
         if (!pin.derived_from) throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'Pin the exact archived source catalog before binding the successor.');
         const legacy = await archivedPolicyFactCatalog(db, actor.clientId, pin.derived_from);

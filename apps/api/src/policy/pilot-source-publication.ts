@@ -12,8 +12,9 @@ import { assertApprovable } from './approval-route';
 import { loadVersionText } from './documents';
 import { buildPolicyLibrary } from './library-export';
 import { publishedLibrary } from './library-publication';
-import type { PilotPolicyPublication } from './pilot-publication-manifest';
-import { createRuleFromCandidate, markReviewed } from './rules';
+import { K1_PILOT_WORKBOOK, normalizePilotWorkbook, workbookMismatch, workbookSourceStorageKey } from './k1-pilot-workbook';
+import { SIGNATURE_DEFAULT_TEXT, type PilotPolicyPublication } from './pilot-publication-manifest';
+import { createRuleFromCandidate, editRule, markReviewed, type CitationEdit } from './rules';
 import { textSha256 } from './text-hash';
 
 const SourceLibrary = z.object({
@@ -68,6 +69,10 @@ function combinePinned<K extends { [key: string]: unknown }>(base: K[], addition
 
 const UnconditionalVersion = z.object({ condition: z.null() }).passthrough();
 const publicMismatch = () => new AppError(409, 'POLICY_PUBLIC_SOURCE_MISMATCH', 'Use the exact scoped official source and leave its assessment pending SME confirmation.');
+const workbookRuleLocators = new Map([
+  ['K1-TEEN-AGE-AS-OF-PRODUCT-DATE', ["'Analyst steps'!L306", "'Analyst steps'!L308"]],
+  ['K1-TEEN-ADULT-AUTHORITY', ["'Common steps'!H30", "'Open questions'!E4"]],
+]);
 
 function supplementLibrary(base: Library, addition: Built['content'], newCatalogAllowed: boolean) {
   const { export: _baseEnvelope, ...original } = base;
@@ -135,6 +140,7 @@ export async function buildPilotSourcePublication(
     return { documentVersion, read };
   }));
   const sources = new Map(nativeSources.map((item) => [item.documentVersion.id, item]));
+  const workbookCitations = new Map<string, CitationEdit[]>();
   for (const rule of manifest.rules) {
     const source = sources.get(rule.document_version_id);
     const fallback = rule.public_default;
@@ -142,18 +148,44 @@ export async function buildPilotSourcePublication(
     if (!source || source.documentVersion.sha256 !== rule.raw_sha256 || textSha256(source.read.text) !== rule.text_sha256 ||
         source.read.text.indexOf(rule.quote) !== rule.start_char || rule.body.uncertainty.length) throw fallback ? publicMismatch() : ownerMismatch();
     const doc = source.documentVersion.document;
+    if (rule.raw_sha256 === K1_PILOT_WORKBOOK.text_sha256 || rule.workbook_source_sha256) {
+      const locators = workbookRuleLocators.get(rule.rule_id);
+      if (fallback || manifest.family !== 'kyc-k1' || !locators || locators[0] !== rule.locator ||
+          rule.workbook_source_sha256 !== K1_PILOT_WORKBOOK.raw_sha256 || rule.raw_sha256 !== K1_PILOT_WORKBOOK.text_sha256) throw workbookMismatch();
+      const receipt = await tx.auditEvent.findFirst({ where: {
+        clientId: actor.clientId, actorId: actor.userId, entityId: rule.document_version_id, action: 'policy.pilot_workbook_normalized',
+        AND: [{ after: { path: ['bundle_sha256'], equals: manifest.bundle_sha256 } },
+          { after: { path: ['original_sha256'], equals: K1_PILOT_WORKBOOK.raw_sha256 } },
+          { after: { path: ['derivative_sha256'], equals: K1_PILOT_WORKBOOK.text_sha256 } }],
+      }, select: { id: true } });
+      const original = await storage.get(workbookSourceStorageKey(actor.clientId, manifest.project_id, rule.document_version_id)).catch(() => null);
+      if (!receipt || !original) throw workbookMismatch();
+      const workbook = await normalizePilotWorkbook(original, 20);
+      const cites = locators.map((locator, index): CitationEdit => {
+        const cell = workbook.cells.find((candidate) => candidate.locator === locator);
+        if (!cell) throw workbookMismatch();
+        const quote = workbook.read.text.slice(cell.start_char, cell.end_char);
+        if (index === 0 && (cell.start_char !== rule.start_char || quote !== rule.quote)) throw workbookMismatch();
+        return { documentVersionId: rule.document_version_id, fieldPath: 'requirement', role: index === 0 ? 'supports' : 'qualifies', quote, section: locator };
+      });
+      workbookCitations.set(rule.rule_id, cites);
+    }
     if (!fallback) {
       if (doc.libraryKind === 'official_text' || rule.body.requirement !== rule.quote) throw ownerMismatch();
       continue;
     }
-    const { clause_id, owner_gap_ref: _ownerGap, covered_report_fact_id, ...authority } = fallback;
+    const signature = 'requires_signature_fact_id' in fallback;
+    const { clause_id, label, section, url, retrieved_on } = fallback;
+    const authority = { label, section, url, retrieved_on };
+    const applicabilityFact = signature ? fallback.requires_signature_fact_id : fallback.covered_report_fact_id;
+    const requirement = signature ? SIGNATURE_DEFAULT_TEXT : rule.quote;
     const condition = rule.body.condition;
-    if (manifest.family !== 'aml-uc3' || manifest.clauses[clause_id] !== rule.rule_id ||
+    if (manifest.family !== (signature ? 'kyc-k1' : 'aml-uc3') || manifest.clauses[clause_id] !== rule.rule_id ||
         Object.values(manifest.clauses).filter((id) => id === rule.rule_id).length !== 1 ||
         doc.libraryKind !== 'official_text' || doc.jurisdiction !== 'US' || doc.captureSourceUrl !== authority.url ||
         doc.captureDownloadedOn?.toISOString().slice(0, 10) !== authority.retrieved_on || rule.locator !== authority.section ||
-        !rule.body.title.endsWith(` (${authority.label})`) || rule.body.requirement !== `${rule.quote} (${authority.label})` ||
-        !condition || !('fact' in condition) || condition.fact !== covered_report_fact_id || condition.op !== 'eq' || condition.value !== true ||
+        !rule.body.title.endsWith(` (${authority.label})`) || rule.body.requirement !== `${requirement} (${authority.label})` ||
+        !condition || !('fact' in condition) || condition.fact !== applicabilityFact || condition.op !== 'eq' || condition.value !== true ||
         rule.body.library?.kind !== 'regulation' || rule.body.library.issuer !== 'federal' ||
         rule.body.library.jurisdiction !== 'US') throw publicMismatch();
     const intake = await tx.auditEvent.findFirst({ where: {
@@ -175,13 +207,19 @@ export async function buildPilotSourcePublication(
     if (created.version.state !== 'DRAFT') {
       throw new AppError(409, 'POLICY_OWNER_SOURCE_UNRESOLVED', 'The native citation did not resolve to a reviewable source clause.');
     }
+    const workbook = workbookCitations.get(rule.rule_id);
+    const version = workbook ? await editRule(tx, { loadText: (documentVersion) => loadVersionText(storage, documentVersion) }, {
+      clientId: actor.clientId, projectId: manifest.project_id, ruleId: created.rule.id, actorId: actor.userId,
+      expectedContentHash: created.version.contentHash, body: rule.body, citations: workbook,
+    }, audit) : created.version;
     await assertApprovable(tx, { clientId: actor.clientId, projectId: manifest.project_id, ruleId: created.rule.id, ruleKey: rule.rule_id });
     await markReviewed(tx, {
-      clientId: actor.clientId, projectId: manifest.project_id, ruleVersionId: created.version.id,
-      actorId: actor.userId, expectedContentHash: created.version.contentHash,
+      clientId: actor.clientId, projectId: manifest.project_id, ruleVersionId: version.id,
+      actorId: actor.userId, expectedContentHash: version.contentHash,
     }, (event) => audit({ ...event, after: {
       ...event.after as object, source_raw_sha256: rule.raw_sha256, source_text_sha256: rule.text_sha256, source_clause: rule.locator, source_start_char: rule.start_char,
       ...(rule.public_default ? { public_default: rule.public_default } : {}),
+      ...(workbook ? { workbook_source_sha256: rule.workbook_source_sha256, workbook_cells: workbook.map((cell) => cell.section) } : {}),
     } }));
   }
   const built = await buildPolicyLibrary(tx, actor.clientId, manifest.project_id, { loadText: (version) => loadVersionText(storage, version) });

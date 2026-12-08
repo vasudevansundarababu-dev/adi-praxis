@@ -1,0 +1,3233 @@
+{
+  "source": "apps/api/src/app.ts:276 buildApp (mock test configuration)",
+  "routes": [
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me/evidence/:id"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/me/tasks/:id/sources/:sourceId"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/:id/assignments/:aid"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/:id/reviewers/:userId"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-scripts/:caseId"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/tasks/:taskId/policy/changes/:changeId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/forge-settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/admin/model-providers"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/api-clients"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/blueprints/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/campaigns/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/candidate/studio/:studioKey"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/candidate/studio/:studioKey/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/candidates/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/careers/requisitions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/certifications/:id/licence-file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/certifications/review-queue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/:type/:id/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/:type/:id/versions/:version"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/content/by-hash/:sha256"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/courses/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records/:id/lineage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records/:id/praxis-contract"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records/:id/replay"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/records/:id/workflow-graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/dataset/verification"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/demographic-attributes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/domains"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/domains/:id/presets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/earnings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/failure-reason-codes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/generations/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/guidelines/packages"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/guidelines/versions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/guidelines/versions/:id/source"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/help/public"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/anvil/exports/tasks/:taskId/revisions/:revision"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/anvil/templates/contracts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/anvil/templates/proposals/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/rl-gym/results"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/studio/policy-libraries/:projectId/revisions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/integrations/studio/policy-libraries/:projectId/revisions/:revision"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/job-descriptions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/job-descriptions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/legacy/projects/:id/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/legacy/projects/:id/needs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/mcp/kyc/tools"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/assessments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/assignments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/assignments/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/certifications"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/certifications/:id/course"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/certifications/:id/test"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/earnings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/edge-outcomes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/enrollments/:id/conversation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/enrollments/:id/status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/expert-reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/forge/home"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/forge/inbox"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/forge/terms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/identity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/inbox"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/onboarding"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/payee"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/projects/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/reviews/:taskId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/reviews/:taskId/benchmark-checks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/reviews/:taskId/rubric"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/run-reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/agent-preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/benchmark"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/conversation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/document-drafts/:runId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/document-drafts/latest"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/drafting"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/drafts/:runId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/legacy-needs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/policy"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/policy-clauses"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/policy-library"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/policy-proposals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/rubric"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/rubric/ai-scoring"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/sample"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/sources/:sourceId/file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/me/tasks/:id/suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/meta-compiler/models"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/openapi.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/opportunities"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/opportunities/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/packages/:sha"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/candidates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/candidates/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/clients"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/me"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/requisitions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/requisitions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/statements"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/webhook-deliveries"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-portal/webhooks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-statements"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partner-submissions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partners"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/partners/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pay-holds"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pay-runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pay-runs/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/payout-exceptions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/anvil/project-policy"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/anvil/project-policy/sources/*"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/assignable"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/benchmark-reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/benchmark-reviews/:reviewId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/campaigns"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/dashboard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/edge-outcomes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/edge-outcomes/time"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/exports/:runId/download"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/forge-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/forge-tasks/:taskId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/forge-tasks/:taskId/rubric"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/invites"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/job-descriptions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/matches"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/needs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/opportunity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/people"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/recruiter-pack"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/recruiter-pack.pdf"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/recruiter-pack.xlsx"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/reviewer-applicants"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/reviewers"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/rlgym-export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/run-reviews"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/synthetic-example"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage/approved"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-keys"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-scripts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/tasks/:taskId/check-report"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:id/template-move"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/edge-case-requests"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/export-target"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/annotation-suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/clarifications"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/clauses"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/document-versions/:versionId/file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/document-versions/:versionId/text"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/documents"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/enrichment"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/enrichment/estimate"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/extraction"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/fact-catalog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/facts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/library-exports"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/library-exports/:revision"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/proposals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/proposals/:proposalId/file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/proposals/:proposalId/text"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/quality"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/review-queue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rule-check"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rule-set/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rule-sets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rule-versions/:versionId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rules"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/suggestions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/policy/simple-review"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/design-imports"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/move"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/profiles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/regulations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/sections/:sectionKey"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/projects/:projectId/setup/sops"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/public/forge-settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/rate-cards"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/requisitions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/requisitions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/requisitions/:id/submissions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/conflicts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/enrollments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/enrollments/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/evidence/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/identity"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/policy-proposals"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/rl"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/rl/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/tasks/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/tasks/:id/judge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/tasks/:id/policy-sources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/review/tasks/:id/sources/:sourceId/file"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/run-reviews/waiting"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/search/:type"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/sourcing/people"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/sourcing/projects"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/studio-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/studio-tasks/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/studio-tasks/:id/bundle"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/studio-tasks/:id/judge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/studio-tasks/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tasks/:id/benchmark-checks"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tasks/:taskId/policy"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/tasks/:taskId/policy/snapshots/:snapshotId/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/template-profiles"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/template-profiles/:profileId"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/anvil"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/benchmark"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/blueprint"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/deployment-targets"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/deployments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/tutorial/runs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/uispec"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/:id/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/templates/directory"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/terms"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/users"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/verifications/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/version"
+    },
+    {
+      "method": "GET",
+      "path": "/docs"
+    },
+    {
+      "method": "GET",
+      "path": "/docs/json"
+    },
+    {
+      "method": "GET",
+      "path": "/docs/static/*"
+    },
+    {
+      "method": "GET",
+      "path": "/docs/static/index.html"
+    },
+    {
+      "method": "GET",
+      "path": "/docs/static/swagger-initializer.js"
+    },
+    {
+      "method": "GET",
+      "path": "/docs/yaml"
+    },
+    {
+      "method": "GET",
+      "path": "/healthz"
+    },
+    {
+      "method": "GET",
+      "path": "/partner/v1/candidates/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/partner/v1/placements"
+    },
+    {
+      "method": "GET",
+      "path": "/partner/v1/requisitions"
+    },
+    {
+      "method": "GET",
+      "path": "/partner/v1/requisitions/:id"
+    },
+    {
+      "method": "GET",
+      "path": "/readyz"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/admin/forge-settings"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/admin/model-providers"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/api-clients"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/auth/me"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/blueprints/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/campaigns/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/candidate/studio/:studioKey"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/candidate/studio/:studioKey/tasks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/candidates/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/careers/requisitions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/certifications/:id/licence-file"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/certifications/review-queue"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/content/:type/:id/versions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/content/:type/:id/versions/:version"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/content/by-hash/:sha256"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/courses/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records/:id/lineage"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records/:id/praxis-contract"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records/:id/replay"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/records/:id/workflow-graph"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/dataset/verification"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/demographic-attributes"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/domains"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/domains/:id/presets"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/earnings"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/failure-reason-codes"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/generations/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/guidelines/packages"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/guidelines/versions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/guidelines/versions/:id/source"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/help/public"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/anvil/exports/tasks/:taskId/revisions/:revision"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/anvil/templates/contracts"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/anvil/templates/proposals/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/rl-gym/results"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/studio/policy-libraries/:projectId/revisions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/integrations/studio/policy-libraries/:projectId/revisions/:revision"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/job-descriptions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/job-descriptions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/legacy/projects/:id/export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/legacy/projects/:id/needs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/mcp/kyc/tools"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/assessments"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/assignments"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/assignments/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/certifications"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/certifications/:id/course"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/certifications/:id/test"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/earnings"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/edge-outcomes"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/enrollments/:id/conversation"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/enrollments/:id/status"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/expert-reviews"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/forge/home"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/forge/inbox"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/forge/terms"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/identity"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/inbox"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/onboarding"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/payee"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/projects"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/projects/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/reviews"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/reviews/:taskId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/reviews/:taskId/benchmark-checks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/reviews/:taskId/rubric"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/run-reviews"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/agent-preview"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/benchmark"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/conversation"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/document-drafts/:runId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/document-drafts/latest"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/drafting"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/drafts/:runId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/legacy-needs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/policy"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/policy-clauses"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/policy-library"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/policy-proposals"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/rubric"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/rubric/ai-scoring"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/sample"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/sources/:sourceId/file"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/me/tasks/:id/suggestions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/meta-compiler/models"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/openapi.json"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/opportunities"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/opportunities/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/packages/:sha"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/candidates"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/candidates/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/clients"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/me"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/requisitions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/requisitions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/statements"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/webhook-deliveries"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-portal/webhooks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-statements"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partner-submissions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partners"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/partners/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/pay-holds"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/pay-runs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/pay-runs/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/payout-exceptions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/anvil/project-policy"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/anvil/project-policy/sources/*"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/assignable"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/benchmark-reviews"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/benchmark-reviews/:reviewId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/campaigns"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/dashboard"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/edge-outcomes"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/edge-outcomes/time"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/exports/:runId/download"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/forge-tasks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/forge-tasks/:taskId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/forge-tasks/:taskId/rubric"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/invites"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/job-descriptions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/matches"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/needs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/opportunity"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/people"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/recruiter-pack"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/recruiter-pack.pdf"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/recruiter-pack.xlsx"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/reviewer-applicants"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/reviewers"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/rlgym-export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/run-reviews"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/synthetic-example"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage/approved"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-keys"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-scripts"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/tasks/:taskId/check-report"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:id/template-move"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/edge-case-requests"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/export-target"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/annotation-suggestions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/clarifications"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/clauses"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/document-versions/:versionId/file"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/document-versions/:versionId/text"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/documents"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/enrichment"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/enrichment/estimate"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/extraction"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/fact-catalog"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/facts"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/library-exports"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/library-exports/:revision"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/proposals"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/proposals/:proposalId/file"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/proposals/:proposalId/text"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/quality"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/review-queue"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rule-check"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rule-set/preview"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rule-sets"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rule-versions/:versionId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rules"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/suggestions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/policy/simple-review"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/design-imports"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/move"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/profiles"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/regulations"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/sections/:sectionKey"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/projects/:projectId/setup/sops"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/public/forge-settings"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/rate-cards"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/requisitions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/requisitions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/requisitions/:id/submissions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/conflicts"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/enrollments"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/enrollments/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/evidence/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/identity"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/policy-proposals"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/rl"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/rl/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/tasks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/tasks/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/tasks/:id/judge"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/tasks/:id/policy-sources"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/review/tasks/:id/sources/:sourceId/file"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/run-reviews/waiting"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/search/:type"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/sourcing/people"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/sourcing/projects"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/studio-tasks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/studio-tasks/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/studio-tasks/:id/bundle"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/studio-tasks/:id/judge"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/studio-tasks/export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/tasks/:id/benchmark-checks"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/tasks/:taskId/policy"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/tasks/:taskId/policy/snapshots/:snapshotId/export"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/template-profiles"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/template-profiles/:profileId"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/anvil"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/benchmark"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/blueprint"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/deployment-targets"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/deployments"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/tutorial/runs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/uispec"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/:id/versions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/templates/directory"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/terms"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/users"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/verifications/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/api/v1/version"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/json"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/static/*"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/static/index.html"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/static/swagger-initializer.js"
+    },
+    {
+      "method": "HEAD",
+      "path": "/docs/yaml"
+    },
+    {
+      "method": "HEAD",
+      "path": "/healthz"
+    },
+    {
+      "method": "HEAD",
+      "path": "/partner/v1/candidates/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/partner/v1/placements"
+    },
+    {
+      "method": "HEAD",
+      "path": "/partner/v1/requisitions"
+    },
+    {
+      "method": "HEAD",
+      "path": "/partner/v1/requisitions/:id"
+    },
+    {
+      "method": "HEAD",
+      "path": "/readyz"
+    },
+    {
+      "method": "OPTIONS",
+      "path": "*"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/blueprints/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/campaigns/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/course-modules/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/failure-reason-codes/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/item-families/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/job-descriptions/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/knowledge-items/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/partners/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/partners/:id/users/:userId/status"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/policy/extraction-profiles/:profileId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/projects/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/templates/:id"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/users/:id/roles"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/users/:id/status"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/api-clients"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/api-clients/:id/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/change-password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/dev/google-token"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/google"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password/forgot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/password/set"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/blueprints/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/campaigns/:id/close"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/candidate/studio/:studioKey/commit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certifications/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/certifications/:id/licence-decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/courses/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/dataset/records/:id/corrections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/demographic-attributes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/dev/identity/:sessionId/simulate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/domains"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/earnings/:id/reverse"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/failure-reason-codes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/generations/:id/verifications"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/guidelines/packages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/guidelines/packages/:id/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/guidelines/versions/:id/regenerate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/guidelines/versions/:id/tiers/:tier/publish"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/anvil/templates/proposals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/anvil/templates/qualifications"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/anvil/templates/validate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/rl-gym/review-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/stripe/identity-webhook"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/studio/dataset-versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/integrations/trolley/webhook"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/item-families/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/item-families/:id/samples"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/job-descriptions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:id/exports"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:id/needs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:id/needs/:needId/reject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:id/needs/:needId/resolve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:id/needs/send"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/legacy/projects/:projectId/run-reviews"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/assessments/:id/grades"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/assignments/:id/accept"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/assignments/:id/decline"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/assignments/:id/open-workbench"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/certifications/:id/licence"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/certifications/:id/modules/:moduleId/complete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/certifications/:id/selfie"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/certifications/:id/test/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/edge-outcomes/:batchId/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/amend"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/conversation/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/conversation/messages/:clientMessageId/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/conversation/start"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/review-request"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/enrollments/:id/withdraw"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/evidence"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/expert-reviews/:id/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/forge/terms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/identity/help"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/identity/session"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/invites/redeem"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/onboarding/acknowledgements"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/partner-invites/redeem"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/payee/mock-complete"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/payee/onboarding-link"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/payee/refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/profile/corrections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/projects/:id/tasks/next"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/requisitions/:id/apply"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/reviews/:taskId/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/reviews/:taskId/help"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/run-reviews/:ref/decisions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/support/ask"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/authoring-workspace"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/conversation/consent"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/conversation/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/conversation/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/conversation/review"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/document-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/document-drafts/:runId/applied"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/document-drafts/:runId/judgements"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/document-drafts/:runId/shown"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/document-drafts/sources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/edge-case-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/fields/coach"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/help"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/interview/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/legacy-needs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/needs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/policy-proposals"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/rubric/additions/:criterionId/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/rubric/criteria/:criterionId/keep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/rubric/criteria/:criterionId/restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/rubric/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/sections/:section/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/sources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/steps/translate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/suggestions/clear"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/suggestions/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/tasks/:id/suggestions/use"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/test-attempts/:id/integrity"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/me/test-attempts/:id/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/candidates/:id/withdraw"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/change-password"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/clients"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/clients/:id/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/clients/:id/rotate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/login"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/logout"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/requisitions/:id/candidates"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/support/ask"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/webhook-deliveries/:id/replay"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/webhooks"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-portal/webhooks/:id/disable"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-statements/build"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partner-submissions/screen-decisions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partners"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partners/:id/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/partners/:id/users/:userId/password-reset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-holds/:id/release"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs/:id/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs/:id/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs/:id/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs/:id/release"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/pay-runs/:id/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/payout-exceptions/:id/resolve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/payout-reconciliation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/assignments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/assignments/direct"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/benchmark-reviews/:reviewId/decisions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/benchmark-reviews/:reviewId/decisions/:decisionId/send"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/campaigns"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/cancel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/coverage-check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/edge-outcomes/batches"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/edge-outcomes/batches/:batchId/send"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/exports"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/held-tasks/:taskId/release"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/invites/:inviteId/resend"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/invites/:inviteId/revoke"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/match"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/needs/:needId/merge"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/needs/:needId/refresh"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/needs/:needId/reject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/needs/:needId/send"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/opportunity/close"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/opportunity/documents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/opportunity/documents/:docId/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/opportunity/documents/:docId/discard"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/opportunity/publish"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/pause"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/people/:sourcedPersonId/password-link"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/rejections"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/required-workers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/resume"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/reviewer-applicants/:enrollmentId/make-expert"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/reviewers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/rlgym-exports"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/run-reviews"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/run-reviews/:ref/assignments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/run-reviews/:ref/decisions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/sme-supply"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/submit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/synthetic-example"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/task-inputs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/author"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage/protocol"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-keys"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/correct"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/reclaim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/tasks/:taskId/send-back"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/template-move"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:id/validate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/case-scripts/load"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/edge-case-requests/:rowId/resend"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/export-target"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/annotation-suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/answers/:answerId/accept"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/dispositions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/documents"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/documents/text"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/enrichment"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/extraction"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/fact-catalog/from-template"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/library-exports"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/proposals/:proposalId/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/quality-runs"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/review-queue/coverage"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rule-set"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rule-suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rule-versions/:versionId/exclude"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rule-versions/:versionId/review"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/answers"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/condition"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/define"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/exclusion/keep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/prepare"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/restore"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/apply-batch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/rules/exclude-batch"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/policy/suggestions/:suggestionId/adopt"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/design-import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/move"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/profiles"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/profiles/:profileKey/versions/:version/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/regulations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/regulations/text"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sections/:sectionKey"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sections/:sectionKey/versions/:version/confirm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sops"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sops/:documentId/versions/:versionId/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sops/file"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/projects/:projectId/setup/sops/text"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/public/campaigns/:id/click"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/rate-cards"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/requisitions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/requisitions/:id/transition"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/claims/:id/verify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/conflicts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/conflicts/:id/resolve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/enrollments/:id/assessment/retry"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/enrollments/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/enrollments/:id/reopen"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/identity/:smeUserId/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/rl/:id/claim"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/rl/:id/verdict"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/tasks/:id/decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/tasks/:id/edit"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/review/tasks/:id/stage-decision"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/sme/:id/standing"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/sourcing/people"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/sourcing/people/:id/files"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/sourcing/people/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/support/ask"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/:taskId/policy/changes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tasks/:taskId/policy/snapshot"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/template-profiles"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/template-profiles/check"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/assistant/propose-field"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/deployments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/generations"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/publish"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/retire"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/tutorial/generate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/variant"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/templates/:id/versions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/terms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/test-attempts/:id/grades"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/test-setup/meta-compiler"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tutorial-runs/:id/approve"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/tutorial-runs/:id/reject"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/users/:id/password-reset"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/webhooks/job-board/:channel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/workbench/handoff"
+    },
+    {
+      "method": "POST",
+      "path": "/partner/v1/candidates/:id/withdraw"
+    },
+    {
+      "method": "POST",
+      "path": "/partner/v1/oauth/token"
+    },
+    {
+      "method": "POST",
+      "path": "/partner/v1/requisitions/:id/candidates"
+    },
+    {
+      "method": "POST",
+      "path": "/partner/v1/sandbox/candidates/:id/simulate"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/admin/forge-settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/candidate/studio/:studioKey/draft"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/domains/:id/presets"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/edge-outcomes/:batchId/items/:itemId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/tasks/:id"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/tasks/:id/benchmark"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/tasks/:id/rubric/criteria/:criterionId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/tasks/:id/rubric/sources"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/me/test-attempts/:id/answers"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/partners/:id/fee-terms"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:id/edge-outcomes/batches/:batchId/items/:itemId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:id/opportunity/draft"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:id/tasks/:taskId/benchmark-coverage"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:id/tasks/:taskId/case-scripts/:caseId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/documents/:documentId/library"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/extraction/profile"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/fact-catalog"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/reference-sets"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/annotation"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/projects/:projectId/policy/rules/:ruleId/applied"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/requisitions/:id"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/requisitions/:id/guidelines"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/requisitions/:id/rate-card"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/templates/:id/blueprint"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/templates/:id/tutorial"
+    }
+  ]
+}

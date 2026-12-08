@@ -5,6 +5,7 @@ import { AppError, forbidden, unauthorized } from '../lib/errors';
 import { sha256 } from '../lib/crypto';
 import { ErrorDto } from '@praxis/shared';
 import type { AccessPolicy, ApiClientActor, CandidateActor, PartnerActor } from './actor';
+import { delegatedPilotGrant, isDelegatedPilotAccount, type DelegatedPilotAccess } from './delegated-pilot';
 import { JWT_BEARER, type ServiceIdentityVerifier } from '../anvil/service-identity';
 import { CANDIDATE_SESSION_COOKIE, PARTNER_SESSION_COOKIE, resolveCandidateSession, resolveInternalSession, resolvePartnerSession, resolvePartnerToken, SESSION_COOKIE } from './sessions';
 
@@ -74,8 +75,9 @@ export const routeAccessList = (app: FastifyInstance): RouteAccess[] => ROUTE_AC
  * Resolves the session on every request and enforces each route's declared access policy.
  * A route without `config.access` fails at registration, so no endpoint can ship without RBAC.
  */
-export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null }) => {
+export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null; pilot?: DelegatedPilotAccess }) => {
   app.decorateRequest('actor', null);
+  app.decorateRequest('pilotGrant', null);
   app.decorateRequest('candidate', null);
   app.decorateRequest('apiClient', null);
   app.decorateRequest('partner', null);
@@ -135,6 +137,24 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
     const temporary = (policy !== 'public' && req.actor?.mustChangePassword) || (req.partner?.type === 'PARTNER_USER' && req.partner.mustChangePassword);
     if (temporary && !req.routeOptions.config?.allowTemporaryPassword) {
       throw new AppError(403, 'PASSWORD_CHANGE_REQUIRED', 'Choose a new password before you continue.');
+    }
+    const pilot = opts.pilot;
+    const actor = req.actor;
+    if (actor && isDelegatedPilotAccount(actor, pilot?.config ?? null)) {
+      const operation = req.routeOptions.config.delegatedPilot;
+      const route = req.routeOptions.url?.replace(/^\/api\/v1(?=\/)/, '');
+      if (!operation || operation !== `${req.method} ${route}` || !pilot?.enabled || !pilot.local || !pilot.config?.operations.includes(operation)) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The delegated pilot grant does not cover this request.');
+      }
+      const owner = await opts.db.user.findFirst({
+        where: { id: pilot.config.owner_id, clientId: pilot.config.tenant_id },
+        select: { id: true, clientId: true, roles: true, status: true },
+      });
+      const proof = delegatedPilotGrant({
+        config: pilot.config, enabled: pilot.enabled, local: pilot.local,
+        ip: req.raw.socket.remoteAddress ?? '', actor, owner,
+      });
+      req.pilotGrant = { config: pilot.config, proof };
     }
   });
 });

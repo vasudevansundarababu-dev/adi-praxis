@@ -130,9 +130,9 @@ describe('Tutorials hidden (owner, 27 Nov 2026: TUTORIALS_ENABLED off)', () => {
     expect(STAFF_HELP).not.toMatch(/tutorials/i);
     expect(SME_HELP).not.toMatch(/tutorials/i);
   });
-  it('the guides keep their Tutorials text, which comes back when the switch is on', () => {
+  it('REQ-O4 the staff guide keeps opt-in Tutorials while the active SME guide omits the archive', () => {
     expect(STAFF_CONSOLE_GUIDE).toContain('TUTORIALS.');
-    expect(CANDIDATE_GUIDE).toContain('TUTORIALS.');
+    expect(CANDIDATE_GUIDE).not.toMatch(/tutorials|expert guide \(pdf\)/i);
     expect(withoutTutorials(STAFF_CONSOLE_GUIDE)).toContain('Home, Projects, Templates, Sourcing and Admin.');
     expect(withoutTutorials(STAFF_CONSOLE_GUIDE)).not.toMatch(/tutorials/i);
   });

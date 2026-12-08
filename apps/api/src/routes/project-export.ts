@@ -67,7 +67,8 @@ async function allTasks(tx: Db | Tx, clientId: string, projectId: string, record
   return { totalTasks: slots.length, approvedTasks: slots.filter((s) => approved.has(s.id)).length };
 }
 
-async function eligibility(tx: Db | Tx, clientId: string, p: { id: string; status: string; distinctTarget: number | null; endDate: Date | null }) {
+async function eligibility(tx: Db | Tx, clientId: string, p: { id: string; status: string; distinctTarget: number | null; endDate: Date | null; template: { studioRelease: unknown } }) {
+  if (p.template.studioRelease) return { records: [], canValidate: false, canExport: false, reason: 'Use Studio validation and the RL Gym pull on the Benchmark tab.' };
   const records = await currentRecords(tx, clientId, p.id);
   const newFlow = (await forgeSettings(tx, clientId)).newFlow;
   return { records, ...exportEligibility({ status: p.status, approvedTasks: records.length, distinctTarget: p.distinctTarget, endDate: p.endDate?.toISOString().slice(0, 10) ?? null, today: today(), ...(newFlow ? { allTasks: await allTasks(tx, clientId, p.id, records) } : {}) }) };

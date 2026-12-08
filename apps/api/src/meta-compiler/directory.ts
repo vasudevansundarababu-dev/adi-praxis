@@ -9,18 +9,18 @@ export const studioUrl = (candidateAppUrl: string, studioKey: string) => `${cand
  * version in active domains only, with no SME emails or studio URLs. Retired workflows leave the directory (S1-16)
  * unless an Admin asks for them. A fixed number of queries, whatever the catalog size (NFR-12).
  */
-export async function templateDirectory(db: Db, args: { clientId: string; view: 'ADMIN' | 'PM'; includeRetired: boolean; candidateAppUrl: string }): Promise<TemplateDirectoryResponse> {
+export async function templateDirectory(db: Db, args: { clientId: string; view: 'ADMIN' | 'PM'; includeRetired: boolean; archived?: boolean; candidateAppUrl: string }): Promise<TemplateDirectoryResponse> {
   const admin = args.view === 'ADMIN';
   const [domains, templates] = await Promise.all([
-    db.domain.findMany({ where: { clientId: args.clientId, status: 'ACTIVE' }, orderBy: { name: 'asc' } }),
+    db.domain.findMany({ where: { clientId: args.clientId, ...(args.archived ? {} : { status: 'ACTIVE' }) }, orderBy: { name: 'asc' } }),
     db.template.findMany({
-      where: { clientId: args.clientId, domain: { status: 'ACTIVE' }, ...(admin ? {} : { status: 'PUBLISHED' }) },
+      where: { clientId: args.clientId, ...(args.archived ? {} : { domain: { status: 'ACTIVE' } }), status: args.archived ? 'ARCHIVED' : admin ? { not: 'ARCHIVED' } : 'PUBLISHED' },
       orderBy: [{ workflowName: 'asc' }, { version: 'desc' }],
     }),
   ]);
   const newest = new Map<string, (typeof templates)[number]>();
   for (const t of templates) if (!newest.has(t.lineageId)) newest.set(t.lineageId, t);
-  const shown = [...newest.values()].filter((t) => args.includeRetired || t.status !== 'RETIRED');
+  const shown = (args.archived ? templates : [...newest.values()]).filter((t) => args.includeRetired || t.status !== 'RETIRED');
   const lineages = shown.map((t) => t.lineageId);
   const shownIds = shown.map((t) => t.id);
 
@@ -49,7 +49,7 @@ export async function templateDirectory(db: Db, args: { clientId: string; view: 
     const deps = deployments.filter((d) => d.templateLineageId === t.lineageId);
     const tpt = tptLabel(bp, t.defaultTptMinutes);
     const activeHere = deps.some((d) => d.templateId === t.id);
-    const status: DirectoryRowDto['status'] = activeHere ? 'ACTIVE' : generating.has(t.id) ? 'GENERATING' : verifiedIds.has(t.id) ? 'VERIFIED' : t.status;
+    const status: DirectoryRowDto['status'] = t.status === 'ARCHIVED' ? 'ARCHIVED' : activeHere ? 'ACTIVE' : generating.has(t.id) ? 'GENERATING' : verifiedIds.has(t.id) ? 'VERIFIED' : t.status;
     return {
       templateId: t.id,
       lineageId: t.lineageId,

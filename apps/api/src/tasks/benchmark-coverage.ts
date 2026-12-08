@@ -1,3 +1,4 @@
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import {
   BenchmarkCoverageDraft,
   GRADER_KINDS,
@@ -110,21 +111,21 @@ async function latestRecord(db: Db | Tx, scope: Scope) {
 export async function benchmarkCoverageView(db: Db | Tx, scope: Scope) {
   const [task, approved] = await Promise.all([
     db.taskInstance.findFirst({
-      where: matchTask(scope), select: { status: true, benchmarkCoverage: { select: { version: true, content: true } } },
+      where: matchTask(scope), select: { status: true, benchmarkCoverage: { select: { version: true, content: true } }, project: { select: { template: { select: { anvilSpec: true } } } } },
     }),
     latestRecord(db, scope),
   ]);
   if (!task) throw notFound('Authoring task not found');
+  const studioV3 = isStudioTemplateV3(task.project.template);
   return {
-    editable: KEYS_EDITABLE.some((status) => status === task.status),
-    draft: task.benchmarkCoverage,
+    editable: !studioV3 && KEYS_EDITABLE.some((status) => status === task.status),
+    draft: studioV3 ? null : task.benchmarkCoverage,
     approved: approved?.benchmarkCoverage ? { recordId: approved.id, ...approved.benchmarkCoverage } : null,
   };
 }
 
 export async function saveBenchmarkCoverage(tx: Tx, scope: Scope, actor: Actor, expectedVersion: number,
   input: unknown, audit: (event: AuditInput) => Promise<void>) {
-  const draft = parseDraft(input);
   // Serialize with case-key loads, SME submit and task approval on the enclosing task.
   await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${scope.taskId}::uuid
     AND project_id = ${scope.projectId}::uuid AND client_id = ${scope.clientId}::uuid FOR UPDATE`;
@@ -133,6 +134,8 @@ export async function saveBenchmarkCoverage(tx: Tx, scope: Scope, actor: Actor, 
     select: { status: true, output: true, caseKeys: true, benchmarkCoverage: true, project: { select: { template: true } } },
   });
   if (!task) throw notFound('Authoring task not found');
+  if (isStudioTemplateV3(task.project.template)) throw new AppError(409, 'STUDIO_COVERAGE_READ_ONLY', 'Studio v3 coverage is frozen from the approved SME submission.');
+  const draft = parseDraft(input);
   if (!KEYS_EDITABLE.some((status) => status === task.status))
     throw new AppError(409, 'BENCHMARK_COVERAGE_LOCKED', 'Send the task back for rework before editing its benchmark coverage.');
   const version = task.benchmarkCoverage?.version ?? 0;
@@ -228,9 +231,10 @@ export async function snapshotBenchmarkCoverage(tx: Tx, record: ApprovedTaskReco
 export async function approvedBenchmarkProtocol(db: Db, scope: Scope, input: BenchmarkProtocolInput) {
   const [record, task] = await Promise.all([
     latestRecord(db, scope),
-    db.taskInstance.findFirst({ where: matchTask(scope), select: { status: true } }),
+    db.taskInstance.findFirst({ where: matchTask(scope), select: { status: true, project: { select: { template: { select: { anvilSpec: true } } } } } }),
   ]);
   if (!task) throw notFound('Authoring task not found');
+  if (isStudioTemplateV3(task.project.template)) throw new AppError(409, 'STUDIO_PROTOCOL_READ_ONLY', 'Use the immutable metric protocol bound by the Studio release.');
   const approved = record?.benchmarkCoverage;
   if (!approved || task.status !== 'ACCEPTED')
     throw new AppError(409, 'BENCHMARK_COVERAGE_NOT_APPROVED', 'Approve the current task and its benchmark coverage before building a suite protocol.');

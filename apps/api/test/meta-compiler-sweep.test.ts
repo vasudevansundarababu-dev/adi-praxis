@@ -87,6 +87,6 @@ describe('A11 nightly sweep of unreferenced bundle objects, on the fake GCS (D-2
 
     // Idempotent: a second run finds nothing more to delete.
     expect((await sweepBundles(db, store, { now: later })).deleted).toEqual([]);
-    expect((await http.get(admin, `/studio-tasks/${authored.id}/bundle`)).statusCode).toBe(200);
+    expect((await http.get(admin, `/studio-tasks/${authored.id}/bundle`)).statusCode).toBe(404);
   });
 });

@@ -167,6 +167,13 @@ describe('E-012 §3.1: library revisions', () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
+  it('A-157 REQ-I5 refuses the K1 workbook intake for an ordinary session', async () => {
+    const response = await api.post(`/projects/${projectId}/policy/pilot-workbook-intakes`, {
+      file_base64: Buffer.from(TEXT).toString('base64'),
+    });
+    expect(response.statusCode, response.body).toBe(403);
+  });
+
   it.each(['first', 'uc1', 'aml-uc3-public'] as const)('A-137 A-141 A-154 A-155 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (%s)', async (variant) => {
     const supplement = variant === 'uc1';
     const publicDefault = variant === 'aml-uc3-public';
@@ -236,7 +243,7 @@ describe('E-012 §3.1: library revisions', () => {
         APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
         DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
           operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications', ...(enableIntake ? ['POST /projects/:projectId/policy/pilot-source-intakes'] : []),
-            'PUT /projects/:projectId/policy/fact-catalog',
+            'PUT /projects/:projectId/policy/fact-catalog', 'POST /projects/:projectId/policy/pilot-workbook-intakes',
           ],
           targets: [{ project_id: reviewId, family, bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id],
             policy_publication: trusted, policy_source_intakes: [source], policy_fact_catalog: { projection_sha256: projectedSha,
@@ -264,6 +271,9 @@ describe('E-012 §3.1: library revisions', () => {
       const delegated = await open();
       try {
         const session = await login(delegated, automation.email);
+        expect((await delegated.inject({ method: 'POST', url: `/api/v1/projects/${reviewId}/policy/pilot-workbook-intakes`,
+          headers: { cookie: session, ...idem() }, payload: { file_base64: Buffer.from(TEXT).toString('base64') },
+        })).json().error).toBe('DELEGATED_PILOT_REFUSED');
         const putCatalog = (payload = studioCatalog) => delegated.inject({
           method: 'PUT', url: `/api/v1/projects/${reviewId}/policy/fact-catalog`, headers: { cookie: session, ...idem() }, payload,
         });

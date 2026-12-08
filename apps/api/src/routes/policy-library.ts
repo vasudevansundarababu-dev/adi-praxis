@@ -279,7 +279,9 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       };
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.pilot_source_published', after: {
         ...body, project_id: projectId, bundle_sha256: manifest.bundle_sha256, requirements_sha256: manifest.requirements_sha256,
-        source_pins: manifest.rules.map(({ rule_id, raw_sha256, text_sha256, locator, start_char }) => ({ rule_id, raw_sha256, text_sha256, locator, start_char })),
+        source_pins: manifest.rules.map(({ rule_id, raw_sha256, text_sha256, locator, start_char, workbook_source_sha256 }) => ({
+          rule_id, raw_sha256, text_sha256, locator, start_char, ...(workbook_source_sha256 ? { workbook_source_sha256 } : {}),
+        })),
       } });
       return { status: 201, body };
     });

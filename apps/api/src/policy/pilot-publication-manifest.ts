@@ -1,0 +1,140 @@
+import { FACT_ID, PolicyRuleBody } from '@praxis/shared';
+import { z } from 'zod';
+import { K1_PILOT_WORKBOOK } from './k1-pilot-workbook';
+
+const Hash = z.string().regex(/^[0-9a-f]{64}$/);
+const Key = z.string().min(1).max(200);
+export const INDUSTRY_DEFAULT_LABEL = 'industry practice default, pending SME confirmation';
+export const SIGNATURE_DEFAULT_TEXT = 'When an applicable agreement requires a signature, inspect the authorized retained record for the signature and its recorded signing date or timestamp if available. Keep missing evidence unresolved. Do not reject a valid signature solely because it is electronic.';
+export const SAR_FILING_DEFAULT_TEXT = [
+  'For an applicable U.S. bank transaction, assess mandatory reporting under 31 CFR 1020.320(a)(2).',
+  'Verify the transaction was conducted or attempted by, at or through the bank and involved or aggregated at least $5,000 in funds or other assets.',
+  'Record whether the bank knows, suspects or has reason to suspect illegal proceeds or their concealment, a design to evade applicable Bank Secrecy Act requirements, or apparent lack of purpose or customer atypicality.',
+  'For the third basis, establish both that the transaction lacks a business or apparent lawful purpose or is atypical for the customer, and that the bank knows of no reasonable explanation after reviewing the available facts.',
+  'Document the applicable basis and supporting facts. Preserve unresolved scope or evidence under INV-01.',
+  'Keep the internal recommendation, independent sign-off, handoff acceptance and filing separate.',
+  'Use FinCEN narrative guidance to explain the parties, activity, timing, location, reasons and method.',
+  'The mandatory test alone does not decide voluntary filing or closure.',
+].join(' ');
+const PublicClockAuthority = z.object({
+  label: z.literal(INDUSTRY_DEFAULT_LABEL),
+  url: z.literal('https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1020-320.pdf'),
+  section: z.literal('31 CFR 1020.320(b)(3)'),
+  retrieved_on: z.string().date(),
+}).strict();
+const PublicSignatureAuthority = z.object({
+  label: z.literal(INDUSTRY_DEFAULT_LABEL),
+  url: z.literal('https://www.govinfo.gov/content/pkg/USCODE-2024-title15/pdf/USCODE-2024-title15-chap96-subchapI-sec7001.pdf'),
+  section: z.literal('15 USC 7001(a), (b), (d)(1)'),
+  retrieved_on: z.string().date(),
+}).strict();
+const PublicSarFilingAuthority = z.object({
+  label: z.literal(INDUSTRY_DEFAULT_LABEL),
+  url: z.literal('https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1020-320.pdf'),
+  section: z.literal('31 CFR 1020.320(a)(1)-(2)'),
+  retrieved_on: z.string().date(),
+}).strict();
+const PublicSarNarrativeAuthority = z.object({
+  label: z.literal(INDUSTRY_DEFAULT_LABEL),
+  url: z.literal('https://www.fincen.gov/system/files/shared/SAR_Common_Errors_Web_Posting.pdf'),
+  section: z.literal('FinCEN SAR Common Errors section 1'),
+  retrieved_on: z.string().date(),
+}).strict();
+const publicSourceFamilies = {
+  '31 CFR 1020.320(b)(3)': 'aml-uc3',
+  '15 USC 7001(a), (b), (d)(1)': 'kyc-k1',
+  '31 CFR 1020.320(a)(1)-(2)': 'aml-uc2',
+  'FinCEN SAR Common Errors section 1': 'aml-uc2',
+} as const;
+export const sarSourcePins = {
+  '31 CFR 1020.320(a)(1)-(2)': {
+    raw_sha256: 'eb81d482cda2e4755540d48c128df37d5dc33f93444e0ddf405bedd2fc340287',
+    text_sha256: '4f96912e90006b26567a72e7c9897579e5e895a5e081d69d3e36615854613550',
+    start_char: 2498,
+    quote_sha256: 'c627aa0e6583daf83a7da0e5e7cbf5f6dafd4845cc1f7917d7550b77d5543198',
+    passage: { start_char: 1947, end_char: 3683, sha256: '6f4d49c1a75b9821a6820c0dc3efc5aa7491a67416f0e9f278469432f86f35a5' },
+  },
+  'FinCEN SAR Common Errors section 1': {
+    raw_sha256: '305e2710b30e405d966497b516f7b14c03dc7587ff446fe954642acba2dad607',
+    text_sha256: '911c1a2c8e9712252826cdb28f39819793bafe45ae7bfea3beba4809e9ebbbc7',
+    start_char: 2888,
+    quote_sha256: 'ede410a4cf2735901db8d063d2a6b870056431d54f61373c0f6847d88d3ee56d',
+  },
+} as const;
+const PublicDefault = z.union([
+  PublicClockAuthority.extend({ owner_gap_ref: z.literal('RPT-TIME-US'), clause_id: Key, covered_report_fact_id: z.string().regex(FACT_ID) }).strict(),
+  PublicSignatureAuthority.extend({ owner_gap_ref: z.literal('K1-APPLICATION-SIGNATURE-DATE'), clause_id: Key, requires_signature_fact_id: z.string().regex(FACT_ID) }).strict(),
+  PublicSarFilingAuthority.extend({
+    owner_gap_ref: z.literal('PIL-FR-01'),
+    clause_id: z.literal('PIL-FR-01'),
+    bank_scope: z.object({
+      jurisdiction_fact_id: z.string().regex(FACT_ID),
+      institution_kind_fact_id: z.string().regex(FACT_ID),
+    }).strict().refine((scope) => scope.jurisdiction_fact_id !== scope.institution_kind_fact_id),
+    narrative_source: PublicSarNarrativeAuthority.extend({
+      document_version_id: z.string().uuid(),
+      raw_sha256: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].raw_sha256),
+      text_sha256: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].text_sha256),
+      start_char: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].start_char),
+      quote: z.string().min(1).max(4000),
+    }).strict(),
+  }).strict(),
+]);
+export const PilotPolicyBase = z.object({
+  source_project_id: z.string().uuid(),
+  revision: z.number().int().positive(),
+  export_sha256: Hash,
+}).strict();
+
+export const PilotPolicyPublication = z.object({
+  schema_version: z.literal('adi.forge.pilot-source-policy.v1'),
+  family: Key,
+  project_id: z.string().uuid(),
+  bundle_sha256: Hash,
+  requirements_sha256: Hash,
+  clauses: z.record(Key, Key),
+  blocking_gaps: z.array(Key).max(200),
+  base: PilotPolicyBase.optional(),
+  rules: z.array(z.object({
+    rule_id: z.string().min(1).max(80),
+    document_version_id: z.string().uuid(),
+    raw_sha256: Hash,
+    text_sha256: Hash,
+    locator: Key,
+    start_char: z.number().int().nonnegative(),
+    quote: z.string().min(1).max(4000),
+    public_default: PublicDefault.optional(),
+    workbook_source_sha256: z.literal(K1_PILOT_WORKBOOK.raw_sha256).optional(),
+    body: PolicyRuleBody.strict(),
+  }).strict()).min(1).max(100),
+}).strict().refine((manifest) => new Set(manifest.rules.map((rule) => rule.rule_id)).size === manifest.rules.length);
+
+export type PilotPolicyPublication = z.infer<typeof PilotPolicyPublication>;
+export const PilotPolicyPublicationRef = z.object({ manifest_sha256: Hash }).strict();
+
+export const PilotPolicySourceIntake = z.object({
+  source_class: z.enum(['owner_aml_v4', 'owner_kyc_sop_v2', 'owner_a121_sop', 'public_a141']),
+  file_name: z.string().min(1).max(180).regex(/^[^/\\\u0000]+\.(docx|pdf|txt|md)$/i),
+  format: z.enum(['docx', 'pdf', 'txt', 'md']),
+  title: z.string().min(1).max(300),
+  jurisdiction: z.string().regex(/^[A-Z]{2}(?:-[A-Z0-9]{1,3})?$/),
+  effective_from: z.string().date().optional(),
+  raw_sha256: Hash,
+  text_sha256: Hash,
+  public_authority: z.union([PublicClockAuthority, PublicSignatureAuthority, PublicSarFilingAuthority, PublicSarNarrativeAuthority]).optional(),
+}).strict().refine((source) => {
+  if (source.source_class !== 'public_a141') return !source.public_authority;
+  if (source.jurisdiction !== 'US' || !source.public_authority) return false;
+  const { section } = source.public_authority;
+  if (section === '31 CFR 1020.320(a)(1)-(2)' || section === 'FinCEN SAR Common Errors section 1') {
+    const pins = sarSourcePins[section];
+    return source.format === 'pdf' && source.raw_sha256 === pins.raw_sha256 && source.text_sha256 === pins.text_sha256;
+  }
+  return true;
+});
+
+export type PilotPublicAuthority = NonNullable<z.infer<typeof PilotPolicySourceIntake>['public_authority']>;
+
+export function pilotPublicSourceFamily(section: PilotPublicAuthority['section']) {
+  return publicSourceFamilies[section];
+}

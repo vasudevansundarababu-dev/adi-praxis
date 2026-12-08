@@ -1,9 +1,18 @@
+export type StudioRelease = {
+  id: string;
+  key: string;
+  version: string;
+  bundleSha256: string;
+  receiptId: string | null;
+};
+
 import type { AnvilDefinitionDto } from '@praxis/shared';
 
 /** Anvil readiness of one template version (Praxis-Anvil contract, 12 Nov 2026): published here and qualified by Anvil. */
 export interface AnvilReadiness {
   versionHash: string;
   proposedByAnvil: boolean;
+  studioRelease?: StudioRelease;
   qualification: 'none' | 'qualified' | 'revoked';
   receiptId: string | null;
   qualifiedAt: string | null;

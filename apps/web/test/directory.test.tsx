@@ -86,10 +86,10 @@ describe('U1 Screen 1 directory', () => {
     expect(t).not.toMatch(/add domain/i);
   });
 
-  it('S1-14: the header shortcut "Tasks DB & JSON" is Admin only and shows the active workflow + version', () => {
-    expect(text(html(<McHeader isAdmin />))).toContain('Tasks DB & JSON');
-    expect(text(html(<McHeader isAdmin={false} />))).not.toContain('Tasks DB');
-    expect(text(html(<McHeader isAdmin active={{ workflowName: 'KYB', version: 3 }} />))).toContain('KYB v3');
+  it('REQ-B3 shows the active workflow and version with the Harbor task shortcut removed', () => {
+    const header = html(<McHeader active={{ workflowName: 'KYB', version: 3 }} />);
+    expect(text(header)).toContain('KYB v3');
+    expect(header).not.toContain('/templates/tasks');
   });
 
   it('S1-15: PM sees published only, no drafts, emails, studio URLs or validity; rows offer Create project', async () => {

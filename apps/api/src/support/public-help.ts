@@ -1,4 +1,3 @@
-import { tutorialsEnabled } from '@praxis/shared';
 
 /**
  * D-109 and D-110 (owner, 27 Nov 2026: "D109 yes (for authoring)"): Help for the pages anyone can open without signing
@@ -82,16 +81,6 @@ const SME: Record<string, PublicPageHelp> = {
     ],
     stuck: 'If the list is empty, there is no open work right now. Check again later.',
   },
-  tutorials: {
-    title: 'Tutorials',
-    intro: 'A short video and a guide that show how experts work, so you can see the steps before you start.',
-    terms: [
-      t('Video', 'An 8-minute walk-through with captions and no sound. It uses made-up data.', 'Watch it to see how a task is written and checked, from the invitation to payment set-up.'),
-      t('Expert guide (PDF)', 'Every step of the expert journey, with the labels you will see on screen and what to do if something does not work.', 'Keep the guide open in another tab while you write your first task.'),
-      t('Test environment', 'A copy of the site for testing. Sign-in, identity checks and payouts there are simulated.', 'In the test environment no real payment is made.'),
-    ],
-    stuck: 'If the video does not play, try another browser or open the guide instead.',
-  },
   privacy: {
     title: 'Privacy notice',
     intro: 'How we use your personal information. The approved notice is published on this page before experts are invited.',
@@ -150,7 +139,6 @@ export function publicHelpFor(app: PublicHelpApp, path: string): PublicPageHelp 
   if (p === '/forgot-password') return SME.forgotPassword!;
   if (/^\/set-password\/[^/]+$/.test(p)) return SME.setPassword!;
   if (p === '/opportunities' || /^\/opportunities\/[^/]+$/.test(p)) return SME.opportunities!;
-  if (p === '/tutorials') return tutorialsEnabled() ? SME.tutorials! : null;
   if (p === '/privacy') return SME.privacy!;
   if (p === '/terms') return SME.terms!;
   return null;

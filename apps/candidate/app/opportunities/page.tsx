@@ -1,6 +1,6 @@
 import type { PublicOpportunityDto } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { api } from '@/lib/api';
 import { OpportunityList } from './opportunity-list';
 

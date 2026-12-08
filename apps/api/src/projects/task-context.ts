@@ -1,6 +1,7 @@
 import { caseScenarioOf, type CaseScenario, FieldValues, hasBuiltInScreen, InputsBinding, projectSectionsOf, RubricDefaults, sectionOf, sectionValue, taskProblemsV2, taskSectionsOf, type DatasetVersionView, type ProjectSectionView, RegulationsContent, type RegulationEntry, type RuleLibraryView, type SectionKind, type TaskCheck, type TaskContextV2, type TaskPinsV2, type TemplateProfileV2, type V2CheckOptions } from '@praxis/shared';
 import { caseScriptsByVersion } from '../anvil/case-scripts';
 import type { Db, Tx } from '../db';
+import { publishedLibrary } from '../policy/library-publication';
 import { setupState } from './setup';
 
 /**
@@ -112,7 +113,7 @@ export async function confirmedRegulations(db: Db | Tx, clientId: string, projec
 
 /** A library revision's SOPs and rules, and its id (the library id the content API serves it under). */
 async function revisionParts(db: Db | Tx, clientId: string, projectId: string, revision: number | null) {
-  const rev = await db.policyLibraryExport.findFirst({ where: { clientId, projectId, ...(revision === null ? {} : { revision }) }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } });
+  const rev = await db.policyLibraryExport.findFirst({ where: { ...publishedLibrary, clientId, projectId, ...(revision === null ? {} : { revision }) }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, bytes: true } });
   if (!rev) return null;
   try {
     const lib = JSON.parse(rev.bytes) as RevisionBody;

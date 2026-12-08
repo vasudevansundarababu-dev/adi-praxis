@@ -77,7 +77,7 @@ const NON_POLICY: Array<[RegExp, string]> = [
 export function policyIntakeFlags(text: string | null, opts: { sensitive: boolean }): PolicyIntakeFlag[] {
   const flags: PolicyIntakeFlag[] = [];
   if (text === null || text.trim().length === 0) {
-    flags.push({ code: 'UNREADABLE', message: 'Praxis could not read text from this file (it may be a scan). Check the original.' });
+    flags.push({ code: 'UNREADABLE', message: 'ADI Forge could not read text from this file (it may be a scan). Check the original.' });
     return flags;
   }
   const prescriptive = (text.match(PRESCRIPTIVE) ?? []).length;

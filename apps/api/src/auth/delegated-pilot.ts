@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DelegatedApprovalProvenance } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError } from '../lib/errors';
-import { PilotPolicyPublication } from '../policy/pilot-publication-manifest';
+import { PilotPolicyPublication, PilotPolicySourceIntake } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
 
 const ACCOUNT = 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)';
@@ -16,6 +16,7 @@ const Operation = z.enum([
   'POST /projects/:projectId/setup/values/:revision/approve',
   'POST /projects/:projectId/policy/library-exports/source-link',
   'POST /projects/:projectId/policy/library-exports/pilot-source-publications',
+  'POST /projects/:projectId/policy/pilot-source-intakes',
   'GET /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts/:taskId/signoffs',
@@ -35,12 +36,19 @@ const Target = z.object({
   values_import_sha256: Hash.optional(),
   task_draft_sha256: Hash.optional(),
   policy_publication: PilotPolicyPublication.optional(),
+  policy_source_intakes: z.array(PilotPolicySourceIntake).min(1).max(20).optional(),
   source_policy: z.object({
     source_project_id: z.string().uuid(),
     revision: z.number().int().positive(),
     export_sha256: Hash,
   }).strict().optional(),
-}).strict().refine(({ stage, sme_user_ids }) => stage === 'review_only' ? !!sme_user_ids : !sme_user_ids);
+}).strict().refine(({ stage, sme_user_ids, family, policy_source_intakes: sources }) => {
+  if ((stage === 'review_only') !== Boolean(sme_user_ids)) return false;
+  if (!sources) return true;
+  return stage === 'review_only' && new Set(sources.map((source) => source.raw_sha256)).size === sources.length &&
+    sources.every((source) => source.source_class === 'owner_a121_sop' ||
+      (source.source_class === 'owner_aml_v4' ? family.startsWith('aml-') : family.startsWith('kyc-')));
+});
 
 const Grant = z.object({
   actor_id: z.string().uuid(),

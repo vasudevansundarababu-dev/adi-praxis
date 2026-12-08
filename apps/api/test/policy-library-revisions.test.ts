@@ -156,6 +156,13 @@ describe('E-012 §3.1: library revisions', () => {
     expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
   });
 
+  it('A-137 REQ-I5 refuses scoped source intake for an ordinary session', async () => {
+    const response = await api.post(`/projects/${projectId}/policy/pilot-source-intakes`, {
+      intake_sha256: 'a'.repeat(64), file_base64: Buffer.from(TEXT).toString('base64'),
+    });
+    expect(response.statusCode, response.body).toBe(403);
+  });
+
   it.each([false, true])('A-137 REQ-I5 verifies exact native document hashes and publishes an append-only delegated policy (base %s)', async (supplement) => {
     if (supplement) await approved('R-BASE', 1);
     const base = supplement ? (await publish()).json() : undefined;
@@ -181,14 +188,72 @@ describe('E-012 §3.1: library revisions', () => {
     });
     expect(review.statusCode, review.body).toBe(201);
     const reviewId = review.json().id;
+    const intake = {
+      source_class: 'owner_kyc_sop_v2', file_name: 'test-policy.txt', format: 'txt', title: 'Exact approved synthetic source',
+      jurisdiction: 'US', effective_from: '2026-01-01', raw_sha256: sha(TEXT), text_sha256: sha(TEXT),
+    };
+    const open = (trusted?: object, source = intake, enableIntake = true) => buildApp({
+      config: testConfig({
+        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
+          operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications', ...(enableIntake ? ['POST /projects/:projectId/policy/pilot-source-intakes'] : [])],
+          targets: [{ project_id: reviewId, family: 'kyc-k2', bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id],
+            policy_publication: trusted, policy_source_intakes: [source],
+          }],
+        }),
+        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read',
+      }),
+      db, storage, pingRedis: async () => true, selectionGate: stubSelectionGate, outboundFetch: mockStudio,
+    });
+    const upload = async (server: FastifyInstance, trustedSource: typeof intake, test: (post: (
+      overrides?: Record<string, unknown>, key?: ReturnType<typeof idem>, id?: string,
+    ) => PromiseLike<{ statusCode: number; body: string; json: () => any }>) => Promise<void>) => {
+      try {
+        const session = await login(server, automation.email);
+        await test((overrides = {}, key = idem(), id = reviewId) => server.inject({
+          method: 'POST', url: `/api/v1/projects/${id}/policy/pilot-source-intakes`, headers: { cookie: session, ...key },
+          payload: { intake_sha256: jcsSha256(trustedSource), file_base64: Buffer.from(TEXT).toString('base64'), ...overrides },
+        }));
+      } finally { await server.close(); }
+    };
     const catalog = checkPackages().get('kyc-judgment-openenv.facts@1')!.fact_catalog;
     expect((await injectStaff('PUT', `/projects/${reviewId}/policy/fact-catalog`, catalog)).statusCode).toBe(201);
-    const doc = await injectStaff('POST', `/projects/${reviewId}/policy/documents/text`, {
-      title: 'Exact approved synthetic source', text: TEXT, format: 'txt', granularity: 'line', jurisdiction: 'US', effectiveFrom: '2026-01-01',
+    await upload(await open(undefined, intake, false), intake, async (post) => {
+      expect((await post()).statusCode).toBe(403);
     });
-    expect(doc.statusCode, doc.body).toBe(201);
-    const nativeDoc = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: doc.json().version.id } });
-    expect((await injectStaff('PUT', `/projects/${reviewId}/policy/documents/${nativeDoc.documentId}/library`, { kind: 'bank_policy' })).statusCode).toBe(200);
+    const wrongText = { ...intake, text_sha256: 'a'.repeat(64) };
+    await upload(await open(undefined, wrongText), wrongText, async (post) => {
+      expect((await post()).json().error).toBe('POLICY_SOURCE_INTAKE_MISMATCH');
+    });
+    const wrongType = { ...intake, format: 'docx' };
+    await upload(await open(undefined, wrongType), wrongType, async (post) => {
+      expect((await post()).json().error).toBe('POLICY_SOURCE_INTAKE_MISMATCH');
+    });
+    expect(await db.policyDocumentVersion.count({ where: { projectId: reviewId } })).toBe(0);
+    let nativeId = '';
+    await upload(await open(), intake, async (post) => {
+      expect((await post({ intake_sha256: 'a'.repeat(64) })).statusCode).toBe(403);
+      expect((await post({ file_base64: Buffer.from('a different document').toString('base64') })).json().error).toBe('POLICY_SOURCE_INTAKE_MISMATCH');
+      expect((await post({ title: 'Untrusted supplied metadata' })).statusCode).toBe(400);
+      expect((await post({}, idem(), projectId)).statusCode).toBe(403);
+      const key = idem();
+      const fresh = await post({}, key);
+      expect(fresh.statusCode, fresh.body).toBe(201);
+      const receipt = fresh.json();
+      nativeId = receipt.document_version_id;
+      expect(receipt).toMatchObject({ project_id: reviewId, bundle_sha256: bundle, intake_sha256: jcsSha256(intake),
+        raw_sha256: sha(TEXT), text_sha256: sha(TEXT), document_version: 1, created: true,
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: admin.id, scope: 'authoring.policy_source.intake' },
+      });
+      expect((await post({}, key)).json()).toEqual(receipt);
+      const recovered = await post();
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect(recovered.json()).toEqual({ ...receipt, created: false });
+      expect(await db.auditEvent.count({ where: { clientId, actorId: automation.id, entityId: nativeId, action: 'policy.pilot_source_ingested' } })).toBe(1);
+    });
+    const nativeDoc = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: nativeId }, include: { document: true } });
+    expect(await db.policyDocumentVersion.count({ where: { projectId: reviewId } })).toBe(1);
+    expect(nativeDoc.document).toMatchObject({ libraryKind: 'bank_policy', title: intake.title });
     const actualText = JSON.parse((await storage.get(nativeDoc.textStorageKey)).toString('utf8')).text as string;
     const requirements = { clause_ids: supplement ? ['base', 'new'] : ['new'], threshold_keys: [], reviewer_roles: [] };
     const requirementsSha = jcsSha256(requirements);
@@ -204,17 +269,6 @@ describe('E-012 §3.1: library revisions', () => {
         locator: 'line 3', start_char: actualText.indexOf(quote), quote, body: { ...BASE, title: 'Source fixture rule', requirement: quote, library: LIB },
       }],
     };
-    const open = (trusted: object) => buildApp({
-      config: testConfig({
-        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
-        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
-          operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications'],
-          targets: [{ project_id: reviewId, family: 'kyc-k2', bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id], policy_publication: trusted }],
-        }),
-        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read',
-      }),
-      db, storage, pingRedis: async () => true, selectionGate: stubSelectionGate, outboundFetch: mockStudio,
-    });
     studioReads.set(`/api/v1/compiled-bundles/${bundle}/project-value-requirements`, {
       bundle_sha256: bundle, requirements_sha256: requirementsSha, requirements,
     });

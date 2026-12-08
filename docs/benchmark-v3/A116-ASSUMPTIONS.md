@@ -76,3 +76,9 @@ This command reads existing native document versions. Actual use requires
 the active delegated identity and a valid source intake for each document on
 the selected project, including separate normalized text proof. Local packet
 files do not establish that intake or project approval.
+
+### Exact A-137 native source intake
+
+`apps/api/src/routes/pilot-policy-source-intakes.ts` registers `POST /api/v1/projects/{projectId}/policy/pilot-source-intakes` for the exact A-116 intake grant on an allowlisted non-test review-only project. Its strict JSON body has `intake_sha256` and the canonical Base64 file. The allowed descriptor resides in server-side grant metadata, specifies a permitted source class and immutable native metadata, and pins the true original and normalized text digests. The operation uses the original native reader, scanner and document/version storage. It returns a native version ID only after storage readback and separate attributable audit. The file cap is the same 10 MiB as native policy intake. Generic upload and source-link contracts are unchanged. The A-137 publisher independently repeats its own source verification before issuance.
+
+The eight owner source inventories and native SHA readbacks are held in the handover. The route itself is tested on disposable data. Actual owner policy intake still requires the A-150 bootstrap, same-bundle ordinary Studio outputs, verified native catalog and object-store configuration. XLSX is pending supported, source-accountable normalization. A-141 public-source defaults are a separate approval and receipt path.

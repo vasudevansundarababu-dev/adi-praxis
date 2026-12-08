@@ -76,6 +76,7 @@ import { defaultFieldSuggester, type FieldSuggester } from './tasks/suggestions/
 import { defaultStepTranslator, type StepTranslator } from './tasks/steps/translator';
 import { stepTranslateRoutes } from './routes/step-translate';
 import { policyClauseRoutes } from './routes/policy-clauses';
+import { pilotPolicySourceIntakeRoutes } from './routes/pilot-policy-source-intakes';
 import { fieldCoachRoutes } from './routes/field-coach';
 import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coach';
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
@@ -512,6 +513,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       });
       await v1.register(policyClauseRoutes, { db: deps.db, storage, dispositions: deps.dispositionSuggester ?? defaultDispositionSuggester(deps.config), coverage: deps.coverageClient ?? coverageFromConfig(deps.config, deps.outboundFetch) });
       await v1.register(policyRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, adapters: deps.policyAdapters ?? defaultAdapters(deps.config.policy), assistant: deps.ruleAssistant ?? defaultRuleAssistant(deps.config) });
+      await v1.register(pilotPolicySourceIntakeRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, maxPages: deps.config.policy.maxPages });
       await v1.register(policyAnswerRoutes, { db: deps.db, config: deps.config, storage, ...(deps.answerFiller ? { filler: deps.answerFiller } : {}) });
       await v1.register(policyProposalRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       // M10 SME supply: nothing is registered with the flag off (docs/SME-SUPPLY.md section 13).

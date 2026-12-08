@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DelegatedApprovalProvenance } from '@praxis/shared';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError } from '../lib/errors';
+import { PilotPolicyPublication } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
 
 const ACCOUNT = 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)';
@@ -14,6 +15,7 @@ const Operation = z.enum([
   'POST /projects/:projectId/setup/imports',
   'POST /projects/:projectId/setup/values/:revision/approve',
   'POST /projects/:projectId/policy/library-exports/source-link',
+  'POST /projects/:projectId/policy/library-exports/pilot-source-publications',
   'GET /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts',
   'POST /projects/:id/automation-task-drafts/:taskId/signoffs',
@@ -32,6 +34,7 @@ const Target = z.object({
   sme_user_ids: z.array(z.string().uuid()).min(1).max(50).optional(),
   values_import_sha256: Hash.optional(),
   task_draft_sha256: Hash.optional(),
+  policy_publication: PilotPolicyPublication.optional(),
   source_policy: z.object({
     source_project_id: z.string().uuid(),
     revision: z.number().int().positive(),

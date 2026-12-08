@@ -53,3 +53,26 @@ reference to the review-only task, without authoring a second task or copying
 the approval. Normal staffing submit keeps its existing behavior. RL Gym
 export requires the benchmark ACTIVE status and rechecks target policy and
 reference integrity.
+
+## A-137 source-bound first policy publication
+
+The pilot publication command accepts the digest of the manifest in the
+trusted target grant. It loads the same-bundle requirements and currently
+registered native document versions on the review-only project. Each rule
+pins source file and normalized text digests, its source clause, and the
+verbatim quote at a specific character offset. The native rule, citation,
+review and library checks still apply. The exact required clause map must
+resolve to the immutable base rules or the approved additions.
+
+A first publication starts with an empty review-target rule set. A supplement
+uses the same-tenant non-test published base pin, its unchanged rules and
+compatible fact catalog. It appends a new immutable target revision and audits
+the native rule approval and the delegated source pins. The published source
+revision and the standard human routes remain unchanged. The existing
+A-120 source-link continues to copy only published bytes and now rejects a
+test-only source for delegated ordinary use.
+
+This command reads existing native document versions. Actual use requires
+the active delegated identity and a valid source intake for each document on
+the selected project, including separate normalized text proof. Local packet
+files do not establish that intake or project approval.

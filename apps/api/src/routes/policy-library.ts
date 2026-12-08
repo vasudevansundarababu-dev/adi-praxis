@@ -7,10 +7,12 @@ import { delegatedApprovalProof, delegatedPilotProjectPin, readDelegatedApproval
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
 import { DELEGATED_POLICY_SCOPE } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
-import { projectValuesStatus } from '../benchmark-v3/project-values';
+import { projectValuesRequirements, projectValuesStatus, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
+import { PilotPolicyPublicationRef } from '../policy/pilot-publication-manifest';
+import { buildPilotSourcePublication } from '../policy/pilot-source-publication';
 import type { Db } from '../db';
 import { AppError, notFound } from '../lib/errors';
-import { runCommand } from '../platform/command';
+import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
 import { publishedLibrary } from '../policy/library-publication';
@@ -54,7 +56,7 @@ function calendarDay(s: string): Date | null {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? null : d;
 }
 
-export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage }> = async (app, { db, storage }) => {
+export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; requirements?: ProjectValuesRequirementsSource }> = async (app, { db, storage, requirements }) => {
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
   app.put('/projects/:projectId/policy/documents/:documentId/library', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ documentId: z.string().uuid() }), body: DocumentLibrary } }, async (req, reply) => {
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
@@ -143,6 +145,13 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       } else if (!reviewOnly) {
         throw new AppError(409, 'POLICY_SOURCE_REVIEW_ONLY_REQUIRED', 'Bind the target project for SME review first.');
       }
+      if (pilot) {
+        const sourceProject = await tx.project.findFirst({
+          where: { id: sourcePin.source_project_id, clientId: actor.clientId }, select: { testOnly: true },
+        });
+        if (!sourceProject) throw notFound('Published source project not found');
+        if (sourceProject.testOnly) throw new AppError(409, 'POLICY_TEST_SOURCE_REFUSED', 'A test policy cannot supply ordinary delegated publication.');
+      }
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + target.id}))`;
       const source = await tx.policyLibraryExport.findFirst({
         where: { ...publishedLibrary, projectId: sourcePin.source_project_id, clientId: actor.clientId, revision: sourcePin.revision },
@@ -182,6 +191,73 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       };
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: provenance ? 'policy.library_source_published' : 'policy.library_source_linked', after: {
         ...body, target_project_id: target.id, bundle_sha256: bundleSha256,
+      } });
+      return { status: 201, body };
+    });
+    return reply;
+  });
+
+  app.post('/projects/:projectId/policy/library-exports/pilot-source-publications', {
+    config: { access: ['ADMIN'], delegatedPilot: 'POST /projects/:projectId/policy/library-exports/pilot-source-publications' },
+    schema: { tags: ['policy'], params: ProjectParams, body: PilotPolicyPublicationRef },
+  }, async (req, reply) => {
+    const pilot = req.pilotGrant;
+    if (!pilot) throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'A scoped delegated pilot session is required.');
+    const { projectId } = req.params;
+    const { manifest_sha256 } = req.body;
+    const actor = req.actor!;
+    await runCommandPrepared(db, req, reply, async () => {
+      const project = await policyProject(db, actor, projectId);
+      const release = await validateDelegatedPilotProject(db, pilot.config, actor, project);
+      const pin = delegatedPilotProjectPin(pilot.config, { projectId, family: release.templateKey, bundleSha256: release.bundleSha256 });
+      const manifest = pin?.policy_publication;
+      if (pin?.stage !== 'review_only' || !manifest || manifest.project_id !== projectId ||
+          manifest.family !== release.templateKey || manifest.bundle_sha256 !== release.bundleSha256 ||
+          jcsSha256(manifest) !== manifest_sha256 ||
+          (pin.source_policy && (!manifest.base || jcsSha256(pin.source_policy) !== jcsSha256(manifest.base)))) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this exact source policy manifest.');
+      }
+      const verified = await projectValuesRequirements(requirements, release.bundleSha256);
+      if (verified.requirements_sha256 !== manifest.requirements_sha256) {
+        throw new AppError(409, 'POLICY_SOURCE_REQUIREMENTS_CHANGED', 'The same-bundle clause requirements did not match the policy manifest.');
+      }
+      return { manifest, clauseIds: verified.requirements.clause_ids };
+    }, async ({ tx, audit }, { manifest, clauseIds }) => {
+      await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+      const project = await policyProject(tx, actor, projectId);
+      const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);
+      const [mode, projectKind] = await Promise.all([
+        projectBindingOf(tx, projectId, actor.clientId),
+        tx.project.findFirst({ where: { id: projectId, clientId: actor.clientId }, select: { testOnly: true } }),
+      ]);
+      if (mode?.state !== 'review_only' || !projectKind || projectKind.testOnly || release.bundleSha256 !== manifest.bundle_sha256) {
+        throw new AppError(409, 'POLICY_SOURCE_REVIEW_ONLY_REQUIRED', 'Use the exact review-only project for first policy publication.');
+      }
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + projectId}))`;
+      if (await tx.policyLibraryExport.count({ where: { clientId: actor.clientId, projectId } })) {
+        throw new AppError(409, 'POLICY_SOURCE_ALREADY_PUBLISHED', 'Use the existing immutable policy receipt for this review project.');
+      }
+      const approval_provenance = delegatedApprovalProof(pilot.proof, DELEGATED_POLICY_SCOPE);
+      const { content, rules, versions } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, (event) => audit({
+        ...event, after: { ...event.after as object, approval_provenance, manifest_sha256 },
+      }));
+      const contentSha256 = jcsSha256(content);
+      const revision = 1;
+      const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
+      const bytes = jcs({ ...content, export: {
+        export_id: exportId, project_id: projectId, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId,
+      } });
+      const sha256 = createHash('sha256').update(bytes, 'utf8').digest('hex');
+      const row = await tx.policyLibraryExport.create({ data: {
+        clientId: actor.clientId, projectId, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules, versions,
+        createdById: actor.userId, publishedRole: 'ADMIN', approvalProvenance: approval_provenance,
+      } });
+      const body = { revision, export_id: exportId, sha256, rules, versions, manifest_sha256, approval_provenance,
+        state: 'published', ...(manifest.base ? { derived_from: manifest.base } : {}),
+      };
+      await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.pilot_source_published', after: {
+        ...body, project_id: projectId, bundle_sha256: manifest.bundle_sha256, requirements_sha256: manifest.requirements_sha256,
+        source_pins: manifest.rules.map(({ rule_id, raw_sha256, text_sha256, locator, start_char }) => ({ rule_id, raw_sha256, text_sha256, locator, start_char })),
       } });
       return { status: 201, body };
     });

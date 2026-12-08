@@ -377,6 +377,11 @@ describe('Praxis template API for Anvil', () => {
       expect((await staff('POST', `/projects/${projectId}/setup/imports`, { values: {} })).statusCode).toBe(201);
       const policyPath = `/projects/${projectId}/policy/library-exports/source-link`;
       expect((await delegatedPost(policyPath, { ...policySource, export_sha256: '0'.repeat(64) })).statusCode).toBe(403);
+      await db.project.update({ where: { id: other.json().id }, data: { testOnly: true } });
+      const testSourceRejected = await delegatedPost(policyPath, policySource);
+      expect(testSourceRejected.statusCode, testSourceRejected.body).toBe(409);
+      expect(await db.policyLibraryExport.count({ where: { projectId } })).toBe(0);
+      await db.project.update({ where: { id: other.json().id }, data: { testOnly: false } });
       const published = await delegatedPost(policyPath, policySource);
       expect(published.statusCode, published.body).toBe(201);
       expect(published.json()).toMatchObject({ state: 'published', derived_from: policySource,

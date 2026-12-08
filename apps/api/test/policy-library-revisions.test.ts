@@ -20,6 +20,12 @@ let cookie: string;
 let clientId: string;
 let projectId: string;
 let documentVersionId: string;
+const storage = new MemoryStorage();
+const studioReads = new Map<string, object>();
+const mockStudio = async (url: string) => {
+  const content = studioReads.get(new URL(url).pathname);
+  return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? {}) };
+};
 const sha = (b: string) => createHash('sha256').update(Buffer.from(b, 'utf8')).digest('hex');
 const api = {
   get: (url: string) => app.inject({ method: 'GET', url: `/api/v1${url}`, headers: { cookie } }),
@@ -33,13 +39,18 @@ const line = (n: number) => TEXT.split('\n')[n]!;
 
 beforeAll(async () => {
   // Service keys need a pilot end in the future (the existing rule for ANVIL keys).
-  app = await buildApp({ config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 30 * 86_400_000).toISOString() }), db, pingRedis: async () => true, selectionGate: stubSelectionGate, storage: new MemoryStorage() });
+  app = await buildApp({
+    config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read' }),
+    db, pingRedis: async () => true, selectionGate: stubSelectionGate, storage, outboundFetch: mockStudio,
+  });
 });
 afterAll(async () => {
   await app.close();
 });
 beforeEach(async () => {
   await resetDb();
+  studioReads.clear();
   clientId = (await createClient()).id;
   const pm = await createUser(clientId, ['PM'], 'pm.revisions@test.local');
   await db.user.update({ where: { id: pm.id }, data: { name: 'Priya Menon' } });
@@ -143,6 +154,126 @@ describe('E-012 §3.1: library revisions', () => {
     expect(contents.headers['x-adi-content-sha256']).toBe(sha(contents.body));
     expect((await read(`/${published.sha256}`, await studioKey((await createClient()).id))).statusCode).toBe(404);
     expect((await read(`/${'0'.repeat(64)}`)).statusCode).toBe(404);
+  });
+
+  it.each([false, true])('A-137 REQ-I5 verifies exact native document hashes and publishes an append-only delegated policy (base %s)', async (supplement) => {
+    if (supplement) await approved('R-BASE', 1);
+    const base = supplement ? (await publish()).json() : undefined;
+    const admin = await createUser(clientId, ['ADMIN']);
+    const automation = await createUser(clientId, ['ADMIN']);
+    await db.user.update({ where: { id: automation.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
+    const auth = await login(app, admin.email);
+    const injectStaff = (method: 'POST' | 'PUT', path: string, payload: object) => app.inject({
+      method, url: `/api/v1${path}`, headers: { cookie: auth, ...idem() }, payload,
+    });
+    const identity = { key: 'kyc-k2', version: 9 };
+    const template = { ...identity, sha256: jcsSha256(identity) };
+    const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
+    const bundle = jcsSha256(unsigned);
+    const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: bundle };
+    const ref = { template_version_id: randomUUID(), bundle_sha256: bundle, metric_protocol_ref: { sha256: jcsSha256(protocol) } };
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Synthetic policy fixture SME' } });
+    await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    studioReads.set(`/api/v1/compiled-bundles/${bundle}`, { ...unsigned, metric_protocol_ref: ref.metric_protocol_ref });
+    studioReads.set(`/api/v1/metric-protocols/${ref.metric_protocol_ref.sha256}`, protocol);
+    const review = await injectStaff('POST', '/projects', {
+      name: 'Exact review fixture project', review_only: { ...ref, reason: 'Policy review fixture', sme_user_ids: [sme.id] },
+    });
+    expect(review.statusCode, review.body).toBe(201);
+    const reviewId = review.json().id;
+    const catalog = checkPackages().get('kyc-judgment-openenv.facts@1')!.fact_catalog;
+    expect((await injectStaff('PUT', `/projects/${reviewId}/policy/fact-catalog`, catalog)).statusCode).toBe(201);
+    const doc = await injectStaff('POST', `/projects/${reviewId}/policy/documents/text`, {
+      title: 'Exact approved synthetic source', text: TEXT, format: 'txt', granularity: 'line', jurisdiction: 'US', effectiveFrom: '2026-01-01',
+    });
+    expect(doc.statusCode, doc.body).toBe(201);
+    const nativeDoc = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: doc.json().version.id } });
+    expect((await injectStaff('PUT', `/projects/${reviewId}/policy/documents/${nativeDoc.documentId}/library`, { kind: 'bank_policy' })).statusCode).toBe(200);
+    const actualText = JSON.parse((await storage.get(nativeDoc.textStorageKey)).toString('utf8')).text as string;
+    const requirements = { clause_ids: supplement ? ['base', 'new'] : ['new'], threshold_keys: [], reviewer_roles: [] };
+    const requirementsSha = jcsSha256(requirements);
+    const quote = line(2);
+    const manifest = {
+      schema_version: 'adi.forge.pilot-source-policy.v1',
+      family: 'kyc-k2', project_id: reviewId, bundle_sha256: bundle, requirements_sha256: requirementsSha,
+      clauses: { ...(supplement ? { base: 'R-BASE' } : {}), new: 'R-NEW' },
+      blocking_gaps: [],
+      ...(base ? { base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
+      rules: [{
+        rule_id: 'R-NEW', document_version_id: nativeDoc.id, raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText),
+        locator: 'line 3', start_char: actualText.indexOf(quote), quote, body: { ...BASE, title: 'Source fixture rule', requirement: quote, library: LIB },
+      }],
+    };
+    const open = (trusted: object) => buildApp({
+      config: testConfig({
+        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
+          operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications'],
+          targets: [{ project_id: reviewId, family: 'kyc-k2', bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id], policy_publication: trusted }],
+        }),
+        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read',
+      }),
+      db, storage, pingRedis: async () => true, selectionGate: stubSelectionGate, outboundFetch: mockStudio,
+    });
+    studioReads.set(`/api/v1/compiled-bundles/${bundle}/project-value-requirements`, {
+      bundle_sha256: bundle, requirements_sha256: requirementsSha, requirements,
+    });
+    const post = async (trusted: object, test: (fire: (digest: string, key?: ReturnType<typeof idem>) => PromiseLike<{ statusCode: number; body: string; json: () => any }>) => Promise<void>) => {
+      const delegated = await open(trusted);
+      try {
+        const session = await login(delegated, automation.email);
+        const fire = (manifestSha256: string, key = idem()) => delegated.inject({
+          method: 'POST', url: `/api/v1/projects/${reviewId}/policy/library-exports/pilot-source-publications`,
+          headers: { cookie: session, ...key }, payload: { manifest_sha256: manifestSha256 },
+        });
+        await test(fire);
+      } finally { await delegated.close(); }
+    };
+    await post({ ...manifest, blocking_gaps: ['missing controlling policy'] }, async (fire) => {
+      expect((await fire(jcsSha256({ ...manifest, blocking_gaps: ['missing controlling policy'] }))).statusCode).toBe(409);
+    });
+    const wrongRaw = { ...manifest, rules: [{ ...manifest.rules[0], raw_sha256: 'a'.repeat(64) }] };
+    await post(wrongRaw, async (fire) => {
+      expect((await fire(jcsSha256(wrongRaw))).statusCode).toBe(409);
+    });
+    const wrongSpan = { ...manifest, rules: [{ ...manifest.rules[0], start_char: manifest.rules[0]!.start_char + 1 }] };
+    await post(wrongSpan, async (fire) => {
+      expect((await fire(jcsSha256(wrongSpan))).json().error).toBe('POLICY_OWNER_SOURCE_MISMATCH');
+    });
+    const missingClause = { ...manifest, clauses: {} };
+    await post(missingClause, async (fire) => {
+      expect((await fire(jcsSha256(missingClause))).json().error).toBe('POLICY_SOURCE_RULES_INCOMPLETE');
+    });
+    if (base) {
+      await db.project.update({ where: { id: projectId }, data: { testOnly: true } });
+      await post(manifest, async (fire) => {
+        expect((await fire(jcsSha256(manifest))).json().error).toBe('POLICY_TEST_SOURCE_REFUSED');
+      });
+      await db.project.update({ where: { id: projectId }, data: { testOnly: false } });
+    }
+    expect(await db.policyRule.count({ where: { projectId: reviewId } })).toBe(0);
+    expect(await db.policyLibraryExport.count({ where: { projectId: reviewId } })).toBe(0);
+    await post(manifest, async (fire) => {
+      expect((await fire('0'.repeat(64))).statusCode).toBe(403);
+      const key = idem();
+      const receipt = await fire(jcsSha256(manifest), key);
+      expect(receipt.statusCode, receipt.body).toBe(201);
+      expect(receipt.json()).toMatchObject({ state: 'published', rules: supplement ? 2 : 1,
+        manifest_sha256: jcsSha256(manifest), approval_provenance: { actor_kind: 'delegated_automation', delegated_by: admin.id } });
+      expect((await fire(jcsSha256(manifest), key)).json()).toEqual(receipt.json());
+      expect((await fire('0'.repeat(64), key)).statusCode).toBe(422);
+      const audit = await db.auditEvent.findFirstOrThrow({ where: { clientId, action: 'policy.pilot_source_published', actorId: automation.id } });
+      expect(audit.after).toMatchObject({ manifest_sha256: jcsSha256(manifest), bundle_sha256: bundle,
+        source_pins: [{ raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText), locator: 'line 3' }] });
+      const observed = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId: reviewId, revision: 1 } } });
+      expect(sha(observed.bytes)).toBe(receipt.json().sha256);
+      expect(JSON.parse(observed.bytes).rules.map((rule: {rule_id: string}) => rule.rule_id)).toEqual(supplement ? ['R-BASE','R-NEW'] : ['R-NEW']);
+      if (base) {
+        const original = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId, revision: base.revision } } });
+        expect(original.bytes).toBe(jcs(base.library));
+        expect(JSON.parse(observed.bytes).rules[0]).toEqual(base.library.rules[0]);
+      }
+    });
   });
 
   it.each(['1.1', '1.2', '1.3'])('REQ-I5 A61 links exact reviewed v%s bytes to an isolated draft', async (version) => {

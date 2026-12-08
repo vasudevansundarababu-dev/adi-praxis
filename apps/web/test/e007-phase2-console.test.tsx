@@ -46,6 +46,24 @@ describe('Export for benchmark: why a task was not sent, the RL Gym’s answer p
   });
 });
 
+it('REQ-E5 shows a staged export as ready for pull until the verified receipt arrives', () => {
+  const ready: RlGymExportState = {
+    studioV3: true, connected: true, canExport: true, reason: null, rlgymTemplate: null, exported: false, tasks: [], runs: [],
+    v3: { export_sha256: 'a'.repeat(64), state: 'ready_for_pull', receipt_id: null, receipt_sha256: null },
+  };
+  const waiting = text(renderToStaticMarkup(<RlGymExportPanel projectId="p" initial={ready} />));
+  expect(waiting).toContain('Ready for RL Gym pull');
+  expect(waiting).not.toContain('Imported by RL Gym');
+  const received = {
+    ...ready, exported: true,
+    v3: { ...ready.v3!, state: 'imported' as const, receipt_id: 'gym-receipt-1', receipt_sha256: 'b'.repeat(64) },
+  };
+  const html = renderToStaticMarkup(<RlGymExportPanel projectId="p" initial={received} />);
+  expect(text(html)).toContain('Imported by RL Gym');
+  expect(text(html)).toContain('gym-receipt-1');
+  expect(a11yProblems(html)).toEqual([]);
+});
+
 describe('Benchmark review: the run, score pass and evidence under review; Accept, Dispute or Can’t assess', () => {
   it('names what the decision is bound to and offers the three kinds of verdict', () => {
     const batch: ReviewBatch = {

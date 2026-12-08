@@ -45,7 +45,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Applications', href: '/review/applications', roles: ['REVIEWER', 'ADMIN'], oldFlowOnly: true },
       { label: 'Task reviews', href: '/review/tasks', roles: ['REVIEWER', 'ADMIN', 'PM'], oldFlowOnly: true },
-      { label: 'RL reviews', href: '/review/rl', roles: ['REVIEWER', 'ADMIN'], oldFlowOnly: true },
       { label: 'Identity reviews', href: '/review/identity', roles: ['REVIEWER', 'ADMIN'], oldFlowOnly: true },
       { label: 'Conflicts', href: '/review/conflicts', roles: ['REVIEWER', 'ADMIN'], oldFlowOnly: true },
     ],

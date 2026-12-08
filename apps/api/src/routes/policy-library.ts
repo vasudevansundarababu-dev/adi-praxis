@@ -268,9 +268,13 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
         clientId: actor.clientId, projectId, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules, versions,
         createdById: actor.userId, publishedRole: 'ADMIN', approvalProvenance: approval_provenance,
       } });
+      const publicDefaults = manifest.rules.flatMap((rule) => rule.public_default ? [{
+        rule_id: rule.rule_id, raw_sha256: rule.raw_sha256, ...rule.public_default,
+      }] : []);
       const body = { revision, export_id: exportId, sha256, rules, versions, manifest_sha256, approval_provenance,
         catalog_sha256: catalogSha, projection_sha256: catalogPin.projection_sha256,
         ...(catalogPin.derived_from ? { catalog_derived_from: catalogPin.derived_from } : {}),
+        ...(publicDefaults.length ? { public_defaults: publicDefaults } : {}),
         state: 'published', ...(manifest.base ? { derived_from: manifest.base } : {}),
       };
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.pilot_source_published', after: {

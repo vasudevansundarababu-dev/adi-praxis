@@ -56,10 +56,13 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
     if (bytes.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
     if (bytes.toString('base64') !== file_base64 || digest(bytes) !== source.raw_sha256) throw unmatched();
     const provenance = delegatedApprovalProof(pilot.proof, 'authoring.policy_source.intake');
+    const authority = source.public_authority;
+    const libraryKind = authority ? 'official_text' : 'bank_policy';
     const evidence = {
       project_id: projectId, bundle_sha256: release.bundleSha256, family: release.templateKey, intake_sha256,
       raw_sha256: source.raw_sha256, text_sha256: source.text_sha256, source_class: source.source_class,
       approval_provenance: provenance,
+      ...(authority ? { public_authority: authority } : {}),
     };
     await runCommandPrepared(db, req, reply, async () => {
       const read = await readPolicyDocument(bytes, source.file_name, deps.maxPages);
@@ -79,15 +82,20 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
           clientId: actor.clientId, projectId, actorId: actor.userId, fileName: source.file_name, buf: bytes, origin: 'UPLOAD', read,
           meta: { title: source.title, jurisdiction: source.jurisdiction, effectiveFrom: source.effective_from },
         }, (event) => audit({ ...event, after: { ...event.after as object, ...evidence } }));
-        await tx.policyDocument.update({ where: { id: inserted.document.id }, data: { libraryKind: 'bank_policy' } });
+        await tx.policyDocument.update({ where: { id: inserted.document.id }, data: {
+          libraryKind, captureSourceUrl: authority?.url, captureDownloadedOn: authority ? new Date(authority.retrieved_on) : undefined,
+        } });
         versionId = inserted.version.id;
       }
       const v = await tx.policyDocumentVersion.findFirst({
-        where: { id: versionId, projectId, clientId: actor.clientId, document: { archivedAt: null, libraryKind: 'bank_policy', title: source.title, jurisdiction: source.jurisdiction } },
-        include: { document: { select: { effectiveFrom: true } } },
+        where: { id: versionId, projectId, clientId: actor.clientId, document: { archivedAt: null, libraryKind,
+          title: source.title, jurisdiction: source.jurisdiction, captureSourceUrl: authority?.url ?? null,
+        } },
+        include: { document: { select: { effectiveFrom: true, captureDownloadedOn: true } } },
       });
       if (!v || v.sha256 !== source.raw_sha256 || v.format !== source.format ||
-          (v.document.effectiveFrom?.toISOString().slice(0, 10) ?? undefined) !== source.effective_from) throw unmatched();
+          v.document.effectiveFrom?.toISOString().slice(0, 10) !== source.effective_from ||
+          v.document.captureDownloadedOn?.toISOString().slice(0, 10) !== authority?.retrieved_on) throw unmatched();
       const files = await Promise.all([storage.get(v.storageKey), loadVersionText(storage, v)]).catch(() => null);
       if (!files || digest(files[0]) !== source.raw_sha256 || textSha256(files[1].text) !== source.text_sha256) throw unmatched();
       const receipt = { ...evidence, document_id: v.documentId, document_version_id: v.id, document_version: v.version, format: v.format, created: !prior };

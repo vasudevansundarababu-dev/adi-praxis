@@ -44,12 +44,41 @@ const PublicSarNarrativeAuthority = z.object({
   section: z.literal('FinCEN SAR Common Errors section 1'),
   retrieved_on: z.string().date(),
 }).strict();
-const publicSourceFamilies = {
-  '31 CFR 1020.320(b)(3)': 'aml-uc3',
-  '15 USC 7001(a), (b), (d)(1)': 'kyc-k1',
-  '31 CFR 1020.320(a)(1)-(2)': 'aml-uc2',
-  'FinCEN SAR Common Errors section 1': 'aml-uc2',
-} as const;
+export const PERIODIC_REVIEW_SECTION = 'FFIEC BSA/AML Manual — Customer Due Diligence, Ongoing Monitoring';
+export const PERIODIC_REVIEW_URL = 'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/02';
+const BENEFICIAL_OWNERSHIP_SECTION = '31 CFR 1010.230(b), (d), (e), (h)';
+const CORRESPONDENT_SECTION = '31 CFR 1010.610(a)-(d)';
+const FFIEC_OWNERSHIP_SECTION = 'FFIEC BSA/AML Manual — Beneficial Ownership Requirements for Legal Entity Customers';
+const FFIEC_CORRESPONDENT_SECTION = 'FFIEC BSA/AML Manual — Due Diligence Programs for Correspondent Accounts for Foreign Financial Institutions';
+
+function publicAuthority<Section extends string, Url extends string>(section: Section, url: Url) {
+  return z.object({
+    label: z.literal(INDUSTRY_DEFAULT_LABEL),
+    url: z.literal(url),
+    section: z.literal(section),
+    retrieved_on: z.string().date(),
+  }).strict();
+}
+
+const PublicSourceAuthority = z.union([
+  PublicClockAuthority, PublicSignatureAuthority, PublicSarFilingAuthority, PublicSarNarrativeAuthority,
+  publicAuthority(BENEFICIAL_OWNERSHIP_SECTION, 'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-230.pdf'),
+  publicAuthority(CORRESPONDENT_SECTION, 'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-610.pdf'),
+  publicAuthority(PERIODIC_REVIEW_SECTION, PERIODIC_REVIEW_URL),
+  publicAuthority(FFIEC_OWNERSHIP_SECTION, 'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/03'),
+  publicAuthority(FFIEC_CORRESPONDENT_SECTION, 'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/10'),
+]);
+const publicSourceFamilies: Record<z.infer<typeof PublicSourceAuthority>['section'], readonly string[]> = {
+  '31 CFR 1020.320(b)(3)': ['aml-uc3'],
+  '15 USC 7001(a), (b), (d)(1)': ['kyc-k1'],
+  '31 CFR 1020.320(a)(1)-(2)': ['aml-uc2'],
+  'FinCEN SAR Common Errors section 1': ['aml-uc2'],
+  [BENEFICIAL_OWNERSHIP_SECTION]: ['kyc-k2', 'kyc-k4'],
+  [CORRESPONDENT_SECTION]: ['kyc-k4'],
+  [PERIODIC_REVIEW_SECTION]: ['kyc-k2', 'kyc-k3', 'kyc-k4'],
+  [FFIEC_OWNERSHIP_SECTION]: ['kyc-k2', 'kyc-k4'],
+  [FFIEC_CORRESPONDENT_SECTION]: ['kyc-k4'],
+};
 export const sarSourcePins = {
   '31 CFR 1020.320(a)(1)-(2)': {
     raw_sha256: 'eb81d482cda2e4755540d48c128df37d5dc33f93444e0ddf405bedd2fc340287',
@@ -65,6 +94,17 @@ export const sarSourcePins = {
     quote_sha256: 'ede410a4cf2735901db8d063d2a6b870056431d54f61373c0f6847d88d3ee56d',
   },
 } as const;
+const pinnedPublicAuthorityBytes: Record<string, { raw_sha256: string; text_sha256: string }> = {
+  ...sarSourcePins,
+  [BENEFICIAL_OWNERSHIP_SECTION]: {
+    raw_sha256: 'b31ec07417fe2cea7a67c4786e41f799e1e4bd96d1cfbb522cac77ecf67ce58f',
+    text_sha256: '7265b81d7c43ac2fefa5e6108d0fe3da0899a80d1fa41707cb706c5c2dbbf0b9',
+  },
+  [CORRESPONDENT_SECTION]: {
+    raw_sha256: '427ab9af410aa4d38a881f8211ddc0c653a3fbdaa714c4903585177b0f11217a',
+    text_sha256: '2174e757d8704ae1e49a6f231aa118f9e8afb5c3d512ebb3ea02985ace0d469d',
+  },
+};
 const PublicDefault = z.union([
   PublicClockAuthority.extend({ owner_gap_ref: z.literal('RPT-TIME-US'), clause_id: Key, covered_report_fact_id: z.string().regex(FACT_ID) }).strict(),
   PublicSignatureAuthority.extend({ owner_gap_ref: z.literal('K1-APPLICATION-SIGNATURE-DATE'), clause_id: Key, requires_signature_fact_id: z.string().regex(FACT_ID) }).strict(),
@@ -126,20 +166,16 @@ export const PilotPolicySourceIntake = z.object({
   effective_from: z.string().date().optional(),
   raw_sha256: Hash,
   text_sha256: Hash,
-  public_authority: z.union([PublicClockAuthority, PublicSignatureAuthority, PublicSarFilingAuthority, PublicSarNarrativeAuthority]).optional(),
+  public_authority: PublicSourceAuthority.optional(),
 }).strict().refine((source) => {
   if (source.source_class !== 'public_a141') return !source.public_authority;
   if (source.jurisdiction !== 'US' || !source.public_authority) return false;
-  const { section } = source.public_authority;
-  if (section === '31 CFR 1020.320(a)(1)-(2)' || section === 'FinCEN SAR Common Errors section 1') {
-    const pins = sarSourcePins[section];
-    return source.format === 'pdf' && source.raw_sha256 === pins.raw_sha256 && source.text_sha256 === pins.text_sha256;
-  }
-  return true;
+  const pins = pinnedPublicAuthorityBytes[source.public_authority.section];
+  return !pins || (source.format === 'pdf' && source.raw_sha256 === pins.raw_sha256 && source.text_sha256 === pins.text_sha256);
 });
 
 export type PilotPublicAuthority = NonNullable<z.infer<typeof PilotPolicySourceIntake>['public_authority']>;
 
-export function pilotPublicSourceFamily(section: PilotPublicAuthority['section']) {
-  return publicSourceFamilies[section];
+export function pilotPublicSourceAllowsFamily(section: PilotPublicAuthority['section'], family: string) {
+  return publicSourceFamilies[section].includes(family);
 }

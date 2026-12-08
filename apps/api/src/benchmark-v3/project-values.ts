@@ -5,6 +5,7 @@ import { readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
+import { PERIODIC_REVIEW_SECTION, PERIODIC_REVIEW_URL } from '../policy/pilot-publication-manifest';
 
 const Id = z.string().trim().min(1).max(200);
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -18,6 +19,20 @@ export const PilotProjectScope = z.object({
   institution_kind: z.literal('bank'),
   jurisdiction: z.literal('US'),
 }).strict();
+const PilotValueLabel = z.literal('pilot value, pending SME confirmation');
+const PilotPeriodicReview = z.object({
+  refresh_interval_months_by_risk_tier: z.object({
+    high: z.object({ value: z.literal(12), label: PilotValueLabel }).strict(),
+    medium: z.object({ value: z.literal(24), label: PilotValueLabel }).strict(),
+    low: z.object({ value: z.literal(36), label: PilotValueLabel }).strict(),
+  }).strict(),
+  cure_period_calendar_days: z.object({ value: z.literal(30), label: PilotValueLabel }).strict(),
+  risk_basis: z.object({
+    section: z.literal(PERIODIC_REVIEW_SECTION),
+    url: z.literal(PERIODIC_REVIEW_URL),
+    purpose: z.literal('risk_tiering_only'),
+  }).strict(),
+}).strict();
 
 export const ProjectValueImport = z.object({
   values: z.object({
@@ -26,6 +41,7 @@ export const ProjectValueImport = z.object({
     escalation_roles: z.record(Id, Id).default({}),
     extra_bank_gates: z.array(z.record(z.string(), z.unknown())).default([]),
     pilot_scope: PilotProjectScope.optional(),
+    pilot_periodic_review: PilotPeriodicReview.optional(),
   }).passthrough(),
   sources: z.array(z.object({ name: Id, sha256: Hash }).strict()).max(100).default([]),
   proposed_by: z.enum(['skill', 'admin']).default('admin'),

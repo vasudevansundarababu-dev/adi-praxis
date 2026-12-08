@@ -278,6 +278,80 @@ describe('Praxis template API for Anvil', () => {
     await expect(db.projectValuesRevision.update({ where: { id: row.id }, data: { values: {} } })).rejects.toThrow(/append.only/i);
   });
 
+  it.each(['kyc-k3', 'kyc-k4'])('REQ-I5 A176 imports periodic review Values only for the pinned K3 scope (%s)', async (family) => {
+    const { ref } = releaseFixture(undefined, 7, family);
+    const requirements = { clause_ids: [], threshold_keys: [], reviewer_roles: [] };
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, {
+      bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requirements), requirements,
+    });
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Review fixture' } });
+    await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    const owner = await db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } });
+    const actor = await createUser(clientId, ['ADMIN']);
+    await db.user.update({ where: { id: actor.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
+    const value = (number: number) => ({ value: number, label: 'pilot value, pending SME confirmation' });
+    const input = {
+      values: { pilot_periodic_review: {
+        refresh_interval_months_by_risk_tier: { high: value(12), medium: value(24), low: value(36) },
+        cure_period_calendar_days: value(30),
+        risk_basis: {
+          purpose: 'risk_tiering_only',
+          section: 'FFIEC BSA/AML Manual — Customer Due Diligence, Ongoing Monitoring',
+          url: 'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/02',
+        },
+      } },
+      sources: [{ name: 'A176 owner-set K3 Values', sha256: 'a'.repeat(64) }],
+    };
+    const projectId = randomUUID();
+    const delegated = await buildApp({
+      config: testConfig({
+        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true', STUDIO_API_URL: 'http://127.0.0.1:8071',
+        STUDIO_INBOX_KEY: 'studio-test-read',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({
+          grant_id: 'A-116', tenant_id: clientId, actor_id: actor.id, owner_id: owner.id,
+          operations: ['POST /projects', 'POST /projects/:projectId/setup/imports', 'GET /projects/:projectId/setup/values'],
+          targets: [{
+            project_id: projectId, family, bundle_sha256: ref.bundle_sha256, stage: 'review_only', sme_user_ids: [sme.id],
+            values_import_sha256: jcsSha256(ProjectValueImport.parse(input)),
+          }],
+        }),
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      outboundFetch: async (url) => {
+        const content = studio.get(new URL(url).pathname);
+        return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? {}) };
+      },
+    });
+    try {
+      const cookie = await login(delegated, actor.email);
+      const create = await delegated.inject({
+        method: 'POST', url: '/api/v1/projects', headers: { cookie, ...idem() },
+        payload: { name: 'Periodic review fixture', review_only: { ...ref, sme_user_ids: [sme.id], reason: 'Exact A176 fixture' } },
+      });
+      expect(create.statusCode, create.body).toBe(201);
+      const path = `/api/v1/projects/${projectId}/setup`;
+      const unscoped = await app.inject({ method: 'POST', url: `${path}/imports`, headers: { cookie: admin, ...idem() }, payload: input });
+      expect(unscoped.statusCode, unscoped.body).toBe(403);
+      const inserted = await delegated.inject({
+        method: 'POST', url: `${path}/imports`, headers: { cookie, ...idem() }, payload: input,
+      });
+      if (family === 'kyc-k4') {
+        expect(inserted.statusCode, inserted.body).toBe(403);
+        expect(await db.projectValuesRevision.count({ where: { projectId } })).toBe(0);
+        return;
+      }
+      expect(inserted.statusCode, inserted.body).toBe(201);
+      const read = await delegated.inject({ method: 'GET', url: `${path}/values`, headers: { cookie } });
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toMatchObject({
+        revision: 1, sha256: jcsSha256(ProjectValueImport.parse(input).values), values: input.values, sources: input.sources,
+      });
+      expect(inserted.json().sha256).toBe(read.json().sha256);
+    } finally {
+      await delegated.close();
+    }
+  });
+
   it('A-116 A-119 A-120 REQ-I5 labels delegated review and attaches only its exact qualified release to a distinct ordinary project', async () => {
     const { ref, template } = releaseFixture(undefined, 7, 'aml-uc1');
     const sme = await db.smeUser.create({ data: { clientId, displayName: 'Review fixture' } });

@@ -44,23 +44,24 @@ export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: 
     const pilot = req.pilotGrant;
     const provenance = pilot ? delegatedApprovalProof(pilot.proof, PROJECT_VALUES_IMPORT_SCOPE) : undefined;
     const requestSha256 = pilot ? jcsSha256(req.body) : null;
+    const scopedValues = values.pilot_scope || values.pilot_periodic_review;
+    const scopeRefused = () => new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Pilot scope values require the exact delegated source-pinned review project.');
     const checkImport = async (db: Db | Tx, actor: NonNullable<typeof req.actor>, project: { id: string; templateId: string; clientId: string }) => {
-      if (!pilot && values.pilot_scope) {
-        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Pilot scope values require the exact delegated source-pinned review project.');
-      }
+      if (!pilot && scopedValues) throw scopeRefused();
       if (!pilot) return;
       const release = await validateDelegatedPilotProject(db, pilot.config, actor, project);
       const pin = delegatedPilotProjectPin(pilot.config, { projectId: project.id, family: release.templateKey, bundleSha256: release.bundleSha256 });
       if (!sources.length || !pin?.values_import_sha256 || pin.values_import_sha256 !== requestSha256) {
         throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this source-pinned Values proposal.');
       }
-      if (values.pilot_scope) {
+      if (scopedValues) {
+        if (values.pilot_periodic_review && release.templateKey !== 'kyc-k3') throw scopeRefused();
         const [binding, target] = await Promise.all([
           projectBindingOf(db, project.id, actor.clientId),
           db.project.findFirst({ where: { id: project.id, clientId: actor.clientId }, select: { testOnly: true } }),
         ]);
         if (pin.stage !== 'review_only' || binding?.state !== 'review_only' || !target || target.testOnly) {
-          throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Pilot scope values require the exact delegated source-pinned review project.');
+          throw scopeRefused();
         }
       }
     };

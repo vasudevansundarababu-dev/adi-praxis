@@ -165,3 +165,81 @@ describe('REQ-I5 A165 native source receipt selectors', () => {
     expect(publish({ workbook_source_sha256 }, 'aml-uc1').success).toBe(false);
   });
 });
+
+const CUSTOMER_DUE_DILIGENCE_URL = 'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/02';
+const PERIODIC_REVIEW = 'FFIEC BSA/AML Manual — Customer Due Diligence, Ongoing Monitoring';
+const PILOT_VALUE = 'pilot value, pending SME confirmation';
+
+describe('REQ-I5 REQ-R2 A176 allowlisted KYC public source citations', () => {
+  const native = (section: string, url: string, pins: Record<string, string> = {}) => ({
+    ...CFR,
+    ...pins,
+    public_authority: { ...CFR.public_authority, section, url },
+  });
+  const ownership = native(
+    '31 CFR 1010.230(b), (d), (e), (h)',
+    'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-230.pdf',
+    {
+      raw_sha256: 'b31ec07417fe2cea7a67c4786e41f799e1e4bd96d1cfbb522cac77ecf67ce58f',
+      text_sha256: '7265b81d7c43ac2fefa5e6108d0fe3da0899a80d1fa41707cb706c5c2dbbf0b9',
+    },
+  );
+  const correspondent = native(
+    '31 CFR 1010.610(a)-(d)',
+    'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1010-610.pdf',
+    {
+      raw_sha256: '427ab9af410aa4d38a881f8211ddc0c653a3fbdaa714c4903585177b0f11217a',
+      text_sha256: '2174e757d8704ae1e49a6f231aa118f9e8afb5c3d512ebb3ea02985ace0d469d',
+    },
+  );
+  const cdd = native(PERIODIC_REVIEW, CUSTOMER_DUE_DILIGENCE_URL);
+  const manualOwnership = native(
+    'FFIEC BSA/AML Manual — Beneficial Ownership Requirements for Legal Entity Customers',
+    'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/03',
+  );
+  const manualCorrespondent = native(
+    'FFIEC BSA/AML Manual — Due Diligence Programs for Correspondent Accounts for Foreign Financial Institutions',
+    'https://bsaaml.ffiec.gov/manual/AssessingComplianceWithBSARegulatoryRequirements/10',
+  );
+
+  it('accepts only the exact regulatory and FFIEC tuples in each eligible KYC family', () => {
+    for (const family of ['kyc-k2', 'kyc-k4']) {
+      for (const source of [ownership, cdd, manualOwnership]) {
+        expect(grant([source], family)?.targets[0]?.policy_source_intakes).toEqual([source]);
+      }
+    }
+    for (const source of [correspondent, manualCorrespondent]) {
+      expect(grant([source], 'kyc-k4')?.targets[0]?.policy_source_intakes).toEqual([source]);
+      expect(grant([source], 'kyc-k2')).toBeNull();
+    }
+    expect(grant([cdd], 'kyc-k3')?.targets[0]?.policy_source_intakes).toEqual([cdd]);
+  });
+
+  it('refuses an unknown subsection, different link or hash, and a known authority in the wrong family', () => {
+    expect(grant([native('31 CFR 1010.230(a)', ownership.public_authority.url)], 'kyc-k2')).toBeNull();
+    expect(grant([native(PERIODIC_REVIEW, CUSTOMER_DUE_DILIGENCE_URL + '/extra')], 'kyc-k3')).toBeNull();
+    expect(grant([{ ...ownership, text_sha256: 'f'.repeat(64) }], 'kyc-k2')).toBeNull();
+    expect(grant([ownership], 'kyc-k3')).toBeNull();
+    expect(grant([cdd], 'aml-uc2')).toBeNull();
+  });
+});
+
+describe('REQ-I5 A176 K3 typed pilot review Values', () => {
+  const reviewed = {
+    refresh_interval_months_by_risk_tier: {
+      high: { value: 12, label: PILOT_VALUE },
+      medium: { value: 24, label: PILOT_VALUE },
+      low: { value: 36, label: PILOT_VALUE },
+    },
+    cure_period_calendar_days: { value: 30, label: PILOT_VALUE },
+    risk_basis: { section: PERIODIC_REVIEW, url: CUSTOMER_DUE_DILIGENCE_URL, purpose: 'risk_tiering_only' },
+  };
+
+  it('keeps each exact owner-set value, pending SME label, unit and separate risk-tiering citation', () => {
+    const make = (pilot_periodic_review: unknown) => ProjectValueImport.safeParse({ values: { pilot_periodic_review } });
+    expect(make(reviewed).success).toBe(true);
+    expect(make({ ...reviewed, cure_period_calendar_days: { value: 31, label: PILOT_VALUE } }).success).toBe(false);
+    expect(make({ ...reviewed, cure_period_calendar_days: { value: 30, label: 'approved SME decision' } }).success).toBe(false);
+    expect(make({ ...reviewed, risk_basis: { ...reviewed.risk_basis, purpose: 'authority_for_numeric_values' } }).success).toBe(false);
+  });
+});

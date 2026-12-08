@@ -13,7 +13,7 @@ import { loadVersionText } from './documents';
 import { buildPolicyLibrary } from './library-export';
 import { publishedLibrary } from './library-publication';
 import { K1_PILOT_WORKBOOK, normalizePilotWorkbook, workbookMismatch, workbookSourceStorageKey } from './k1-pilot-workbook';
-import { SAR_FILING_DEFAULT_TEXT, SIGNATURE_DEFAULT_TEXT, pilotPublicSourceFamily, sarSourcePins, type PilotPolicyPublication, type PilotPublicAuthority } from './pilot-publication-manifest';
+import { SAR_FILING_DEFAULT_TEXT, SIGNATURE_DEFAULT_TEXT, pilotPublicSourceAllowsFamily, sarSourcePins, type PilotPolicyPublication, type PilotPublicAuthority } from './pilot-publication-manifest';
 import { readPilotSourceReceipt } from './pilot-source-intake-receipt';
 import { createRuleFromCandidate, editRule, markReviewed, type CitationEdit } from './rules';
 import { textSha256 } from './text-hash';
@@ -237,7 +237,7 @@ export async function buildPilotSourcePublication(
     const signature = fallback.owner_gap_ref === 'K1-APPLICATION-SIGNATURE-DATE';
     const sar = fallback.owner_gap_ref === 'PIL-FR-01';
     const requirement = sar ? SAR_FILING_DEFAULT_TEXT : signature ? SIGNATURE_DEFAULT_TEXT : rule.quote;
-    if (manifest.family !== pilotPublicSourceFamily(section) || manifest.clauses[clause_id] !== rule.rule_id ||
+    if (!pilotPublicSourceAllowsFamily(section, manifest.family) || manifest.clauses[clause_id] !== rule.rule_id ||
         Object.values(manifest.clauses).filter((id) => id === rule.rule_id).length !== 1 ||
         rule.locator !== authority.section ||
         !rule.body.title.endsWith(` (${authority.label})`) || rule.body.requirement !== `${requirement} (${authority.label})` ||

@@ -4,6 +4,10 @@ import { K1_PILOT_WORKBOOK } from './k1-pilot-workbook';
 
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Key = z.string().min(1).max(200);
+const NativeDocumentPin = {
+  document_version_id: z.string().uuid().optional(),
+  source_intake_sha256: Hash.optional(),
+};
 export const INDUSTRY_DEFAULT_LABEL = 'industry practice default, pending SME confirmation';
 export const SIGNATURE_DEFAULT_TEXT = 'When an applicable agreement requires a signature, inspect the authorized retained record for the signature and its recorded signing date or timestamp if available. Keep missing evidence unresolved. Do not reject a valid signature solely because it is electronic.';
 export const SAR_FILING_DEFAULT_TEXT = [
@@ -69,12 +73,12 @@ const PublicDefault = z.union([
     clause_id: z.literal('PIL-FR-01'),
     project_values: z.object({ revision: z.number().int().positive(), sha256: Hash }).strict(),
     narrative_source: PublicSarNarrativeAuthority.extend({
-      document_version_id: z.string().uuid(),
+      ...NativeDocumentPin,
       raw_sha256: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].raw_sha256),
       text_sha256: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].text_sha256),
       start_char: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].start_char),
       quote: z.string().min(1).max(4000),
-    }).strict(),
+    }).strict().refine((source) => !!source.document_version_id !== !!source.source_intake_sha256),
   }).strict(),
 ]);
 export const PilotPolicyBase = z.object({
@@ -94,7 +98,7 @@ export const PilotPolicyPublication = z.object({
   base: PilotPolicyBase.optional(),
   rules: z.array(z.object({
     rule_id: z.string().min(1).max(80),
-    document_version_id: z.string().uuid(),
+    ...NativeDocumentPin,
     raw_sha256: Hash,
     text_sha256: Hash,
     locator: Key,
@@ -103,8 +107,12 @@ export const PilotPolicyPublication = z.object({
     public_default: PublicDefault.optional(),
     workbook_source_sha256: z.literal(K1_PILOT_WORKBOOK.raw_sha256).optional(),
     body: PolicyRuleBody.strict(),
-  }).strict()).min(1).max(100),
-}).strict().refine((manifest) => new Set(manifest.rules.map((rule) => rule.rule_id)).size === manifest.rules.length);
+  }).strict().refine((rule) => rule.source_intake_sha256
+    ? !rule.document_version_id && !rule.workbook_source_sha256
+    : !!rule.document_version_id || !!rule.workbook_source_sha256)).min(1).max(100),
+}).strict().refine((manifest) =>
+  new Set(manifest.rules.map((rule) => rule.rule_id)).size === manifest.rules.length &&
+  (manifest.family === 'kyc-k1' || manifest.rules.every((rule) => !rule.workbook_source_sha256)));
 
 export type PilotPolicyPublication = z.infer<typeof PilotPolicyPublication>;
 export const PilotPolicyPublicationRef = z.object({ manifest_sha256: Hash }).strict();

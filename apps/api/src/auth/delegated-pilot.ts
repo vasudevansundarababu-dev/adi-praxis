@@ -18,6 +18,7 @@ const Operation = z.enum([
   'GET /projects/:projectId/setup/values',
   'GET /projects/:projectId/policy/fact-catalog',
   'GET /projects/:projectId/policy/library-exports/:revision',
+  'GET /projects/:projectId/policy/pilot-source-intakes/:sha256',
   'POST /projects',
   'POST /projects/:projectId/setup/imports',
   'POST /projects/:projectId/setup/values/:revision/approve',

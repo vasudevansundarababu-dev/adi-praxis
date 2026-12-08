@@ -254,13 +254,16 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       }, select: { id: true } });
       if (!bound || !catalogSha) throw new AppError(409, 'POLICY_FACT_CATALOG_UNBOUND', 'Bind the exact Studio fact catalog before policy publication.');
       const approval_provenance = delegatedApprovalProof(pilot.proof, DELEGATED_POLICY_SCOPE);
-      const { content, rules, versions } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, catalogPin.derived_from, (event) => audit({
+      const { content, rules, versions, sourcePins } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, catalogPin.derived_from, (event) => audit({
         ...event, after: { ...event.after as object, approval_provenance, manifest_sha256 },
-      }), ({ revision, sha256 }) => verifyPilotProjectScope(tx, {
-        clientId: actor.clientId, projectId, templateId: project.templateId, bundleSha: release.bundleSha256,
-        requirementsSha: manifest.requirements_sha256, actorId: actor.userId, ownerId: pilot.config.owner_id,
-        grantImportSha: valuesImportSha, revision, sha256,
-      }));
+      }), {
+        delegatedBy: pilot.config.owner_id,
+        verifyProjectScope: ({ revision, sha256 }) => verifyPilotProjectScope(tx, {
+          clientId: actor.clientId, projectId, templateId: project.templateId, bundleSha: release.bundleSha256,
+          requirementsSha: manifest.requirements_sha256, actorId: actor.userId, ownerId: pilot.config.owner_id,
+          grantImportSha: valuesImportSha, revision, sha256,
+        }),
+      });
       const contentSha256 = jcsSha256(content);
       const revision = 1;
       const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
@@ -283,9 +286,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       };
       await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.pilot_source_published', after: {
         ...body, project_id: projectId, bundle_sha256: manifest.bundle_sha256, requirements_sha256: manifest.requirements_sha256,
-        source_pins: manifest.rules.map(({ rule_id, raw_sha256, text_sha256, locator, start_char, workbook_source_sha256 }) => ({
-          rule_id, raw_sha256, text_sha256, locator, start_char, ...(workbook_source_sha256 ? { workbook_source_sha256 } : {}),
-        })),
+        source_pins: sourcePins,
       } });
       return { status: 201, body };
     });

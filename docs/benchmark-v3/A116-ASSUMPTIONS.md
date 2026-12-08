@@ -148,3 +148,24 @@ method/path with the current delegate's same-tenant and exact-bundle scope.
 The selected review project's existing draft read additionally exposes cold
 task IDs/revisions and stamped, verified current sign-off digests. It exposes
 no private authored or grader payload.
+
+### A165 cold policy-source receipt selection
+
+An A137 manifest may carry an explicit native `document_version_id` as
+before, or select its native intake through the exact `source_intake_sha256`
+that is bound by the original grant. K1 can also select its exact verified
+workbook receipt without providing a new UUID. The receiver looks up the
+single immutable same-tenant, review-project, bundle, actor and owner receipt
+under the existing locked publication transaction. Both primary and
+qualifying source document identities are recorded after resolution. Native
+raw/normalized digest, approved span, applicable source class and policy
+revision checks still run. No source version is inferred from a title or
+document match.
+
+The runner can independently read the authorized receipt at
+`GET /api/v1/projects/:projectId/policy/pilot-source-intakes/:sha256`. It
+returns the verified receipt ID, bundle and raw/normalized digest, without
+document bytes. The K1 GET selector is the exact approved original workbook
+SHA. Its bytes and normalized derivative must still match their native
+records. The draft GET exposes stable review project/bundle pins next to the
+cold task ID, so re-reading can verify the same ID after its revision advances.

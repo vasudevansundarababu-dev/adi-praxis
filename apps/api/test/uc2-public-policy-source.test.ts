@@ -130,3 +130,38 @@ describe('REQ-I5 A164 typed pilot project Values', () => {
     }
   });
 });
+
+describe('REQ-I5 A165 native source receipt selectors', () => {
+  const source = {
+    rule_id: 'SOURCE-RULE',
+    raw_sha256: 'a'.repeat(64),
+    text_sha256: 'b'.repeat(64),
+    locator: 'line 1',
+    start_char: 0,
+    quote: 'An exact cited source sentence for test.',
+    body: { title: 'Test source rule', requirement: 'An exact cited source sentence for test.' },
+  };
+  const publish = (rule: object, family = 'aml-uc1') => PilotPolicyPublication.safeParse({
+    schema_version: 'adi.forge.pilot-source-policy.v1',
+    family,
+    project_id: '6f932cc4-0601-4520-aa3b-ed17b375e304',
+    bundle_sha256: '1'.repeat(64),
+    requirements_sha256: '2'.repeat(64),
+    clauses: { 'source-clause': source.rule_id },
+    blocking_gaps: [],
+    rules: [{ ...source, ...rule }],
+  });
+  it('accepts native intake SHA or an explicit native UUID and refuses ambiguous and missing selectors', () => {
+    const id = '6f932cc4-0601-4520-aa3b-ed17b375e306';
+    const sha = 'c'.repeat(64);
+    expect(publish({ source_intake_sha256: sha }).success).toBe(true);
+    expect(publish({ document_version_id: id }).success).toBe(true);
+    expect(publish({ source_intake_sha256: sha, document_version_id: id }).success).toBe(false);
+    expect(publish({}).success).toBe(false);
+  });
+  it('accepts a workbook receipt only under the exact K1 source family', () => {
+    const workbook_source_sha256 = 'd3679ecb439d43a4dc3b885b0c202e63dd2fc13bf0b2de3b78997fbd4efe7188';
+    expect(publish({ workbook_source_sha256 }, 'kyc-k1').success).toBe(true);
+    expect(publish({ workbook_source_sha256 }, 'aml-uc1').success).toBe(false);
+  });
+});

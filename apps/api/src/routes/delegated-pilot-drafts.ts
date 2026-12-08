@@ -76,7 +76,10 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
         procedure_sha256: procedure.sha256, coverage_attestation_sha256: coverage.sha256 };
     });
     return {
-      ...(review ? { tasks: tasks.map((task) => ({ task_id: task.id, revision: task.revision })), signoffs } : {}),
+      ...(review ? {
+        project_id: project.id, bundle_sha256: reviewBinding.bundleSha256,
+        tasks: tasks.map((task) => ({ task_id: task.id, revision: task.revision })), signoffs,
+      } : {}),
       items: tasks.flatMap((task) => {
         const provenance = persistedDelegatedTaskDraft(task.drafting);
         return provenance ? [{ task_id: task.id, ...provenance, current_revision: task.revision, current: provenance.revision === task.revision }] : [];

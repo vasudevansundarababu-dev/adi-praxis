@@ -14,6 +14,7 @@ import { policyProject } from '../policy/access';
 import { MAX_POLICY_BYTES, readPolicyDocument } from '../policy/document-reader';
 import { addDocumentVersion, loadVersionText } from '../policy/documents';
 import { K1_PILOT_WORKBOOK, K1_WORKBOOK_TEXT_NAME, normalizePilotWorkbook, workbookMismatch, workbookSourceStorageKey } from '../policy/k1-pilot-workbook';
+import { POLICY_SOURCE_INTAKE_SCOPE, POLICY_WORKBOOK_INTAKE_SCOPE, readPilotSourceReceipt } from '../policy/pilot-source-intake-receipt';
 import { textSha256 } from '../policy/text-hash';
 
 const encodedLimit = Math.ceil(MAX_POLICY_BYTES / 3) * 4;
@@ -42,6 +43,41 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
   db: Db; storage: ObjectStorage; scanner: MalwareScanner; maxPages: number;
 }> = async (app, deps) => {
   const { db, storage } = deps;
+  app.get('/projects/:projectId/policy/pilot-source-intakes/:sha256', {
+    config: { access: ['ADMIN'], delegatedPilot: 'GET /projects/:projectId/policy/pilot-source-intakes/:sha256' },
+    schema: { tags: ['policy'], params: params.extend({ sha256: z.string().regex(/^[0-9a-f]{64}$/) }) },
+  }, async (req) => {
+    const pilot = req.pilotGrant;
+    if (!pilot) throw refused();
+    const actor = req.actor!;
+    const { projectId, sha256 } = req.params;
+    const { release, pin } = await reviewScope(db, actor, pilot, projectId);
+    const workbook = release.templateKey === 'kyc-k1' && pin.policy_workbook_sha256 === sha256;
+    const source = pin.policy_source_intakes?.find((candidate) => jcsSha256(candidate) === sha256);
+    if (!workbook && !source) throw refused();
+    const textSha = workbook ? K1_PILOT_WORKBOOK.text_sha256 : source!.text_sha256;
+    const rawSha = workbook ? K1_PILOT_WORKBOOK.raw_sha256 : source!.raw_sha256;
+    const receipt = await readPilotSourceReceipt(db, {
+      actorId: actor.userId, clientId: actor.clientId, delegatedBy: pilot.config.owner_id, projectId,
+      bundleSha256: release.bundleSha256, family: release.templateKey,
+    }, workbook ? { workbook_source_sha256: rawSha, text_sha256: textSha } : {
+      source_intake_sha256: sha256, raw_sha256: rawSha, text_sha256: textSha,
+    });
+    const version = await db.policyDocumentVersion.findFirst({ where: {
+      id: receipt.document_version_id, projectId, clientId: actor.clientId, document: { archivedAt: null },
+    } });
+    const mismatch = () => new AppError(409, 'POLICY_SOURCE_INTAKE_PIN_MISMATCH', 'The verified native source intake bytes no longer match.');
+    if (!version || version.sha256 !== (workbook ? textSha : rawSha)) throw mismatch();
+    const rawKey = workbook ? workbookSourceStorageKey(actor.clientId, projectId, version.id) : version.storageKey;
+    const stored = await Promise.all([storage.get(rawKey), loadVersionText(storage, version)]).catch(() => null);
+    if (!stored || digest(stored[0]) !== rawSha || textSha256(stored[1].text) !== textSha) throw mismatch();
+    return {
+      ...receipt, project_id: projectId, bundle_sha256: release.bundleSha256, document_id: version.documentId,
+      ...(workbook ? { original_sha256: rawSha, derivative_sha256: textSha } :
+        { intake_sha256: sha256, raw_sha256: rawSha, text_sha256: textSha, document_version: version.version }),
+    };
+  });
+
   app.post('/projects/:projectId/policy/pilot-source-intakes', {
     bodyLimit: encodedLimit + 512,
     config: { access: ['ADMIN'], delegatedPilot: 'POST /projects/:projectId/policy/pilot-source-intakes' },
@@ -63,7 +99,7 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
     const bytes = Buffer.from(file_base64, 'base64');
     if (bytes.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
     if (bytes.toString('base64') !== file_base64 || digest(bytes) !== source.raw_sha256) throw unmatched();
-    const provenance = delegatedApprovalProof(pilot.proof, 'authoring.policy_source.intake');
+    const provenance = delegatedApprovalProof(pilot.proof, POLICY_SOURCE_INTAKE_SCOPE);
     const authority = source.public_authority;
     const libraryKind = authority ? 'official_text' : 'bank_policy';
     const evidence = {
@@ -131,7 +167,7 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
     const raw = Buffer.from(req.body.file_base64, 'base64');
     if (raw.toString('base64') !== req.body.file_base64 || digest(raw) !== K1_PILOT_WORKBOOK.raw_sha256) throw workbookMismatch();
     const originalMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    const provenance = delegatedApprovalProof(pilot.proof, 'authoring.policy_workbook.intake');
+    const provenance = delegatedApprovalProof(pilot.proof, POLICY_WORKBOOK_INTAKE_SCOPE);
     await runCommandPrepared(db, req, reply, async () => {
       const normalized = await normalizePilotWorkbook(raw, deps.maxPages);
       return normalized;

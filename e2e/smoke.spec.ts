@@ -145,7 +145,7 @@ const tutorialsOn = ['true', '1'].includes((process.env.TUTORIALS_ENABLED ?? '')
 
 test.describe('tutorials hidden (TUTORIALS_ENABLED off)', () => {
   test.skip(tutorialsOn, 'Tutorials is on for this run');
-  test('no Tutorials link in the console or the SME app; /tutorials goes Home; the files are not served', async ({ page, request }) => {
+  test('no Tutorials link in the console; /tutorials goes Home; the files are not served', async ({ page, request }) => {
     expect((await request.get(`${WEB}/tutorials/files/01-getting-started.mp4`)).status()).toBe(404);
     await page.goto(`${WEB}/login`);
     await page.waitForLoadState('networkidle');
@@ -158,13 +158,6 @@ test.describe('tutorials hidden (TUTORIALS_ENABLED off)', () => {
     await page.goto(`${WEB}/tutorials`);
     await expect(page).toHaveURL(`${WEB}/`);
     expect((await page.request.get(`${WEB}/tutorials/files/03-program-manager.mp4`)).status()).toBe(404);
-    await page.goto(`${CANDIDATE}/opportunities`);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opportunities');
-    await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
-    await page.goto(`${CANDIDATE}/tutorials`);
-    await expect(page).toHaveURL(`${CANDIDATE}/`);
-    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Ftutorials`)).status()).toBe(404);
-    expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Fsign-in`)).status()).toBe(200);
   });
 });
 
@@ -183,7 +176,8 @@ test.describe('tutorials', () => {
     const mine = page.getByRole('region', { name: 'Videos for your role' });
     await expect(mine.getByRole('heading', { name: 'Getting started' })).toBeVisible();
     await expect(mine.getByRole('heading', { name: 'Program Manager' })).toBeVisible();
-    await expect(page.locator('video')).toHaveCount(7);
+    await expect(page.locator('video')).toHaveCount(6);
+    expect((await page.request.get(`${WEB}/tutorials/files/07-expert-sme.mp4`)).status()).toBe(404);
     // Range requests let the video seek; the guide opens as a PDF.
     const part = await page.request.get(`${WEB}/tutorials/files/03-program-manager.mp4`, { headers: { range: 'bytes=0-1023' } });
     expect(part.status()).toBe(206);
@@ -194,18 +188,22 @@ test.describe('tutorials', () => {
     expect(pdf.headers()['content-type']).toBe('application/pdf');
     expect((await page.request.get(`${WEB}/tutorials/files/../../package.json`)).status()).not.toBe(200);
   });
+});
 
-  test('the candidate app has a public Tutorials page with the expert video and guide', async ({ page }) => {
-    await page.goto(`${CANDIDATE}/opportunities`);
-    await page.getByRole('link', { name: 'Tutorials' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Tutorials');
-    await expect(page.locator('video')).toHaveCount(1);
-    const video = await page.request.get(`${CANDIDATE}${await page.locator('video').getAttribute('src')}`, { headers: { range: 'bytes=0-99' } });
-    expect([200, 206]).toContain(video.status());
-    const pdf = await page.request.get(`${CANDIDATE}${await page.getByRole('link', { name: 'Open the guide' }).getAttribute('href')}`);
-    expect(pdf.status()).toBe(200);
-    expect(pdf.headers()['content-type']).toContain('application/pdf');
-  });
+test('REQ-O4 active SME navigation, help and public files exclude historical template resources', async ({ page, request }) => {
+  await page.goto(`${CANDIDATE}/opportunities`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Opportunities');
+  await expect(page.getByRole('link', { name: 'Tutorials' })).toHaveCount(0);
+  for (const path of [
+    '/tutorials',
+    '/tutorials/07-expert-sme.mp4',
+    '/tutorials/ADI-Praxis-Expert-Guide.pdf',
+    '/template-instructions/kyc-onboarding-and-refresh-instructions.pdf',
+    '/api/v1/help/public?app=sme&path=%2Ftutorials',
+  ]) {
+    expect((await request.get(`${CANDIDATE}${path}`, { maxRedirects: 0 })).status(), path).toBe(404);
+  }
+  expect((await request.get(`${CANDIDATE}/api/v1/help/public?app=sme&path=%2Fsign-in`)).status()).toBe(200);
 });
 
 test.describe('user administration', () => {

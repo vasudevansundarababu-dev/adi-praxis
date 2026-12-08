@@ -13,6 +13,11 @@ const EXPIRES_AT = new Date('2027-01-01T00:00:00.000Z');
 const Family = z.enum(['aml-uc1', 'aml-uc2', 'aml-uc3', 'aml-uc4', 'kyc-k1', 'kyc-k2', 'kyc-k3', 'kyc-k4']);
 const Hash = z.string().regex(/^[0-9a-f]{64}$/);
 const Operation = z.enum([
+  'GET /auth/me',
+  'GET /projects/:id',
+  'GET /projects/:projectId/setup/values',
+  'GET /projects/:projectId/policy/fact-catalog',
+  'GET /projects/:projectId/policy/library-exports/:revision',
   'POST /projects',
   'POST /projects/:projectId/setup/imports',
   'POST /projects/:projectId/setup/values/:revision/approve',

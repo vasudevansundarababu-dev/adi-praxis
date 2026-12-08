@@ -1,4 +1,4 @@
-import { CandidateRule, conditionProblems, type ClauseCondition } from '@praxis/shared';
+import { CandidateRule } from '@praxis/shared';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
@@ -10,7 +10,6 @@ import { AppError, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import { assertApprovable } from './approval-route';
 import { loadVersionText } from './documents';
-import { projectFactCatalog } from './fact-catalog';
 import { buildPolicyLibrary } from './library-export';
 import { publishedLibrary } from './library-publication';
 import { K1_PILOT_WORKBOOK, normalizePilotWorkbook, workbookMismatch, workbookSourceStorageKey } from './k1-pilot-workbook';
@@ -88,20 +87,6 @@ async function requirePublicIntake(tx: Tx, actor: Actor, bundleSha: string, vers
   if (!intake) throw publicMismatch();
 }
 
-async function requireSarScope(tx: Tx, manifest: PilotPolicyPublication, condition: ClauseCondition | undefined,
-  scope: Extract<PublicDefault, { owner_gap_ref: 'PIL-FR-01' }>['bank_scope']) {
-  if (!condition || !('all' in condition) || condition.all.length !== 2) throw publicMismatch();
-  const scopeValues = new Map([[scope.jurisdiction_fact_id, 'US'], [scope.institution_kind_fact_id, 'bank']]);
-  const catalog = await projectFactCatalog(tx, manifest.project_id);
-  if (!catalog || catalog.owner.kind !== 'environment_version' || catalog.owner.id !== manifest.bundle_sha256 ||
-      conditionProblems(condition, catalog).length || ![...scopeValues].every(([id, value]) => {
-        const fact = catalog.facts.find((entry) => entry.id === id);
-        return fact?.availability === 'case_data' && (fact.type === 'string' || fact.type === 'enum') &&
-          fact.source?.bundle_sha256 === manifest.bundle_sha256 && !fact.derivation &&
-          condition.all.some((part) => 'fact' in part && part.fact === id && part.op === 'eq' && part.value === value);
-      })) throw publicMismatch();
-}
-
 function supplementLibrary(base: Library, addition: Built['content'], newCatalogAllowed: boolean) {
   const { export: _baseEnvelope, ...original } = base;
   if ((!newCatalogAllowed && original.fact_catalog !== addition.fact_catalog) || addition.sops || addition.regulations || addition.tables) {
@@ -126,6 +111,7 @@ export async function buildPilotSourcePublication(
   requiredClauseIds: readonly string[],
   lineage: PolicyFactCatalogLineage | undefined,
   audit: (input: AuditInput) => Promise<void>,
+  verifyProjectScope: (pin: Extract<PublicDefault, { owner_gap_ref: 'PIL-FR-01' }>['project_values']) => Promise<void>,
 ) {
   if (manifest.base?.source_project_id === manifest.project_id) {
     throw new AppError(409, 'POLICY_SOURCE_TARGET_SAME', 'Choose a different source project.');
@@ -227,13 +213,14 @@ export async function buildPilotSourcePublication(
       const supporting = sources.get(narrative.document_version_id);
       if (rule.rule_id !== 'PIL-FR-01' || rule.body.applicability.actions.length !== 1 ||
           rule.body.applicability.actions[0] !== 'send_filing_review' ||
+          rule.body.condition !== null ||
           rule.raw_sha256 !== filing.raw_sha256 || rule.text_sha256 !== filing.text_sha256 ||
           rule.start_char !== filing.start_char || textSha256(rule.quote) !== filing.quote_sha256 || !supporting ||
           textSha256(passage) !== filing.passage.sha256 ||
           supporting.documentVersion.sha256 !== narrative.raw_sha256 || textSha256(supporting.read.text) !== narrative.text_sha256 ||
           supporting.read.text.indexOf(narrative.quote) !== narrative.start_char ||
           textSha256(narrative.quote) !== sarSourcePins[narrative.section].quote_sha256) throw publicMismatch();
-      await requireSarScope(tx, manifest, rule.body.condition, fallback.bank_scope);
+      await verifyProjectScope(fallback.project_values);
       const guidanceAuthority = { label: narrative.label, section: narrative.section, url: narrative.url, retrieved_on: narrative.retrieved_on };
       await requirePublicIntake(tx, actor, manifest.bundle_sha256, narrative.document_version_id, guidanceAuthority, supporting.documentVersion.document);
       qualifyingDocumentVersionIds.add(narrative.document_version_id);

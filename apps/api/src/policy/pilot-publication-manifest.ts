@@ -67,10 +67,7 @@ const PublicDefault = z.union([
   PublicSarFilingAuthority.extend({
     owner_gap_ref: z.literal('PIL-FR-01'),
     clause_id: z.literal('PIL-FR-01'),
-    bank_scope: z.object({
-      jurisdiction_fact_id: z.string().regex(FACT_ID),
-      institution_kind_fact_id: z.string().regex(FACT_ID),
-    }).strict().refine((scope) => scope.jurisdiction_fact_id !== scope.institution_kind_fact_id),
+    project_values: z.object({ revision: z.number().int().positive(), sha256: Hash }).strict(),
     narrative_source: PublicSarNarrativeAuthority.extend({
       document_version_id: z.string().uuid(),
       raw_sha256: z.literal(sarSourcePins['FinCEN SAR Common Errors section 1'].raw_sha256),

@@ -130,3 +130,21 @@ The scoped publisher verifies its exact text digest before passing it through
 the existing C1 field. This avoids clipping off the governing provision when
 the same PDF page starts with the previous section. Other policy exports retain
 their ordinary passage selection.
+
+### A164 project scope and A165 release readback
+
+The A-120 native Values import accepts optional strict `values.pilot_scope`
+with the A-164 label and values `pilot values`, `bank` and `US` only for an
+exact allowlisted review-only project. UC2's public rule applies inside that
+project scope. Its manifest pins the latest imported Values revision and
+digest, and publication checks the normal same-bundle imported receipt and
+A-116 actor/owner provenance. The formal approval and Studio-facing approved
+readback require the same revision used for publication. Actor-visible case
+facts do not provide regulatory scope.
+
+The release runner reads its existing own-user, selected project, catalog,
+Values and exact published policy routes. Each read is an explicit A-116
+method/path with the current delegate's same-tenant and exact-bundle scope.
+The selected review project's existing draft read additionally exposes cold
+task IDs/revisions and stamped, verified current sign-off digests. It exposes
+no private authored or grader payload.

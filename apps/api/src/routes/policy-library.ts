@@ -8,7 +8,7 @@ import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-p
 import { DELEGATED_POLICY_SCOPE } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { POLICY_FACT_CATALOG_SCOPE } from '../benchmark-v3/policy-fact-catalog';
-import { projectValuesRequirements, projectValuesStatus, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
+import { projectValuesRequirements, projectValuesStatus, requirePublishedScopeValues, verifyPilotProjectScope, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
 import { PilotPolicyPublicationRef } from '../policy/pilot-publication-manifest';
 import { buildPilotSourcePublication } from '../policy/pilot-source-publication';
 import type { Db } from '../db';
@@ -223,8 +223,8 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
         throw new AppError(409, 'POLICY_SOURCE_REQUIREMENTS_CHANGED', 'The same-bundle clause requirements did not match the policy manifest.');
       }
       if (!pin.policy_fact_catalog) throw new AppError(409, 'POLICY_FACT_CATALOG_UNBOUND', 'Bind the exact Studio fact catalog before policy publication.');
-      return { manifest, clauseIds: verified.requirements.clause_ids, catalogPin: pin.policy_fact_catalog };
-    }, async ({ tx, audit }, { manifest, clauseIds, catalogPin }) => {
+      return { manifest, clauseIds: verified.requirements.clause_ids, catalogPin: pin.policy_fact_catalog, valuesImportSha: pin.values_import_sha256 };
+    }, async ({ tx, audit }, { manifest, clauseIds, catalogPin, valuesImportSha }) => {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
       const project = await policyProject(tx, actor, projectId);
       const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);
@@ -256,6 +256,10 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       const approval_provenance = delegatedApprovalProof(pilot.proof, DELEGATED_POLICY_SCOPE);
       const { content, rules, versions } = await buildPilotSourcePublication(tx, storage, actor, manifest, clauseIds, catalogPin.derived_from, (event) => audit({
         ...event, after: { ...event.after as object, approval_provenance, manifest_sha256 },
+      }), ({ revision, sha256 }) => verifyPilotProjectScope(tx, {
+        clientId: actor.clientId, projectId, templateId: project.templateId, bundleSha: release.bundleSha256,
+        requirementsSha: manifest.requirements_sha256, actorId: actor.userId, ownerId: pilot.config.owner_id,
+        grantImportSha: valuesImportSha, revision, sha256,
       }));
       const contentSha256 = jcsSha256(content);
       const revision = 1;
@@ -306,9 +310,12 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   });
 
   /** The export's exact bytes (what Studio checks in), with their SHA-256 in a header. */
-  app.get('/projects/:projectId/policy/library-exports/:revision', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ revision: z.coerce.number().int().min(1) }) } }, async (req, reply) => {
+  app.get('/projects/:projectId/policy/library-exports/:revision', { config: { access: POLICY_ACCESS, delegatedPilot: 'GET /projects/:projectId/policy/library-exports/:revision' }, schema: { tags: ['policy'], params: ProjectParams.extend({ revision: z.coerce.number().int().min(1) }) } }, async (req, reply) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const row = await db.policyLibraryExport.findFirst({ where: { projectId: p.id, revision: req.params.revision } });
+    if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, req.actor!, p);
+    const row = await db.policyLibraryExport.findFirst({ where: {
+      projectId: p.id, revision: req.params.revision, ...(req.pilotGrant ? publishedLibrary : {}),
+    } });
     if (!row) throw notFound('Export not found');
     return reply
       .header('content-type', 'application/json')
@@ -390,6 +397,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       const summary = projectValuesStatus(row);
       if (!row.approval) return reply.header('Cache-Control', 'no-store').send(summary);
       if (jcsSha256(row.values) !== row.sha256) throw new AppError(409, 'VALUES_HASH_MISMATCH', 'The approved project values did not match their SHA-256.');
+      await requirePublishedScopeValues(db, row);
       return reply.header('Cache-Control', 'no-store').header('x-policy-library-sha256', row.sha256).send({
         ...summary, project_id: p.id, bundle_sha256: row.release.bundleSha256, values: row.values,
       });

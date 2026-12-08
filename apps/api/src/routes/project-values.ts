@@ -3,8 +3,9 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { delegatedApprovalProof, delegatedPilotProjectPin } from '../auth/delegated-pilot';
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
+import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { jcsSha256 } from '../anvil/jcs';
-import { PROJECT_VALUES_APPROVAL_SCOPE, ProjectValueImport, projectValuesRequirements, projectValuesStatus, unmappedValues, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
+import { PROJECT_VALUES_APPROVAL_SCOPE, PROJECT_VALUES_IMPORT_SCOPE, ProjectValueImport, projectValuesRequirements, projectValuesStatus, requirePublishedScopeValues, unmappedValues, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
 import type { Db, Tx } from '../db';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared } from '../platform/command';
@@ -20,8 +21,9 @@ const lastRevision = (db: Db | Tx, clientId: string, projectId: string) => db.pr
 });
 
 export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: ProjectValuesRequirementsSource }> = async (app, { db, requirements }) => {
-  app.get('/projects/:projectId/setup/values', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: Project } }, async (req) => {
+  app.get('/projects/:projectId/setup/values', { config: { access: POLICY_ACCESS, delegatedPilot: 'GET /projects/:projectId/setup/values' }, schema: { tags: ['projects'], params: Project } }, async (req) => {
     const project = await loadProject(db, req.params.projectId, req.actor!);
+    if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, req.actor!, project);
     if (!project.template.studioRelease) throw notFound('Project values not found');
     const values = await lastRevision(db, project.clientId, project.id);
     const pinned = values?.templateId === project.templateId ? values : null;
@@ -40,14 +42,26 @@ export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: 
   app.post('/projects/:projectId/setup/imports', { config: { access: POLICY_ACCESS, delegatedPilot: 'POST /projects/:projectId/setup/imports' }, schema: { tags: ['projects'], params: Project, body: ProjectValueImport } }, async (req, reply) => {
     const { values, sources, proposed_by, task_run_id } = req.body;
     const pilot = req.pilotGrant;
-    const provenance = pilot ? delegatedApprovalProof(pilot.proof, 'authoring.project_values.import') : undefined;
+    const provenance = pilot ? delegatedApprovalProof(pilot.proof, PROJECT_VALUES_IMPORT_SCOPE) : undefined;
     const requestSha256 = pilot ? jcsSha256(req.body) : null;
     const checkImport = async (db: Db | Tx, actor: NonNullable<typeof req.actor>, project: { id: string; templateId: string; clientId: string }) => {
+      if (!pilot && values.pilot_scope) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Pilot scope values require the exact delegated source-pinned review project.');
+      }
       if (!pilot) return;
       const release = await validateDelegatedPilotProject(db, pilot.config, actor, project);
       const pin = delegatedPilotProjectPin(pilot.config, { projectId: project.id, family: release.templateKey, bundleSha256: release.bundleSha256 });
       if (!sources.length || !pin?.values_import_sha256 || pin.values_import_sha256 !== requestSha256) {
         throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this source-pinned Values proposal.');
+      }
+      if (values.pilot_scope) {
+        const [binding, target] = await Promise.all([
+          projectBindingOf(db, project.id, actor.clientId),
+          db.project.findFirst({ where: { id: project.id, clientId: actor.clientId }, select: { testOnly: true } }),
+        ]);
+        if (pin.stage !== 'review_only' || binding?.state !== 'review_only' || !target || target.testOnly) {
+          throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Pilot scope values require the exact delegated source-pinned review project.');
+        }
       }
     };
     await runCommandPrepared(
@@ -79,7 +93,7 @@ export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: 
         });
         await audit({
           entityType: 'ProjectValuesRevision', entityId: row.id, action: 'project_values.proposed',
-          after: { projectId: project.id, revision: row.revision, sha256: row.sha256, requirementsSha256: row.requirementsSha256, unmapped, proposedBy: proposed_by, taskRunId: task_run_id, ...(provenance ? { approval_provenance: provenance, import_sha256: requestSha256 } : {}) },
+          after: { projectId: project.id, revision: row.revision, sha256: row.sha256, requirementsSha256: row.requirementsSha256, unmapped, proposedBy: proposed_by, taskRunId: task_run_id, ...(provenance ? { approval_provenance: provenance, import_sha256: requestSha256, bundle_sha256: verified.bundle_sha256 } : {}) },
         });
         return { status: 201, body: { ...projectValuesStatus({ ...row, approval: null }), ...(provenance ? { approval_provenance: provenance } : {}) } };
       },
@@ -107,6 +121,7 @@ export const projectValueRoutes: FastifyPluginAsyncZod<{ db: Db; requirements?: 
       }
       if (row.unmapped.length) throw new AppError(409, 'VALUES_UNMAPPED', 'Map every required input before approving project values.', { unmapped: row.unmapped });
       if (jcsSha256(row.values) !== row.sha256) throw new AppError(409, 'VALUES_HASH_MISMATCH', 'The proposed values did not match their stored SHA-256.');
+      await requirePublishedScopeValues(tx, row);
       const provenance = pilot ? delegatedApprovalProof(pilot.proof, PROJECT_VALUES_APPROVAL_SCOPE) : undefined;
       if (pilot && requirementsPin) {
         const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pilotGrantConfig } from '../src/auth/delegated-pilot';
+import { ProjectValueImport } from '../src/benchmark-v3/project-values';
 import { PilotPolicyPublication, SAR_FILING_DEFAULT_TEXT, sarSourcePins } from '../src/policy/pilot-publication-manifest';
 
 const CFR = {
@@ -62,7 +63,7 @@ describe('REQ-I5 REQ-R2 A161 UC2 public policy sources', () => {
 });
 
 describe('REQ-I5 REQ-R2 A161 UC2 rule manifest', () => {
-  it('retains the governing CFR and separately pinned FinCEN citation with explicit bank scope facts', () => {
+  it('retains the governing CFR and separately pinned FinCEN citation with exact project Values scope', () => {
     const primary = CFR.public_authority;
     const secondary = NARRATIVE.public_authority;
     const manifest = {
@@ -86,7 +87,7 @@ describe('REQ-I5 REQ-R2 A161 UC2 rule manifest', () => {
           ...primary,
           owner_gap_ref: 'PIL-FR-01',
           clause_id: 'PIL-FR-01',
-          bank_scope: { jurisdiction_fact_id: 'fixture__jurisdiction', institution_kind_fact_id: 'fixture__institution_kind' },
+          project_values: { revision: 1, sha256: '3'.repeat(64) },
           narrative_source: {
             ...secondary,
             document_version_id: '6f932cc4-0601-4520-aa3b-ed17b375e307',
@@ -112,5 +113,20 @@ describe('REQ-I5 REQ-R2 A161 UC2 rule manifest', () => {
     expect(SAR_FILING_DEFAULT_TEXT).toContain('evade applicable Bank Secrecy Act requirements');
     expect(SAR_FILING_DEFAULT_TEXT).toContain('no reasonable explanation');
     expect(SAR_FILING_DEFAULT_TEXT).toContain('does not decide voluntary filing or closure');
+  });
+});
+
+describe('REQ-I5 A164 typed pilot project Values', () => {
+  const pilot_scope = { label: 'pilot values', institution_kind: 'bank', jurisdiction: 'US' };
+  it('accepts the exact typed scope and refuses incorrect or unlabelled variants', () => {
+    expect(ProjectValueImport.parse({ values: { pilot_scope } }).values.pilot_scope).toEqual(pilot_scope);
+    for (const scope of [
+      { ...pilot_scope, label: 'approved SME decision' },
+      { ...pilot_scope, institution_kind: true },
+      { ...pilot_scope, jurisdiction: 'GB' },
+      { ...pilot_scope, case_fact_id: 'fixture' },
+    ]) {
+      expect(ProjectValueImport.safeParse({ values: { pilot_scope: scope } }).success).toBe(false);
+    }
   });
 });

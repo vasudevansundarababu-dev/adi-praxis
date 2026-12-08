@@ -32,6 +32,7 @@ import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/pagi
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
 import { projectValuesStatus, type ProjectValuesVersion } from '../benchmark-v3/project-values';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { ensureStudioReleasePin, verifyStudioRelease } from '../benchmark-v3/studio-release';
@@ -258,8 +259,13 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
 
   app.get(
     '/projects/:id',
-    { config: { access: ACCESS }, schema: { tags: ['projects'], params: IdParams, response: { 200: ProjectDto } } },
-    async (req) => toProjectDto(await loadProject(db, req.params.id, req.actor!)),
+    { config: { access: ACCESS, delegatedPilot: 'GET /projects/:id' }, schema: { tags: ['projects'], params: IdParams, response: { 200: ProjectDto } } },
+    async (req) => {
+      const actor = req.actor!;
+      const project = await loadProject(db, req.params.id, actor);
+      if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, actor, project);
+      return toProjectDto(project);
+    },
   );
 
   app.post(

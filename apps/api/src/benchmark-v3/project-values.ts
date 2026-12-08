@@ -3,6 +3,7 @@ import type { ProjectValuesApproval, ProjectValuesRevision } from '@prisma/clien
 import { z } from 'zod';
 import { readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import { jcsSha256 } from '../anvil/jcs';
+import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 
 const Id = z.string().trim().min(1).max(200);
@@ -12,6 +13,11 @@ const ClauseValue = z.union([
   z.object({ status: z.literal('not_applicable'), reason: z.string().trim().min(1).max(2000) }).strict(),
 ]);
 const ThresholdValue = z.union([z.number().finite(), z.string().trim().min(1), z.boolean()]);
+export const PilotProjectScope = z.object({
+  label: z.literal('pilot values'),
+  institution_kind: z.literal('bank'),
+  jurisdiction: z.literal('US'),
+}).strict();
 
 export const ProjectValueImport = z.object({
   values: z.object({
@@ -19,6 +25,7 @@ export const ProjectValueImport = z.object({
     thresholds: z.record(Id, ThresholdValue).default({}),
     escalation_roles: z.record(Id, Id).default({}),
     extra_bank_gates: z.array(z.record(z.string(), z.unknown())).default([]),
+    pilot_scope: PilotProjectScope.optional(),
   }).passthrough(),
   sources: z.array(z.object({ name: Id, sha256: Hash }).strict()).max(100).default([]),
   proposed_by: z.enum(['skill', 'admin']).default('admin'),
@@ -78,6 +85,67 @@ export function unmappedValues(values: ProjectValues, required: z.infer<typeof V
 }
 
 export const PROJECT_VALUES_APPROVAL_SCOPE = 'authoring.project_values.approve';
+export const PROJECT_VALUES_IMPORT_SCOPE = 'authoring.project_values.import';
+
+/** The A120 native import pins the project scope before publication. Formal Values approval remains separate. */
+export async function verifyPilotProjectScope(tx: Tx, input: {
+  clientId: string;
+  projectId: string;
+  templateId: string;
+  bundleSha: string;
+  requirementsSha: string;
+  actorId: string;
+  ownerId: string;
+  grantImportSha: string | undefined;
+  revision: number;
+  sha256: string;
+}) {
+  const mismatch = () => new AppError(409, 'PILOT_PROJECT_SCOPE_MISMATCH', 'Import and verify the exact same-bundle pilot project scope values.');
+  if (!input.grantImportSha) throw mismatch();
+  const row = await tx.projectValuesRevision.findFirst({
+    where: { clientId: input.clientId, projectId: input.projectId },
+    orderBy: { revision: 'desc' },
+  });
+  const values = z.object({ pilot_scope: PilotProjectScope }).safeParse(row?.values);
+  if (!row || !values.success || row.revision !== input.revision || row.templateId !== input.templateId ||
+      row.requirementsSha256 !== input.requirementsSha || row.proposerId !== input.actorId ||
+      row.sha256 !== input.sha256 || jcsSha256(row.values) !== row.sha256) throw mismatch();
+  const audit = await tx.auditEvent.findFirst({ where: {
+    clientId: input.clientId, actorId: input.actorId, entityId: row.id, entityType: 'ProjectValuesRevision',
+    action: 'project_values.proposed', AND: [
+      { after: { path: ['projectId'], equals: input.projectId } },
+      { after: { path: ['bundle_sha256'], equals: input.bundleSha } },
+      { after: { path: ['import_sha256'], equals: input.grantImportSha } },
+      { after: { path: ['sha256'], equals: input.sha256 } },
+    ],
+  }, select: { after: true } });
+  const after = audit?.after as { approval_provenance?: unknown } | null;
+  const provenance = readDelegatedApprovalProof(after?.approval_provenance, PROJECT_VALUES_IMPORT_SCOPE);
+  if (!provenance || provenance.delegated_by !== input.ownerId) throw mismatch();
+}
+
+/** A release must carry the same Values revision that supplied scope to the published default. */
+export async function requirePublishedScopeValues(db: Db | Tx, row: {
+  clientId: string;
+  projectId: string;
+  revision: number;
+  sha256: string;
+}) {
+  const publication = await db.auditEvent.findFirst({ where: {
+    clientId: row.clientId, action: 'policy.pilot_source_published',
+    after: { path: ['project_id'], equals: row.projectId },
+  }, select: { after: true } });
+  const recorded = z.object({
+    public_defaults: z.array(z.object({
+      owner_gap_ref: Id,
+      project_values: z.object({ revision: z.number().int().positive(), sha256: Hash }).optional(),
+    })).optional(),
+  }).safeParse(publication?.after).data;
+  const pinned = recorded?.public_defaults?.find((source) => source.owner_gap_ref === 'PIL-FR-01');
+  if ((publication && !recorded) || (pinned && (pinned.project_values?.revision !== row.revision || pinned.project_values.sha256 !== row.sha256))) {
+    throw new AppError(409, 'PILOT_PROJECT_SCOPE_MISMATCH', 'The approved Values must match the exact scope used to issue the UC2 policy.');
+  }
+}
 
 export type ProjectValuesVersion = ProjectValuesRevision & { approval: ProjectValuesApproval | null };
 

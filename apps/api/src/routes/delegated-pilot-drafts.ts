@@ -7,7 +7,7 @@ import { delegatedApprovalProof, delegatedPilotProjectPin, type DelegatedPilotCo
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
 import { DelegatedTaskDraftRequest, persistedDelegatedTaskDraft } from '../benchmark-v3/delegated-task-draft';
 import { submittedCoverageSubject } from '../benchmark-v3/coverage-signoff';
-import { checkedDelegatedTaskSignoff, delegatedTaskSignoff, DELEGATED_SME_SIGNOFF_SCOPE } from '../benchmark-v3/delegated-task-signoff';
+import { checkedDelegatedTaskSignoff, delegatedTaskSignoff, DELEGATED_SME_SIGNOFF_SCOPE, readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
 import { checkStudioDraft } from '../benchmark-v3/studio-draft-check';
 import type { StudioTaskAuthoring } from '../benchmark-v3/task-draft';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
@@ -57,13 +57,26 @@ export const delegatedPilotDraftRoutes: FastifyPluginAsyncZod<{ db: Db; authorin
     config: { access: ACCESS, delegatedPilot: 'GET /projects/:id/automation-task-drafts' }, schema: { tags: ['projects'], params: Project },
   }, async (req) => {
     const project = await policyProject(db, req.actor!, req.params.id);
-    if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, req.actor!, project);
+    const pilot = req.pilotGrant;
+    if (pilot) await validateDelegatedPilotProject(db, pilot.config, req.actor!, project);
+    const reviewBinding = pilot ? await projectBindingOf(db, project.id, project.clientId) : null;
     const tasks = await db.taskInstance.findMany({
       where: { clientId: project.clientId, projectId: project.id, taskType: 'AUTHORING' },
       select: { id: true, revision: true, drafting: true },
       orderBy: { id: 'asc' }, take: 50,
     });
+    const review = reviewBinding?.state === 'review_only';
+    const evidence = review ? await db.benchmarkDelegatedTaskEvidence.findMany({
+      where: { clientId: project.clientId, projectId: project.id, bundleSha256: reviewBinding.bundleSha256,
+        taskId: { in: tasks.map((task) => task.id) } },
+    }) : [];
+    const signoffs = evidence.filter((row) => tasks.some((task) => task.id === row.taskId && task.revision === row.draftRevision)).map((row) => {
+      const { procedure, coverage } = readDelegatedTaskEvidence(row);
+      return { task_id: row.taskId, revision: row.draftRevision, evidence_id: row.id, bundle_sha256: row.bundleSha256,
+        procedure_sha256: procedure.sha256, coverage_attestation_sha256: coverage.sha256 };
+    });
     return {
+      ...(review ? { tasks: tasks.map((task) => ({ task_id: task.id, revision: task.revision })), signoffs } : {}),
       items: tasks.flatMap((task) => {
         const provenance = persistedDelegatedTaskDraft(task.drafting);
         return provenance ? [{ task_id: task.id, ...provenance, current_revision: task.revision, current: provenance.revision === task.revision }] : [];

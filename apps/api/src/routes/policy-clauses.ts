@@ -235,8 +235,9 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{
     return reply;
   });
 
-  app.get('/projects/:projectId/policy/fact-catalog', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
+  app.get('/projects/:projectId/policy/fact-catalog', { config: { access: POLICY_ACCESS, delegatedPilot: 'GET /projects/:projectId/policy/fact-catalog' }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
+    if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, req.actor!, p);
     const row = await db.projectFactCatalog.findFirst({ where: { projectId: p.id }, orderBy: { version: 'desc' } });
     return { catalog: row ? (row.catalog as unknown) : null, version: row?.version ?? null, at: row?.createdAt.toISOString() ?? null };
   });

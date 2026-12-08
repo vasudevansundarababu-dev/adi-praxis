@@ -10,7 +10,7 @@ import type { AuditInput } from '../platform/audit';
 import { runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
 import { isStudioReleaseReference, storeStudioRelease, studioProposalData, verifyStudioRelease } from '../benchmark-v3/studio-release';
 import { studioTemplateV3Of } from '../benchmark-v3/studio-template';
-import { DatasetBindingRequest, datasetBindingDto, verifyDeliveredDataset, verifyReleaseDataset } from '../benchmark-v3/project-dataset-binding';
+import { DatasetBindingRequest, datasetBindingDigest, datasetBindingDto, verifyDeliveredDataset, verifyReleaseDataset } from '../benchmark-v3/project-dataset-binding';
 import { projectBindingOf, promoteSignedReviewBindings } from '../benchmark-v3/project-review-binding';
 import type { StudioClient } from '../anvil/studio-client';
 import { formIdTaken, storePack } from '../templates/golden-pack-store';
@@ -448,7 +448,7 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
           where: { projectId_templateId: { projectId: request.project_id, templateId: request.template_version_id } },
         });
         if (existing) {
-          if (existing.clientId !== clientId || existing.canonicalDigest !== verified.canonical_digest) {
+          if (existing.clientId !== clientId || existing.canonicalDigest !== datasetBindingDigest(verified)) {
             throw new AppError(409, 'STUDIO_DATASET_BINDING_FROZEN', 'This exact project/template already has a different dataset pin.');
           }
           await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: existing.id, action: 'studio.dataset_binding_reused', after: datasetBindingDto(existing) });
@@ -459,7 +459,7 @@ export const anvilTemplateRoutes: FastifyPluginAsyncZod<{ db: Db; anvil?: { envi
           releaseSha256: verified.release_sha256, bundleSha256: verified.bundle_sha256,
           templateRevisionId: verified.template_revision.revision_id, templateKey: verified.template_revision.template_key,
           templateSpecSha256: verified.template_revision.spec_sha256, datasetAlias: verified.dataset.alias,
-          datasetVersion: verified.dataset.version, datasetSha256: verified.dataset.sha256, canonicalDigest: verified.canonical_digest,
+          datasetVersion: verified.dataset.version, datasetSha256: verified.dataset.sha256, canonicalDigest: datasetBindingDigest(verified),
         } });
         const result = datasetBindingDto(saved);
         await audit({ entityType: 'ProjectStudioDatasetBinding', entityId: saved.id, action: 'studio.dataset_binding_saved', after: result });

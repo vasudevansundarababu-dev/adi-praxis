@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import { hasVerifiedCoverageSignoff, submittedCoverageSubject } from '../benchmark-v3/coverage-signoff';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { StudioTaskSubmission } from '../benchmark-v3/task-draft';
 import type { Db } from '../db';
@@ -122,9 +123,19 @@ export const smeSignoffRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, {
       clientId: req.apiClient!.clientId, bundleSha256: req.query.bundle_sha256, scope: req.query.scope,
       projectId: req.query.project_id, sha256: req.query.sha256,
     };
+    const delegatedRows = await db.benchmarkDelegatedTaskEvidence.findMany({
+      where: {
+        clientId: where.clientId, bundleSha256: where.bundleSha256, projectId: where.projectId,
+        ...(where.scope === 'procedure' ? { procedureSha256: where.sha256 } : { coverageSha256: where.sha256 }),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: 2,
+    });
     if (!where.projectId && !where.sha256) {
       const projects = await db.benchmarkSmeSignoff.findMany({ where, distinct: ['projectId'], select: { projectId: true }, take: 2 });
-      if (projects.length > 1) throw new AppError(409, 'SME_SIGNOFF_PROJECT_REQUIRED', 'Choose the Authoring project for this sign-off.');
+      if (new Set([...projects, ...delegatedRows].map((row) => row.projectId)).size > 1) {
+        throw new AppError(409, 'SME_SIGNOFF_PROJECT_REQUIRED', 'Choose the Authoring project for this sign-off.');
+      }
     }
     const rows = await db.benchmarkSmeSignoff.findMany({ where, orderBy: [{ signedAt: 'desc' }, { id: 'asc' }], ...(where.scope === 'procedure' ? { take: 1 } : {}) });
     let row: BenchmarkSmeSignoff | undefined = rows[0];
@@ -136,7 +147,22 @@ export const smeSignoffRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, {
       const outputs = new Map(submissions.map((entry) => [entry.id, entry.output]));
       row = rows.find((entry) => hasVerifiedCoverageSignoff(entry, outputs.get(entry.submissionId)));
     }
-    if (!row) throw notFound('SME sign-off not found');
-    return reply.header('Cache-Control', 'no-store').header('x-signoff-sha256', row.sha256).send(checkedSignoff(row));
+    if (row) return reply.header('Cache-Control', 'no-store').header('x-signoff-sha256', row.sha256).send(checkedSignoff(row));
+    for (const evidence of delegatedRows) {
+      const [task, binding] = await Promise.all([
+        db.taskInstance.findFirst({
+          where: { id: evidence.taskId, projectId: evidence.projectId, clientId: where.clientId },
+          select: { revision: true, output: true, project: { select: { status: true, template: { select: { status: true } } } } },
+        }),
+        projectBindingOf(db, evidence.projectId, where.clientId),
+      ]);
+      if (!task || binding?.state !== 'review_only' || binding.bundleSha256 !== evidence.bundleSha256 ||
+          task.revision !== evidence.draftRevision || jcsSha256(task.output) !== jcsSha256(StudioTaskSubmission.parse(evidence.output).authored)) continue;
+      requireUnarchived(task.project);
+      const result = readDelegatedTaskEvidence(evidence);
+      const selected = where.scope === 'procedure' ? result.procedure : result.coverage;
+      return reply.header('Cache-Control', 'no-store').header('x-signoff-sha256', selected.sha256).send(selected);
+    }
+    throw notFound('SME sign-off not found');
   });
 };

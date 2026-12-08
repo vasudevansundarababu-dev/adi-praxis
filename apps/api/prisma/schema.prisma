@@ -135,6 +135,7 @@ enum LocationType {
 
 enum ProjectStatus {
   DRAFT
+  ACTIVE
   READY_FOR_STAFFING
   STAFFING
   STAFFED
@@ -617,6 +618,7 @@ model Project {
   reviewerJdSnapshot       Json?                @map("reviewer_jd_snapshot")
   /// New projects generate their JDs from the template (false keeps a hand-picked JD; legacy projects).
   jdGenerated              Boolean              @default(false) @map("jd_generated")
+  delegatedApprovalProvenance Json? @map("delegated_approval_provenance")
   name                     String
   description              String?
   status                   ProjectStatus        @default(DRAFT)
@@ -888,6 +890,40 @@ model BenchmarkSmeSignoff {
 
   @@unique([submissionId, signerSmeUserId, scope])
   @@index([clientId, bundleSha256, scope, projectId])
+}
+
+/// The A-116 delegated actor's immutable evidence. It never attributes a submission or a sign-off to a human SME.
+model BenchmarkDelegatedTaskEvidence {
+  id               String   @id @db.Uuid
+  clientId         String   @map("client_id") @db.Uuid
+  projectId        String   @map("project_id") @db.Uuid
+  taskId           String   @map("task_id") @db.Uuid
+  draftRevision    Int      @map("draft_revision")
+  bundleSha256     String   @map("bundle_sha256")
+  output           Json
+  validation       Json
+  procedureSignoff Json     @map("procedure_signoff")
+  coverageSignoff  Json     @map("coverage_signoff")
+  procedureSha256  String   @unique @map("procedure_sha256")
+  coverageSha256   String   @unique @map("coverage_sha256")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@unique([clientId, taskId, draftRevision, bundleSha256], map: "BenchmarkDelegatedTaskEvidence_client_task_revision_key")
+  @@index([clientId, projectId, bundleSha256], map: "BenchmarkDelegatedTaskEvidence_client_project_bundle_idx")
+}
+
+/// An ordinary project's immutable A-119 reference to qualified delegated review.
+model BenchmarkDelegatedReviewReference {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId            String   @map("client_id") @db.Uuid
+  projectId           String   @unique @map("project_id") @db.Uuid
+  reviewProjectId     String   @map("review_project_id") @db.Uuid
+  evidenceId          String   @map("evidence_id") @db.Uuid
+  bundleSha256        String   @map("bundle_sha256")
+  releaseSha256       String   @map("release_sha256")
+  sha256              String   @unique
+  body                Json
+  createdAt           DateTime @default(now()) @map("created_at")
 }
 
 /// A Reviewer's decision on a submitted task (TASK-KYC R03), with the completed checklist. Append-only.
@@ -3695,6 +3731,7 @@ model ProjectValuesApproval {
   clientId     String   @map("client_id") @db.Uuid
   approvedById String   @map("approved_by_id") @db.Uuid
   approvedAt   DateTime @default(now()) @map("approved_at")
+  approvalProvenance Json? @map("approval_provenance")
 
   revision ProjectValuesRevision @relation(fields: [revisionId], references: [id])
 }
@@ -4078,6 +4115,7 @@ model PolicyLibraryExport {
   createdById   String   @map("created_by_id") @db.Uuid
   /// The publisher's role when they published (PM or ADMIN), for the content API's approval (D-153). Null before it was recorded.
   publishedRole String?  @map("published_role")
+  approvalProvenance Json? @map("approval_provenance")
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@unique([projectId, revision])

@@ -11,11 +11,26 @@ export const DatasetRef = z.object({
   version: z.number().int().positive().max(999_999),
   sha256: Hash,
 }).strict();
+const RevisionPin = z.object({ revision: z.number().int().positive(), sha256: Hash }).strict();
+export const ReleaseReviewReference = z.object({
+  review_project_id: z.string().uuid(),
+  evidence_id: z.string().uuid(),
+  task_id: z.string().uuid(),
+  task_revision: z.number().int().positive(),
+  authored_sha256: Hash,
+  coverage_rows_sha256: Hash,
+  procedure_sha256: Hash,
+  coverage_attestation_sha256: Hash,
+  values: RevisionPin,
+  policy_library: RevisionPin,
+}).strict();
+
 const ReleaseDataset = z.object({
   release_sha256: Hash,
   bundle_sha256: Hash,
   template_revision: z.object({ revision_id: z.string().uuid(), template_key: z.string().min(1), spec_sha256: Hash }).strict(),
   dataset: DatasetRef,
+  review_reference: ReleaseReviewReference.optional(),
   canonical_digest: Hash,
 }).strict();
 
@@ -55,6 +70,11 @@ export async function verifyDeliveredDataset(db: Db | Tx, clientId: string, data
   if (held.sha256 !== dataset.sha256 || !envelope.success || jcsSha256(envelope.data.body) !== dataset.sha256) {
     throw new AppError(409, 'STUDIO_DATASET_HASH_MISMATCH', 'The received dataset did not match the release alias, version and SHA-256.');
   }
+}
+
+export function datasetBindingDigest(verified: z.infer<typeof ReleaseDataset>) {
+  const { canonical_digest: _digest, review_reference: _review, ...dataset } = verified;
+  return jcsSha256(dataset);
 }
 
 export function datasetBindingDto(row: ProjectStudioDatasetBinding) {

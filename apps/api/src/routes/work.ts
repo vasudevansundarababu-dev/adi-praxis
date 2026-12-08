@@ -1,4 +1,7 @@
-import { verifiedCoverageProjection } from '../benchmark-v3/coverage-rows';
+import { checkStudioDraft, readStudioCoverage } from '../benchmark-v3/studio-draft-check';
+import { persistedDelegatedTaskDraft } from '../benchmark-v3/delegated-task-draft';
+import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
+import { readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import { snapshotTask } from '../policy/task-policy';
 import { taskPhase, templateStartingGraph, profileById } from '@praxis/shared';
 import { caseScriptOverridesOf, storedCaseKeysOf } from '@praxis/shared';
@@ -15,7 +18,7 @@ import type { CandidateActor } from '../auth/actor';
 import { isArchived } from '../benchmark-v3/archive';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { studioTaskScope } from '../benchmark-v3/task-scope';
-import { StudioTaskDraft, StudioTaskPatch, StudioTaskSubmission, StudioCommonProposal, studioAuthoringView, studioCompileResult, studioDraftProblems, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
+import { StudioTaskPatch, StudioTaskSubmission, StudioCommonProposal, studioAuthoringView, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared } from '../platform/command';
@@ -146,50 +149,9 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     }
   };
 
-  const coverageOf = async (bundle: string) => verifiedCoverageProjection(bundle, await studioAuthoring?.coverageRows?.(bundle) ?? null);
+  const coverageOf = (bundle: string) => readStudioCoverage(studioAuthoring, bundle);
+  const checkStudio = (output: unknown, bundle: string) => checkStudioDraft(studioAuthoring, output, bundle);
 
-  const checkStudio = async (output: unknown, bundleSha256: string) => {
-    const authored = StudioTaskDraft.safeParse(output);
-    if (!authored.success) {
-      return { authored: null, receipt: null, issues: authored.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message, blocking: true })) };
-    }
-    const issues = studioDraftProblems(authored.data);
-    if (issues.length) return { authored: authored.data, receipt: null, issues, coverageSha256: null };
-    const request = { rows_sha256: jcsSha256(authored.data.procedure_rows), rows: authored.data.procedure_rows };
-    const [validation, coverage] = await Promise.all([
-      studioAuthoring?.compile(bundleSha256, request) ?? null,
-      authored.data.coverage.length ? coverageOf(bundleSha256) : null,
-    ]);
-    if (validation === null) {
-      return {
-        authored: authored.data, receipt: null, coverageSha256: null,
-        issues: [{
-          path: 'procedure_rows',
-          message: 'Local procedure checks passed. Studio validation for this bundle is unavailable.',
-          blocking: true,
-        }],
-      };
-    }
-    const verified = studioCompileResult(validation);
-    if (!verified || verified.receipt.bundle_sha256 !== bundleSha256 || verified.receipt.rows_sha256 !== request.rows_sha256 ||
-      jcsSha256({ bundle_sha256: bundleSha256, rows_sha256: request.rows_sha256, issues: verified.issues }) !== verified.receipt.receipt_sha256) {
-      throw new AppError(502, 'STUDIO_COMPILE_MISMATCH', 'Studio did not validate the exact procedure rows and bundle.');
-    }
-    const selections = new Set(authored.data.coverage);
-    const eligible = new Set(coverage?.rows.map((row) => row.coverage_row_id));
-    const coverageIssues = !selections.size ? [] : !coverage ? [
-      { path: 'coverage', message: 'Approved coverage is unavailable. The procedure can be submitted for review. Coverage cannot be attested.', blocking: false },
-    ] : [
-      ...[...selections].filter((id) => !eligible.has(id)).map((id) => ({
-        path: 'coverage', message: `Coverage row ${id} is not approved for this bundle.`, blocking: true,
-      })),
-      ...(selections.size !== authored.data.coverage.length ? [{ path: 'coverage', message: 'Choose each approved coverage row once.', blocking: true }] : []),
-    ];
-    return {
-      authored: authored.data, receipt: verified.receipt, issues: [...verified.issues, ...coverageIssues],
-      coverageSha256: selections.size && !coverageIssues.length ? coverage?.sha256 ?? null : null,
-    };
-  };
 
   app.post('/me/invites/redeem', { config: { access: 'candidate', rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { tags: ['work'], body: z.object({ token: z.string().min(20).max(200) }) } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await redeemInvite(tx, req.body.token, actor.smeUserId, audit) }));
@@ -261,8 +223,19 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         where: { clientId: t.clientId, submissionId: pinned.id, signerSmeUserId: req.candidate!.smeUserId, bundleSha256: scope.pin.bundleSha256 },
         select: { scope: true },
       }) : [];
+      const pilotDraft = persistedDelegatedTaskDraft(t.drafting);
+      const currentPilotDraft = pilotDraft?.bundle_sha256 === scope.pin.bundleSha256 && pilotDraft.revision === t.revision &&
+        pilotDraft.output_sha256 === jcsSha256(t.output) ? pilotDraft : null;
+      const pilotEvidence = currentPilotDraft ? await db.benchmarkDelegatedTaskEvidence.findFirst({
+        where: {
+          clientId: t.clientId, projectId: t.projectId, taskId: t.id, draftRevision: t.revision, bundleSha256: scope.pin.bundleSha256,
+        },
+      }) : null;
+      const provenance = pilotEvidence ? readDelegatedTaskEvidence(pilotEvidence).procedure.approval_provenance :
+        readDelegatedApprovalProof(currentPilotDraft?.approval_provenance, 'authoring.task_draft.save');
       return {
         ...taskSummary(t), projectId: t.projectId, projectName: t.project.name, studioV3: true,
+        ...(provenance ? { delegated_pilot: { approval_provenance: provenance, signed: !!pilotEvidence } } : {}),
         readOnly: scope.readOnly || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
         authConsent: chatOf(t).consent?.version === AUTHORSHIP_VERSION,
         submissionVersion: pinned?.version ?? null,

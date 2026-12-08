@@ -24,6 +24,7 @@ import { randomUUID } from 'node:crypto';
 import './auth/actor';
 import { z } from 'zod';
 import { rbacPlugin } from './auth/rbac';
+import { pilotGrantConfig } from './auth/delegated-pilot';
 import { anvilAudience, googleIdTokenProvider, GoogleServiceIdentityVerifier, type ServiceIdentityVerifier } from './anvil/service-identity';
 import type { Config } from './config';
 import type { Db } from './db';
@@ -81,6 +82,8 @@ import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } fro
 import { policyLibraryRoutes } from './routes/policy-library';
 import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
+import { delegatedPilotDraftRoutes } from './routes/delegated-pilot-drafts';
+import { delegatedReviewReferenceRoutes } from './routes/delegated-review-reference';
 import { smeSignoffRoutes } from './routes/sme-signoffs';
 import type { StudioTaskAuthoring } from './benchmark-v3/task-draft';
 import type { V3RunReviewClient } from './benchmark-v3/run-review';
@@ -392,7 +395,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const anvilIdentity = deps.anvilIdentity ?? (deps.config.ANVIL_INBOUND_AUDIENCE && deps.config.ANVIL_CALLER_SUBJECT && deps.config.ANVIL_CALLER_SERVICE_ACCOUNT
     ? new GoogleServiceIdentityVerifier({ audience: deps.config.ANVIL_INBOUND_AUDIENCE, subject: deps.config.ANVIL_CALLER_SUBJECT, email: deps.config.ANVIL_CALLER_SERVICE_ACCOUNT })
     : undefined);
-  await app.register(rbacPlugin, { db: deps.db, anvilIdentity, anvilPilotStop: deps.config.ANVIL_CREDENTIAL_NOT_AFTER ? new Date(deps.config.ANVIL_CREDENTIAL_NOT_AFTER) : null });
+  await app.register(rbacPlugin, {
+    db: deps.db, anvilIdentity,
+    anvilPilotStop: deps.config.ANVIL_CREDENTIAL_NOT_AFTER ? new Date(deps.config.ANVIL_CREDENTIAL_NOT_AFTER) : null,
+    pilot: {
+      config: pilotGrantConfig(deps.config.DELEGATED_PILOT_ACTOR_GRANT),
+      enabled: deps.config.DELEGATED_PILOT_ACTOR_ENABLED === 'true',
+      local: deps.config.appEnv === 'local',
+    },
+  });
 
   app.addHook('preHandler', async (req) => guardArchiveWrite(deps.db, req));
 
@@ -467,14 +478,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       });
       await v1.register(reviewRoutes, { db: deps.db, evaluator: deps.evaluator ?? defaultEvaluator(deps.config), storage });
       await v1.register(journeyRoutes, { db: deps.db, config: deps.config, selectionGate });
+      const studioAuthoring: StudioTaskAuthoring | undefined = deps.studioTaskAuthoring ?? (studio ? {
+        view: (bundle) => studio.readV3AuthoringView(bundle),
+        compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
+        coverageRows: (bundle) => studio.readV3CoverageRows(bundle),
+      } : undefined);
       await v1.register(workRoutes, {
         db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config),
         rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED,
-        studioAuthoring: deps.studioTaskAuthoring ?? (studio ? {
-          view: (bundle) => studio.readV3AuthoringView(bundle),
-          compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
-          coverageRows: (bundle) => studio.readV3CoverageRows(bundle),
-        } : undefined),
+        studioAuthoring,
       });
       await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });
       await v1.register(stepTranslateRoutes, { db: deps.db, translator: deps.stepTranslator ?? defaultStepTranslator(deps.config) });
@@ -490,6 +502,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(taskTruthRoutes, { db: deps.db, truth: studioTruth });
+      await v1.register(delegatedPilotDraftRoutes, { db: deps.db, authoring: studioAuthoring });
+      await v1.register(delegatedReviewReferenceRoutes, { db: deps.db, studio });
       await v1.register(projectValueRoutes, {
         db: deps.db,
         requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,

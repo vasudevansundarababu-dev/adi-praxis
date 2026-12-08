@@ -71,6 +71,10 @@ export async function promoteSignedReviewBindings(
     await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${project.id}::uuid AND template_id = ${release.templateId}::uuid FOR UPDATE`;
     const active = await projectBindingOf(tx, project.id, release.clientId);
     if (!active || active.state !== 'review_only' || active.bundleSha256 !== release.bundleSha256 || active.templateId !== release.templateId) continue;
+    const delegated = await tx.benchmarkDelegatedTaskEvidence.findFirst({
+      where: { clientId: release.clientId, projectId: project.id }, select: { id: true },
+    });
+    if (delegated) continue;
     const signed = await tx.benchmarkSmeSignoff.findFirst({
       where: {
         clientId: release.clientId, projectId: project.id, bundleSha256: release.bundleSha256, scope: 'procedure',

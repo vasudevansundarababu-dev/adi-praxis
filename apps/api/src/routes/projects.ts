@@ -21,6 +21,7 @@ import {
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Actor } from '../auth/actor';
+import { delegatedApprovalProof, delegatedPilotProjectReservation, readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import type { Db, Tx } from '../db';
 import { caseSelectorOf, ensureSlots, ensureSlotTasks } from '../tasks/task-service';
 import { forgeSettings } from '../forge/settings';
@@ -47,6 +48,8 @@ type ProjectFull = Project & {
   studioBindingEvents: ProjectStudioBindingEvent[];
 };
 
+const DELEGATED_PROJECT_CREATE_SCOPE = 'authoring.project.create';
+
 const INCLUDE = {
   template: { include: { domain: true, studioRelease: true } },
   owner: true,
@@ -68,13 +71,15 @@ const toFilter = (f: ProjectDemographicFilter): DemographicFilterInput => ({
 
 export function toProjectDto(p: ProjectFull): ProjectDto {
   const revision = p.valuesRevisions[0];
+  const provenance = readDelegatedApprovalProof(p.delegatedApprovalProvenance, DELEGATED_PROJECT_CREATE_SCOPE);
   return {
     id: p.id,
     status: p.status,
     name: p.name,
     description: p.description,
     ownerId: p.ownerId,
-    ownerName: p.owner.name,
+    ownerName: provenance?.reason ?? p.owner.name,
+    ...(provenance ? { approval_provenance: provenance } : {}),
     templateId: p.templateId,
     templateVersion: p.templateVersion,
     ...(p.template.studioRelease ? {
@@ -259,22 +264,51 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
 
   app.post(
     '/projects',
-    { config: { access: ['PM', 'ADMIN'] }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
+    { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
     async (req, reply) => {
+      const pilot = req.pilotGrant;
+      const input = req.body;
+      const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
+      if (pilot && ((!pin && !('review_only' in input)) || input.testOnly)) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose an exact ordinary pilot project or its pre-release review.');
+      }
+      const benchmarkOnly = !!pilot && !!pin;
+      if (benchmarkOnly && (input.jobDescriptionId || input.jdGenerated || input.startDate || input.endDate ||
+          input.demographicFilters?.length || input.taskCount || input.distinctTarget || input.maxPerExpert ||
+          input.tptMinutes || input.coverageQuotas)) {
+        throw new AppError(422, 'BENCHMARK_STAFFING_FIELDS_UNUSED', 'Benchmark projects do not use SME staffing fields.');
+      }
       await runCommandPrepared(db, req, reply, async (actor) => {
-        if (!('review_only' in req.body)) return null;
+        if (!('review_only' in input)) {
+          if (pilot && pin) delegatedPilotProjectReservation(pilot.config, { family: pin.key, bundleSha256: pin.bundle_sha256, stage: 'ordinary' });
+          return null;
+        }
         if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
-        const { template_version_id, bundle_sha256, metric_protocol_ref } = req.body.review_only;
-        return verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+        const { template_version_id, bundle_sha256, metric_protocol_ref, sme_user_ids } = input.review_only;
+        const identity = await verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+        if (pilot) delegatedPilotProjectReservation(pilot.config, { family: identity.key, bundleSha256: bundle_sha256, stage: 'review_only', smeUserIds: sme_user_ids });
+        return identity;
       }, async ({ tx, actor, audit }, identity) => {
-        const input = req.body;
-        const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
         if ('client' in input && input.client && input.client !== actor.clientId) {
           const client = await tx.client.findUniqueOrThrow({ where: { id: actor.clientId }, select: { name: true } });
           if (input.client !== client.name) throw notFound('Project client not found');
         }
         const pending = 'review_only' in input && identity ? await ensureStudioReleasePin(tx, actor.clientId, input.review_only, identity) : null;
-        const release = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : pending;
+        const qualified = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : null;
+        const release = qualified ?? pending;
+        const stage = 'review_only' in input ? 'review_only' : 'ordinary';
+        const provenance = pilot ? delegatedApprovalProof(pilot.proof, DELEGATED_PROJECT_CREATE_SCOPE) : undefined;
+        const pilotRelease = qualified ?? pending?.release;
+        const reservedId = pilot && pilotRelease ? delegatedPilotProjectReservation(pilot.config, {
+          family: pilotRelease.templateKey, bundleSha256: pilotRelease.bundleSha256, stage,
+          smeUserIds: 'review_only' in input ? input.review_only.sme_user_ids : undefined,
+        }) : undefined;
+        if (reservedId) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reservedId}))`;
+          if (await tx.project.findUnique({ where: { id: reservedId }, select: { id: true } })) {
+            throw new AppError(409, 'DELEGATED_PILOT_PROJECT_EXISTS', 'The reserved pilot project already exists.');
+          }
+        }
         const t = 'templateId' in input ? await offerableTemplate(tx, input.templateId, actor.clientId) : release!.template;
         await assertUniqueName(tx, actor.clientId, req.body.name);
         await assertJd(tx, req.body.jobDescriptionId, actor.clientId);
@@ -298,6 +332,12 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
             // New projects generate their JDs from the template unless the PM picks one.
             jdGenerated: req.body.jdGenerated ?? !req.body.jobDescriptionId,
             ...(scalarData(req.body) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
+            ...(reservedId ? { id: reservedId } : {}),
+            ...(provenance ? { delegatedApprovalProvenance: provenance } : {}),
+            ...(benchmarkOnly ? {
+              taskCount: null, distinctTarget: null, maxPerExpert: null, openSlotShare: null, tptMinutes: null,
+              jobDescriptionId: null, jdGenerated: false,
+            } : {}),
             taskMode,
             authoringExperience,
             clientId: actor.clientId,
@@ -310,11 +350,11 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           },
         });
         if (pending && 'review_only' in input) await recordReviewOnlyBinding(tx, actor, created, pending.release, input.review_only, audit);
-        if (req.body.demographicFilters) await replaceFilters(tx, created, req.body.demographicFilters);
-        await syncGeneratedJds(tx, created.id, audit);
+        if (req.body.demographicFilters?.length) await replaceFilters(tx, created, req.body.demographicFilters);
+        if (!benchmarkOnly) await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);
-        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, template: body.template, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly } });
+        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, template: body.template, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly, ...(provenance ? { approval_provenance: provenance, stage } : {}) } });
         return { status: 201, body };
       });
       return reply;

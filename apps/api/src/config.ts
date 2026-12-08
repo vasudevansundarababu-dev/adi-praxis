@@ -10,6 +10,8 @@ const Env = z.object({
    * sign-in, identity, AI and email), synthetic data only, never real candidates.
    */
   APP_ENV: z.enum(['local', 'staging', 'production', 'demo']).optional(),
+  DELEGATED_PILOT_ACTOR_ENABLED: z.enum(['true', 'false']).default('false'),
+  DELEGATED_PILOT_ACTOR_GRANT: z.string().default(''),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(4000),

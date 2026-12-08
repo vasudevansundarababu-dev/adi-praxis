@@ -137,6 +137,10 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       if (!current) throw new AppError(409, 'NOT_A_STUDIO_PROJECT', 'Only a project bound to a Studio release can use this rebind.');
       const active = await projectBindingOf(tx, p.id, actor.clientId);
       if ('review_only' in req.body) {
+        const delegated = await tx.benchmarkDelegatedTaskEvidence.findFirst({
+          where: { clientId: actor.clientId, projectId: p.id }, select: { id: true },
+        });
+        if (delegated) throw new AppError(409, 'DELEGATED_REVIEW_SOURCE_FROZEN', 'Create another review project for new delegated evidence.');
         if (!identity || identity.key !== current.templateKey) {
           throw new AppError(409, 'STUDIO_TEMPLATE_KEY_MISMATCH', 'Choose another version of the project’s template key.');
         }

@@ -9,6 +9,9 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
 import { requireUnarchived } from '../benchmark-v3/archive';
+import { delegatedApprovalProof } from '../auth/delegated-pilot';
+import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
+import { delegatedReviewForProject, delegatedReviewScope, requireDelegatedExportActive, verifiedDelegatedReview, verifiedTargetPolicy } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { prepareV3ProjectExport } from '../benchmark-v3/project-export';
 import { isV3RunReviewFixture, prepareFixtureRunReview, recordFixtureRunReview, type V3RunReviewClient } from '../benchmark-v3/run-review';
@@ -513,6 +516,14 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     });
     if (!row) throw notFound('Export not found');
     if (jcsSha256(row.body) !== row.sha256) throw new AppError(409, 'EXPORT_HASH_MISMATCH', 'The saved export did not match its SHA-256.');
+    if (isObj(row.body) && row.body.schema_version === 'adi.forge.delegated-project-export.v1') {
+      const { row: reference, scope, proof } = await delegatedReviewForProject(db, studio, row.clientId, row.projectId);
+      requireDelegatedExportActive(scope.target);
+      await verifiedTargetPolicy(db, scope, await verifiedDelegatedReview(db, reference, scope, proof));
+      if (row.body.delegated_review_reference_sha256 !== reference.sha256) {
+        throw new AppError(409, 'EXPORT_HASH_MISMATCH', 'The saved export does not match its same-project delegated review.');
+      }
+    }
     return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', row.sha256).type('application/json').send(jcs(row.body));
   });
 
@@ -569,13 +580,28 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     });
   }
 
-  app.get('/projects/:id/rlgym-export', { config: { access: PM }, schema: { tags: ['projects'], params: Id } }, async (req) => {
-    const p = await loadProject(db, req.params.id, req.actor!);
+  app.get('/projects/:id/rlgym-export', { config: { access: PM, delegatedPilot: 'GET /projects/:id/rlgym-export' }, schema: { tags: ['projects'], params: Id } }, async (req) => {
+    const actor = req.actor!;
+    const p = await loadProject(db, req.params.id, actor);
+    if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, actor, p);
     if (p.template.studioRelease) {
       const current = await v3ExportStatus(p.clientId, p.id);
+      const delegated = await db.benchmarkDelegatedReviewReference.findFirst({
+        where: { clientId: p.clientId, projectId: p.id }, select: { id: true },
+      });
       let reason: string | null = null;
+      let provenance;
       try {
-        await prepareV3ProjectExport(db, p, await currentRecords(db, p.clientId, p.id));
+        if (delegated) {
+          const { row, scope, proof } = await delegatedReviewForProject(db, studio, p.clientId, p.id);
+          const review = await verifiedDelegatedReview(db, row, scope, proof);
+          provenance = review.body.evidence.approval_provenance;
+          requireDelegatedExportActive(scope.target);
+          await verifiedTargetPolicy(db, scope, review);
+          if (!req.pilotGrant) reason = 'The scoped automation account prepares this project’s RL Gym export.';
+        } else {
+          await prepareV3ProjectExport(db, p, await currentRecords(db, p.clientId, p.id));
+        }
         if (rlgym && !workspaces.includes(rlgym.workspaceFor(await projectWorkspace(db, p.id)))) {
           reason = 'Choose a permitted RL Gym workspace on the Benchmark tab.';
         }
@@ -588,6 +614,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         connected: !!rlgym, rlgymProjectId: rlgymProjectId(p.id), canExport: !reason && !!rlgym,
         reason: reason ?? (rlgym ? null : 'RL Gym is not connected.'), exported: receipt ? ['imported', 'superseding', 'unchanged'].includes(receipt.state) : false,
         rlgymTemplate: null, tasks: [], runs: [], studioV3: true,
+        ...(provenance ? { approval_provenance: provenance, independent_sme_review: 'pending' } : {}),
         v3: current ? { export_sha256: current.sha256, state: receipt?.state ?? 'ready_for_pull', receipt_id: receipt?.receiptId ?? null, receipt_sha256: receipt?.sha256 ?? null } : null,
       };
     }
@@ -611,7 +638,48 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
   });
 
   type ExportPrep = { projectId: string; built: BuiltExport; result: RlGymResult; workspace: string };
-  app.post('/projects/:id/rlgym-exports', { config: { access: PM }, schema: { tags: ['projects'], params: Id, body: z.object({}).strict() } }, async (req, reply) => {
+  app.post('/projects/:id/rlgym-exports', {
+    config: { access: PM, delegatedPilot: 'POST /projects/:id/rlgym-exports' },
+    schema: { tags: ['projects'], params: Id, body: z.object({}).strict() },
+  }, async (req, reply) => {
+    const pilot = req.pilotGrant;
+    if (pilot) {
+      const projectId = req.params.id;
+      await runCommandPrepared(db, req, reply, async (actor) => {
+        const project = await loadProject(db, projectId, actor);
+        await validateDelegatedPilotProject(db, pilot.config, actor, project);
+        requireDelegatedExportActive(project);
+        return delegatedReviewForProject(db, studio, actor.clientId, projectId);
+      }, async ({ tx, actor, audit }, prepared) => {
+        await tx.$queryRaw`SELECT id FROM "Project" WHERE id IN (${projectId}::uuid, ${prepared.pin.review_project_id}::uuid) AND client_id = ${actor.clientId}::uuid ORDER BY id FOR UPDATE`;
+        const scope = await delegatedReviewScope(tx, actor.clientId, projectId, prepared.pin);
+        await validateDelegatedPilotProject(tx, pilot.config, actor, scope.target);
+        await validateDelegatedPilotProject(tx, pilot.config, actor, scope.source);
+        requireDelegatedExportActive(scope.target);
+        const review = await verifiedDelegatedReview(tx, prepared.row, scope, prepared.proof);
+        await verifiedTargetPolicy(tx, scope, review);
+        if (!rlgym) throw new AppError(503, 'RLGYM_NOT_CONNECTED', 'RL Gym export receipt integration is unavailable.');
+        const workspace = rlgym.workspaceFor(await projectWorkspace(tx, projectId));
+        if (!workspaces.includes(workspace)) throw new AppError(409, 'WORKSPACE_NOT_ALLOWED', 'Choose a permitted RL Gym workspace on the Benchmark tab.');
+        const body = {
+          schema_version: 'adi.forge.delegated-project-export.v1', project_id: projectId,
+          delegated_review_reference_sha256: review.sha256, workspace,
+        };
+        const sha256 = jcsSha256(body);
+        const prior = await tx.benchmarkV3Export.findUnique({
+          where: { clientId_sha256: { clientId: actor.clientId, sha256 } }, include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] } },
+        });
+        const row = prior ?? await tx.benchmarkV3Export.create({
+          data: { clientId: actor.clientId, projectId, gymProjectId: rlgymProjectId(projectId), workspace, sha256, body, requestedById: actor.userId },
+        });
+        await audit({
+          entityType: 'BenchmarkV3Export', entityId: row.id, action: prior ? 'benchmark.v3_export_reused' : 'benchmark.v3_export_ready',
+          after: { ...body, sha256, approval_provenance: delegatedApprovalProof(pilot.proof, 'authoring.project_export.stage') },
+        });
+        return { status: prior ? 200 : 201, body: { export_sha256: sha256, state: prior?.receipts[0]?.state ?? 'ready_for_pull', tasks: 1 } };
+      });
+      return reply;
+    }
     const studioProject = await db.studioTemplateRelease.findFirst({
       where: { clientId: req.actor!.clientId, template: { projects: { some: { id: req.params.id } } } }, select: { templateId: true },
     });

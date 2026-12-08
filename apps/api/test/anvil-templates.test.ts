@@ -4,7 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { GOLDEN_KYC_EXAMPLE, KYC_ACCOUNT_OPENING_PROFILE, KYC_V2_TOOLS } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
-import { jcsSha256 } from '../src/anvil/jcs';
+import { ProjectValueImport } from '../src/benchmark-v3/project-values';
+import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { anvilSpecChecks } from '../src/tasks/submission';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
@@ -275,6 +276,311 @@ describe('Praxis template API for Anvil', () => {
     expect((await staff(pm, 'GET', `/projects/${id}`)).json().values).toEqual(approved.json());
     const row = await db.projectValuesRevision.findFirstOrThrow({ where: { projectId: id, revision: 2 } });
     await expect(db.projectValuesRevision.update({ where: { id: row.id }, data: { values: {} } })).rejects.toThrow(/append.only/i);
+  });
+
+  it('A-116 A-119 A-120 REQ-I5 labels delegated review and attaches only its exact qualified release to a distinct ordinary project', async () => {
+    const { ref, template } = releaseFixture();
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Review fixture' } });
+    await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    const staff = (method: 'GET' | 'POST', route: string, payload?: object) => app.inject({
+      method, url: `/api/v1${route}`, headers: { cookie: admin, ...idem() }, ...(payload === undefined ? {} : { payload }),
+    });
+    const reviewOnly = { ...ref, sme_user_ids: [sme.id], reason: 'Fixture pre-release review' };
+    const other = await staff('POST', '/projects', { name: 'Other Values fixture', review_only: reviewOnly });
+    expect(other.statusCode, other.body).toBe(201);
+    const projectId = randomUUID();
+    const targetId = randomUUID();
+    const requires = { clause_ids: ['fixture-clause'], threshold_keys: [], reviewer_roles: [] };
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, {
+      bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires,
+    });
+    expect((await staff('POST', `/projects/${other.json().id}/setup/imports`, { values: {} })).statusCode).toBe(201);
+    const owner = await db.user.findUniqueOrThrow({ where: { email: 'admin@test.local' } });
+    const delegate = await createUser(clientId, ['ADMIN']);
+    await db.user.update({ where: { id: delegate.id }, data: { name: 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)' } });
+    const valuesInput = {
+      values: { clause_map: { 'fixture-clause': 'verified-fixture-policy' } },
+      sources: [{ name: 'fixture-values.md', sha256: 'a'.repeat(64) }],
+    };
+    const publishedBody = {
+      schema_version: 'adi.utility.policy-library.v1.3', library_id: 'fixture-source-library',
+      export: { project_id: other.json().id, library_revision: 1 },
+      rules: [{ rule_id: 'verified-fixture-policy', title: 'Fixture rule' }],
+    };
+    const publishedSha = jcsSha256(publishedBody);
+    await db.policyLibraryExport.create({ data: {
+      clientId, projectId: other.json().id, revision: 1, exportId: randomUUID(), contentSha256: publishedSha, bytes: jcs(publishedBody),
+      bytesSha256: publishedSha, rules: 1, versions: 0, createdById: owner.id, publishedRole: 'ADMIN',
+    } });
+    const policySource = { source_project_id: other.json().id, revision: 1, export_sha256: publishedSha };
+    const createOrdinary = { name: 'Ordinary reference fixture', template: { key: template.key, version: template.version, bundle_sha256: ref.bundle_sha256 } };
+    const sourcedDraft = {
+      output: {
+        title: 'Sourced fixture', scenario: 'Synthetic case', type_sections: [], human_reviews: [],
+        procedure_rows: [{ check: 'scope', clause: 'SOP-01', needs_first: [], result_type: 'decision' }], coverage: ['base'],
+      },
+      sources: [{ check: 'scope', document: 'Reusable source SOP', section: 'SOP-01', sha256: 'd'.repeat(64) }],
+    };
+    let coverageAvailable = false;
+    const delegated = await buildApp({
+      config: testConfig({
+        APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
+        DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ grant_id: 'A-116', tenant_id: clientId, actor_id: delegate.id, owner_id: owner.id, operations: [
+          'GET /projects/:id/automation-task-drafts', 'POST /projects/:id/automation-task-drafts',
+          'POST /projects/:id/automation-task-drafts/:taskId/signoffs', 'POST /projects/:projectId/setup/values/:revision/approve',
+          'POST /projects/:id/delegated-review-reference', 'POST /projects/:id/activate-benchmark', 'POST /projects', 'POST /projects/:projectId/setup/imports',
+          'POST /projects/:projectId/policy/library-exports/source-link', 'POST /projects/:id/rlgym-exports', 'GET /projects/:id/rlgym-export',
+        ], targets: [
+          { project_id: projectId, family: 'kyc-k1', bundle_sha256: ref.bundle_sha256, stage: 'review_only',
+            sme_user_ids: [sme.id], values_import_sha256: jcsSha256(ProjectValueImport.parse(valuesInput)), source_policy: policySource,
+            task_draft_sha256: jcsSha256(sourcedDraft) },
+          { project_id: targetId, family: 'kyc-k1', bundle_sha256: ref.bundle_sha256, stage: 'ordinary' },
+        ] }),
+        STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+        RLGYM_API_URL: 'http://127.0.0.1:8072', RLGYM_WORKSPACE: 'delegated-fixture', RLGYM_FORGE_CLIENT_KEY: 'fixture-rlgym-from-authoring',
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      studioTaskAuthoring: {
+        view: async () => null,
+        compile: async (bundle_sha256, { rows_sha256 }) => {
+          const issues: never[] = [];
+          return { issues, receipt: { bundle_sha256, rows_sha256, receipt_sha256: jcsSha256({ bundle_sha256, rows_sha256, issues }) } };
+        },
+        coverageRows: async (bundle_sha256) => {
+          if (!coverageAvailable) return null;
+          const projection = { bundle_sha256, rows: [{ coverage_row_id: 'base', label: 'Fixture', type_section_key: 'test', check_ids: ['scope'], approval_status: 'approved', approval_revision: 1 }] };
+          return { bytes: jcs(projection), sha256: jcsSha256(projection) };
+        },
+      },
+      outboundFetch: async (url) => {
+        const content = studio.get(new URL(url).pathname);
+        return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? {}) };
+      },
+    });
+    try {
+      const cookie = await login(delegated, delegate.email);
+      const request = (method: 'GET' | 'POST', route: string, headers = idem()) => delegated.inject({
+        method, url: `/api/v1${route}`, headers: { cookie, ...headers }, ...(method === 'POST' ? { payload: {} } : {}),
+      });
+      const delegatedPost = (path: string, payload: object) => delegated.inject({
+        method: 'POST', url: `/api/v1${path}`, headers: { cookie, ...idem() }, payload,
+      });
+      expect((await request('GET', '/users')).statusCode).toBe(403);
+      expect((await delegatedPost('/projects', createOrdinary)).json().error).toBe('STUDIO_TEMPLATE_NOT_QUALIFIED');
+      expect((await delegatedPost('/projects', { name: 'Wrong scope', review_only: { ...reviewOnly, sme_user_ids: [randomUUID()] } })).statusCode).toBe(403);
+      expect((await delegatedPost('/projects', { name: 'Explicit legacy refusal', templateId: randomUUID() })).statusCode).toBe(403);
+      const project = await delegatedPost('/projects', { name: 'Allowed Values fixture', review_only: reviewOnly });
+      expect(project.statusCode, project.body).toBe(201);
+      expect(project.json()).toMatchObject({ id: projectId, ownerId: delegate.id, benchmark_binding: { state: 'review_only' },
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: owner.id, scope: 'authoring.project.create' } });
+      expect((await delegatedPost('/projects', { name: 'Duplicate reservation', review_only: reviewOnly })).json().error).toBe('DELEGATED_PILOT_PROJECT_EXISTS');
+      expect((await staff('POST', `/projects/${projectId}/setup/imports`, { values: {} })).statusCode).toBe(201);
+      const policyPath = `/projects/${projectId}/policy/library-exports/source-link`;
+      expect((await delegatedPost(policyPath, { ...policySource, export_sha256: '0'.repeat(64) })).statusCode).toBe(403);
+      const published = await delegatedPost(policyPath, policySource);
+      expect(published.statusCode, published.body).toBe(201);
+      expect(published.json()).toMatchObject({ state: 'published', derived_from: policySource,
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: owner.id, scope: 'authoring.policy.source_publish' } });
+      const policySha = published.json().sha256;
+      const policyRow = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId, bytesSha256: policySha } });
+      expect(JSON.parse(policyRow.bytes).rules).toEqual(publishedBody.rules);
+      const task = await db.taskInstance.findFirstOrThrow({ where: { projectId } });
+      const taskDraft = { task_id: task.id, expected_revision: task.revision, bundle_sha256: ref.bundle_sha256, ...sourcedDraft };
+      const draftPath = `/api/v1/projects/${projectId}/automation-task-drafts`;
+      const altered = { ...taskDraft, output: { ...taskDraft.output, scenario: 'Changed without approved source' } };
+      expect((await delegated.inject({ method: 'POST', url: draftPath, headers: { cookie, ...idem() }, payload: altered })).statusCode).toBe(403);
+      const saved = await delegated.inject({ method: 'POST', url: draftPath, headers: { cookie, ...idem() }, payload: taskDraft });
+      expect(saved.statusCode, saved.body).toBe(201);
+      expect(saved.json()).toMatchObject({
+        task_id: task.id, actor_id: delegate.id, bundle_sha256: ref.bundle_sha256, revision: task.revision + 1,
+        output_sha256: jcsSha256(taskDraft.output), sources: taskDraft.sources,
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: owner.id, scope: 'authoring.task_draft.save' },
+      });
+      const staged = await db.taskInstance.findUniqueOrThrow({ where: { id: task.id } });
+      expect(staged.status).toBe('ASSIGNED');
+      expect(staged.output).toEqual(taskDraft.output);
+      expect(staged.drafting).not.toHaveProperty('consent');
+      expect(await db.taskSubmission.count({ where: { taskInstanceId: task.id } })).toBe(0);
+      expect(await db.benchmarkSmeSignoff.count({ where: { taskId: task.id } })).toBe(0);
+      expect((await delegated.inject({ method: 'GET', url: draftPath, headers: { cookie } })).json().items).toMatchObject([saved.json()]);
+      expect((await delegated.inject({ method: 'POST', url: draftPath, headers: { cookie, ...idem() }, payload: taskDraft })).json().error).toBe('STALE_REVISION');
+      const signPath = `${draftPath}/${task.id}/signoffs`;
+      const signBody = { expected_revision: staged.revision, bundle_sha256: ref.bundle_sha256, output_sha256: saved.json().output_sha256 };
+      const sign = (headers = idem()) => delegated.inject({ method: 'POST', url: signPath, headers: { cookie, ...headers }, payload: signBody });
+      expect((await sign()).json().error).toBe('STUDIO_COMPILE_BLOCKED');
+      expect(await db.benchmarkDelegatedTaskEvidence.count({ where: { taskId: task.id } })).toBe(0);
+      coverageAvailable = true;
+      const signKey = idem();
+      const signed = await sign(signKey);
+      expect(signed.statusCode, signed.body).toBe(201);
+      expect(signed.json().procedure).toMatchObject({
+        signer_role: 'delegated_automation', scope: 'procedure', actor_id: delegate.id,
+        project_id: projectId, task_id: task.id, submission_version: staged.revision, bundle_sha256: ref.bundle_sha256,
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: owner.id, scope: 'authoring.sme.signoff' },
+      });
+      expect(signed.json().coverage_attestation).toMatchObject({ signer_role: 'delegated_automation', scope: 'coverage_attestation' });
+      expect((await sign(signKey)).json()).toEqual(signed.json());
+      expect(await db.taskSubmission.count({ where: { taskInstanceId: task.id } })).toBe(0);
+      expect(await db.benchmarkSmeSignoff.count({ where: { taskId: task.id } })).toBe(0);
+      const proofRead = await app.inject({
+        method: 'GET', url: `/api/v1/integrations/studio/signoffs?scope=procedure&bundle_sha256=${ref.bundle_sha256}&project_id=${projectId}`,
+        headers: { authorization: `Bearer ${anvilKey}` },
+      });
+      expect(proofRead.statusCode, proofRead.body).toBe(200);
+      expect(proofRead.json()).toEqual(signed.json().procedure);
+      expect(proofRead.headers['x-signoff-sha256']).toBe(proofRead.json().sha256);
+      const evidenceRow = await db.benchmarkDelegatedTaskEvidence.findFirstOrThrow({ where: { taskId: task.id } });
+      await expect(db.benchmarkDelegatedTaskEvidence.delete({ where: { id: evidenceRow.id } })).rejects.toThrow(/append.only/i);
+      expect((await delegated.inject({
+        method: 'POST', url: draftPath, headers: { cookie, ...idem() }, payload: { ...taskDraft, expected_revision: staged.revision },
+      })).json().error).toBe('DELEGATED_PILOT_DRAFT_READ_ONLY');
+
+      expect((await request('POST', `/projects/${other.json().id}/setup/values/1/approve`)).statusCode).toBe(403);
+      expect((await request('POST', `/projects/${projectId}/setup/values/1/approve`)).json().error).toBe('VALUES_UNMAPPED');
+      expect((await delegatedPost(`/projects/${projectId}/setup/imports`, { ...valuesInput, sources: [] })).statusCode).toBe(403);
+      expect((await delegatedPost(`/projects/${other.json().id}/setup/imports`, valuesInput)).statusCode).toBe(403);
+      const created = await delegatedPost(`/projects/${projectId}/setup/imports`, valuesInput);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().approval_provenance).toMatchObject({ scope: 'authoring.project_values.import', delegated_by: owner.id });
+      const once = idem();
+      const approved = await request('POST', `/projects/${projectId}/setup/values/2/approve`, once);
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect(approved.json()).toMatchObject({
+        approved_by: delegate.id, state: 'approved', sha256: created.json().sha256,
+        approval_provenance: { actor_kind: 'delegated_automation', delegated_by: owner.id, grant_id: 'A-116', scope: 'authoring.project_values.approve' },
+      });
+      expect((await request('POST', `/projects/${projectId}/setup/values/2/approve`, once)).json()).toEqual(approved.json());
+      expect((await staff('GET', `/projects/${projectId}`)).json().values).toEqual(approved.json());
+      const upstream = await app.inject({
+        method: 'GET', url: `/api/v1/integrations/studio/policy-libraries/${projectId}/revisions/2`,
+        headers: { authorization: `Bearer ${anvilKey}` },
+      });
+      expect(upstream.headers['x-policy-library-sha256']).toBe(created.json().sha256);
+      expect(upstream.json()).toMatchObject({ approval_provenance: approved.json().approval_provenance, bundle_sha256: ref.bundle_sha256 });
+      const record = await db.auditEvent.findFirstOrThrow({ where: { clientId, action: 'project_values.approved', actorId: delegate.id } });
+      expect(record.after).toMatchObject({ projectId, bundle_sha256: ref.bundle_sha256, approval_provenance: approved.json().approval_provenance });
+      const registered = await anvil('POST', '/proposals', ref);
+      expect(registered.statusCode, registered.body).toBe(201);
+      const { template_id, version } = registered.json().data;
+      expect((await anvil('POST', '/qualifications', {
+        template_id, version, template_version_hash: template.sha256, status: 'QUALIFIED', receipt_id: 'delegated-fixture', receipt: {},
+      })).statusCode).toBe(201);
+      const ordinary = await delegatedPost('/projects', createOrdinary);
+      expect(ordinary.statusCode, ordinary.body).toBe(201);
+      expect(ordinary.json()).toMatchObject({ id: targetId, ownerId: delegate.id, benchmark_binding: { state: 'qualified' } });
+      const datasetBody = { label: 'Synthetic release fixture' };
+      const dataset = { alias: 'delegated-fixture', version: 1, sha256: jcsSha256(datasetBody) };
+      await db.studioDatasetVersion.create({ data: {
+        clientId, ...dataset, envelope: { id: dataset.alias, version: String(dataset.version), sha256: dataset.sha256, body: datasetBody },
+      } });
+      const releaseSha = '9'.repeat(64);
+      const path = `/api/v1/releases/${releaseSha}/dataset-ref`;
+      const release = {
+        release_sha256: releaseSha, bundle_sha256: ref.bundle_sha256,
+        template_revision: { revision_id: randomUUID(), template_key: template.key, spec_sha256: template.sha256 }, dataset,
+      };
+      const setRelease = (body: object) => studio.set(path, { ...body, canonical_digest: jcsSha256(body) });
+      const attach = (target = targetId, source = projectId) => delegated.inject({
+        method: 'POST', url: `/api/v1/projects/${target}/delegated-review-reference`, headers: { cookie, ...idem() },
+        payload: { review_project_id: source, evidence_id: evidenceRow.id, release_sha256: releaseSha, bundle_sha256: ref.bundle_sha256 },
+      });
+      setRelease(release);
+      expect((await attach()).json().error).toBe('DELEGATED_REVIEW_RELEASE_PROOF_REQUIRED');
+      expect((await attach(projectId)).json().error).toBe('DELEGATED_REVIEW_PROJECT_MISMATCH');
+      expect((await attach(targetId, other.json().id)).statusCode).toBe(403);
+      const review = {
+        review_project_id: projectId, evidence_id: evidenceRow.id, task_id: task.id, task_revision: staged.revision,
+        authored_sha256: jcsSha256(taskDraft.output), coverage_rows_sha256: signed.json().procedure.coverage_rows_sha256,
+        procedure_sha256: evidenceRow.procedureSha256, coverage_attestation_sha256: evidenceRow.coverageSha256,
+        values: { revision: 2, sha256: created.json().sha256 },
+        policy_library: { revision: 1, sha256: policySha },
+      };
+      setRelease({ ...release, review_reference: { ...review, coverage_attestation_sha256: '0'.repeat(64) } });
+      expect((await attach()).json().error).toBe('DELEGATED_REVIEW_PIN_MISMATCH');
+      expect(await db.benchmarkDelegatedReviewReference.count()).toBe(0);
+      setRelease({ ...release, review_reference: review });
+      const attached = await attach();
+      expect(attached.statusCode, attached.body).toBe(201);
+      expect((await attach()).json()).toEqual(attached.json());
+      const digest = attached.json().sha256;
+      const readPath = `/api/v1/integrations/rl-gym/delegated-review-references/${digest}`;
+      expect((await delegated.inject({ method: 'GET', url: readPath })).statusCode).toBe(401);
+      const readBack = () => delegated.inject({ method: 'GET', url: readPath, headers: { authorization: `Bearer ${anvilKey}` } });
+      const retrieved = await readBack();
+      expect(retrieved.statusCode, retrieved.body).toBe(200);
+      expect(retrieved.headers['x-adi-content-sha256']).toBe(digest);
+      expect(retrieved.body).toBe(jcs(retrieved.json()));
+      expect(jcsSha256(retrieved.json())).toBe(digest);
+      expect(retrieved.json()).toMatchObject({
+        project_id: targetId, review_project_id: projectId, release_sha256: releaseSha,
+        evidence: { id: evidenceRow.id, task_id: task.id, revision: staged.revision, coverage_rows: ['base'] },
+        case_selector: { coverage_rows: ['base'], dataset },
+        actor_task: { title: taskDraft.output.title, assignment: taskDraft.output.scenario },
+        values: { revision: 2, sha256: created.json().sha256, approval_provenance: approved.json().approval_provenance },
+      });
+      expect(retrieved.json().evidence).not.toHaveProperty('authored');
+      expect(await db.taskSubmission.count({ where: { taskInstanceId: task.id } })).toBe(0);
+      expect(await db.approvedTaskRecord.count({ where: { projectId: targetId } })).toBe(0);
+      expect((await staff('GET', `/projects/${projectId}`)).json().benchmark_binding.state).toBe('review_only');
+      expect((await staff('POST', `/projects/${projectId}/setup/move`, { review_only: { ...reviewOnly, reason: 'New review scope' } })).json().error).toBe('DELEGATED_REVIEW_SOURCE_FROZEN');
+      const stage = () => delegatedPost(`/projects/${targetId}/rlgym-exports`, {});
+      expect((await stage()).json().error).toBe('NOT_EXPORTABLE');
+      expect((await delegatedPost(`/projects/${projectId}/rlgym-exports`, {})).statusCode).toBe(409);
+      const activate = () => delegatedPost(`/projects/${targetId}/activate-benchmark`, { reference_sha256: digest });
+      expect((await activate()).json().error).toBe('DELEGATED_TARGET_POLICY_REQUIRED');
+      const policyExport = `/projects/${targetId}/policy/library-exports/source-link`;
+      expect((await delegatedPost(policyExport, policySource)).json().error).toBe('DELEGATED_REVIEW_POLICY_REQUIRED');
+      const copied = await delegatedPost(policyExport, { source_project_id: projectId, revision: 1, export_sha256: policySha });
+      expect(copied.statusCode, copied.body).toBe(201);
+      expect(copied.json()).toMatchObject({ state: 'published', derived_from: { source_project_id: projectId, export_sha256: policySha } });
+      setRelease(release);
+      expect((await activate()).json().error).toBe('DELEGATED_REVIEW_RELEASE_PROOF_REQUIRED');
+      setRelease({ ...release, review_reference: { ...review, values: { ...review.values, sha256: '0'.repeat(64) } } });
+      expect((await activate()).json().error).toBe('DELEGATED_REVIEW_PIN_MISMATCH');
+      setRelease({ ...release, review_reference: { ...review, procedure_sha256: '0'.repeat(64) } });
+      expect((await activate()).json().error).toBe('DELEGATED_REVIEW_PIN_MISMATCH');
+      expect((await db.project.findUniqueOrThrow({ where: { id: targetId } })).status).toBe('DRAFT');
+      setRelease({ ...release, review_reference: review });
+      expect((await delegatedPost(`/projects/${projectId}/activate-benchmark`, { reference_sha256: digest })).statusCode).toBe(409);
+      expect((await staff('POST', `/projects/${targetId}/submit`, {})).json().error).toBe('PROJECT_INCOMPLETE');
+      const activated = await activate();
+      expect(activated.statusCode, activated.body).toBe(200);
+      expect(activated.json()).toMatchObject({ status: 'ACTIVE', reference_sha256: digest,
+        approval_provenance: { actor_kind: 'delegated_automation', scope: 'authoring.benchmark_project.activate' } });
+      expect(await db.project.findUniqueOrThrow({ where: { id: targetId } })).toMatchObject({
+        status: 'ACTIVE', jobDescriptionId: null, reviewerJobDescriptionId: null, jdSnapshotId: null,
+        startDate: null, endDate: null, requiredWorkers: null,
+      });
+      expect(await db.jobDescription.count({ where: { projectId: targetId } })).toBe(0);
+      expect(await db.projectDemographicFilter.count({ where: { projectId: targetId } })).toBe(0);
+      const exported = await stage();
+      expect(exported.statusCode, exported.body).toBe(201);
+      expect(exported.json()).toMatchObject({ state: 'ready_for_pull', tasks: 1 });
+      expect((await request('GET', `/projects/${targetId}/rlgym-export`)).json()).toMatchObject({
+        canExport: true, exported: false, independent_sme_review: 'pending', v3: { state: 'ready_for_pull' },
+        approval_provenance: { actor_kind: 'delegated_automation' },
+      });
+      const readExportPath = `/api/v1/integrations/anvil/exports/projects/${targetId}/${exported.json().export_sha256}`;
+      const fetchExport = () => delegated.inject({ method: 'GET', url: readExportPath, headers: { authorization: `Bearer ${anvilKey}` } });
+      const packageRead = await fetchExport();
+      expect(packageRead.statusCode, packageRead.body).toBe(200);
+      expect(packageRead.json()).toEqual({
+        schema_version: 'adi.forge.delegated-project-export.v1', project_id: targetId,
+        delegated_review_reference_sha256: digest, workspace: 'delegated-fixture',
+      });
+      expect(packageRead.headers['x-adi-content-sha256']).toBe(jcsSha256(packageRead.json()));
+      expect(await db.benchmarkV3ExportReceipt.count()).toBe(0);
+
+      const row = await db.benchmarkDelegatedReviewReference.findUniqueOrThrow({ where: { sha256: digest } });
+      await expect(db.benchmarkDelegatedReviewReference.delete({ where: { id: row.id } })).rejects.toThrow(/append.only/i);
+      setRelease({ ...release, review_reference: { ...review, authored_sha256: '0'.repeat(64) } });
+      expect((await readBack()).json().error).toBe('DELEGATED_REVIEW_PIN_MISMATCH');
+      expect((await fetchExport()).json().error).toBe('DELEGATED_REVIEW_PIN_MISMATCH');
+      await db.user.update({ where: { id: owner.id }, data: { status: 'DISABLED' } });
+      expect((await request('POST', `/projects/${projectId}/setup/values/2/approve`, once)).statusCode).toBe(403);
+    } finally {
+      await delegated.close();
+    }
   });
 
   it('REQ-I5 REQ-R2 opens a review-only project before qualification and blocks export without sign-off', async () => {

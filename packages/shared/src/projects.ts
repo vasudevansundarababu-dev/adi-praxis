@@ -5,6 +5,7 @@ import { JD_ROLES, JdProfileLine } from './jd-generator';
 
 export const PROJECT_STATUSES = [
   'DRAFT',
+  'ACTIVE',
   'READY_FOR_STAFFING',
   'STAFFING',
   'STAFFED',
@@ -329,6 +330,15 @@ export function submitProblems(p: ProjectForSubmit, ctx: SubmitContext): { probl
   return { problems, warnings: figures.warnings };
 }
 
+export const DelegatedApprovalProvenance = z.object({
+  actor_kind: z.literal('delegated_automation'),
+  delegated_by: z.string().uuid(),
+  grant_id: z.literal('A-116'),
+  reason: z.literal('Delegated approval (automation on behalf of Vasudevan, owner grant A-116)'),
+  scope: z.string().min(1),
+  receipt_sha256: StudioProjectHash,
+}).strict();
+
 export const ProjectDto = z.object({
   authoringExperience: z.enum(AUTHORING_EXPERIENCES).nullable().optional(),
   reviewRoute: z.enum(REVIEW_ROUTES).optional(),
@@ -339,6 +349,7 @@ export const ProjectDto = z.object({
   description: z.string().nullable(),
   ownerId: z.string().uuid(),
   ownerName: z.string(),
+  approval_provenance: DelegatedApprovalProvenance.optional(),
   templateId: z.string().uuid(),
   templateVersion: z.number().int(),
   template: StudioProjectPin.optional(),
@@ -353,6 +364,7 @@ export const ProjectDto = z.object({
     sha256: StudioProjectHash.nullable(),
     state: z.enum(['missing', 'blocked', 'draft', 'approved']),
     approved_by: z.string().uuid().nullable(),
+    approval_provenance: DelegatedApprovalProvenance.optional(),
     unmapped: z.array(z.string()),
   }).optional(),
   workflowName: z.string(),

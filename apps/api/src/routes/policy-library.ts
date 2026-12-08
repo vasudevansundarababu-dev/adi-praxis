@@ -3,6 +3,9 @@ import { jurisdictionProblem } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
+import { delegatedApprovalProof, delegatedPilotProjectPin, readDelegatedApprovalProof } from '../auth/delegated-pilot';
+import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
+import { DELEGATED_POLICY_SCOPE } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { projectValuesStatus } from '../benchmark-v3/project-values';
 import type { Db } from '../db';
@@ -102,10 +105,11 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   });
 
   app.post('/projects/:projectId/policy/library-exports/source-link', {
-    config: { access: ['ADMIN'] },
+    config: { access: ['ADMIN'], delegatedPilot: 'POST /projects/:projectId/policy/library-exports/source-link' },
     schema: { tags: ['policy'], params: ProjectParams, body: SourceLink },
   }, async (req, reply) => {
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
+      const pilot = req.pilotGrant;
       const target = await policyProject(tx, actor, req.params.projectId);
       const sourcePin = req.body;
       if (target.id === sourcePin.source_project_id) {
@@ -113,7 +117,30 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       }
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${target.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
       const binding = await projectBindingOf(tx, target.id, actor.clientId);
-      if (binding?.state !== 'review_only' || binding.templateId !== target.templateId) {
+      const provenance = pilot ? delegatedApprovalProof(pilot.proof, DELEGATED_POLICY_SCOPE) : undefined;
+      const reviewOnly = binding?.state === 'review_only' && binding.templateId === target.templateId;
+      let bundleSha256 = binding?.bundleSha256;
+      if (pilot) {
+        const release = await validateDelegatedPilotProject(tx, pilot.config, actor, target);
+        bundleSha256 = release.bundleSha256;
+        const pin = delegatedPilotProjectPin(pilot.config, { projectId: target.id, family: release.templateKey, bundleSha256 });
+        if (reviewOnly) {
+          if (!pin?.source_policy || jcsSha256(pin.source_policy) !== jcsSha256(sourcePin)) {
+            throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this published source policy.');
+          }
+        } else {
+          const reference = await tx.benchmarkDelegatedReviewReference.findFirst({
+            where: { clientId: actor.clientId, projectId: target.id, bundleSha256, reviewProjectId: sourcePin.source_project_id },
+          });
+          const sourcePolicy = z.object({
+            policy_library: z.object({ revision: z.number().int().positive(), sha256: z.string() }),
+          }).safeParse(reference?.body).data?.policy_library;
+          if (pin?.stage !== 'ordinary' || !reference || jcsSha256(reference.body) !== reference.sha256 ||
+              sourcePolicy?.revision !== sourcePin.revision || sourcePolicy.sha256 !== sourcePin.export_sha256) {
+            throw new AppError(409, 'DELEGATED_REVIEW_POLICY_REQUIRED', 'Publish only the ordinary project’s exact referenced review policy.');
+          }
+        }
+      } else if (!reviewOnly) {
         throw new AppError(409, 'POLICY_SOURCE_REVIEW_ONLY_REQUIRED', 'Bind the target project for SME review first.');
       }
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + target.id}))`;
@@ -145,11 +172,16 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
       const sha256 = createHash('sha256').update(bytes, 'utf8').digest('hex');
       const row = await tx.policyLibraryExport.create({
         data: { clientId: actor.clientId, projectId: target.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256,
-          rules: source.rules, versions: source.versions, createdById: actor.userId, publishedRole: 'DRAFT' },
+          rules: source.rules, versions: source.versions, createdById: actor.userId, publishedRole: provenance ? 'ADMIN' : 'DRAFT',
+          ...(provenance ? { approvalProvenance: provenance } : {}),
+        },
       });
-      const body = { revision, export_id: exportId, sha256, derived_from: sourcePin, rules: row.rules, versions: row.versions, state: 'draft' };
-      await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_source_linked', after: {
-        ...body, target_project_id: target.id, bundle_sha256: binding.bundleSha256,
+      const body = {
+        revision, export_id: exportId, sha256, derived_from: sourcePin, rules: row.rules, versions: row.versions, state: provenance ? 'published' : 'draft',
+        ...(provenance ? { approval_provenance: provenance } : {}),
+      };
+      await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: provenance ? 'policy.library_source_published' : 'policy.library_source_linked', after: {
+        ...body, target_project_id: target.id, bundle_sha256: bundleSha256,
       } });
       return { status: 201, body };
     });
@@ -160,14 +192,15 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   // and what changed from the revision before it.
   app.get('/projects/:projectId/policy/library-exports', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    const rows = await db.policyLibraryExport.findMany({ where: { ...publishedLibrary, projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true, bytes: true } });
+    const rows = await db.policyLibraryExport.findMany({ where: { ...publishedLibrary, projectId: p.id }, orderBy: { revision: 'asc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, versions: true, createdById: true, createdAt: true, bytes: true, approvalProvenance: true } });
     const names = new Map((await db.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } }, select: { id: true, name: true, email: true } })).map((u) => [u.id, u.name ?? u.email]));
     let prev: Parameters<typeof revisionDiff>[0] = null;
     const items = rows.map((r) => {
       const lib = JSON.parse(r.bytes) as Parameters<typeof revisionDiff>[1];
       const diff = prev ? revisionDiff(prev, lib) : null;
       prev = lib;
-      return { revision: r.revision, exportId: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, exportedBy: r.createdById, byName: names.get(r.createdById) ?? null, at: r.createdAt.toISOString(), diff, diffWords: diffWords(diff) };
+      const provenance = readDelegatedApprovalProof(r.approvalProvenance, DELEGATED_POLICY_SCOPE);
+      return { revision: r.revision, exportId: r.exportId, sha256: r.bytesSha256, rules: r.rules, versions: r.versions, exportedBy: r.createdById, byName: provenance?.reason ?? names.get(r.createdById) ?? null, at: r.createdAt.toISOString(), diff, diffWords: diffWords(diff), ...(provenance ? { approval_provenance: provenance } : {}) };
     });
     return { items: items.reverse() };
   });

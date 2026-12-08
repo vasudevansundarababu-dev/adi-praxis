@@ -36,6 +36,7 @@ export type StudioTaskView = Pick<TaskSummary, 'id' | 'revision' | 'status'> & {
   projectName: string;
   readOnly: boolean;
   authConsent: boolean;
+  delegated_pilot?: { approval_provenance: { reason: string }; signed: boolean };
   studio: {
     key: string;
     version: string | number;
@@ -306,6 +307,12 @@ export function StudioTaskEditor({ task }: { task: StudioTaskView }) {
         <h1 className="text-2xl font-semibold">{draft.title || task.projectName}</h1>
         <p>{task.studio.key} · version {task.studio.version} · {TASK_STATUS[status]}</p>
         {task.studio.review_only && <p className="text-sm text-fg-muted">Review only</p>}
+        {task.delegated_pilot && (
+          <p className="text-sm text-fg-muted">
+            {task.delegated_pilot.approval_provenance.reason}
+            {task.delegated_pilot.signed && <span> · SME sign-off delegated; independent SME review pending</span>}
+          </p>
+        )}
       </header>
       {!view && <p role="status">The pinned Studio task view is unavailable. The draft cannot be edited until it loads.</p>}
       {!consent && !task.readOnly && view && <AuthoringConsent taskId={task.id} readOnly={false} onReady={() => setConsent(true)} />}

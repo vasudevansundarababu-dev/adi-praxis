@@ -25,6 +25,8 @@ const V3_EXPORT_LABEL = {
 
 export interface RlGymExportState {
   studioV3?: true;
+  approval_provenance?: { reason: string };
+  independent_sme_review?: 'pending';
   v3?: { export_sha256: string; state: keyof typeof V3_EXPORT_LABEL; receipt_id: string | null; receipt_sha256: string | null } | null;
   connected: boolean;
   canExport: boolean;
@@ -119,6 +121,8 @@ export function RlGymExportPanel({ projectId, initial }: { projectId: string; in
           </>
         )}
       </p>
+      {s.approval_provenance && <p className="mt-2 text-sm">{s.approval_provenance.reason}</p>}
+      {s.independent_sme_review === 'pending' && <p className="mt-1 text-sm">SME sign-off delegated; independent SME review pending</p>}
       {!s.connected && <p className="mt-2 text-sm">RL Gym isn’t connected yet.</p>}
       <button type="button" className="btn btn-primary mt-3" disabled={!s.canExport || pending} onClick={exportNow}>
         {s.studioV3 ? (pending ? 'Preparing…' : 'Prepare export') : (pending ? 'Sending…' : s.exported ? 'Re-export' : 'Export for benchmark')}

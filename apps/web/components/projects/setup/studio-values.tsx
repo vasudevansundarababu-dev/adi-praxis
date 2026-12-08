@@ -100,7 +100,7 @@ export function StudioProjectSetup({ project, saved, requirements, library, targ
         <p>{project.template.key} · {project.template.version} · <ShortHash value={project.template.bundle_sha256} label="bundle SHA-256" /></p>
         {reviewOnly && <p className="text-sm">SME review only. Studio qualification is pending for this bundle.</p>}
         <dl className="space-y-1 text-sm">
-          <div><dt className="inline font-medium">Status</dt> <dd className="inline">{states[status]}</dd></div>
+          <div><dt className="inline font-medium">Status</dt> <dd className="inline">{saved?.approval_provenance?.reason ?? states[status]}</dd></div>
           {saved?.revision && saved.sha256 && <div><dt className="inline font-medium">Values revision</dt> <dd className="inline">{saved.revision} · <ShortHash value={saved.sha256} label="values SHA-256" /></dd></div>}
           <div><dt className="inline font-medium">Published policy library</dt> <dd className="inline">{library ? <>Revision {library.revision} · <ShortHash value={library.sha256} label="policy library SHA-256" /></> : 'Waiting for publication'}</dd></div>
         </dl>

@@ -1,6 +1,7 @@
 import { FACT_ID, FactDef, FactCatalog } from '@praxis/shared';
 import type { ProjectValuesApproval, ProjectValuesRevision } from '@prisma/client';
 import { z } from 'zod';
+import { readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import { jcsSha256 } from '../anvil/jcs';
 import { AppError } from '../lib/errors';
 
@@ -76,14 +77,18 @@ export function unmappedValues(values: ProjectValues, required: z.infer<typeof V
   ])].sort();
 }
 
+export const PROJECT_VALUES_APPROVAL_SCOPE = 'authoring.project_values.approve';
+
 export type ProjectValuesVersion = ProjectValuesRevision & { approval: ProjectValuesApproval | null };
 
 export function projectValuesStatus(row: ProjectValuesVersion | null | undefined) {
+  const provenance = readDelegatedApprovalProof(row?.approval?.approvalProvenance, PROJECT_VALUES_APPROVAL_SCOPE);
   return {
     revision: row?.revision ?? null,
     sha256: row?.sha256 ?? null,
     state: row?.approval ? 'approved' as const : row?.unmapped.length ? 'blocked' as const : row ? 'draft' as const : 'missing' as const,
     approved_by: row?.approval?.approvedById ?? null,
+    ...(provenance ? { approval_provenance: provenance } : {}),
     unmapped: row?.unmapped ?? [],
   };
 }

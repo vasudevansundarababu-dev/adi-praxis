@@ -49,8 +49,11 @@ const Target = z.object({
   if ((stage === 'review_only') !== Boolean(sme_user_ids)) return false;
   if (!sources) return true;
   return stage === 'review_only' && new Set(sources.map((source) => source.raw_sha256)).size === sources.length &&
-    sources.every((source) => source.source_class === 'owner_a121_sop' ||
-      (source.source_class === 'owner_aml_v4' ? family.startsWith('aml-') : family.startsWith('kyc-')));
+    sources.every((source) => {
+      if (source.source_class === 'owner_a121_sop') return true;
+      if (source.source_class === 'public_a141') return family === 'aml-uc3';
+      return source.source_class === 'owner_aml_v4' ? family.startsWith('aml-') : family.startsWith('kyc-');
+    });
 });
 
 const Grant = z.object({

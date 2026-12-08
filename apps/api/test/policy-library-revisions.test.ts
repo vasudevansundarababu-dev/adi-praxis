@@ -167,9 +167,17 @@ describe('E-012 §3.1: library revisions', () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
-  it.each([false, true])('A-137 A-154 A-155 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (base %s)', async (supplement) => {
-    const family = supplement ? 'aml-uc1' : 'kyc-k2';
-    const pack = supplement ? 'aml@3' : 'kyc@3';
+  it.each(['first', 'uc1', 'aml-uc3-public'] as const)('A-137 A-141 A-154 A-155 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (%s)', async (variant) => {
+    const supplement = variant === 'uc1';
+    const publicDefault = variant === 'aml-uc3-public';
+    const family = supplement ? 'aml-uc1' : publicDefault ? 'aml-uc3' : 'kyc-k2';
+    const pack = family.startsWith('aml-') ? 'aml@3' : 'kyc@3';
+    const publicAuthority = {
+      label: 'industry practice default, pending SME confirmation',
+      url: 'https://www.govinfo.gov/content/pkg/CFR-2025-title31-vol3/pdf/CFR-2025-title31-vol3-sec1020-320.pdf',
+      section: '31 CFR 1020.320(b)(3)', retrieved_on: '2026-12-08',
+    };
+    const text = publicDefault ? 'Synthetic text for the official source route contract.\nApply a scoped calendar deadline to a covered bank report.' : TEXT;
     const archivedCatalog = { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'aml-test.facts', version: 1,
       owner: { kind: 'environment_version', id: 'archived-fixture' }, facts: [] };
     type BasePublication = { revision: number; sha256: string; library: { rules: unknown[] } };
@@ -207,19 +215,21 @@ describe('E-012 §3.1: library revisions', () => {
     const factProjectionPath = `/api/v1/compiled-bundles/${bundle}/policy-fact-catalog`;
     const projected = {
       schema_version: 'studio.policy-fact-projection.v1', bundle_sha256: bundle, pack_ref: pack,
-      fields: [{ path: 'entity.account_id', alias: 'entity__account_id', type: 'string', pack_ref: pack }], unsupported_paths: [],
+      fields: [{ path: 'entity.covered_report', alias: 'entity__covered_report', type: 'boolean', pack_ref: pack }], unsupported_paths: [],
     };
     const projectedSha = jcsSha256(projected);
     const studioCatalog = {
       catalog_id: `studio.bundle.${bundle}.facts`, schema_version: 'adi.utility.fact-catalog.v1', version: 1,
       owner: { kind: 'environment_version', id: bundle },
-      facts: [{ id: 'entity__account_id', type: 'string', availability: 'case_data', source: {
-        studio_field_path: 'entity.account_id', pack_ref: pack, bundle_sha256: bundle,
+      facts: [{ id: 'entity__covered_report', type: 'boolean', availability: 'case_data', source: {
+        studio_field_path: 'entity.covered_report', pack_ref: pack, bundle_sha256: bundle,
       } }],
     };
     const intake = {
-      source_class: supplement ? 'owner_aml_v4' : 'owner_kyc_sop_v2', file_name: 'test-policy.txt', format: 'txt', title: 'Exact approved synthetic source',
-      jurisdiction: 'US', effective_from: '2026-01-01', raw_sha256: sha(TEXT), text_sha256: sha(TEXT),
+      source_class: publicDefault ? 'public_a141' : supplement ? 'owner_aml_v4' : 'owner_kyc_sop_v2',
+      file_name: 'test-policy.txt', format: 'txt', title: 'Exact approved synthetic source',
+      jurisdiction: 'US', effective_from: '2026-01-01', raw_sha256: sha(text), text_sha256: sha(text),
+      ...(publicDefault ? { public_authority: publicAuthority } : {}),
     };
     const open = (trusted?: object, source = intake, enableIntake = true) => buildApp({
       config: testConfig({
@@ -246,7 +256,7 @@ describe('E-012 §3.1: library revisions', () => {
         const session = await login(server, automation.email);
         await test((overrides = {}, key = idem(), id = reviewId) => server.inject({
           method: 'POST', url: `/api/v1/projects/${id}/policy/pilot-source-intakes`, headers: { cookie: session, ...key },
-          payload: { intake_sha256: jcsSha256(trustedSource), file_base64: Buffer.from(TEXT).toString('base64'), ...overrides },
+          payload: { intake_sha256: jcsSha256(trustedSource), file_base64: Buffer.from(text).toString('base64'), ...overrides },
         }));
       } finally { await server.close(); }
     };
@@ -296,7 +306,7 @@ describe('E-012 §3.1: library revisions', () => {
       const receipt = fresh.json();
       nativeId = receipt.document_version_id;
       expect(receipt).toMatchObject({ project_id: reviewId, bundle_sha256: bundle, intake_sha256: jcsSha256(intake),
-        raw_sha256: sha(TEXT), text_sha256: sha(TEXT), document_version: 1, created: true,
+        raw_sha256: sha(text), text_sha256: sha(text), document_version: 1, created: true,
         approval_provenance: { actor_kind: 'delegated_automation', delegated_by: admin.id, scope: 'authoring.policy_source.intake' },
       });
       expect((await post({}, key)).json()).toEqual(receipt);
@@ -307,11 +317,11 @@ describe('E-012 §3.1: library revisions', () => {
     });
     const nativeDoc = await db.policyDocumentVersion.findUniqueOrThrow({ where: { id: nativeId }, include: { document: true } });
     expect(await db.policyDocumentVersion.count({ where: { projectId: reviewId } })).toBe(1);
-    expect(nativeDoc.document).toMatchObject({ libraryKind: 'bank_policy', title: intake.title });
+    expect(nativeDoc.document).toMatchObject({ libraryKind: publicDefault ? 'official_text' : 'bank_policy', title: intake.title });
     const actualText = JSON.parse((await storage.get(nativeDoc.textStorageKey)).toString('utf8')).text as string;
     const requirements = { clause_ids: supplement ? ['base', 'new'] : ['new'], threshold_keys: [], reviewer_roles: [] };
     const requirementsSha = jcsSha256(requirements);
-    const quote = line(2);
+    const quote = publicDefault ? text.split('\n')[1]! : line(2);
     const manifest = {
       schema_version: 'adi.forge.pilot-source-policy.v1',
       family, project_id: reviewId, bundle_sha256: bundle, requirements_sha256: requirementsSha,
@@ -320,7 +330,13 @@ describe('E-012 §3.1: library revisions', () => {
       ...(base ? { base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
       rules: [{
         rule_id: 'R-NEW', document_version_id: nativeDoc.id, raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText),
-        locator: 'line 3', start_char: actualText.indexOf(quote), quote, body: { ...BASE, title: 'Source fixture rule', requirement: quote, library: LIB },
+        locator: publicDefault ? publicAuthority.section : 'line 3', start_char: actualText.indexOf(quote), quote,
+        ...(publicDefault ? { public_default: { ...publicAuthority, owner_gap_ref: 'RPT-TIME-US', clause_id: 'new', covered_report_fact_id: 'entity__covered_report' } } : {}),
+        body: { ...BASE, title: publicDefault ? `US bank SAR clock (${publicAuthority.label})` : 'Source fixture rule',
+          requirement: publicDefault ? `${quote} (${publicAuthority.label})` : quote,
+          condition: publicDefault ? { fact: 'entity__covered_report', op: 'eq', value: true } : null,
+          library: publicDefault ? { ...LIB, issuer: 'federal', kind: 'regulation' } : LIB,
+        },
       }],
     };
     studioReads.set(`/api/v1/compiled-bundles/${bundle}/project-value-requirements`, {
@@ -346,12 +362,18 @@ describe('E-012 §3.1: library revisions', () => {
     });
     const wrongSpan = { ...manifest, rules: [{ ...manifest.rules[0], start_char: manifest.rules[0]!.start_char + 1 }] };
     await post(wrongSpan, async (fire) => {
-      expect((await fire(jcsSha256(wrongSpan))).json().error).toBe('POLICY_OWNER_SOURCE_MISMATCH');
+      expect((await fire(jcsSha256(wrongSpan))).json().error).toBe(publicDefault ? 'POLICY_PUBLIC_SOURCE_MISMATCH' : 'POLICY_OWNER_SOURCE_MISMATCH');
     });
     const missingClause = { ...manifest, clauses: {} };
     await post(missingClause, async (fire) => {
       expect((await fire(jcsSha256(missingClause))).json().error).toBe('POLICY_SOURCE_RULES_INCOMPLETE');
     });
+    if (publicDefault) {
+      const unscoped = { ...manifest, rules: [{ ...manifest.rules[0]!, body: { ...manifest.rules[0]!.body, condition: null } }] };
+      await post(unscoped, async (fire) => {
+        expect((await fire(jcsSha256(unscoped))).json().error).toBe('POLICY_PUBLIC_SOURCE_MISMATCH');
+      });
+    }
     if (base) {
       await db.project.update({ where: { id: projectId }, data: { testOnly: true } });
       await post(manifest, async (fire) => {
@@ -372,11 +394,16 @@ describe('E-012 §3.1: library revisions', () => {
       expect((await fire('0'.repeat(64), key)).statusCode).toBe(422);
       const audit = await db.auditEvent.findFirstOrThrow({ where: { clientId, action: 'policy.pilot_source_published', actorId: automation.id } });
       expect(audit.after).toMatchObject({ manifest_sha256: jcsSha256(manifest), bundle_sha256: bundle,
-        source_pins: [{ raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText), locator: 'line 3' }] });
+        source_pins: [{ raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText), locator: publicDefault ? publicAuthority.section : 'line 3' }] });
       const observed = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId: reviewId, revision: 1 } } });
       expect(sha(observed.bytes)).toBe(receipt.json().sha256);
       expect(JSON.parse(observed.bytes).fact_catalog).toBe(`${studioCatalog.catalog_id}@1`);
       expect(JSON.parse(observed.bytes).rules.map((rule: {rule_id: string}) => rule.rule_id)).toEqual(supplement ? ['R-BASE','R-NEW'] : ['R-NEW']);
+      if (publicDefault) {
+        expect(receipt.json().public_defaults).toEqual([{ rule_id: 'R-NEW', raw_sha256: sha(text), ...manifest.rules[0]!.public_default }]);
+        expect(JSON.parse(observed.bytes).rules[0].versions[0].requirement).toBe(`${quote} (${publicAuthority.label})`);
+        expect(JSON.parse(observed.bytes).documents[0].capture).toMatchObject({ source_url: publicAuthority.url, downloaded_on: publicAuthority.retrieved_on, sha256: sha(text) });
+      }
       if (base) {
         const original = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId, revision: base.revision } } });
         expect(original.bytes).toBe(jcs(base.library));

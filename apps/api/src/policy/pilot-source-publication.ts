@@ -67,6 +67,7 @@ function combinePinned<K extends { [key: string]: unknown }>(base: K[], addition
 }
 
 const UnconditionalVersion = z.object({ condition: z.null() }).passthrough();
+const publicMismatch = () => new AppError(409, 'POLICY_PUBLIC_SOURCE_MISMATCH', 'Use the exact scoped official source and leave its assessment pending SME confirmation.');
 
 function supplementLibrary(base: Library, addition: Built['content'], newCatalogAllowed: boolean) {
   const { export: _baseEnvelope, ...original } = base;
@@ -123,6 +124,7 @@ export async function buildPilotSourcePublication(
   const versionIds = [...new Set(manifest.rules.map((rule) => rule.document_version_id))];
   const docs = await tx.policyDocumentVersion.findMany({
     where: { id: { in: versionIds }, clientId: actor.clientId, projectId: manifest.project_id, document: { archivedAt: null, projectId: manifest.project_id, clientId: actor.clientId } },
+    include: { document: { select: { libraryKind: true, captureSourceUrl: true, captureDownloadedOn: true, jurisdiction: true } } },
   });
   const nativeSources = await Promise.all(docs.map(async (documentVersion) => {
     const raw = await storage.get(documentVersion.storageKey).catch(() => null);
@@ -135,10 +137,30 @@ export async function buildPilotSourcePublication(
   const sources = new Map(nativeSources.map((item) => [item.documentVersion.id, item]));
   for (const rule of manifest.rules) {
     const source = sources.get(rule.document_version_id);
+    const fallback = rule.public_default;
+    const ownerMismatch = () => new AppError(409, 'POLICY_OWNER_SOURCE_MISMATCH', 'The exact rule text and citation must match the native owner document.');
     if (!source || source.documentVersion.sha256 !== rule.raw_sha256 || textSha256(source.read.text) !== rule.text_sha256 ||
-        source.read.text.indexOf(rule.quote) !== rule.start_char || rule.body.requirement !== rule.quote || rule.body.uncertainty.length) {
-      throw new AppError(409, 'POLICY_OWNER_SOURCE_MISMATCH', 'The exact rule text and citation must match the native owner document.');
+        source.read.text.indexOf(rule.quote) !== rule.start_char || rule.body.uncertainty.length) throw fallback ? publicMismatch() : ownerMismatch();
+    const doc = source.documentVersion.document;
+    if (!fallback) {
+      if (doc.libraryKind === 'official_text' || rule.body.requirement !== rule.quote) throw ownerMismatch();
+      continue;
     }
+    const { clause_id, owner_gap_ref: _ownerGap, covered_report_fact_id, ...authority } = fallback;
+    const condition = rule.body.condition;
+    if (manifest.family !== 'aml-uc3' || manifest.clauses[clause_id] !== rule.rule_id ||
+        Object.values(manifest.clauses).filter((id) => id === rule.rule_id).length !== 1 ||
+        doc.libraryKind !== 'official_text' || doc.jurisdiction !== 'US' || doc.captureSourceUrl !== authority.url ||
+        doc.captureDownloadedOn?.toISOString().slice(0, 10) !== authority.retrieved_on || rule.locator !== authority.section ||
+        !rule.body.title.endsWith(` (${authority.label})`) || rule.body.requirement !== `${rule.quote} (${authority.label})` ||
+        !condition || !('fact' in condition) || condition.fact !== covered_report_fact_id || condition.op !== 'eq' || condition.value !== true ||
+        rule.body.library?.kind !== 'regulation' || rule.body.library.issuer !== 'federal' ||
+        rule.body.library.jurisdiction !== 'US') throw publicMismatch();
+    const intake = await tx.auditEvent.findFirst({ where: {
+      clientId: actor.clientId, actorId: actor.userId, entityId: rule.document_version_id, action: 'policy.pilot_source_ingested',
+      AND: [{ after: { path: ['bundle_sha256'], equals: manifest.bundle_sha256 } }, { after: { path: ['public_authority'], equals: authority } }],
+    }, select: { id: true } });
+    if (!intake) throw publicMismatch();
   }
 
   for (const rule of manifest.rules) {
@@ -148,7 +170,7 @@ export async function buildPilotSourcePublication(
     const created = await createRuleFromCandidate(tx, {
       clientId: actor.clientId, projectId: manifest.project_id, documentVersion: source.documentVersion,
       doc: { ...source.read, format: source.documentVersion.format }, candidate,
-      origin: 'delegated_owner_source', editedById: actor.userId, ruleKey: rule.rule_id, keyAsGiven: true,
+      origin: rule.public_default ? 'delegated_public_default' : 'delegated_owner_source', editedById: actor.userId, ruleKey: rule.rule_id, keyAsGiven: true,
     });
     if (created.version.state !== 'DRAFT') {
       throw new AppError(409, 'POLICY_OWNER_SOURCE_UNRESOLVED', 'The native citation did not resolve to a reviewable source clause.');
@@ -159,6 +181,7 @@ export async function buildPilotSourcePublication(
       actorId: actor.userId, expectedContentHash: created.version.contentHash,
     }, (event) => audit({ ...event, after: {
       ...event.after as object, source_raw_sha256: rule.raw_sha256, source_text_sha256: rule.text_sha256, source_clause: rule.locator, source_start_char: rule.start_char,
+      ...(rule.public_default ? { public_default: rule.public_default } : {}),
     } }));
   }
   const built = await buildPolicyLibrary(tx, actor.clientId, manifest.project_id, { loadText: (version) => loadVersionText(storage, version) });

@@ -98,3 +98,28 @@ The bounded public-default path covers only the documented AML UC3 US bank SAR f
 `POST /api/v1/projects/{projectId}/policy/pilot-workbook-intakes` accepts only the A-157 original workbook and only its exact A-116 allowlisted K1 review project and bundle. The established spreadsheet reader verifies the four approved cells before the native text reader verifies the complete derivative hash. The original remains privately stored against the derivative document version. The same-project original-to-derived receipt includes all approved locators, source and derivative digests, scoped grant, and exact issuer readback. The A-137 publisher verifies this receipt and the original workbook again, then places the two exact primary and corroborating cell citations on each supported Teen rule. Generic XLSX intake, legacy K1 catalog matching and independent SME review keep their guards.
 
 The K1 public signature/date fallback is limited to the applicable agreement and available retained signature record, with official E-SIGN authority and the exact industry-practice label. A missing signature or timestamp remains unresolved. The rule does not substitute public general provisions for a product's effective date or a specific case decision.
+
+### A161 UC2 public-authority fallback and A162 actor facts
+
+`apps/api/src/policy/pilot-publication-manifest.ts` admits the exact GovInfo
+bank SAR source and FinCEN's separate narrative guidance under the existing
+`public_a141` label. Both original and native text digests are fixed.
+`apps/api/src/auth/delegated-pilot.ts` limits those captures to the existing
+UC2 review-only target. The native intake route and its standard size, tenant,
+content and document-version checks are unchanged.
+
+`apps/api/src/policy/pilot-source-publication.ts` binds the exact first
+`PIL-FR-01` fallback and both native intake receipts to the same tenant,
+project and bundle. The authoritative scope must come from the same-bundle
+Studio catalog's direct visible jurisdiction and institution-kind facts.
+A derived decision or outcome cannot satisfy scope. The source-labelled rule
+applies to internal filing review and keeps the independent decision, routing,
+custody and actual filing distinct. For the public fallback only, its verified
+qualifying document also travels in the standard library's existing document
+list. The rule's primary source remains the CFR.
+
+`apps/api/test/uc2-public-policy-source.test.ts` checks strict source pins,
+family scope and the required separate guidance reference. The presently
+reviewed UC2 actor catalog does not supply the two eligible scalar scope fields.
+Native operational publication remains held until the successor projection,
+owner bootstrap and ordinary approval inputs verify.

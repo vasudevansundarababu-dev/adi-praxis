@@ -4,7 +4,7 @@ import { jcsSha256 } from '../anvil/jcs';
 import { PolicyFactCatalogLineage } from '../benchmark-v3/policy-fact-catalog';
 import { K1_PILOT_WORKBOOK } from '../policy/k1-pilot-workbook';
 import { AppError } from '../lib/errors';
-import { PilotPolicyPublication, PilotPolicySourceIntake } from '../policy/pilot-publication-manifest';
+import { PilotPolicyPublication, PilotPolicySourceIntake, pilotPublicSourceFamily } from '../policy/pilot-publication-manifest';
 import type { InternalActor } from './actor';
 
 const ACCOUNT = 'Automation (delegated by Vasudevan, 2026-12-08 02:14 UTC, pilot)';
@@ -56,7 +56,7 @@ const Target = z.object({
     sources.every((source) => {
       if (source.source_class === 'owner_a121_sop') return true;
       if (source.source_class === 'public_a141') {
-        return source.public_authority?.section === '31 CFR 1020.320(b)(3)' ? family === 'aml-uc3' : family === 'kyc-k1';
+        return !!source.public_authority && pilotPublicSourceFamily(source.public_authority.section) === family;
       }
       return source.source_class === 'owner_aml_v4' ? family.startsWith('aml-') : family.startsWith('kyc-');
     });

@@ -40,7 +40,11 @@ type FixtureDraft = { versionId: string; contentHash: string; sourceSha256: stri
 type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; simulationEpoch?: string; rules: Map<string, FixtureDraft> };
 
 export async function buildPolicyLibrary(
-  tx: Db | Tx, clientId: string, projectId: string, deps: { loadText?: LoadText; fixtureReview?: FixtureReview } = {},
+  tx: Db | Tx, clientId: string, projectId: string, deps: {
+    loadText?: LoadText;
+    fixtureReview?: FixtureReview;
+    qualifyingDocumentVersionIds?: ReadonlySet<string>;
+  } = {},
 ) {
   const texts = new Map<string, Promise<string | null>>();
   const docText = (dv: { id: string; textStorageKey: string }) => {
@@ -123,6 +127,12 @@ export async function buildPolicyLibrary(
       if (vb && vb.kind !== 'document_quote' && !vb.by) problems.push(`${at}: approved without a recorded approver, so its expert backing can't be stated.`);
       if (!src) problems.push(`${at}: no source document (add a quote, or choose the document it comes from).`);
       else documents.set(`${src.documentVersion.documentId}@${src.documentVersion.version}`, src.documentVersion);
+      for (const citation of v.citations) {
+        const dv = citation.documentVersion;
+        if (citation.role === 'qualifies' && citation.resolution === 'RESOLVED' && deps.qualifyingDocumentVersionIds?.has(dv.id)) {
+          documents.set(`${dv.documentId}@${dv.version}`, dv);
+        }
+      }
       if (body.condition === undefined) problems.push(`${at}: the condition is not set (set one, or null for "always within its process").`);
       else for (const p of conditionProblems(body.condition, checkCatalog, `${at} condition`)) problems.push(p);
       let effective: Record<string, unknown>;

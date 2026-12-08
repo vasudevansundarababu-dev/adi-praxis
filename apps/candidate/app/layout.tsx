@@ -2,6 +2,7 @@ import { Geist, Geist_Mono, Inter } from 'next/font/google';
 import type { Metadata, Viewport } from 'next';
 import mark from '@praxis/shared/brand/praxis-mark-512.png';
 import { Header } from '@/components/header';
+import { CANDIDATE_TITLE_SUFFIX } from '@/lib/brand';
 import './globals.css';
 
 // Typography (owner, 15 Nov 2026): Inter for body, labels and tables (optical sizing); Geist for headings, titles and
@@ -12,7 +13,7 @@ const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-forge-mono', dis
 const fontVars = `${sans.variable} ${display.variable} ${mono.variable}`;
 
 export const metadata: Metadata = {
-  title: { template: '%s · Authoring · ADI Labs Forge', default: 'Authoring · ADI Labs Forge' },
+  title: { template: `%s · ${CANDIDATE_TITLE_SUFFIX}`, default: CANDIDATE_TITLE_SUFFIX },
   applicationName: 'ADI Forge',
   icons: { icon: mark.src, apple: mark.src },
 };

@@ -1,6 +1,6 @@
 import { safeReturnPath } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { redirect } from 'next/navigation';
 import { IdentityPanel } from '@/components/identity-panel';
 import { getMe } from '@/lib/api';

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { Suspense } from 'react';
 import { Handoff } from '@/components/journey/handoff';
 

@@ -47,11 +47,22 @@ test('Policy page tabs: each tab renders for the PM, the tab is in the URL, link
   await expectTab('export', /Export & publish/, 'button:has-text("Publish library revision")');
   await expect(page.locator('[data-tab-panel="export"]').getByRole('button', { name: 'Publish rule set' })).toBeVisible();
 
-  // The tab survives a reload and the browser's Back.
-  await page.reload();
+  // Load the tab scripts on the reloaded page before traversing its history.
+  await page.reload({ waitUntil: 'load', timeout: 30_000 });
+  await expect(page).toHaveURL(/[?&]tab=export/);
   await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
-  await page.goBack();
-  await expect(page.locator('[data-tab-panel="review"]')).toBeVisible();
+  await Promise.all([
+    page.waitForURL(/[?&]tab=review/, { waitUntil: 'commit', timeout: 30_000 }),
+    page.goBack({ waitUntil: 'commit', timeout: 30_000 }),
+  ]);
+  await expect(page).toHaveURL(/[?&]tab=review/);
+  await expect(page.locator('[data-tab-panel="review"]')).toBeVisible({ timeout: 30_000 });
+  await Promise.all([
+    page.waitForURL(/[?&]tab=export/, { waitUntil: 'commit', timeout: 30_000 }),
+    page.goForward({ waitUntil: 'commit', timeout: 30_000 }),
+  ]);
+  await expect(page).toHaveURL(/[?&]tab=export/);
+  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible({ timeout: 30_000 });
 
   // Links from the rule pages and the checklist (anchors) open the tab they point into.
   await page.goto(`${WEB}/projects/${fx.projectId}/policy?tab=documents#review-queue`);
@@ -59,4 +70,49 @@ test('Policy page tabs: each tab renders for the PM, the tab is in the URL, link
   await expect(page).toHaveURL(/[?&]tab=review/);
   await page.locator('[data-setup-checklist] [data-step="facts"] a').click();
   await expect(page.locator('[data-tab-panel="facts"]')).toBeVisible();
+});
+
+test('REQ-B3 an earlier Review deep link cannot undo a later Export tab selection', async ({ page }) => {
+  const out = execFileSync('pnpm', ['--silent', '--filter', '@praxis/api', 'exec', 'tsx', 'scripts/e2e-policy-library.ts'], { encoding: 'utf8', timeout: 180_000 }).trim().split('\n').pop()!;
+  const fx = JSON.parse(out) as { projectId: string; pm: { email: string; password: string } };
+  await page.goto(`${WEB}/login`);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Email').fill(fx.pm.email);
+  await page.getByLabel('Password').fill(fx.pm.password);
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 30_000 });
+
+  const deepLink = `${WEB}/projects/${fx.projectId}/policy?tab=documents#review-queue`;
+  await page.goto(deepLink);
+  // Hold only the delayed anchor recheck from PolicyTabs. Let it fire after the later user selection.
+  await page.addInitScript(() => {
+    const state = window as Window & { pendingPolicyAnchorCheck?: () => void };
+    const schedule = window.setTimeout.bind(window);
+    window.setTimeout = (handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (delay === 400 && typeof handler === 'function' && String(handler).includes('data-tab-panel')) {
+        state.pendingPolicyAnchorCheck = () => handler(...args);
+        return schedule(() => {}, delay);
+      }
+      return schedule(handler, delay, ...args);
+    };
+  });
+  await page.reload({ waitUntil: 'load' });
+  await expect(page.locator('[data-tab-panel="review"]')).toBeVisible({ timeout: 30_000 });
+  await page.waitForFunction(() => Boolean((window as Window & { pendingPolicyAnchorCheck?: () => void }).pendingPolicyAnchorCheck));
+
+  await page.getByRole('tab', { name: /Export & publish/ }).click();
+  await expect(page).toHaveURL(/[?&]tab=export$/);
+  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
+  const anchorCheckRan = await page.evaluate(() => {
+    const state = window as Window & { pendingPolicyAnchorCheck?: () => void };
+    const check = state.pendingPolicyAnchorCheck;
+    if (!check) return false;
+    delete state.pendingPolicyAnchorCheck;
+    check();
+    return true;
+  });
+  expect(anchorCheckRan).toBe(true);
+
+  await expect(page).toHaveURL(/[?&]tab=export$/);
+  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
 });

@@ -1,10 +1,8 @@
 'use client';
 
 import {
-  BLUEPRINT_SECTIONS,
   sectionProblems,
   type AnvilDefinitionDto,
-  validSectionCount,
   type BlueprintResponse,
   type BlueprintSection,
   type CustomField,
@@ -43,9 +41,6 @@ type Dialog =
   | null;
 
 /** Generate → needs 6/6 valid sections and no unsaved changes (S2-17). */
-export function canGenerate(validCount: number, dirty: boolean) {
-  return validCount === BLUEPRINT_SECTIONS.length && !dirty;
-}
 
 /** Screen 2: Tier-1 Admin Meta-Compiler (S2-01 to S2-18). */
 export function MetaCompiler({ initial, template, switcher, presets, jobDescriptions, factoryId, draftId, anvil = null }: MetaCompilerProps) {
@@ -62,7 +57,6 @@ export function MetaCompiler({ initial, template, switcher, presets, jobDescript
   const editable = saved.editable;
   const dirty = !isBlueprintEqual(bp, saved.blueprint);
   const problems = useMemo(() => sectionProblems(bp), [bp]);
-  const validCount = validSectionCount(problems);
   const deferred = useDeferredValue(bp);
   const artifacts = useMemo(() => generateArtifacts(deferred, null), [deferred]);
   const activeStage = stageForSection(section);
@@ -128,7 +122,6 @@ export function MetaCompiler({ initial, template, switcher, presets, jobDescript
   }
 
   const stageFields = section === 'catalog' ? [] : bp.custom_fields_by_stage[section];
-  const generateReady = canGenerate(validCount, dirty);
 
   return (
     <div className="relative left-1/2 w-[min(100vw-2rem,100rem)] -translate-x-1/2">
@@ -158,22 +151,6 @@ export function MetaCompiler({ initial, template, switcher, presets, jobDescript
         <a href={mcBrowser.uiSpecUrl(template.id)} download className="btn btn-secondary !py-1.5 text-sm" title={dirty ? 'Exports the last saved revision' : undefined}>
           Export UISpec.json
         </a>
-        <div className="ml-auto flex items-center gap-2">
-          {!generateReady && (
-            <span id="generate-hint" className="text-xs text-fg-muted">
-              {dirty ? 'Save your changes to generate.' : anvil ? 'Defined by RL Gym: Generate is for Meta-Compiler blueprints.' : `${validCount}/6 valid: fix every stage to generate.`}
-            </span>
-          )}
-          {generateReady ? (
-            <Link href={`/templates/${template.id}/generate`} className="btn btn-primary !py-1.5 text-sm">
-              Generate →
-            </Link>
-          ) : (
-            <button type="button" disabled aria-describedby="generate-hint" className="btn btn-primary !py-1.5 text-sm">
-              Generate →
-            </button>
-          )}
-        </div>
       </div>
 
       <div aria-live="polite">

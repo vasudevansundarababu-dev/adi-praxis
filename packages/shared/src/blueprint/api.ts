@@ -15,7 +15,7 @@ export const SectionProblemsDto = z.object(
 // Screen 1: directory
 
 export const DEPLOYMENT_STATUSES = ['ACTIVE', 'STOPPED', 'FAILED'] as const;
-export const DIRECTORY_STATUSES = ['DRAFT', 'PUBLISHED', 'GENERATING', 'VERIFIED', 'ACTIVE', 'RETIRED'] as const;
+export const DIRECTORY_STATUSES = ['DRAFT', 'PUBLISHED', 'GENERATING', 'VERIFIED', 'ACTIVE', 'RETIRED', 'ARCHIVED'] as const;
 
 export const DirectoryDeploymentDto = z.object({
   id: uuid,

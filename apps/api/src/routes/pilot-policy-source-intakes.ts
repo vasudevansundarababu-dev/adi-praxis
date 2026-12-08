@@ -39,6 +39,7 @@ export const pilotPolicySourceIntakeRoutes: FastifyPluginAsyncZod<{
     const { projectId } = req.params;
     const { intake_sha256, file_base64 } = req.body;
     const scope = async (tx: Db | Tx) => {
+      if (!pilot.config.targets.some((target) => target.project_id === projectId && target.stage === 'review_only')) throw refused();
       const project = await policyProject(tx, actor, projectId);
       const release = await validateDelegatedPilotProject(tx, pilot.config, actor, project);
       const [binding, target] = await Promise.all([

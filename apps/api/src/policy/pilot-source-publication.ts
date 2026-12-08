@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { jcs, jcsSha256 } from '../anvil/jcs';
 import type { Actor } from '../auth/actor';
+import { archivedPolicyFactCatalog, type PolicyFactCatalogLineage } from '../benchmark-v3/policy-fact-catalog';
 import type { ObjectStorage } from '../candidate/storage';
 import type { Tx } from '../db';
 import { AppError, notFound } from '../lib/errors';
@@ -65,15 +66,18 @@ function combinePinned<K extends { [key: string]: unknown }>(base: K[], addition
   return [...merged.values()];
 }
 
-function supplementLibrary(base: Library, addition: Built['content']) {
+const UnconditionalVersion = z.object({ condition: z.null() }).passthrough();
+
+function supplementLibrary(base: Library, addition: Built['content'], newCatalogAllowed: boolean) {
   const { export: _baseEnvelope, ...original } = base;
-  if (original.fact_catalog !== addition.fact_catalog || addition.sops || addition.regulations || addition.tables) {
+  if ((!newCatalogAllowed && original.fact_catalog !== addition.fact_catalog) || addition.sops || addition.regulations || addition.tables) {
     throw new AppError(409, 'POLICY_SOURCE_CATALOG_MISMATCH', 'The supplement needs the exact original fact catalog and extension sections.');
   }
   const rules = [...original.rules, ...addition.rules].sort((first, second) => first.rule_id.localeCompare(second.rule_id));
   return {
     ...original,
     library_id: addition.library_id,
+    fact_catalog: addition.fact_catalog,
     rules,
     documents: combinePinned(original.documents, addition.documents, (entry) => `${entry.document_id}@${entry.document_version}`),
     derived_facts: combinePinned(original.derived_facts, addition.derived_facts, (entry) => entry.id),
@@ -86,12 +90,24 @@ export async function buildPilotSourcePublication(
   actor: Actor,
   manifest: PilotPolicyPublication,
   requiredClauseIds: readonly string[],
+  lineage: PolicyFactCatalogLineage | undefined,
   audit: (input: AuditInput) => Promise<void>,
 ) {
   if (manifest.base?.source_project_id === manifest.project_id) {
     throw new AppError(409, 'POLICY_SOURCE_TARGET_SAME', 'Choose a different source project.');
   }
   const base = manifest.base ? await loadBase(tx, actor.clientId, manifest.base) : null;
+  let newCatalogAllowed = false;
+  if (manifest.family === 'aml-uc1' && base) {
+    if (!lineage || lineage.source_project_id !== manifest.base?.source_project_id ||
+        `${lineage.catalog_id}@${lineage.version}` !== base.fact_catalog || base.derived_facts.length ||
+        base.rules.some((rule) => rule.versions.some((version) => !UnconditionalVersion.safeParse(version).success))) {
+      throw new AppError(409, 'POLICY_SOURCE_CATALOG_MISMATCH', 'The UC1 source policy needs its exact empty archived catalog and unconditional base rules.');
+    }
+    const original = await archivedPolicyFactCatalog(tx, actor.clientId, lineage);
+    if (original.facts.length) throw new AppError(409, 'POLICY_SOURCE_CATALOG_MISMATCH', 'The UC1 source catalog is not empty.');
+    newCatalogAllowed = true;
+  }
   const baseRuleIds = new Set(base?.rules.map((rule) => rule.rule_id));
   const additions = new Set(manifest.rules.map((rule) => rule.rule_id));
   const ruleExists = (key: string) => baseRuleIds.has(key) || additions.has(key);
@@ -149,6 +165,6 @@ export async function buildPilotSourcePublication(
   if (built.problems.length) {
     throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', 'The exact source policy did not pass the standard library checks.', { problems: built.problems });
   }
-  const content = base ? supplementLibrary(base, built.content) : built.content;
+  const content = base ? supplementLibrary(base, built.content, newCatalogAllowed) : built.content;
   return { content, rules: content.rules.length, versions: content.rules.reduce((count, rule) => count + rule.versions.length, 0) };
 }

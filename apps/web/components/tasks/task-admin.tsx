@@ -6,7 +6,6 @@ import { useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { mutate } from '@/lib/client-api';
 import { Req, RequiredNote } from '@/components/required';
-import Link from 'next/link';
 
 export type TaskRow = { id: string; status: string; taskType: string; brief: string | null; author: string | null; assignedAt: string | null; lastSavedAt: string | null; submittedAt: string | null; activeSeconds: number; reworkCount: number; policy?: 'CURRENT' | 'OUTDATED' | 'NOT_FROZEN' | null };
 export type InviteRow = { id: string; candidateName: string | null; channel: string; sentAt: string | null; expiresAt: string; usedAt: string | null; state: string };
@@ -79,9 +78,7 @@ export function TaskTable({ projectId, tptMinutes, initial }: { projectId: strin
                   <td className="px-2 py-2">{t.lastSavedAt ? new Date(t.lastSavedAt).toLocaleString() : t.assignedAt ? `assigned ${new Date(t.assignedAt).toLocaleDateString()}` : '—'}</td>
                   {initial.some((x) => x.policy) && (
                     <td className="px-2 py-2">
-                      <Link href={`/projects/${projectId}/tasks/${t.id}/policy`} className={`hover:underline ${t.policy === 'CURRENT' ? 'text-success' : t.policy === 'OUTDATED' ? 'text-warning' : 'text-link'}`}>
-                        {POLICY_STATE[t.policy ?? 'NOT_FROZEN']}
-                      </Link>
+                      {POLICY_STATE[t.policy ?? 'NOT_FROZEN']}
                     </td>
                   )}
                   <td className="whitespace-nowrap px-2 py-2">

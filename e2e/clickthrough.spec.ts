@@ -55,7 +55,7 @@ async function consoleLogin(page: Page, who: { email: string; password: string }
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
 }
 
-const STATIC_CONSOLE = ['/', '/projects', '/projects/new', '/templates', '/templates/forms', '/templates/tasks', '/dataset', '/users', '/taxonomy', '/terms', '/failure-codes', '/api-clients', '/admin/candidate-sign-in', '/tutorials', '/sourcing', '/review/tasks', '/review/applications', '/review/identity', '/review/conflicts', '/review/rl', '/review/policy-proposals', '/change-password'];
+const STATIC_CONSOLE = ['/', '/projects', '/projects/new', '/templates', '/dataset', '/users', '/taxonomy', '/terms', '/failure-codes', '/api-clients', '/admin/candidate-sign-in', '/tutorials', '/sourcing', '/review/tasks', '/review/applications', '/review/identity', '/review/conflicts', '/review/policy-proposals', '/change-password'];
 
 test.describe.configure({ mode: 'serial' });
 

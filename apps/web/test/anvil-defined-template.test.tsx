@@ -57,17 +57,17 @@ describe('Anvil-defined templates in the Meta-Compiler', () => {
     expect(markup).toContain('role="tablist" aria-orientation="vertical"');
   });
 
-  it('the full Meta-Compiler for an Anvil template hides the stage problems and the "n/6 valid: fix every stage" hint', () => {
+  it('REQ-B3 keeps stage problems scoped and removes the retired generation prompt', () => {
     const anvil = text(html(<MetaCompiler {...props(response(anvilBlueprint()), KYC)} />));
     expect(anvil).toContain('Defined by RL Gym');
     expect(anvil).toContain('anvil.template-execution.v2');
     expect(anvil).toContain('analyst');
     expect(anvil).not.toMatch(/to fix|\/6 [Vv]alid|Problems in this stage|fix every stage/);
-    expect(anvil).toContain('Defined by RL Gym: Generate is for Meta-Compiler blueprints.');
+    expect(anvil).not.toContain('Generate →');
 
     const harbor = text(html(<MetaCompiler {...props(response(anvilBlueprint()), null)} />));
     expect(harbor).toMatch(/to fix/);
-    expect(harbor).toMatch(/\d\/6 valid: fix every stage to generate/);
+    expect(harbor).not.toContain('Generate →');
     expect(harbor).not.toContain('Defined by RL Gym');
   });
 

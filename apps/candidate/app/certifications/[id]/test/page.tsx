@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { TestFlow } from '@/components/cert/test-flow';

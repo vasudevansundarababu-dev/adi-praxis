@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { FullLogo } from '@/components/brand';
 import { ForgotPasswordForm } from '@/components/forge/password-forms';
 

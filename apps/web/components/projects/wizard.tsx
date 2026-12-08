@@ -109,6 +109,7 @@ export function ProjectWizard(props: {
   attributes: DemographicAttributeDto[];
   jobDescriptions: JobDescriptionDto[];
   project: ProjectDto | null;
+  studioPins?: Record<string, NonNullable<ProjectDto['template']>>;
 }) {
   const { templates, attributes, project } = props;
   const router = useRouter();
@@ -124,6 +125,8 @@ export function ProjectWizard(props: {
     setMessage(null);
   };
   const template = templates.find((t) => t.id === state.templateId);
+  const pin = props.studioPins?.[state.templateId] ?? project?.template;
+  const currentPin = project?.template ?? (projectId ? pin : undefined);
   const [projectJds, setProjectJds] = useState<ProjectJds | null>(null);
   // D10: pay and location of the generated JDs, editable before the first save and applied when the draft is saved.
   const [jdPay, setJdPay] = useState<{ author: JdPay; reviewer: JdPay }>({ author: EMPTY_PAY, reviewer: EMPTY_PAY });
@@ -207,12 +210,13 @@ export function ProjectWizard(props: {
       setStep(state.templateId ? 1 : 0);
       return null;
     }
-    if (state.taskMode === 'AUTHORING' && !state.authoringExperience && (!projectId || !!project?.authoringExperience)) { setMessage({kind:'error',text:'Choose Classic, Chatbot or Both before saving.'}); setStep(1); return null; }
+    if (state.taskMode === 'AUTHORING' && !pin && !state.authoringExperience && (!projectId || !!project?.authoringExperience)) { setMessage({kind:'error',text:'Choose Classic, Chatbot or Both before saving.'}); setStep(1); return null; }
     setPending(true);
     // D-161: whether it is a test project goes only with the create; an edit can't change it.
+    const { templateId, ...fields } = payload();
     const res = projectId
-      ? await mutate<ProjectDto>('PATCH', `/projects/${projectId}`, payload())
-      : await mutate<ProjectDto>('POST', '/projects', { ...payload(), testOnly: state.testOnly });
+      ? await mutate<ProjectDto>('PATCH', `/projects/${projectId}`, { ...fields, ...(!currentPin ? { templateId } : {}) })
+      : await mutate<ProjectDto>('POST', '/projects', { ...fields, ...(pin ? { template: pin } : { templateId }), testOnly: state.testOnly });
     setPending(false);
     if (!res.ok) {
       setMessage({ kind: 'error', text: res.error! });
@@ -275,7 +279,7 @@ export function ProjectWizard(props: {
           {step === 0 && (
             <div className="mt-4 space-y-4">
               {templates.length === 0 ? (
-                <p className="text-fg-muted">No published templates yet. An Admin needs to publish one first.</p>
+                <p className="text-fg-muted">No templates are available for a new project.</p>
               ) : (
                 <>
                   <RequiredNote />
@@ -287,6 +291,7 @@ export function ProjectWizard(props: {
                     id="template"
                     aria-required="true"
                     value={state.templateId}
+                    disabled={!!currentPin}
                     onChange={(e) => {
                       const t = templates.find((x) => x.id === e.target.value)!;
                       set({
@@ -300,10 +305,16 @@ export function ProjectWizard(props: {
                   >
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.domainName} — {t.workflowName} (v{t.version})
+                        {props.studioPins?.[t.id] ? `${props.studioPins[t.id]!.key} · ${props.studioPins[t.id]!.version}` : `${t.domainName} — ${t.workflowName} (v${t.version})`}
                       </option>
                     ))}
                   </select>
+                  {pin && (
+                    <dl className="text-sm">
+                      <dt className="font-medium">Studio bundle</dt>
+                      <dd className="break-all font-mono text-xs">{pin.bundle_sha256}</dd>
+                    </dl>
+                  )}
                   {template && (
                     <dl className="space-y-3 rounded-md border border-line p-4 text-sm">
                       {(

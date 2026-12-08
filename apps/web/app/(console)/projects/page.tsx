@@ -14,7 +14,8 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const user = (await getCurrentUser())!;
   // D24: paged by the API (10 a page), filtered by the search bar's `?q=` across every project.
   const q = queryParam(sp);
-  const { data } = await apiGet<{ items: ProjectDto[]; page?: number; total?: number }>(`/projects?page=${pageParam(sp)}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
+  const archived = sp.status === 'ARCHIVED';
+  const { data } = await apiGet<{ items: ProjectDto[]; page?: number; total?: number }>(`/projects?page=${pageParam(sp)}${archived ? '&status=ARCHIVED' : ''}${q ? `&q=${encodeURIComponent(q)}` : ''}`);
   const items = data?.items ?? [];
   const total = data?.total ?? items.length;
   const isAdmin = user.roles.includes('ADMIN');
@@ -29,6 +30,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
         )}
       </div>
       <p className="mt-1 text-sm text-fg-muted">{isAdmin ? 'All projects.' : 'Projects you own.'}</p>
+      <Link href={archived ? '/projects' : '/projects?status=ARCHIVED'} className="text-sm text-link hover:underline">{archived ? 'Current projects' : 'Archived'}</Link>
       {items.length === 0 && !q ? (
         <p className="mt-8 text-fg-muted">No projects yet.</p>
       ) : (

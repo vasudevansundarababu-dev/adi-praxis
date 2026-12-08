@@ -78,12 +78,12 @@ export function authoringPolicyView<B extends { rules: RetrievableRule[]; task_c
   return { ...body, rules, task_changes: body.task_changes.filter((c) => ids.has(c.rule_version_id)) };
 }
 
-export async function effectivePolicy(tx: Db | Tx, clientId: string, task: { id: string; projectId: string }) {
+export async function effectivePolicy(tx: Db | Tx, clientId: string, task: { id: string; projectId: string }, studioBundleSha256?: string) {
   const set = await latestRuleSet(tx, clientId, task.projectId);
   if (!set) return null;
   const content = ProjectRuleSetContent.parse(set.content);
   const changes = await tx.taskPolicyChange.findMany({ where: { taskInstanceId: task.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
-  const rubric = await rubricVersion(tx, task.projectId);
+  const rubric = studioBundleSha256 ? `studio-bundle:${studioBundleSha256}` : await rubricVersion(tx, task.projectId);
   const rules = content.rules.map((r: RuleSetRule) => ({
     rule_id: r.ruleId,
     rule_key: r.ruleKey,
@@ -113,8 +113,8 @@ export async function effectivePolicy(tx: Db | Tx, clientId: string, task: { id:
  * Freezes the current effective policy for a task (S1 T10). Identical content returns the latest snapshot
  * (idempotent). Returns null when the project has no rule set (legacy task: nothing changes).
  */
-export async function snapshotTask(tx: Tx, input: { clientId: string; task: { id: string; projectId: string }; actorId: string }) {
-  const eff = await effectivePolicy(tx, input.clientId, input.task);
+export async function snapshotTask(tx: Tx, input: { clientId: string; task: { id: string; projectId: string }; actorId: string; studioBundleSha256?: string }) {
+  const eff = await effectivePolicy(tx, input.clientId, input.task, input.studioBundleSha256);
   if (!eff) return null;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-snapshot:' + input.task.id}))`;
   const latest = await tx.taskPolicySnapshot.findFirst({ where: { taskInstanceId: input.task.id }, orderBy: { version: 'desc' } });

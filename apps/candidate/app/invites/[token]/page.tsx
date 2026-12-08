@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { redirect } from 'next/navigation';
 import { RedeemInvite } from '@/components/work/redeem-invite';
 import { getMe } from '@/lib/api';

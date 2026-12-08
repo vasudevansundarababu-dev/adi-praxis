@@ -139,6 +139,9 @@ export async function buildPilotSourcePublication(
     verifyProjectScope: (pin: Extract<PublicDefault, { owner_gap_ref: 'PIL-FR-01' }>['project_values']) => Promise<void>;
   },
 ) {
+  if (manifest.family === 'kyc-k1' && manifest.base) {
+    throw new AppError(409, 'POLICY_K1_FRESH_SOURCE_REQUIRED', 'Publish a fresh K1 policy from the exact owner sources.');
+  }
   if (manifest.base?.source_project_id === manifest.project_id) {
     throw new AppError(409, 'POLICY_SOURCE_TARGET_SAME', 'Choose a different source project.');
   }

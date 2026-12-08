@@ -279,11 +279,9 @@ export const policyClauseRoutes: FastifyPluginAsyncZod<{
       if (pin.family === 'aml-uc1' || pin.family === 'kyc-k1') {
         if (!pin.derived_from) throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'Pin the exact archived source catalog before binding the successor.');
         const legacy = await archivedPolicyFactCatalog(db, actor.clientId, pin.derived_from);
-        if (pin.family === 'kyc-k1') {
-          const unmatched = legacy.facts.filter((fact) => !catalog.facts.some((field) => field.id === fact.id && field.type === fact.type));
-          throw new AppError(409, 'POLICY_LEGACY_FACT_CATALOG_UNVERIFIED', 'Studio must validate the exact archived K1 aliases and types before publishing a supplement.', { unmatched_aliases: unmatched.map((fact) => fact.id) });
+        if (pin.family === 'aml-uc1' && legacy.facts.length) {
+          throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'UC1 can derive a new catalog only from the pinned empty archived catalog.');
         }
-        if (legacy.facts.length) throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'UC1 can derive a new catalog only from the pinned empty archived catalog.');
       } else if (pin.derived_from) {
         throw new AppError(409, 'POLICY_FACT_CATALOG_LINEAGE_MISMATCH', 'This family needs a first ordinary Studio catalog.');
       }

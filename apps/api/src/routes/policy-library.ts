@@ -128,6 +128,9 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
         bundleSha256 = release.bundleSha256;
         const pin = delegatedPilotProjectPin(pilot.config, { projectId: target.id, family: release.templateKey, bundleSha256 });
         if (reviewOnly) {
+          if (release.templateKey === 'kyc-k1') {
+            throw new AppError(409, 'POLICY_K1_FRESH_SOURCE_REQUIRED', 'Publish a fresh K1 policy from the exact owner sources.');
+          }
           if (!pin?.source_policy || jcsSha256(pin.source_policy) !== jcsSha256(sourcePin)) {
             throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'The grant does not cover this published source policy.');
           }

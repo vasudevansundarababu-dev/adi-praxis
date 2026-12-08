@@ -174,10 +174,11 @@ describe('E-012 §3.1: library revisions', () => {
     expect(response.statusCode, response.body).toBe(403);
   });
 
-  it.each(['first', 'uc1', 'aml-uc3-public'] as const)('A-137 A-141 A-154 A-155 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (%s)', async (variant) => {
+  it.each(['first', 'uc1', 'aml-uc3-public', 'fresh-k1'] as const)('A-137 A-141 A-154 A-155 A-174 REQ-I5 verifies exact native sources and publishes an append-only delegated policy (%s)', async (variant) => {
     const supplement = variant === 'uc1';
     const publicDefault = variant === 'aml-uc3-public';
-    const family = supplement ? 'aml-uc1' : publicDefault ? 'aml-uc3' : 'kyc-k2';
+    const freshK1 = variant === 'fresh-k1';
+    const family = supplement ? 'aml-uc1' : publicDefault ? 'aml-uc3' : freshK1 ? 'kyc-k1' : 'kyc-k2';
     const pack = family.startsWith('aml-') ? 'aml@3' : 'kyc@3';
     const publicAuthority = {
       label: 'industry practice default, pending SME confirmation',
@@ -185,12 +186,12 @@ describe('E-012 §3.1: library revisions', () => {
       section: '31 CFR 1020.320(b)(3)', retrieved_on: '2026-12-08',
     };
     const text = publicDefault ? 'Synthetic text for the official source route contract.\nApply a scoped calendar deadline to a covered bank report.' : TEXT;
-    const archivedCatalog = { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'aml-test.facts', version: 1,
+    const archivedCatalog = freshK1 ? checkPackages().get('kyc-judgment-openenv.facts@1')!.fact_catalog : { schema_version: 'adi.utility.fact-catalog.v1', catalog_id: 'aml-test.facts', version: 1,
       owner: { kind: 'environment_version', id: 'archived-fixture' }, facts: [] };
     type BasePublication = { revision: number; sha256: string; library: { rules: unknown[] } };
     let base: BasePublication | undefined;
-    if (supplement) {
-      expect((await api.put(`/projects/${projectId}/policy/fact-catalog`, archivedCatalog)).statusCode).toBe(201);
+    if (supplement || freshK1) {
+      if (supplement) expect((await api.put(`/projects/${projectId}/policy/fact-catalog`, archivedCatalog)).statusCode).toBe(201);
       await approved('R-BASE', 1);
       const publication = await publish();
       expect(publication.statusCode, publication.body).toBe(201);
@@ -238,18 +239,21 @@ describe('E-012 §3.1: library revisions', () => {
       jurisdiction: 'US', effective_from: '2026-01-01', raw_sha256: sha(text), text_sha256: sha(text),
       ...(publicDefault ? { public_authority: publicAuthority } : {}),
     };
-    const open = (trusted?: object, source = intake, enableIntake = true) => buildApp({
+    const archivePin = { source_project_id: projectId, catalog_id: archivedCatalog.catalog_id,
+      version: archivedCatalog.version, catalog_sha256: jcsSha256(archivedCatalog) };
+    const open = (trusted?: object, source = intake, enableIntake = true, derivedFrom = (supplement || freshK1) ? archivePin : undefined, permitSourceCopy = false) => buildApp({
       config: testConfig({
         APP_ENV: 'local', DELEGATED_PILOT_ACTOR_ENABLED: 'true',
         DELEGATED_PILOT_ACTOR_GRANT: JSON.stringify({ actor_id: automation.id, owner_id: admin.id, tenant_id: clientId, grant_id: 'A-116',
           operations: ['POST /projects/:projectId/policy/library-exports/pilot-source-publications', ...(enableIntake ? ['POST /projects/:projectId/policy/pilot-source-intakes'] : []),
             'PUT /projects/:projectId/policy/fact-catalog', 'POST /projects/:projectId/policy/pilot-workbook-intakes',
+            'POST /projects/:projectId/policy/library-exports/source-link',
           ],
           targets: [{ project_id: reviewId, family, bundle_sha256: bundle, stage: 'review_only', sme_user_ids: [sme.id],
             policy_publication: trusted, policy_source_intakes: [source], policy_fact_catalog: { projection_sha256: projectedSha,
-              ...(supplement ? { derived_from: { source_project_id: projectId, catalog_id: archivedCatalog.catalog_id,
-                version: archivedCatalog.version, catalog_sha256: jcsSha256(archivedCatalog) } } : {}),
+              ...(derivedFrom ? { derived_from: derivedFrom } : {}),
             },
+            ...(permitSourceCopy && base ? { source_policy: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
           }],
         }),
         STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'fixture-policy-read',
@@ -268,7 +272,7 @@ describe('E-012 §3.1: library revisions', () => {
       } finally { await server.close(); }
     };
     {
-      const delegated = await open();
+      const delegated = await open(undefined, intake, true, undefined, freshK1);
       try {
         const session = await login(delegated, automation.email);
         expect((await delegated.inject({ method: 'POST', url: `/api/v1/projects/${reviewId}/policy/pilot-workbook-intakes`,
@@ -282,6 +286,20 @@ describe('E-012 §3.1: library revisions', () => {
         expect((await putCatalog()).json().error).toBe('POLICY_FACT_PROJECTION_MISMATCH');
         studioReads.set(factProjectionPath, projected);
         expect((await putCatalog({ ...studioCatalog, facts: [] })).json().error).toBe('POLICY_FACT_CATALOG_MISMATCH');
+        if (freshK1 && base) {
+          const unverified = await open(undefined, intake, true, { ...archivePin, catalog_sha256: '0'.repeat(64) });
+          try {
+            const unverifiedSession = await login(unverified, automation.email);
+            const wrongLineage = await unverified.inject({
+              method: 'PUT', url: `/api/v1/projects/${reviewId}/policy/fact-catalog`,
+              headers: { cookie: unverifiedSession, ...idem() }, payload: studioCatalog,
+            });
+            expect(wrongLineage.json().error).toBe('POLICY_FACT_CATALOG_LINEAGE_MISMATCH');
+          } finally { await unverified.close(); }
+          const copied = await delegated.inject({ method: 'POST', url: `/api/v1/projects/${reviewId}/policy/library-exports/source-link`,
+            headers: { cookie: session, ...idem() }, payload: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } });
+          expect(copied.json().error).toBe('POLICY_K1_FRESH_SOURCE_REQUIRED');
+        }
         expect(await db.projectFactCatalog.count({ where: { projectId: reviewId } })).toBe(0);
         const saved = await putCatalog();
         expect(saved.statusCode, saved.body).toBe(201);
@@ -309,7 +327,7 @@ describe('E-012 §3.1: library revisions', () => {
       expect((await post({ file_base64: Buffer.from('a different document').toString('base64') })).json().error).toBe('POLICY_SOURCE_INTAKE_MISMATCH');
       expect((await post({ title: 'Untrusted supplied metadata' })).statusCode).toBe(400);
       const offScope = await post({}, idem(), projectId);
-      expect(offScope.json().error).toBe(supplement ? 'ARCHIVED_SCHEMA' : 'DELEGATED_PILOT_REFUSED');
+      expect(offScope.json().error).toBe((supplement || freshK1) ? 'ARCHIVED_SCHEMA' : 'DELEGATED_PILOT_REFUSED');
       const key = idem();
       const fresh = await post({}, key);
       expect(fresh.statusCode, fresh.body).toBe(201);
@@ -337,7 +355,7 @@ describe('E-012 §3.1: library revisions', () => {
       family, project_id: reviewId, bundle_sha256: bundle, requirements_sha256: requirementsSha,
       clauses: { ...(supplement ? { base: 'R-BASE' } : {}), new: 'R-NEW' },
       blocking_gaps: [],
-      ...(base ? { base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
+      ...(base && supplement ? { base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } } : {}),
       rules: [{
         rule_id: 'R-NEW', document_version_id: nativeDoc.id, raw_sha256: nativeDoc.sha256, text_sha256: sha(actualText),
         locator: publicDefault ? publicAuthority.section : 'line 3', start_char: actualText.indexOf(quote), quote,
@@ -384,7 +402,11 @@ describe('E-012 §3.1: library revisions', () => {
         expect((await fire(jcsSha256(unscoped))).json().error).toBe('POLICY_PUBLIC_SOURCE_MISMATCH');
       });
     }
-    if (base) {
+    if (freshK1 && base) {
+      const copied = { ...manifest, base: { source_project_id: projectId, revision: base.revision, export_sha256: base.sha256 } };
+      await post(copied, async (fire) => expect((await fire(jcsSha256(copied))).json().error).toBe('POLICY_K1_FRESH_SOURCE_REQUIRED'));
+    }
+    if (supplement && base) {
       await db.project.update({ where: { id: projectId }, data: { testOnly: true } });
       await post(manifest, async (fire) => {
         expect((await fire(jcsSha256(manifest))).json().error).toBe('POLICY_TEST_SOURCE_REFUSED');
@@ -417,7 +439,14 @@ describe('E-012 §3.1: library revisions', () => {
       if (base) {
         const original = await db.policyLibraryExport.findUniqueOrThrow({ where: { projectId_revision: { projectId, revision: base.revision } } });
         expect(original.bytes).toBe(jcs(base.library));
-        expect(JSON.parse(observed.bytes).rules[0]).toEqual(base.library.rules[0]);
+        if (supplement) expect(JSON.parse(observed.bytes).rules[0]).toEqual(base.library.rules[0]);
+        else expect(JSON.parse(observed.bytes).rules.map((rule: { rule_id: string }) => rule.rule_id)).toEqual(['R-NEW']);
+        if (freshK1) {
+          expect(receipt.json().catalog_derived_from).toEqual(archivePin);
+          expect(receipt.json().derived_from).toBeUndefined();
+          const savedArchive = await db.projectFactCatalog.findFirstOrThrow({ where: { projectId, version: 1 } });
+          expect(savedArchive.catalog).toEqual(archivedCatalog);
+        }
       }
     });
   });

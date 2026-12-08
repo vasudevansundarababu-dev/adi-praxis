@@ -87,8 +87,8 @@ describe('Praxis template API for Anvil', () => {
   const anvil = (method: 'GET' | 'POST', url: string, payload?: object, key = anvilKey, extra: Record<string, string> = {}) =>
     app.inject({ method, url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? idem() : {}), ...extra }, ...(payload ? { payload } : {}) });
 
-  function releaseFixture(backlink?: string, version = 7) {
-    const identity = { key: 'kyc-k1', version };
+  function releaseFixture(backlink?: string, version = 7, key = 'kyc-k1') {
+    const identity = { key, version };
     const template = { ...identity, sha256: jcsSha256(identity) };
     const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
     const bundle_sha256 = jcsSha256(unsigned);
@@ -279,7 +279,7 @@ describe('Praxis template API for Anvil', () => {
   });
 
   it('A-116 A-119 A-120 REQ-I5 labels delegated review and attaches only its exact qualified release to a distinct ordinary project', async () => {
-    const { ref, template } = releaseFixture();
+    const { ref, template } = releaseFixture(undefined, 7, 'aml-uc1');
     const sme = await db.smeUser.create({ data: { clientId, displayName: 'Review fixture' } });
     await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
     const staff = (method: 'GET' | 'POST', route: string, payload?: object) => app.inject({
@@ -331,10 +331,10 @@ describe('Praxis template API for Anvil', () => {
           'POST /projects/:id/delegated-review-reference', 'POST /projects/:id/activate-benchmark', 'POST /projects', 'POST /projects/:projectId/setup/imports',
           'POST /projects/:projectId/policy/library-exports/source-link', 'POST /projects/:id/rlgym-exports', 'GET /projects/:id/rlgym-export',
         ], targets: [
-          { project_id: projectId, family: 'kyc-k1', bundle_sha256: ref.bundle_sha256, stage: 'review_only',
+          { project_id: projectId, family: template.key, bundle_sha256: ref.bundle_sha256, stage: 'review_only',
             sme_user_ids: [sme.id], values_import_sha256: jcsSha256(ProjectValueImport.parse(valuesInput)), source_policy: policySource,
             task_draft_sha256: jcsSha256(sourcedDraft) },
-          { project_id: targetId, family: 'kyc-k1', bundle_sha256: ref.bundle_sha256, stage: 'ordinary' },
+          { project_id: targetId, family: template.key, bundle_sha256: ref.bundle_sha256, stage: 'ordinary' },
         ] }),
         STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
         RLGYM_API_URL: 'http://127.0.0.1:8072', RLGYM_WORKSPACE: 'delegated-fixture', RLGYM_FORGE_CLIENT_KEY: 'fixture-rlgym-from-authoring',

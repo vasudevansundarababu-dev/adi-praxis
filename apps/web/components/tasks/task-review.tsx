@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
+import { StudioProcedure } from '@/components/forge/studio-task-summary';
 import { TemplateInstructions } from './template-instructions';
 import { Req, RequiredNote } from '@/components/required';
 import { anchorOf, StageActions, StageSummary, type PinnedComment, type StageData } from './stage-review';
@@ -15,6 +16,8 @@ export interface TaskReviewData extends Partial<StageData> {
   status: string;
   revision: number;
   taskType: string;
+  studioV3?: true;
+  studioReceipt?: { receipt_sha256: string } | null;
   definition: string;
   project: { id: string; name: string; workflow: string; verificationCriteria: string | null; humanGate: string | null; tptMinutes: number | null };
   slot: { brief: string; isOpen: boolean; tags: Record<string, string>; edgeCase: string | null } | null;
@@ -306,11 +309,12 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const flaggedDup = d.similar.some((m) => m.flagged);
-  const kyc = d.definition === 'kyc-onboarding-v1' && d.output;
+  const kyc = !d.studioV3 && d.definition === 'kyc-onboarding-v1' && d.output;
   const changed = d.previousOutput ? (kyc ? KYC_PARTS.filter(([, keys]) => keys.some((k) => !same(d.previousOutput![k], d.output?.[k]))).map(([id]) => id) : ['content']) : [];
   const answered = d.checklist.every((c) => checklist[c.key] !== undefined);
   const allTrue = d.checklist.every((c) => checklist[c.key] === true);
   const canDecide = d.status === 'SUBMITTED';
+  const openSlot = !d.studioV3 && !!d.slot?.isOpen;
   const twoStage = d.reviewRoute === 'SME_EXPERT_PM';
   const graphNodes = ((d.output?.workflowGraph as { nodes?: { id?: unknown }[] } | undefined)?.nodes ?? []).map((n) => n.id).filter((x): x is string => typeof x === 'string');
   const valid = answered && (decision !== 'ACCEPT' || allTrue) && (decision !== 'REJECT' || rejectReason) && (decision !== 'REWORK' || comments.some((c) => c.text.trim()));
@@ -327,7 +331,7 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
       ...(flaggedDup ? { duplicateDecision: decision === 'ACCEPT' ? 'ACCEPT_AS_DISTINCT' : decision === 'REWORK' ? 'REWORK' : rejectReason === 'DUPLICATE' ? 'REJECT_DUPLICATE' : undefined } : {}),
       comments: comments.filter((c) => c.text.trim()),
       notes: notes || undefined,
-      ...(decision === 'ACCEPT' && d.slot?.isOpen ? { confirmedCoverage: { tags: Object.fromEntries(Object.entries(tags).filter(([, v]) => v)), edgeCase } } : {}),
+      ...(decision === 'ACCEPT' && openSlot ? { confirmedCoverage: { tags: Object.fromEntries(Object.entries(tags).filter(([, v]) => v)), edgeCase } } : {}),
     });
     setPending(false);
     if (!res.ok) return setError(res.error);
@@ -337,11 +341,11 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
 
   return (
     <div className="max-w-6xl">
-      <TemplateInstructions workflow={d.project.workflow} audience="reviewer" />
+      {!d.studioV3 && <TemplateInstructions workflow={d.project.workflow} audience="reviewer" />}
       <Link href="/review/tasks" className="text-sm text-link hover:underline">
         ← Task reviews
       </Link>
-      <h1 className="mt-2 text-2xl font-semibold">{(d.output?.header as { title?: string } | undefined)?.title ?? d.slot?.brief ?? 'Task'}</h1>
+      <h1 className="mt-2 text-2xl font-semibold">{(d.studioV3 && typeof d.output?.title === 'string' ? d.output.title : (d.output?.header as { title?: string } | undefined)?.title) ?? d.slot?.brief ?? 'Task'}</h1>
       <p className="text-sm text-fg-muted">
         {d.project.name} · {d.project.workflow} · by {d.author ?? 'expert'} · version {d.versions.at(-1)?.version ?? 1} · active {Math.round(d.activeSeconds / 60)} min (TPT {d.project.tptMinutes ?? '—'})
       </p>
@@ -350,7 +354,7 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
           {exportStatusLine(d.status === 'ACCEPTED' ? 'Approved' : d.status.charAt(0) + d.status.slice(1).toLowerCase(), d.exportStatus)}
         </p>
       )}
-      {d.slot && (
+      {!d.studioV3 && d.slot && (
         <p className="mt-2 text-sm">
           <span className="font-medium">Slot:</span> {d.slot.brief}
           {d.coverageTags && (
@@ -372,6 +376,12 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
         <div className="min-w-0 space-y-6">
           {twoStage && <StageSummary d={d as StageData} status={d.status} />}
           {d.drafting && <HowMade taskId={d.id} d={d.drafting} />}
+          {d.studioV3 ? (
+            <section className="card p-4 text-sm" aria-labelledby="studio-checks">
+              <h2 id="studio-checks" className="font-semibold">Studio validation</h2>
+              {d.studioReceipt ? <p>Submitted receipt <ShortHash value={d.studioReceipt.receipt_sha256} label="validation receipt SHA-256" /></p> : <p>Waiting for a verified submission.</p>}
+            </section>
+          ) : <>
           <section aria-labelledby="checks-h" className="card p-4 text-sm">
             <h2 id="checks-h" className="font-semibold">Automated checks</h2>
             <p className="text-fg-muted">{d.checks.every((c) => c.ok || c.severity === 'warning') ? 'All automated checks passed at submission.' : 'Some checks did not pass.'} Duplicate check: {d.embeddingModel ?? 'not run'}.</p>
@@ -425,9 +435,10 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
             )}
           </section>
 
+          </>}
           <section aria-labelledby="task-h" className="card p-4">
             <h2 id="task-h" className="font-semibold">Task</h2>
-            {kyc ? <KycView t={d.output as KycTask} /> : <pre tabIndex={0} aria-label="Task JSON" className="mt-2 max-h-[40rem] overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(d.taskType === 'ANNOTATION' ? { input: d.input, output: d.output } : d.output, null, 2)}</pre>}
+            {d.studioV3 ? <StudioProcedure output={d.output} /> : kyc ? <KycView t={d.output as KycTask} /> : <pre tabIndex={0} aria-label="Task JSON" className="mt-2 max-h-[40rem] overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(d.taskType === 'ANNOTATION' ? { input: d.input, output: d.output } : d.output, null, 2)}</pre>}
           </section>
 
           {d.reviews.length > 0 && !twoStage && (
@@ -445,7 +456,7 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
         </div>
 
         {twoStage ? (
-          <StageActions d={d as StageData} task={{ id: d.id, revision: d.revision, output: d.output, checklist: d.checklist, flaggedDuplicate: flaggedDup, openSlot: !!d.slot?.isOpen, coverageTags: d.coverageTags, nodeIds: graphNodes }} />
+          <StageActions d={d as StageData} task={{ id: d.id, revision: d.revision, output: d.output, checklist: d.checklist, flaggedDuplicate: flaggedDup, openSlot, coverageTags: d.coverageTags, nodeIds: graphNodes }} />
         ) : canDecide ? (
           <aside className="space-y-4 text-sm" aria-label="Decision">
             <RequiredNote />
@@ -480,7 +491,7 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
                 </label>
               ))}
               {decision === 'ACCEPT' && !allTrue && answered && <p className="text-warning">Every checklist item must be “Yes” to accept.</p>}
-              {decision === 'ACCEPT' && d.slot?.isOpen && (
+              {decision === 'ACCEPT' && openSlot && (
                 <div className="space-y-2 rounded-md border border-line p-2">
                   <p className="font-medium">Confirm the open-slot tags</p>
                   {d.coverageDimensions.filter((x) => x.values.length).map((dim) => (
@@ -521,7 +532,7 @@ export function TaskReview({ data: d }: { data: TaskReviewData }) {
                       <label>
                         <span className="sr-only">Section</span>
                         <select value={c.section} onChange={(e) => setComments(comments.map((x, j) => (j === i ? { ...x, section: e.target.value } : x)))} className="rounded-md border border-line bg-surface px-1 py-1">
-                          {KYC_SECTIONS.map((s) => (
+                          {(d.studioV3 ? [{ id: 'W01', title: 'Studio procedure' }] : KYC_SECTIONS).map((s) => (
                             <option key={s.id} value={s.id}>
                               {s.id}
                             </option>

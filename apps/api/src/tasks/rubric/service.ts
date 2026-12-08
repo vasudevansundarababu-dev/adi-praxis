@@ -1,3 +1,4 @@
+import { isStudioTemplateV3 } from '../../benchmark-v3/studio-template';
 import { textSha256 } from '../../policy/text-hash';
 import { expectedWeightTotal } from './authoring-defaults';
 import {
@@ -71,6 +72,7 @@ export function weightTotalOf(ctx: Pick<RubricContext, 'profile' | 'execution'>)
 /** The rubric context of a task, or null when its template's form has no rubric field (nothing to show). */
 export function rubricContext(task: TaskWithTemplate): RubricContext | null {
   const template = task.project.template;
+  if (isStudioTemplateV3(template)) return null;
   const profile = profileFor({ workflowName: template.workflowName, profileId: template.profileId });
   if (!profile || profile.storage !== 'sections') return null;
   const execution = jointParts(template)?.execution ?? null;

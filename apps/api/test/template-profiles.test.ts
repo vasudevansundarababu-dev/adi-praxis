@@ -212,16 +212,17 @@ describe('Wave 1 to Wave 3 template profiles: save, checks, agent view and Anvil
     expect(contract.rubric.reference_output).toMatchObject({ q01_cluster: 'CL1', q02_cluster: 'CL1', q03_cluster: 'CL2', q04_cluster: 'CL2', q04_intent: 'commercial' });
     expect(contract.rubric.criteria.filter((c: { id: string }) => /^q\d\d-/.test(c.id))).toHaveLength(8);
 
+    const { projectId } = await db.taskInstance.findUniqueOrThrow({ where: { id }, select: { projectId: true } });
     const key = (await post(admin, '/api-clients', { name: 'RL Gym', kind: 'RL_GYM' })).json().key as string;
     const send = (run: string, finalOutput?: object) =>
       app.inject({ method: 'POST', url: '/api/v1/integrations/rl-gym/review-requests', headers: { authorization: `Bearer ${key}`, ...idem() }, payload: { rl_run_id: run, rl_task_id: 't', source_record_ids: [recordId], eval_results: [{ metric: 'intent', passed: true }], trajectories: { steps: [{ index: 0, action: 'write output' }] }, ...(finalOutput ? { final_output: finalOutput } : {}) } });
     // Same grouping under the agent's own names: F1 1. One query in the wrong cluster: below 0.99.
     const good = (await send('run-good', { q01_cluster: 'brand', q02_cluster: 'brand', q03_cluster: 'generic', q04_cluster: 'generic' })).json().taskId;
-    expect((await get(reviewer, `/review/rl/${good}`)).json().clustering).toMatchObject({ available: true, queries: 4, f1: 1, threshold: 0.99, passed: true });
+    expect((await get(reviewer, `/projects/${projectId}/benchmark-reviews/archived/${good}`)).json().clustering).toMatchObject({ available: true, queries: 4, f1: 1, threshold: 0.99, passed: true });
     const bad = (await send('run-bad', { q01_cluster: 'brand', q02_cluster: 'generic', q03_cluster: 'generic', q04_cluster: 'generic' })).json().taskId;
-    expect((await get(reviewer, `/review/rl/${bad}`)).json().clustering).toMatchObject({ available: true, passed: false });
+    expect((await get(reviewer, `/projects/${projectId}/benchmark-reviews/archived/${bad}`)).json().clustering).toMatchObject({ available: true, passed: false });
     const none = (await send('run-none')).json().taskId;
-    expect((await get(reviewer, `/review/rl/${none}`)).json().clustering).toMatchObject({ available: false });
+    expect((await get(reviewer, `/projects/${projectId}/benchmark-reviews/archived/${none}`)).json().clustering).toMatchObject({ available: false });
   });
 
   it('a KYC workbench task submits, is approved and exports its compiled contract to Anvil', async () => {

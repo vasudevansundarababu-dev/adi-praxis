@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { GOLDEN_KYC_EXAMPLE, KYC_ACCOUNT_OPENING_PROFILE, KYC_V2_TOOLS } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
+import { jcsSha256 } from '../src/anvil/jcs';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { anvilSpecChecks } from '../src/tasks/submission';
 import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
@@ -48,12 +49,28 @@ describe('Praxis template API for Anvil', () => {
   let admin: string;
   let clientId: string;
   let anvilKey: string;
+  const studio = new Map<string, object>();
+  const studioReads: string[] = [];
 
   beforeAll(async () => {
-    app = await buildApp({ config: testConfig({ ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString() }), db, pingRedis: async () => true, selectionGate: stubSelectionGate });
+    app = await buildApp({
+      config: testConfig({
+        ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString(), STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+      }),
+      db, pingRedis: async () => true, selectionGate: stubSelectionGate,
+      outboundFetch: async (url, init) => {
+        expect(init.method).toBe('GET');
+        expect(init.headers.Authorization).toBe('Bearer studio-test-read');
+        studioReads.push(url);
+        const content = studio.get(new URL(url).pathname);
+        return { status: content ? 200 : 404, text: async () => JSON.stringify(content ?? { code: 'NOT_FOUND' }) };
+      },
+    });
   });
   beforeEach(async () => {
     await resetDb();
+    studio.clear();
+    studioReads.length = 0;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
     admin = await login(app, 'admin@test.local', 'admin-password-123');
@@ -68,6 +85,233 @@ describe('Praxis template API for Anvil', () => {
 
   const anvil = (method: 'GET' | 'POST', url: string, payload?: object, key = anvilKey, extra: Record<string, string> = {}) =>
     app.inject({ method, url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? idem() : {}), ...extra }, ...(payload ? { payload } : {}) });
+
+  function releaseFixture(backlink?: string, version = 7) {
+    const identity = { key: 'kyc-k1', version };
+    const template = { ...identity, sha256: jcsSha256(identity) };
+    const unsigned = { template, compiler_version: 'studio-v3-test', release_gate_results: [] };
+    const bundle_sha256 = jcsSha256(unsigned);
+    const protocol = { schema_id: 'rlgym.enterprise-metrics.v1', studio_evidence_sha256: backlink ?? bundle_sha256 };
+    const metric_protocol_ref = { sha256: jcsSha256(protocol) };
+    const ref = { template_version_id: randomUUID(), bundle_sha256, metric_protocol_ref };
+    studio.set(`/api/v1/compiled-bundles/${bundle_sha256}`, { ...unsigned, metric_protocol_ref });
+    studio.set(`/api/v1/metric-protocols/${metric_protocol_ref.sha256}`, protocol);
+    return { ref, template };
+  }
+
+  it('REQ-I2 REQ-I5 registers a read-only Studio template and qualifies its exact hash', async () => {
+    const { ref, template } = releaseFixture();
+    const once = idem();
+    const received = await anvil('POST', '/proposals', ref, anvilKey, once);
+    expect(received.statusCode, received.body).toBe(201);
+    const proposal = received.json().data;
+    expect(proposal).toMatchObject({
+      status: 'published', template_sha256: template.sha256, template_version_hash: template.sha256,
+      studio_template_version_id: ref.template_version_id, bundle_sha256: ref.bundle_sha256,
+      metric_protocol_ref: ref.metric_protocol_ref,
+    });
+    const replay = await anvil('POST', '/proposals', ref, anvilKey, once);
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(studioReads.map((url) => new URL(url).pathname)).toEqual([
+      `/api/v1/compiled-bundles/${ref.bundle_sha256}`, `/api/v1/metric-protocols/${ref.metric_protocol_ref.sha256}`,
+    ]);
+    const duplicate = await anvil('POST', '/proposals', ref);
+    expect(duplicate.statusCode, duplicate.body).toBe(200);
+    expect(duplicate.json().data.proposal_id).toBe(proposal.proposal_id);
+
+    const patch = await app.inject({
+      method: 'PATCH', url: `/api/v1/templates/${proposal.template_version_id}`,
+      headers: { cookie: admin, ...idem() }, payload: { workflowName: 'Other' },
+    });
+    expect(patch.statusCode, patch.body).toBe(409);
+    expect(patch.json().error).toBe('STUDIO_TEMPLATE_READ_ONLY');
+    const input = {
+      template_id: proposal.template_id, version: proposal.version, template_version_hash: template.sha256,
+      status: 'QUALIFIED', receipt_id: 'fixture-qualification-1', receipt: { bundle_sha256: ref.bundle_sha256 },
+    };
+    const wrong = await anvil('POST', '/qualifications', { ...input, template_version_hash: '0'.repeat(64) });
+    expect(wrong.statusCode, wrong.body).toBe(409);
+    const qualified = await anvil('POST', '/qualifications', input);
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    expect(qualified.json().data).toMatchObject({ template_version_hash: template.sha256, status: 'QUALIFIED' });
+    const read = await anvil('GET', `/proposals/${proposal.proposal_id}`);
+    expect(read.json().data).toMatchObject({ ...proposal, qualification: 'qualified' });
+    const catalog = await app.inject({ method: 'GET', url: '/api/v1/templates/studio-releases', headers: { cookie: admin } });
+    expect(catalog.statusCode, catalog.body).toBe(200);
+    expect(catalog.json().items).toMatchObject([{
+      key: template.key, version: String(template.version), bundleSha256: ref.bundle_sha256, receiptId: input.receipt_id,
+    }]);
+  });
+
+  it('REQ-I2 REQ-I5 refuses pushed release content and protocol backlink mismatches', async () => {
+    const invalid = releaseFixture('0'.repeat(64));
+    const pushed = await anvil('POST', '/proposals', { ...invalid.ref, content: invalid.template });
+    expect(pushed.statusCode, pushed.body).toBe(422);
+    expect(studioReads).toEqual([]);
+    const mismatch = await anvil('POST', '/proposals', invalid.ref);
+    expect(mismatch.statusCode, mismatch.body).toBe(422);
+    expect(mismatch.json().error).toBe('STUDIO_PROTOCOL_MISMATCH');
+    expect(await db.studioTemplateRelease.count({ where: { clientId } })).toBe(0);
+  });
+
+  it('REQ-B3 REQ-R2 REQ-E5 pins a qualified release and audits a same-project rebind', async () => {
+    async function register(version: number) {
+      const { ref, template } = releaseFixture(undefined, version);
+      const created = await anvil('POST', '/proposals', ref);
+      expect(created.statusCode, created.body).toBe(201);
+      const proposal = created.json().data;
+      return {
+        pin: { key: template.key, version, bundle_sha256: ref.bundle_sha256 },
+        id: proposal.template_version_id,
+        qualification: {
+          template_id: proposal.template_id, version: proposal.version, template_version_hash: template.sha256,
+          status: 'QUALIFIED', receipt_id: `fixture-release-${version}`, receipt: { bundle_sha256: ref.bundle_sha256 },
+        },
+      };
+    }
+    const staff = (method: 'POST' | 'PATCH' | 'GET', path: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1${path}`, headers: { cookie: admin, ...idem() }, ...(payload ? { payload } : {}) });
+    const initial = await register(7);
+    const before = await staff('POST', '/projects', { name: 'Pinned KYC', template: initial.pin });
+    expect(before.statusCode, before.body).toBe(409);
+    expect(before.json().error).toBe('STUDIO_TEMPLATE_NOT_QUALIFIED');
+    expect((await anvil('POST', '/qualifications', initial.qualification)).statusCode).toBe(201);
+    expect((await staff('GET', '/templates/studio-releases')).json().items).toContainEqual(expect.objectContaining({
+      id: initial.id, key: initial.pin.key, version: '7', bundleSha256: initial.pin.bundle_sha256, qualification: 'qualified',
+      template: expect.objectContaining({ id: initial.id, status: 'PUBLISHED' }),
+    }));
+    const wrong = await staff('POST', '/projects', { name: 'Pinned KYC', template: { ...initial.pin, bundle_sha256: '0'.repeat(64) } });
+    expect(wrong.json().error).toBe('STUDIO_TEMPLATE_PIN_MISMATCH');
+
+    const made = await staff('POST', '/projects', {
+      name: 'Pinned KYC', template_key: initial.pin.key, template_version: initial.pin.version, bundle_sha256: initial.pin.bundle_sha256,
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json().id;
+    expect(made.json().template).toEqual({ ...initial.pin, version: '7' });
+    const next = await register(8);
+    expect((await staff('GET', `/projects/${id}/setup/move`)).json().targets).toEqual([]);
+    expect((await anvil('POST', '/qualifications', next.qualification)).statusCode).toBe(201);
+
+    const change = `/projects/${id}/setup/move`;
+    expect((await staff('GET', change)).json().targets).toEqual([{ ...next.pin, version: '8' }]);
+    const noReason = await staff('POST', change, { template: next.pin });
+    expect(noReason.statusCode, noReason.body).toBe(400);
+    const patch = await staff('PATCH', `/projects/${id}`, { templateId: next.id });
+    expect(patch.json().error).toBe('USE_PROJECT_REBIND');
+    const move = await staff('POST', change, { template: next.pin, reason: 'Adopt the revised procedure.' });
+    expect(move.statusCode, move.body).toBe(200);
+    expect(move.json()).toEqual({ id, moved: true, template: { ...next.pin, version: '8' } });
+    expect((await staff('GET', `/projects/${id}`)).json().templateId).toBe(next.id);
+    expect(await db.project.count({ where: { clientId, name: 'Pinned KYC' } })).toBe(1);
+    const recorded = await db.auditEvent.findFirstOrThrow({ where: { clientId, entityId: id, action: 'project.studio_template_rebound' } });
+    expect(recorded.after).toMatchObject({ template: { ...next.pin, version: '8' }, reason: 'Adopt the revised procedure.' });
+    expect(recorded.before).toMatchObject({ template: { ...initial.pin, version: '7' } });
+  });
+
+  it('REQ-B3 REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval', async () => {
+    const { ref, template } = releaseFixture();
+    const registered = await anvil('POST', '/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    const { template_id, version } = registered.json().data;
+    const qualified = await anvil('POST', '/qualifications', {
+      template_id, version, template_version_hash: template.sha256, status: 'QUALIFIED',
+      receipt_id: 'fixture-k1-values', receipt: { bundle_sha256: ref.bundle_sha256 },
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const pm = await login(app, (await createUser(clientId, ['PM'])).email);
+    const staff = (cookie: string, method: 'GET' | 'POST', route: string, payload?: object, extra?: Record<string, string>) =>
+      app.inject({ method, url: `/api/v1${route}`, headers: { cookie, ...idem(), ...extra }, ...(payload ? { payload } : {}) });
+    const created = await staff(pm, 'POST', '/projects', {
+      name: 'KYC values project', template: { key: template.key, version: template.version, bundle_sha256: ref.bundle_sha256 },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id;
+    expect(created.json().values).toMatchObject({ state: 'missing', revision: null });
+    const imports = `/projects/${id}/setup/imports`;
+    const apiRoot = `/api/v1/integrations/studio/policy-libraries/${id}/revisions`;
+    const submit = { proposed_by: 'skill', task_run_id: 'fixture-plan-run', sources: [{ name: 'policy.md', sha256: '0'.repeat(64) }] };
+
+    const requires = { clause_ids: ['K1-TRIAGE', 'K-MINOR-AGE'], threshold_keys: ['adult_age_years'], reviewer_roles: ['independent-review'] };
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: '0'.repeat(64), requirements: requires });
+    expect((await staff(pm, 'POST', imports, { ...submit, values: {} })).json().error).toBe('VALUES_REQUIREMENTS_MISMATCH');
+    studio.set(`/api/v1/compiled-bundles/${ref.bundle_sha256}/project-value-requirements`, { bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires });
+    expect((await staff(pm, 'GET', `/projects/${id}/setup/value-requirements`)).json()).toEqual({
+      bundle_sha256: ref.bundle_sha256, requirements_sha256: jcsSha256(requires), requirements: requires,
+    });
+    const blocked = await staff(pm, 'POST', imports, { ...submit, values: { clause_map: { 'K1-TRIAGE': 'BANK-1' } } });
+    expect(blocked.statusCode, blocked.body).toBe(201);
+    expect(blocked.json()).toMatchObject({ revision: 1, state: 'blocked', unmapped: ['clause:K-MINOR-AGE', 'reviewer_role:independent-review', 'threshold:adult_age_years'] });
+    const denied = await staff(admin, 'POST', `/projects/${id}/setup/values/1/approve`, {});
+    expect(denied.json().error).toBe('VALUES_UNMAPPED');
+
+    const body = {
+      ...submit,
+      values: {
+        clause_map: { 'K1-TRIAGE': 'BANK-1', 'K-MINOR-AGE': { status: 'not_applicable', reason: 'The selected process scope excludes minors.' } },
+        thresholds: { adult_age_years: 18 },
+        escalation_roles: { 'independent-review': 'operations-approver' },
+        extra_bank_gates: [],
+      },
+    };
+    const once = idem();
+    const draft = await staff(pm, 'POST', imports, body, once);
+    expect(draft.statusCode, draft.body).toBe(201);
+    expect(draft.json()).toMatchObject({ revision: 2, sha256: jcsSha256(body.values), state: 'draft', approved_by: null });
+    expect((await staff(pm, 'POST', imports, body, once)).json()).toEqual(draft.json());
+    expect(await db.projectValuesRevision.count({ where: { projectId: id } })).toBe(2);
+    const studioRead = () => app.inject({ method: 'GET', url: `${apiRoot}/2`, headers: { authorization: `Bearer ${anvilKey}` } });
+    expect((await studioRead()).json()).not.toHaveProperty('values');
+
+    const approval = `/projects/${id}/setup/values/2/approve`;
+    expect((await staff(pm, 'POST', approval, {})).statusCode).toBe(403);
+    const approved = await staff(admin, 'POST', approval, {});
+    expect(approved.statusCode, approved.body).toBe(200);
+    expect(approved.json()).toMatchObject({ state: 'approved', approved_by: expect.any(String) });
+    const read = await studioRead();
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.headers['x-policy-library-sha256']).toBe(jcsSha256(body.values));
+    expect(read.json()).toMatchObject({ ...approved.json(), project_id: id, bundle_sha256: ref.bundle_sha256, values: body.values });
+    expect((await staff(pm, 'GET', `/projects/${id}`)).json().values).toEqual(approved.json());
+    const row = await db.projectValuesRevision.findFirstOrThrow({ where: { projectId: id, revision: 2 } });
+    await expect(db.projectValuesRevision.update({ where: { id: row.id }, data: { values: {} } })).rejects.toThrow(/append.only/i);
+  });
+
+  it('REQ-I5 REQ-R2 opens a review-only project before qualification and blocks export without sign-off', async () => {
+    const { ref, template } = releaseFixture();
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Synthetic SME' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, specialties: [], jurisdictions: [], skills: [] } });
+    const staff = (method: 'GET' | 'POST', path: string, payload?: object) =>
+      app.inject({ method, url: `/api/v1${path}`, headers: { cookie: admin, ...idem() }, ...(payload ? { payload } : {}) });
+    const invalid = await staff('POST', '/projects', { name: 'Invalid scope', review_only: { ...ref, sme_user_ids: [randomUUID()], reason: 'Review fixture.' } });
+    expect(invalid.json().error).toBe('REVIEW_ONLY_SME_SCOPE_INVALID');
+    const created = await staff('POST', '/projects', { name: 'Review only', review_only: { ...ref, sme_user_ids: [sme.id], reason: 'Approve the fixture SME scope.' } });
+    expect(created.statusCode, created.body).toBe(201);
+    const p = created.json();
+    expect(p.benchmark_binding).toMatchObject({ state: 'review_only', bundle_sha256: ref.bundle_sha256 });
+    const task = await db.taskInstance.findFirstOrThrow({ where: { projectId: p.id } });
+    expect(task.assignedToId).toBe(candidate.id);
+    expect(await db.templateProposal.count({ where: { templateId: p.templateId } })).toBe(0);
+    expect((await staff('POST', `/projects/${p.id}/submit`, {})).json().error).toBe('STUDIO_REVIEW_ONLY');
+    const refused = await staff('POST', `/projects/${p.id}/rlgym-exports`, {});
+    expect(refused.json()).toMatchObject({ error: 'NOT_EXPORTABLE', message: expect.stringContaining('restricted to SME review') });
+
+    const registered = await anvil('POST', '/proposals', ref);
+    expect(registered.statusCode, registered.body).toBe(201);
+    expect(registered.json().data.template_version_id).toBe(p.templateId);
+    const { template_id, version } = registered.json().data;
+    const qualified = await anvil('POST', '/qualifications', {
+      template_id, version, template_version_hash: template.sha256,
+      status: 'QUALIFIED', receipt_id: 'no-signoff-qualification', receipt: {},
+    });
+    expect(qualified.statusCode, qualified.body).toBe(201);
+    const current = await staff('GET', `/projects/${p.id}`);
+    expect(current.json().benchmark_binding.state).toBe('review_only');
+    const history = await staff('GET', `/projects/${p.id}/setup/review-bindings`);
+    expect(history.json().items).toMatchObject([{
+      state: 'review_only', bundle_sha256: ref.bundle_sha256, approved_sme_ids: [sme.id], reason: 'Approve the fixture SME scope.',
+    }]);
+  });
 
   it('an ANVIL key expires (default 30 days); other keys, sessions, expired and revoked keys are refused', async () => {
     const row = await db.apiClient.findFirstOrThrow({ where: { kind: 'ANVIL' } });

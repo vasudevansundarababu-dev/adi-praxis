@@ -7,6 +7,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db';
 import { AppError } from '../lib/errors';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { studioTaskScope } from '../benchmark-v3/task-scope';
 import { runCandidateCommand } from '../platform/command';
 import { retrievableRules, effectivePolicy } from '../policy/task-policy';
 import type { SelectionGate } from '../staffing/selection-gate';
@@ -20,6 +22,7 @@ const Params = z.object({ id: z.string().uuid() });
 export const conversationRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: SelectionGate; dailyModelCallCap?: number; suggestionsEnabled?: boolean }> = async (app, { db, selectionGate, dailyModelCallCap, suggestionsEnabled = false }) => {
   const load = async (tx: Parameters<typeof ownTask>[0], id: string, sme: string) => {
     const t = await ownTask(tx, id, sme);
+    if (isStudioTemplateV3(t.project.template)) throw new AppError(409, 'STUDIO_TASK_EDITOR_ONLY', 'Use the Studio version 3 task editor.');
     const ctx = await workContext(tx, selectionGate, sme, t.projectId); if (!ctx.ok) outstanding(ctx);
     if (t.taskType !== 'AUTHORING') throw new AppError(409, 'NOT_AUTHORING', 'Conversation is for authoring tasks.');
     return t;
@@ -27,7 +30,16 @@ export const conversationRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: 
   app.post('/me/tasks/:id/conversation/consent', { config: { access: 'candidate' }, schema: { params: Params, body: z.object({ version: z.literal(AUTHORSHIP_VERSION), accepted: z.literal(true) }).strict() } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({tx,actor,audit})=>{
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
-      const t=await load(tx,req.params.id,actor.smeUserId); editable(t); const chat=chatOf(t);
+      const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      const v3 = isStudioTemplateV3(t.project.template) ? await studioTaskScope(tx, t, actor) : null;
+      if (v3?.readOnly) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
+      if (!v3?.reviewOnly) {
+        const ctx = await workContext(tx, selectionGate, actor.smeUserId, t.projectId);
+        if (!ctx.ok) outstanding(ctx);
+      }
+      if (t.taskType !== 'AUTHORING') throw new AppError(409, 'NOT_AUTHORING', 'Consent applies to authoring tasks.');
+      editable(t);
+      const chat = chatOf(t);
       chat.humanOnly=true; chat.consent={version:AUTHORSHIP_VERSION,at:new Date().toISOString(),smeUserId:actor.smeUserId};
       await tx.taskInstance.update({where:{id:t.id},data:{drafting:JSON.parse(JSON.stringify(draftingWith(t,chat))) as Prisma.InputJsonValue}});
       await audit({entityType:'TaskInstance',entityId:t.id,action:'task.authorship.consent',after:{version:AUTHORSHIP_VERSION}});

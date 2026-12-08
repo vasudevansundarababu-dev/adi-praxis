@@ -76,10 +76,10 @@ export const metaCompilerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config 
 
   app.get(
     '/templates/directory',
-    { config: { access: ADMIN_OR_PM }, schema: { tags: ['meta-compiler'], querystring: z.object({ includeRetired: z.enum(['true', 'false']).optional() }), response: { 200: TemplateDirectoryResponse } } },
+    { config: { access: ADMIN_OR_PM }, schema: { tags: ['meta-compiler'], querystring: z.object({ includeRetired: z.enum(['true', 'false']).optional(), archived: z.literal('true').optional() }), response: { 200: TemplateDirectoryResponse } } },
     async (req) => {
       const admin = req.actor!.roles.includes('ADMIN');
-      return templateDirectory(db, { clientId: req.actor!.clientId, view: admin ? 'ADMIN' : 'PM', includeRetired: admin && req.query.includeRetired === 'true', candidateAppUrl: config.CANDIDATE_APP_URL });
+      return templateDirectory(db, { clientId: req.actor!.clientId, view: admin ? 'ADMIN' : 'PM', includeRetired: admin && req.query.includeRetired === 'true', archived: req.query.archived === 'true', candidateAppUrl: config.CANDIDATE_APP_URL });
     },
   );
 
@@ -90,7 +90,7 @@ export const metaCompilerRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config 
       const admin = req.actor!.roles.includes('ADMIN');
       const t = await findTemplate(db, req.params.id, req.actor!.clientId);
       // PMs get a read-only summary of published versions only (D10, S1-15).
-      if (!t || (!admin && t.status !== 'PUBLISHED')) throw notFound('Template not found');
+      if (!t || (!admin && t.status !== 'PUBLISHED' && t.status !== 'ARCHIVED')) throw notFound('Template not found');
       return blueprintResponse(db, t, admin);
     },
   );

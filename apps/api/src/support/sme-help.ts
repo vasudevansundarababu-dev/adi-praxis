@@ -102,6 +102,4 @@ YOUR APPLICATION STATUS. After you submit you see where your application stands:
 
 ONBOARDING. If you are selected, complete the onboarding checklist: confirm your approved scope, accept the contributor, confidentiality and data-use terms, declare any conflicts, read the task guidance and set your work preferences. Where the project needs it, the course and certification and payment set-up complete by themselves when you finish them.
 
-CERTIFICATION. Some work needs a certificate. Take the course (each module opens in order), then the timed test. You have up to three attempts; a retake opens 48 hours later with new questions. Each attempt starts with a quick selfie check. Your result is shown as a band (Strong, Meets, Developing or Below); the questions are not shown afterwards.
-
-TUTORIALS. The Tutorials page has a short video and an expert guide (PDF) on how experts work on ADI Forge.`;
+CERTIFICATION. Some work needs a certificate. Take the course (each module opens in order), then the timed test. You have up to three attempts; a retake opens 48 hours later with new questions. Each attempt starts with a quick selfie check. Your result is shown as a band (Strong, Meets, Developing or Below); the questions are not shown afterwards.`;

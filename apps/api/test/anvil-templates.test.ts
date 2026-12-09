@@ -6,9 +6,11 @@ import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { ProjectValueImport } from '../src/benchmark-v3/project-values';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
+import { CANDIDATE_SESSION_COOKIE, createCandidateSession } from '../src/auth/sessions';
+import { sha256 } from '../src/lib/crypto';
 import { stubSelectionGate } from '../src/staffing/selection-gate';
 import { anvilSpecChecks } from '../src/tasks/submission';
-import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
+import { createCandidate, createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
 
 /**
  * Praxis template API for Anvil (Praxis-Anvil contract, approved 12 Nov 2026, section 5). Anvil proposes; Praxis checks
@@ -57,6 +59,7 @@ describe('Praxis template API for Anvil', () => {
     app = await buildApp({
       config: testConfig({
         ANVIL_CREDENTIAL_NOT_AFTER: BOUND.toISOString(), STUDIO_API_URL: 'http://127.0.0.1:8071', STUDIO_INBOX_KEY: 'studio-test-read',
+        RLGYM_API_URL: 'http://127.0.0.1:8072', RLGYM_WORKSPACE: 'human-proof', RLGYM_FORGE_CLIENT_KEY: 'test-receipt-service',
       }),
       db, pingRedis: async () => true, selectionGate: stubSelectionGate,
       outboundFetch: async (url, init) => {
@@ -86,6 +89,167 @@ describe('Praxis template API for Anvil', () => {
 
   const anvil = (method: 'GET' | 'POST', url: string, payload?: object, key = anvilKey, extra: Record<string, string> = {}) =>
     app.inject({ method, url: `/api/v1/integrations/anvil/templates${url}`, headers: { authorization: `Bearer ${key}`, ...(method === 'POST' ? idem() : {}), ...extra }, ...(payload ? { payload } : {}) });
+
+  it('requires tenant-scoped service access and a saved export for a human verification receipt', async () => {
+    const url = `/api/v1/integrations/anvil/exports/projects/${randomUUID()}/${'a'.repeat(64)}/tasks/${randomUUID()}/human-verification`;
+    expect((await app.inject({ method: 'GET', url, headers: { cookie: admin } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${anvilKey}` } })).statusCode).toBe(404);
+  });
+
+  it('proves the exact ordinary human export from native sign-offs and independent acceptance', async () => {
+    const ownerEmail = 'admin@test.local';
+    const owner = await db.user.findUniqueOrThrow({ where: { email: ownerEmail } });
+    const colleague = await createUser(clientId, ['ADMIN']);
+    const colleagueCookie = await login(app, colleague.email);
+    await db.client.update({ where: { id: clientId }, data: { settings: { forge: { newFlow: true } } } });
+    const candidate = await createCandidate(clientId);
+    await db.smeUser.update({ where: { id: candidate.smeUserId }, data: { contactEmail: ownerEmail } });
+    const { token } = await createCandidateSession(db, { clientId, smeUserId: candidate.smeUserId, ttlHours: 1 });
+    const domain = await db.domain.create({ data: { clientId, name: 'Human export fixture' } });
+    const specHash = 'b'.repeat(64);
+    const bundleHash = 'c'.repeat(64);
+    const template = await db.template.create({ data: {
+      clientId, domainId: domain.id, lineageId: randomUUID(), workflowName: 'Scoped human export', version: 3,
+      status: 'PUBLISHED', taskModes: ['AUTHORING'], anvilSpec: {
+        requirement: { utility_template: { schema_version: 'adi.utility.template.v3', template_sha256: specHash } },
+      },
+    } });
+    const project = await db.project.create({ data: {
+      clientId, templateId: template.id, templateVersion: 3, ownerId: owner.id, name: 'Human export QA', status: 'ACTIVE',
+    } });
+    await db.studioTemplateRelease.create({ data: {
+      clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc1',
+      templateVersion: '3', templateSha256: specHash, bundleSha256: bundleHash, metricProtocolSha256: 'd'.repeat(64),
+    } });
+    await db.templateQualification.create({ data: {
+      clientId, templateId: template.id, templateVersionHash: specHash, status: 'QUALIFIED',
+      receiptId: 'test-qualification', receipt: {}, apiClientId: randomUUID(),
+    } });
+    const values = { clause_map: { check: 'rule' } };
+    const valuesRow = await db.projectValuesRevision.create({ data: {
+      clientId, projectId: project.id, templateId: template.id, revision: 1, sha256: jcsSha256(values),
+      requirementsSha256: 'e'.repeat(64), values, unmapped: [], sources: [], proposerId: owner.id, proposedBy: 'admin',
+    } });
+    await db.projectValuesApproval.create({ data: { clientId, revisionId: valuesRow.id, approvedById: owner.id } });
+    const policyBytes = JSON.stringify({ export: { project_id: project.id, library_revision: 1 } });
+    await db.policyLibraryExport.create({ data: {
+      clientId, projectId: project.id, revision: 1, exportId: 'human-proof-policy', contentSha256: sha256(policyBytes),
+      bytes: policyBytes, bytesSha256: sha256(policyBytes), publishedRole: 'ADMIN', rules: 1, versions: 1, createdById: owner.id,
+    } });
+    const datasetBody = { synthetic: true };
+    const dataset = { alias: 'fixture-human-export', version: 1, sha256: jcsSha256(datasetBody) };
+    await db.studioDatasetVersion.create({ data: {
+      clientId, ...dataset, envelope: { id: dataset.alias, version: '1', sha256: dataset.sha256, body: datasetBody },
+    } });
+    const revisionId = randomUUID();
+    const releaseHash = 'f'.repeat(64);
+    await db.projectStudioDatasetBinding.create({ data: {
+      clientId, projectId: project.id, templateId: template.id, templateKey: 'aml-uc1', templateSpecSha256: specHash,
+      templateRevisionId: revisionId, releaseSha256: releaseHash, bundleSha256: bundleHash,
+      datasetAlias: dataset.alias, datasetVersion: dataset.version, datasetSha256: dataset.sha256,
+      canonicalDigest: jcsSha256({
+        release_sha256: releaseHash, bundle_sha256: bundleHash,
+        template_revision: { revision_id: revisionId, template_key: 'aml-uc1', spec_sha256: specHash }, dataset,
+      }),
+    } });
+    const authored = {
+      title: 'Exact human task fixture', scenario: 'Synthetic case',
+      type_sections: [], procedure_rows: [{ check: 'check', clause: 'rule', needs_first: [], result_type: 'boolean' }],
+      human_reviews: [], coverage: ['coverage-1'],
+    };
+    const output = { authored, bundle_sha256: bundleHash, coverage_rows_sha256: '1'.repeat(64) };
+    const task = await db.taskInstance.create({ data: {
+      clientId, projectId: project.id, taskType: 'AUTHORING', status: 'SUBMITTED', output: authored,
+      assignedToId: candidate.id, submittedAt: new Date(), revision: 4,
+    } });
+    const submission = await db.taskSubmission.create({ data: {
+      clientId, taskInstanceId: task.id, version: 1, output,
+      checks: { bundle_sha256: bundleHash, rows_sha256: jcsSha256(authored.procedure_rows), receipt_sha256: '2'.repeat(64) },
+    } });
+    for (const scope of ['procedure', 'coverage_attestation']) {
+      const signed = await app.inject({
+        method: 'POST', url: `/api/v1/me/tasks/${task.id}/signoffs`,
+        headers: { cookie: `${CANDIDATE_SESSION_COOKIE}=${token}`, ...idem() },
+        payload: { attest: true, scope, bundle_sha256: bundleHash, submission_version: 1 },
+      });
+      expect(signed.statusCode, signed.body).toBe(201);
+    }
+    const decide = (cookie: string) => app.inject({
+      method: 'POST', url: `/api/v1/projects/${project.id}/tasks/${task.id}/decision`,
+      headers: { cookie, ...idem() },
+      payload: {
+        decision: 'APPROVE', expectedVersion: 1, expectedRevision: 4,
+        checklist: { procedureUnderPolicy: true, humanReviewIdentified: true, coverageSupported: true },
+      },
+    });
+    const exportProject = () => app.inject({
+      method: 'POST', url: `/api/v1/projects/${project.id}/rlgym-exports`,
+      headers: { cookie: admin, ...idem() }, payload: {},
+    });
+    expect((await decide(admin)).statusCode).toBe(403);
+    expect((await exportProject()).statusCode).toBe(409);
+    const accepted = await decide(colleagueCookie);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    const exported = await exportProject();
+    expect(exported.statusCode, exported.body).toBe(201);
+    const exportSha: string = exported.json().export_sha256;
+    const readExport = (hash: string, suffix = '', key = anvilKey) => app.inject({
+      method: 'GET', url: `/api/v1/integrations/anvil/exports/projects/${project.id}/${hash}${suffix}`,
+      headers: { authorization: `Bearer ${key}` },
+    });
+    const base = await readExport(exportSha);
+    expect(base.statusCode).toBe(200);
+    expect(base.headers['x-adi-content-sha256']).toBe(exportSha);
+    const humanPath = `/tasks/${task.id}/human-verification`;
+    const human = await readExport(exportSha, humanPath);
+    expect(human.statusCode, human.body).toBe(200);
+    const proof = human.json();
+    expect(human.body).toBe(jcs(proof));
+    expect(human.headers['x-adi-content-sha256']).toBe(jcsSha256(proof));
+    expect(proof).toMatchObject({
+      schema_version: 'adi.forge.human-task-export-verification.v1', export_sha256: exportSha, task_id: task.id,
+      submission_id: submission.id, submission_version: 1, submission_sha256: jcsSha256(output),
+      coverage_rows_sha256: output.coverage_rows_sha256,
+      coverage_approval_sha256: base.json().tasks[0].coverage_approval_sha256,
+    });
+    expect(proof.sme_signoffs.map(({ scope }: { scope: string }) => scope)).toEqual(['procedure', 'coverage_attestation']);
+    expect(human.body).not.toContain(ownerEmail);
+    expect(human.body).not.toContain(colleague.email);
+    expect((await readExport(exportSha, humanPath)).body).toBe(human.body);
+
+    const otherTenant = await createClient();
+    const outsider = await createUser(otherTenant.id, ['ADMIN']);
+    const outsiderCookie = await login(app, outsider.email);
+    const foreign = await app.inject({
+      method: 'POST', url: '/api/v1/api-clients', headers: { cookie: outsiderCookie, ...idem() },
+      payload: { name: 'Foreign Anvil QA', kind: 'ANVIL' },
+    });
+    expect(foreign.statusCode).toBe(201);
+    expect((await readExport(exportSha, humanPath, foreign.json().key)).statusCode).toBe(404);
+
+    const stored = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exportSha } } });
+    const savedBody = base.json<{
+      schema_version: string;
+      tasks: { revision_chain: { sha256: string }[]; coverage_approval_sha256: string }[];
+      sme_signoffs: { signoff_id: string }[];
+    }>();
+    const mutations: ((body: typeof savedBody) => void)[] = [
+      (body) => { body.tasks[0]!.revision_chain[0]!.sha256 = '3'.repeat(64); },
+      (body) => { body.tasks[0]!.coverage_approval_sha256 = '4'.repeat(64); },
+      (body) => { body.sme_signoffs[0]!.signoff_id = randomUUID(); },
+      (body) => { body.schema_version = 'adi.forge.delegated-project-export.v1'; },
+    ];
+    for (const mutate of mutations) {
+      const body = structuredClone(savedBody);
+      mutate(body);
+      const hash = jcsSha256(body);
+      await db.benchmarkV3Export.create({ data: {
+        clientId, projectId: project.id, gymProjectId: stored.gymProjectId, workspace: stored.workspace,
+        sha256: hash, body, requestedById: owner.id,
+      } });
+      expect((await readExport(hash, humanPath)).statusCode).toBe(409);
+    }
+  });
 
   function releaseFixture(backlink?: string, version = 7, key = 'kyc-k1') {
     const identity = { key, version };

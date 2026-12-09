@@ -14,6 +14,8 @@ import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-p
 import { delegatedReviewForProject, delegatedReviewScope, requireDelegatedExportActive, verifiedDelegatedReview, verifiedTargetPolicy } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
 import { prepareV3ProjectExport } from '../benchmark-v3/project-export';
+import { verifyHumanExportTask } from '../benchmark-v3/human-export-verification';
+import type { PilotGrantConfig } from '../auth/delegated-pilot';
 import { isV3RunReviewFixture, prepareFixtureRunReview, recordFixtureRunReview, type V3RunReviewClient } from '../benchmark-v3/run-review';
 import { AppError, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared, runCommand, runCommandPrepared, runStaffOrServiceCommand, runStaffOrServiceCommandPrepared } from '../platform/command';
@@ -222,7 +224,7 @@ export function waitingBatches(
   });
 }
 
-export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[]; v3ReviewClient?: V3RunReviewClient }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [], v3ReviewClient }) => {
+export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient | null; studio: StudioClient | null; coverage?: StudioCoverageClient; workspaces?: string[]; v3ReviewClient?: V3RunReviewClient; pilotGrant?: PilotGrantConfig | null }> = async (app, { db, rlgym, studio, coverage = new NotConnectedCoverageClient(), workspaces = [], v3ReviewClient, pilotGrant = null }) => {
   // ── Templates → version detail: edge cases and read-only checks (spec 1.4, 2.3) ──
   app.get('/templates/:id/benchmark', { config: { access: STAFF_REVIEW }, schema: { tags: ['templates'], params: Id } }, async (req) => {
     const t = await db.template.findFirst({ where: { id: req.params.id, clientId: req.actor!.clientId } });
@@ -525,6 +527,19 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
       }
     }
     return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', row.sha256).type('application/json').send(jcs(row.body));
+  });
+
+  app.get('/integrations/anvil/exports/projects/:projectId/:exportSha256/tasks/:taskId/human-verification', {
+    config: { access: ANVIL },
+    schema: { tags: ['anvil'], params: z.object({ projectId: z.string().uuid(), exportSha256: Sha, taskId: z.string().uuid() }) },
+  }, async (req, reply) => {
+    const row = await db.benchmarkV3Export.findFirst({
+      where: { clientId: req.apiClient!.clientId, projectId: req.params.projectId, sha256: req.params.exportSha256 },
+    });
+    if (!row) throw notFound('Export not found');
+    const verification = await verifyHumanExportTask(db, row, req.params.taskId, pilotGrant);
+    return reply.header('Cache-Control', 'no-store').header('X-ADI-Content-SHA256', jcsSha256(verification))
+      .type('application/json').send(jcs(verification));
   });
 
   app.post('/integrations/rl-gym/export-receipts', {

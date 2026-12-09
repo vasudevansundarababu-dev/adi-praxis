@@ -6,7 +6,7 @@ import type { Db, Tx } from '../db';
 import { AppError } from '../lib/errors';
 import { publishedLibrary } from '../policy/library-publication';
 import { anvilReadiness } from '../routes/anvil-templates';
-import { hasVerifiedCoverageSignoff } from './coverage-signoff';
+import { hasVerifiedCoverageSignoff, signoffIdentity } from './coverage-signoff';
 import { StudioCoverageApproval } from './approved-task';
 import { projectBindingOf } from './project-review-binding';
 import { StudioTaskSubmission } from './task-draft';
@@ -64,8 +64,8 @@ async function v3ExportPins(db: Db | Tx, project: ExportProject) {
   const coverage = candidates.find((row) => hasVerifiedCoverageSignoff(row, outputBySubmission.get(row.submissionId)));
   if (!procedure || !coverage) throw notExportable('The exact bundle needs SME procedure sign-off and coverage attestation.');
   const sme_signoffs = [procedure, coverage].map((signoff) => {
-    const { id, sha256, scope, bundleSha256, signedAt } = signoff;
-    const identity = { signoff_id: id, scope, bundle_sha256: bundleSha256, signer_role: 'SME', signed_at: signedAt.toISOString() };
+    const { id, sha256, scope } = signoff;
+    const identity = signoffIdentity(signoff);
     if (jcsSha256(identity) !== sha256) throw notExportable('An SME sign-off did not match its published hash.');
     return { signoff_id: id, scope, sha256 };
   });

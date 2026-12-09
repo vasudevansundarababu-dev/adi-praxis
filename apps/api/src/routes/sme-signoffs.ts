@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
-import { hasVerifiedCoverageSignoff, submittedCoverageSubject } from '../benchmark-v3/coverage-signoff';
+import { hasVerifiedCoverageSignoff, signoffIdentity, submittedCoverageSubject } from '../benchmark-v3/coverage-signoff';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
@@ -27,16 +27,6 @@ const Read = z.object({
   project_id: z.string().uuid().optional(),
   sha256: Hash.optional(),
 }).strict();
-
-function signoffIdentity(row: Pick<BenchmarkSmeSignoff, 'id' | 'bundleSha256' | 'scope' | 'signedAt'>) {
-  return {
-    signoff_id: row.id,
-    bundle_sha256: row.bundleSha256,
-    scope: row.scope,
-    signer_role: 'SME',
-    signed_at: row.signedAt.toISOString(),
-  };
-}
 
 function checkedSignoff(row: BenchmarkSmeSignoff) {
   const response = signoffIdentity(row);

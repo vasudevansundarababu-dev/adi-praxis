@@ -100,6 +100,7 @@ import { profileRoutes } from './routes/profile';
 import { reviewRoutes } from './routes/review';
 import { candidateAuthRoutes } from './routes/candidate-auth';
 import { candidatePasswordRoutes } from './routes/candidate-password';
+import { pilotUc2OwnerPasswordRoutes, pilotUc2OwnerPasswordScope } from './routes/pilot-uc2-owner-password';
 import { candidateRoutes } from './routes/candidates';
 import { opportunityRoutes } from './routes/opportunities';
 import { reviewerRecruitmentRoutes } from './routes/reviewer-recruitment';
@@ -371,7 +372,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     reply.header('referrer-policy', 'no-referrer');
     if (deps.config.COOKIE_SECURE) reply.header('strict-transport-security', 'max-age=31536000; includeSubDomains');
     if (!req.url.startsWith('/docs')) {
-      reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
+      if (!reply.hasHeader('content-security-policy')) reply.header('content-security-policy', "default-src 'none'; frame-ancestors 'none'");
       if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'no-store');
     }
   });
@@ -562,6 +563,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         resolveClientId,
       });
       await v1.register(candidatePasswordRoutes, { db: deps.db, config: deps.config, email: deps.email ?? defaultEmail(deps.config), resolveClientId });
+      const ownerPasswordScope = pilotUc2OwnerPasswordScope(deps.config.PILOT_UC2_OWNER_PASSWORD_SCOPE, deps.config.appEnv, deps.config.API_PORT);
+      if (ownerPasswordScope) await v1.register(pilotUc2OwnerPasswordRoutes, { db: deps.db, scope: ownerPasswordScope, resolveClientId });
     },
     { prefix: '/api/v1' },
   );

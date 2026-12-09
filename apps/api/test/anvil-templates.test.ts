@@ -106,7 +106,7 @@ describe('Praxis template API for Anvil', () => {
     expect((await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${anvilKey}` } })).statusCode).toBe(404);
   });
 
-  it.each(['new destination', 'conflicting saved destination'])('proves the exact ordinary human export with %s', async (scenario) => {
+  it.each(['new destination', 'conflicting saved destination', 'owner-attributed acceptance'])('proves the exact ordinary human export with %s', async (scenario) => {
     const ownerEmail = 'admin@test.local';
     const owner = await db.user.findUniqueOrThrow({ where: { email: ownerEmail } });
     const colleague = await createUser(clientId, ['ADMIN']);
@@ -194,13 +194,11 @@ describe('Praxis template API for Anvil', () => {
     } });
     await db.taskSubmission.create({ data: { clientId, taskInstanceId: unrelated.id, version: 1, output } });
     await signBoth(unrelated.id);
-    const decide = (cookie: string) => app.inject({
+    const checklist = { procedureUnderPolicy: true, humanReviewIdentified: true, coverageSupported: true };
+    const decide = (cookie: string, expectedRevision = 4, extra: Record<string, unknown> = {}) => app.inject({
       method: 'POST', url: `/api/v1/projects/${project.id}/tasks/${task.id}/decision`,
       headers: { cookie, ...idem() },
-      payload: {
-        decision: 'APPROVE', expectedVersion: 1, expectedRevision: 4,
-        checklist: { procedureUnderPolicy: true, humanReviewIdentified: true, coverageSupported: true },
-      },
+      payload: { decision: 'APPROVE', expectedVersion: 1, expectedRevision, checklist, ...extra },
     });
     const exportProject = () => app.inject({
       method: 'POST', url: `/api/v1/projects/${project.id}/rlgym-exports`,
@@ -208,7 +206,11 @@ describe('Praxis template API for Anvil', () => {
     });
     expect((await decide(admin)).statusCode).toBe(403);
     expect((await exportProject()).statusCode).toBe(409);
-    const accepted = await decide(colleagueCookie);
+    const selfAccepted = scenario === 'owner-attributed acceptance';
+    const accepted = selfAccepted ? await app.inject({
+      method: 'POST', url: `/api/v1/review/tasks/${task.id}/decision`, headers: { cookie: admin, ...idem() },
+      payload: { decision: 'ACCEPT', expectedRevision: 4, checklist },
+    }) : await decide(colleagueCookie);
     expect(accepted.statusCode, accepted.body).toBe(200);
     // Stand-in for the project's retained package and receipt from the previous delegated review.
     const historicalReference = { previous: 'delegated review fixture' };
@@ -232,6 +234,57 @@ describe('Praxis template API for Anvil', () => {
     const exportStatus = () => app.inject({
       method: 'GET', url: `/api/v1/projects/${project.id}/rlgym-export`, headers: { cookie: admin },
     });
+    if (selfAccepted) {
+      const oldRecord = await db.approvedTaskRecord.findFirstOrThrow({ where: { clientId, taskInstanceId: task.id } });
+      expect(oldRecord.reviewerId).toBe(owner.id);
+      const oldExport = await exportProject();
+      expect(oldExport.statusCode).toBe(201);
+      const oldSha: string = oldExport.json().export_sha256;
+      const oldHumanPath = `/api/v1/integrations/anvil/exports/projects/${project.id}/${oldSha}/tasks/${task.id}/human-verification`;
+      const oldPackage = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: oldSha } } });
+      const proofRequest = (url: string) => app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${anvilKey}` } });
+      expect((await proofRequest(oldHumanPath)).statusCode).toBe(409);
+      const view = (cookie: string) => app.inject({
+        method: 'GET', url: `/api/v1/projects/${project.id}/forge-tasks/${task.id}`, headers: { cookie },
+      });
+      expect((await view(admin)).json()).toMatchObject({ canDecide: false, status: 'ACCEPTED' });
+      expect((await view(colleagueCookie)).json()).toMatchObject({
+        canDecide: true, status: 'ACCEPTED', expectedVersion: 1, expectedRevision: 5,
+      });
+      const conflicted = await createUser(clientId, ['ADMIN']);
+      const conflictedCookie = await login(app, conflicted.email);
+      await db.conflictDeclaration.create({ data: {
+        clientId, smeUserId: candidate.smeUserId, reviewerId: conflicted.id, employerDescription: 'Declared fixture conflict',
+      } });
+      expect((await view(conflictedCookie)).json()).toMatchObject({ canDecide: false, status: 'ACCEPTED' });
+      expect((await decide(conflictedCookie, 5)).statusCode).toBe(403);
+      expect((await decide(admin, 5)).statusCode).toBe(403);
+      expect((await decide(colleagueCookie, 4)).statusCode).toBe(409);
+      expect((await decide(colleagueCookie, 5, { checklist: {} })).statusCode).toBe(400);
+      expect((await decide(colleagueCookie, 5, { decision: 'REWORK', comments: [{ section: 'S1', text: 'Fixture' }] })).statusCode).toBe(409);
+      const signoffsBefore = await db.benchmarkSmeSignoff.findMany({ where: { taskId: task.id }, orderBy: { id: 'asc' } });
+      const projectBeforeReview = await db.project.findUniqueOrThrow({ where: { id: project.id } });
+      const reviewed = await decide(colleagueCookie, 5);
+      expect(reviewed.statusCode, reviewed.body).toBe(200);
+      expect(await db.project.findUniqueOrThrow({ where: { id: project.id } })).toEqual(projectBeforeReview);
+      expect(await db.outboxEvent.count({ where: { aggregateId: task.id, name: 'task.accepted' } })).toBe(1);
+      const successor = await db.approvedTaskRecord.findFirstOrThrow({ where: { supersedesId: oldRecord.id } });
+      expect(successor).toMatchObject({ output: oldRecord.output, candidateId: oldRecord.candidateId, reviewerId: colleague.id, authorTaskIndex: oldRecord.authorTaskIndex });
+      expect(await db.approvedTaskRecord.findUniqueOrThrow({ where: { id: oldRecord.id } })).toEqual(oldRecord);
+      expect(await db.taskSubmission.findMany({ where: { taskInstanceId: task.id } })).toEqual([submission]);
+      expect(await db.benchmarkSmeSignoff.findMany({ where: { taskId: task.id }, orderBy: { id: 'asc' } })).toEqual(signoffsBefore);
+      expect((await view(colleagueCookie)).json()).toMatchObject({ canDecide: false, status: 'ACCEPTED' });
+      expect((await decide(colleagueCookie, 6)).statusCode).toBe(409);
+      const staged = await exportProject();
+      expect(staged.statusCode).toBe(201);
+      expect(staged.json().export_sha256).not.toBe(oldSha);
+      const newHuman = await proofRequest(oldHumanPath.replace(oldSha, staged.json().export_sha256));
+      expect(newHuman.statusCode, newHuman.body).toBe(200);
+      expect(newHuman.json()).toMatchObject({ approved_record_id: successor.id, submission_id: submission.id, submission_version: 1 });
+      expect(await db.benchmarkV3Export.findUniqueOrThrow({ where: { id: oldPackage.id } })).toEqual(oldPackage);
+      expect((await proofRequest(oldHumanPath)).statusCode).toBe(409);
+      return;
+    }
     const ready = await exportStatus();
     expect(ready.statusCode).toBe(200);
     const humanGymId = 'prj_19549995213a59c5a506681ef5128fb6'; // Python uuid5 with the same namespace and immutable submission name.

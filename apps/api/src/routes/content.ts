@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db } from '../db';
 import { AppError, notFound } from '../lib/errors';
+import { publishedLibrary } from '../policy/library-publication';
 import { projectIdFromRlGym, rlgymProjectId } from '../anvil/project-ids';
 import { envelope, type ContentEnvelope, type ContentType } from '../content/envelopes';
 
@@ -24,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const contentRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
   const libraryEnvelopes = async (clientId: string, projectId: string): Promise<ContentEnvelope[]> => {
-    const rows = await db.policyLibraryExport.findMany({ where: { clientId, projectId }, orderBy: { revision: 'asc' } });
+    const rows = await db.policyLibraryExport.findMany({ where: { ...publishedLibrary, clientId, projectId }, orderBy: { revision: 'asc' } });
     const roles = new Map((await db.user.findMany({ where: { id: { in: rows.map((r) => r.createdById) } }, select: { id: true, roles: true } })).map((u) => [u.id, u.roles]));
     // The publisher's role when they published (D-153); a revision published before it was recorded reads it now.
     return rows.map((r) => envelope('library_revision', `project-${projectId}.library`, r.revision, JSON.parse(r.bytes) as Record<string, unknown>, r.createdAt, { state: 'approved', by_role: r.publishedRole ? r.publishedRole.toLowerCase() : roles.get(r.createdById)?.includes('ADMIN') ? 'admin' : 'pm', at: r.createdAt.toISOString() }));
@@ -80,7 +81,7 @@ export const contentRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db
     const issued = await db.contentEnvelope.findFirst({ where: { clientId, sha256: sha }, orderBy: { createdAt: 'asc' }, select: { envelope: true } });
     if (issued) found = issued.envelope as unknown as ContentEnvelope;
     if (!found) {
-      const lib = await db.policyLibraryExport.findFirst({ where: { clientId, bytesSha256: sha }, orderBy: { createdAt: 'asc' }, select: { projectId: true } });
+      const lib = await db.policyLibraryExport.findFirst({ where: { ...publishedLibrary, clientId, bytesSha256: sha }, orderBy: { createdAt: 'asc' }, select: { projectId: true } });
       if (lib) found = (await libraryEnvelopes(clientId, lib.projectId)).find((e) => e.sha256 === sha);
     }
     if (!found) {

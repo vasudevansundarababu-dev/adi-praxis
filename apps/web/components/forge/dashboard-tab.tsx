@@ -1,5 +1,6 @@
 import type { DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto } from '@praxis/shared';
 import Link from 'next/link';
+import { ShortHash } from '@/components/hash';
 import type { SearchParams } from '@/components/pager';
 import type { ExportState } from '@/components/projects/export-panel';
 import { projectDetailRows } from '@/components/projects/summary';
@@ -9,11 +10,43 @@ import { CoverageTable } from './coverage-table';
 export interface DashboardNumbers {
   reworkRate: number;
   tpt: { targetMinutes: number | null; averageActiveMinutes: number | null };
+  byStatus?: Record<string, number>;
+  benchmark?: {
+    authored: number;
+    approved: number;
+    coverageApproved: number;
+    exported: number;
+    awaiting: string | null;
+    openSpot: number;
+    agreement: { matched: number; compared: number; rate: number | null };
+    lastReceipt: { id: string; exportSha256: string; sha256: string; state: string } | null;
+  };
 }
 
 export interface RuleSetSummary {
   version: number;
   ruleCount: number;
+}
+
+function StudioProgress({ progress }: { progress: NonNullable<DashboardNumbers['benchmark']> }) {
+  const numbers = [['Authored', progress.authored], ['Approved', progress.approved], ['Coverage approved', progress.coverageApproved], ['Exported', progress.exported]] as const;
+  return (
+    <section className="card mb-4 space-y-3 p-4" aria-labelledby="studio-progress">
+      <h2 id="studio-progress" className="text-lg font-semibold">Benchmark progress</h2>
+      <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+        {numbers.map(([label, count]) => <div key={label}><dt>{label}</dt><dd className="text-xl font-semibold">{count}</dd></div>)}
+      </dl>
+      <p className="text-sm">
+        Spot review agreement {progress.agreement.rate == null ? 'pending' : `${Math.round(progress.agreement.rate * 100)}% (${progress.agreement.matched}/${progress.agreement.compared})`}
+      </p>
+      <p className="text-sm">
+        Last RL Gym receipt {progress.lastReceipt
+          ? <>{progress.lastReceipt.state} · <ShortHash value={progress.lastReceipt.sha256} label="receipt SHA-256" /></>
+          : 'pending'}
+      </p>
+      {progress.awaiting && <p className="text-sm text-fg-muted">{progress.awaiting}</p>}
+    </section>
+  );
 }
 
 /** MVP1 Dashboard tab: summary cards, the Next step banner, coverage by the template's selector and the project details. */
@@ -83,6 +116,7 @@ export function ForgeDashboardTab({
 
   return (
     <section aria-label="Dashboard">
+      {dashboard?.benchmark && <StudioProgress progress={dashboard.benchmark} />}
       <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map(([k, v, sub]) => (
           <div key={k} className="card px-4 py-4" data-card={k}>

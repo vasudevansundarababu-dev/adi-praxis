@@ -44,11 +44,12 @@ export async function accountEmails(db: Db | Tx, smeUserId: string): Promise<str
 }
 
 /** A fresh one-time link token. Only its sha256 is stored. */
-export async function createPasswordToken(tx: Tx, args: { clientId: string; smeUserId: string; purpose: PasswordPurpose }) {
+export async function createPasswordToken(tx: Tx, args: { clientId: string; smeUserId: string; purpose: PasswordPurpose; expiresAt?: Date }) {
   const token = newToken();
   const hours = args.purpose === 'set' ? SET_PASSWORD_LINK_HOURS : RESET_PASSWORD_LINK_HOURS;
+  const expiresAt = new Date(Math.min(Date.now() + hours * 3600_000, args.expiresAt?.getTime() ?? Infinity));
   const row = await tx.candidatePasswordToken.create({
-    data: { clientId: args.clientId, smeUserId: args.smeUserId, tokenHash: sha256(token), purpose: args.purpose, expiresAt: new Date(Date.now() + hours * 3600_000) },
+    data: { clientId: args.clientId, smeUserId: args.smeUserId, tokenHash: sha256(token), purpose: args.purpose, expiresAt },
   });
   return { token, row };
 }

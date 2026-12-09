@@ -91,10 +91,12 @@ test('every blocker is fixed on the one-rule screen (the system fills in first),
   // A missing quote is not a blocker any more (the expert's approval backs it).
   await expect(fixes.locator('[data-inline-fix="quote-add"], [data-inline-fix="exceptions"]')).toHaveCount(0);
 
-  const step = async (name: string, act: () => Promise<void>) => {
+  const step = async (kind: string, field: string, act: () => Promise<void>) => {
     const put = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes('/policy/rules/'));
     await act();
-    expect((await put).status(), name).toBe(200);
+    expect((await put).status(), field).toBe(200);
+    // The waiting text may not have rendered yet when the HTTP response arrives.
+    await expect(fixes.locator(`[data-inline-fix="${kind}"][data-quick-fix="${field}"]`)).toHaveCount(0, { timeout: 30_000 });
     await expect(fixes.getByText('Saving… the next fix opens in a moment.')).toHaveCount(0, { timeout: 30_000 });
   };
   const url0 = new URL(page.url()).pathname;
@@ -105,20 +107,20 @@ test('every blocker is fixed on the one-rule screen (the system fills in first),
     const kind = (await item.getAttribute('data-inline-fix'))!;
     const field = (await item.getAttribute('data-quick-fix'))!;
     done.push(kind === 'library' ? field : kind);
-    if (kind === 'quote-fix') await step(kind, () => item.getByRole('button', { name: 'Remove this quote' }).click());
-    else if (kind === 'type') await step(kind, () => item.getByRole('button', { name: 'Obligation (must)' }).click());
-    else if (kind === 'applies') await step(kind, () => item.getByRole('button', { name: 'It applies everywhere' }).click());
-    else if (kind === 'condition') await step(kind, () => item.getByRole('button', { name: 'It always applies' }).click());
+    if (kind === 'quote-fix') await step(kind, field, () => item.getByRole('button', { name: 'Remove this quote' }).click());
+    else if (kind === 'type') await step(kind, field, () => item.getByRole('button', { name: 'Obligation (must)' }).click());
+    else if (kind === 'applies') await step(kind, field, () => item.getByRole('button', { name: 'It applies everywhere' }).click());
+    else if (kind === 'condition') await step(kind, field, () => item.getByRole('button', { name: 'It always applies' }).click());
     else if (kind === 'date') {
       await item.getByLabel('In force from').fill('2026-01-01');
-      await step(kind, () => item.getByRole('button', { name: 'Save' }).click());
+      await step(kind, field, () => item.getByRole('button', { name: 'Save' }).click());
     } else if (kind === 'jurisdiction') {
       await item.getByLabel('Jurisdiction').fill('US');
-      await step(kind, () => item.getByRole('button', { name: 'Save' }).click());
+      await step(kind, field, () => item.getByRole('button', { name: 'Save' }).click());
     } else if (kind === 'library') {
       const value = { kind: 'policy', issuer: 'bank', subject: 'party', process: 'account_opening' }[field]!;
       await item.getByRole('combobox').selectOption(value);
-      await step(field, () => item.getByRole('button', { name: 'Save' }).click());
+      await step(kind, field, () => item.getByRole('button', { name: 'Save' }).click());
     } else throw new Error(`No control for ${kind}`);
   }
   for (const k of ['quote-fix', 'type', 'date', 'kind', 'issuer', 'jurisdiction', 'subject']) expect(done, k).toContain(k);

@@ -1,3 +1,9 @@
+import { StudioValidationReceipt } from '../benchmark-v3/task-draft';
+import { freezeStudioCoverage, studioApprovalSubmission } from '../benchmark-v3/approved-task';
+import { prepareHumanSuccessorExport } from '../benchmark-v3/project-export';
+import { appendRecord, baseOf, recordContent, recordHash } from '../dataset/approved-records';
+import { jcsSha256 } from '../anvil/jcs';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { followUpsOf, provenanceSummary, stepToolWarnings, toolOptionLabel } from '@praxis/shared';
 import { jointTemplateSpec } from '../anvil/joint-template';
 import { formV2Of } from '../projects/setup';
@@ -14,7 +20,7 @@ import { hasQuotas } from '../tasks/definitions';
 import { sendBackApproved } from '../tasks/send-back';
 import { correctApproved } from '../tasks/admin-correction';
 import { profileFor } from '../tasks/profile-output';
-import { checklistFor, decideOneStep } from '../tasks/review-service';
+import { CHECKLIST_V3, checklistFor, decideOneStep } from '../tasks/review-service';
 import { assertCurrent, contentHash, decideStageFor, lock, passInForce, reviewerNames, TASK_INCLUDE, type StageTask } from '../tasks/stage-review';
 import type { StoredChecks } from '../tasks/submission';
 import { caseSelectorOf, EXPERT_TASK_TYPES, templateRef } from '../tasks/task-service';
@@ -181,6 +187,98 @@ export function procedureView(template: Parameters<typeof jointTemplateSpec>[0],
   };
 }
 
+/** Recover an owner-attributed UC1 acceptance without changing the submitted task or its signatures. */
+async function ownerAttributedUc1Acceptance(tx: Db | Tx, task: StageTask) {
+  const author = task.assignedTo?.smeUser;
+  const submitted = task.submissions.at(-1);
+  if (task.status !== 'ACCEPTED' || task.taskType !== 'AUTHORING' || task.project.reviewRoute !== 'SME_PM' ||
+    !isStudioTemplateV3(task.project.template) || task.project.testOnly || !author?.contactEmail || !submitted) return null;
+  const [release, delegatedHistory, record] = await Promise.all([
+    tx.studioTemplateRelease.findFirst({
+      where: { templateId: task.project.templateId, clientId: task.clientId, templateKey: 'aml-uc1' },
+    }),
+    tx.benchmarkDelegatedReviewReference.findFirst({ where: { clientId: task.clientId, projectId: task.projectId } }),
+    tx.approvedTaskRecord.findFirst({
+      where: { clientId: task.clientId, projectId: task.projectId, templateId: task.project.templateId, taskInstanceId: task.id },
+      orderBy: { seq: 'desc' },
+    }),
+  ]);
+  if (!release || !delegatedHistory || delegatedHistory.bundleSha256 !== release.bundleSha256 ||
+    !record || record.candidateId !== task.assignedToId || record.reviewerId !== task.reviewerId) return null;
+  const [recordedReviewer, recordedDecision] = await Promise.all([
+    tx.user.findFirst({ where: { id: record.reviewerId, clientId: task.clientId }, select: { email: true } }),
+    tx.auditEvent.findFirst({
+      where: {
+        clientId: task.clientId, actorType: 'USER', actorId: record.reviewerId,
+        entityType: 'TaskInstance', entityId: task.id, action: 'task.accepted',
+        AND: [
+          { after: { path: ['recordId'], equals: record.id } },
+          { after: { path: ['version'], equals: submitted.version } },
+        ],
+      },
+    }),
+  ]);
+  if (!recordedReviewer || normEmail(recordedReviewer.email) !== normEmail(author.contactEmail) || !recordedDecision) return null;
+  return { record, release };
+}
+
+async function recordIndependentUc1Approval(tx: Tx, actor: Actor, task: StageTask, body: ForgeDecisionRequest, audit: Audit) {
+  const prior = await ownerAttributedUc1Acceptance(tx, task);
+  if (!prior) throw new AppError(409, 'NOT_AWAITING_REVIEW', 'This task is accepted and does not need an independent replacement approval.');
+  if (body.decision !== 'APPROVE') throw new AppError(409, 'INDEPENDENT_APPROVAL_ONLY', 'Use Approve to record the independent review of this signed submission.');
+  if (CHECKLIST_V3.some(({ key }) => body.checklist?.[key] !== true)) {
+    throw new AppError(400, 'CHECKLIST_INCOMPLETE', 'Every checklist item must hold to approve.');
+  }
+  const duplicate = flaggedDuplicate(task);
+  if (duplicate && body.duplicateDecision !== 'ACCEPT_AS_DISTINCT') {
+    throw new AppError(400, 'DUPLICATE_DECISION_REQUIRED', 'Confirm that the flagged task is distinct before approving.');
+  }
+  const { latest } = await studioApprovalSubmission(tx, task);
+  if (task.revision !== body.expectedRevision || latest.version !== body.expectedVersion) {
+    throw new AppError(409, 'STALE_REVISION', 'The task or its submitted version changed. Reload before approving.');
+  }
+  const priorBase = baseOf(prior.record);
+  if (jcsSha256(prior.record.output) !== jcsSha256(latest.output) ||
+    recordHash(recordContent(priorBase), prior.record.prevHash) !== prior.record.contentHash) {
+    throw new AppError(409, 'INDEPENDENT_APPROVAL_SOURCE_MISMATCH', 'The prior approved record did not match the exact immutable submission.');
+  }
+
+  const project = { ...task.project, template: { ...task.project.template, studioRelease: prior.release } };
+  const prepared = await prepareHumanSuccessorExport(tx, project, [prior.record]);
+  const [exportedTask] = prepared.body.tasks;
+  const decidedAt = new Date();
+  const submittedContentHash = contentHash(latest.output);
+  const review = await tx.taskReview.create({
+    data: {
+      clientId: task.clientId, taskInstanceId: task.id, reviewerId: actor.userId, decision: 'ACCEPT',
+      submissionVersion: latest.version, contentHash: submittedContentHash, checklist: body.checklist ?? {},
+      comments: body.comments, notes: body.notes ?? null,
+      duplicateDecision: duplicate ? 'ACCEPT_AS_DISTINCT' : null,
+    },
+  });
+  const successor = await appendRecord(tx, {
+    ...priorBase, supersedesId: prior.record.id, reviewerId: actor.userId, reviewDecisionAt: decidedAt,
+    reviewNotes: body.notes ?? null, duplicateDecision: review.duplicateDecision,
+  });
+  await freezeStudioCoverage(tx, successor, latest);
+  const coverage = await tx.benchmarkCoverageApproval.findUniqueOrThrow({ where: { recordId: successor.id } });
+  if (coverage.sha256 !== exportedTask?.coverage_approval_sha256) {
+    throw new AppError(409, 'INDEPENDENT_APPROVAL_SOURCE_MISMATCH', 'The verified coverage or dataset changed after the previous approval.');
+  }
+  await tx.taskInstance.update({
+    where: { id: task.id }, data: { reviewerId: actor.userId, reviewNotes: body.notes ?? null, revision: { increment: 1 } },
+  });
+  await audit({
+    action: 'task.accepted', entityType: 'TaskInstance', entityId: task.id,
+    before: { status: 'ACCEPTED', recordId: prior.record.id },
+    after: {
+      status: 'ACCEPTED', via: 'tasks_tab', independentReview: true, recordId: successor.id, previousRecordId: prior.record.id,
+      reviewId: review.id, version: latest.version, submissionId: latest.id, contentHash: submittedContentHash,
+    },
+  });
+  return { status: 'ACCEPTED' as const, recordId: successor.id };
+}
+
 export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string, taskId: string) {
   const t = await consoleTask(tx, actor, projectId, taskId);
   const author = t.assignedTo?.smeUser ?? null;
@@ -188,8 +286,16 @@ export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string
   const latest = t.submissions.at(-1) ?? null;
   const inForce = passInForce(t);
   const checks = t.checks as StoredChecks | null;
+  const studioV3 = isStudioTemplateV3(t.project.template);
+  const snapshot = studioV3 && latest?.policySnapshotId ? await tx.taskPolicySnapshot.findFirst({
+    where: { id: latest.policySnapshotId, clientId: t.clientId, taskInstanceId: t.id },
+    select: { version: true, digest: true },
+  }) : null;
+  const blocked = await ownOrConflicted(tx, actor, author);
+  const canReplaceApproval = !blocked && t.status === 'ACCEPTED' && Boolean(await ownerAttributedUc1Acceptance(tx, t));
   return {
     taskId: t.id,
+    ...(studioV3 ? { studioV3, policySnapshot: snapshot, studioReceipt: StudioValidationReceipt.safeParse(latest?.checks).data ?? null } : {}),
     label: taskLabel(t),
     slotLabel: slotLabel(t),
     status: t.status,
@@ -203,27 +309,29 @@ export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string
     input: t.input,
     output: shownOutput(t),
     outputVersion: t.status === 'CREATED' || t.status === 'ASSIGNED' || t.status === 'IN_PROGRESS' ? null : (latest?.version ?? null),
-    versions: t.submissions.map((v) => ({ version: v.version, submittedAt: v.submittedAt.toISOString() })),
+    versions: t.submissions.map((v) => ({
+      version: v.version, submittedAt: v.submittedAt.toISOString(), ...(studioV3 ? { sha256: jcsSha256(v.output) } : {}),
+    })),
     coverageTags: t.coverageTags,
     checks: checks?.results ?? [],
-    procedure: procedureView(t.project.template, shownOutput(t)),
+    procedure: studioV3 ? null : procedureView(t.project.template, shownOutput(t)),
     flags: t.flags ?? [],
     reviews: await reviewHistory(tx, t),
     date: lastChange(t, t.reviews.map((r) => r.createdAt)),
-    ...turn(t, await ownOrConflicted(tx, actor, author)),
-    // PM/Admin: an approved task can be sent back to its author for a new revision (never by its author).
-    canSendBack: t.status === 'ACCEPTED' && !(await ownOrConflicted(tx, actor, author)),
-    // Owner, 24 Nov 2026: a PM or Admin can correct a small mistake in an approved task themselves (record kept).
-    canCorrect: t.status === 'ACCEPTED' && t.taskType === 'AUTHORING' && !(await ownOrConflicted(tx, actor, author)),
+    ...turn(t, blocked),
+    ...(canReplaceApproval ? { canDecide: true } : {}),
+    // Keep the original submission when an independent reviewer is recording the replacement.
+    canSendBack: t.status === 'ACCEPTED' && !blocked && !canReplaceApproval,
+    canCorrect: !studioV3 && t.status === 'ACCEPTED' && t.taskType === 'AUTHORING' && !blocked,
     expertPass: inForce ? { version: inForce.submissionVersion, at: inForce.createdAt.toISOString() } : null,
     expectedVersion: latest?.version ?? null,
     expectedRevision: t.revision,
     // The decision box's extra inputs: the checklist on the Author -> PM/Admin route (the task's form's, D-166), duplicate
     // and open-slot confirmations.
-    checklist: checklistFor(!!(await formV2Of(tx, t.project.template))),
+    checklist: studioV3 ? CHECKLIST_V3 : checklistFor(!!(await formV2Of(tx, t.project.template))),
     checklistRequired: t.project.reviewRoute !== 'SME_EXPERT_PM',
     flaggedDuplicate: flaggedDuplicate(t),
-    confirmCoverage: (t.slot?.isOpen ?? false) && hasQuotas(t.project.template) && t.project.reviewRoute !== 'SME_EXPERT_PM',
+    confirmCoverage: !studioV3 && (t.slot?.isOpen ?? false) && hasQuotas(t.project.template) && t.project.reviewRoute !== 'SME_EXPERT_PM',
   };
 }
 
@@ -233,6 +341,7 @@ export async function forgeDecide(tx: Tx, actor: Actor, projectId: string, taskI
   await lock(tx, taskId);
   const t = await consoleTask(tx, actor, projectId, taskId);
   if (await ownOrConflicted(tx, actor, t.assignedTo?.smeUser)) throw forbidden('You cannot decide on this task: you wrote it, or you declared a conflict with its author.');
+  if (t.status === 'ACCEPTED') return recordIndependentUc1Approval(tx, actor, t, body, audit);
   const me = { id: actor.userId, kind: 'USER' as const };
   const auditExtra = { via: 'tasks_tab' };
   const common = { comments: body.comments, notes: body.notes, rejectReason: body.rejectReason, duplicateDecision: body.duplicateDecision, confirmedCoverage: body.confirmedCoverage };
@@ -244,7 +353,7 @@ export async function forgeDecide(tx: Tx, actor: Actor, projectId: string, taskI
 
   const v = assertCurrent(t, body, { staged: false });
   if (body.decision === 'APPROVE') {
-    const list = checklistFor(!!(await formV2Of(tx, t.project.template)));
+    const list = isStudioTemplateV3(t.project.template) ? CHECKLIST_V3 : checklistFor(!!(await formV2Of(tx, t.project.template)));
     const missing = list.filter((c) => body.checklist?.[c.key] !== true).map((c) => c.key);
     if (missing.length) throw new AppError(400, 'CHECKLIST_INCOMPLETE', 'Every checklist item must hold to approve.', { missing });
   }
@@ -275,6 +384,7 @@ export async function forgeCorrect(tx: Tx, actor: Actor, projectId: string, task
   await requireNewFlow(tx, actor.clientId);
   await lock(tx, taskId);
   const t = await consoleTask(tx, actor, projectId, taskId);
+  if (isStudioTemplateV3(t.project.template)) throw new AppError(409, 'STUDIO_SME_RESUBMIT_REQUIRED', 'Return this task to its SME for a new Studio-validated revision.');
   if (await ownOrConflicted(tx, actor, t.assignedTo?.smeUser)) throw forbidden('You cannot correct this task: you wrote it, or you declared a conflict with its author.');
   return correctApproved(tx, t, actor.userId, body, audit);
 }
@@ -333,6 +443,7 @@ export async function reviewerTaskView(db: Db, actor: CandidateActor, taskId: st
   const t = await reviewerTask(db, actor, taskId);
   const latest = t.submissions.at(-1) ?? null;
   const checks = t.checks as StoredChecks | null;
+  const studioV3 = isStudioTemplateV3(t.project.template);
   const history = await reviewHistory(db, t);
   const mine = history.filter((r) => r.byId === actor.smeUserId);
   return {
@@ -360,7 +471,7 @@ export async function reviewerTaskView(db: Db, actor: CandidateActor, taskId: st
     expectedVersion: latest?.version ?? null,
     expectedRevision: t.revision,
     flaggedDuplicate: flaggedDuplicate(t),
-    confirmCoverage: (t.slot?.isOpen ?? false) && hasQuotas(t.project.template),
+    confirmCoverage: !studioV3 && (t.slot?.isOpen ?? false) && hasQuotas(t.project.template),
     // Owner decision 1 (15 Nov 2026): which fields came from a suggestion, and the author's section confirmations.
     provenance: provenanceFor(t, latest?.output ?? null),
   };

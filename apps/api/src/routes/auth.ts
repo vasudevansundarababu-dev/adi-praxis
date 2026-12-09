@@ -58,7 +58,7 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
 
   app.get(
     '/auth/me',
-    { config: { access: 'authenticated', allowTemporaryPassword: true }, schema: { tags: ['auth'], response: { 200: z.object({ user: InternalUserDto }) } } },
+    { config: { access: 'authenticated', allowTemporaryPassword: true, delegatedPilot: 'GET /auth/me' }, schema: { tags: ['auth'], response: { 200: z.object({ user: InternalUserDto }) } } },
     async (req) => {
       const user = await db.user.findUnique({ where: { id: req.actor!.userId } });
       if (!user) throw unauthorized();

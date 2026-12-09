@@ -13,7 +13,7 @@ import { delegatedApprovalProof } from '../auth/delegated-pilot';
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
 import { delegatedReviewForProject, delegatedReviewScope, requireDelegatedExportActive, verifiedDelegatedReview, verifiedTargetPolicy } from '../benchmark-v3/delegated-review-reference';
 import { projectBindingOf } from '../benchmark-v3/project-review-binding';
-import { prepareV3ProjectExport } from '../benchmark-v3/project-export';
+import { prepareHumanSuccessorExport, prepareV3ProjectExport } from '../benchmark-v3/project-export';
 import { verifyHumanExportTask } from '../benchmark-v3/human-export-verification';
 import type { PilotGrantConfig } from '../auth/delegated-pilot';
 import { isV3RunReviewFixture, prepareFixtureRunReview, recordFixtureRunReview, type V3RunReviewClient } from '../benchmark-v3/run-review';
@@ -587,9 +587,11 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     return reply;
   });
 
-  async function v3ExportStatus(clientId: string, projectId: string) {
+  const exportTargetMismatch = () => new AppError(409, 'EXPORT_TARGET_MISMATCH', 'This saved export is pinned to a different RL Gym project.');
+
+  async function v3ExportStatus(clientId: string, projectId: string, scope: Prisma.BenchmarkV3ExportWhereInput = {}) {
     return db.benchmarkV3Export.findFirst({
-      where: { clientId, projectId },
+      where: { ...scope, clientId, projectId },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }] } },
     });
@@ -600,14 +602,29 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     const p = await loadProject(db, req.params.id, actor);
     if (req.pilotGrant) await validateDelegatedPilotProject(db, req.pilotGrant.config, actor, p);
     if (p.template.studioRelease) {
-      const current = await v3ExportStatus(p.clientId, p.id);
-      const delegated = await db.benchmarkDelegatedReviewReference.findFirst({
-        where: { clientId: p.clientId, projectId: p.id }, select: { id: true },
-      });
+      const [delegated, records] = await Promise.all([
+        db.benchmarkDelegatedReviewReference.findFirst({ where: { clientId: p.clientId, projectId: p.id }, select: { id: true } }),
+        req.pilotGrant ? [] : currentRecords(db, p.clientId, p.id),
+      ]);
+      const humanSuccessor = delegated && records.length > 0;
+      let current = humanSuccessor ? null : await v3ExportStatus(p.clientId, p.id, delegated
+        ? { body: { path: ['schema_version'], equals: 'adi.forge.delegated-project-export.v1' } }
+        : undefined);
       let reason: string | null = null;
       let provenance;
+      let gymProjectId = current?.gymProjectId ?? rlgymProjectId(p.id);
       try {
-        if (delegated) {
+        const workspace = rlgym ? rlgym.workspaceFor(await projectWorkspace(db, p.id)) : null;
+        if (humanSuccessor) {
+          const prepared = await prepareHumanSuccessorExport(db, p, records);
+          gymProjectId = prepared.gymProjectId;
+          if (workspace) {
+            const sha256 = jcsSha256({ ...prepared.body, workspace });
+            const saved = await v3ExportStatus(p.clientId, p.id, { sha256 });
+            if (saved && saved.gymProjectId !== gymProjectId) throw exportTargetMismatch();
+            current = saved;
+          }
+        } else if (delegated) {
           const { row, scope, proof } = await delegatedReviewForProject(db, studio, p.clientId, p.id);
           const review = await verifiedDelegatedReview(db, row, scope, proof);
           provenance = review.body.evidence.approval_provenance;
@@ -615,9 +632,9 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
           await verifiedTargetPolicy(db, scope, review);
           if (!req.pilotGrant) reason = 'The scoped automation account prepares this project’s RL Gym export.';
         } else {
-          await prepareV3ProjectExport(db, p, await currentRecords(db, p.clientId, p.id));
+          await prepareV3ProjectExport(db, p, records);
         }
-        if (rlgym && !workspaces.includes(rlgym.workspaceFor(await projectWorkspace(db, p.id)))) {
+        if (workspace && !workspaces.includes(workspace)) {
           reason = 'Choose a permitted RL Gym workspace on the Benchmark tab.';
         }
       } catch (error) {
@@ -626,7 +643,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
       }
       const receipt = current?.receipts[0];
       return {
-        connected: !!rlgym, rlgymProjectId: rlgymProjectId(p.id), canExport: !reason && !!rlgym,
+        connected: !!rlgym, rlgymProjectId: gymProjectId, canExport: !reason && !!rlgym,
         reason: reason ?? (rlgym ? null : 'RL Gym is not connected.'), exported: receipt ? ['imported', 'superseding', 'unchanged'].includes(receipt.state) : false,
         rlgymTemplate: null, tasks: [], runs: [], studioV3: true,
         ...(provenance ? { approval_provenance: provenance, independent_sme_review: 'pending' } : {}),
@@ -702,7 +719,15 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${req.params.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
         const project = await loadProject(tx, req.params.id, actor);
-        const compiled = await prepareV3ProjectExport(tx, project, await currentRecords(tx, actor.clientId, project.id));
+        const [records, delegated] = await Promise.all([
+          currentRecords(tx, actor.clientId, project.id),
+          tx.benchmarkDelegatedReviewReference.findFirst({
+            where: { clientId: actor.clientId, projectId: project.id }, select: { id: true },
+          }),
+        ]);
+        const { body: compiled, gymProjectId } = delegated
+          ? await prepareHumanSuccessorExport(tx, project, records)
+          : { body: await prepareV3ProjectExport(tx, project, records), gymProjectId: rlgymProjectId(project.id) };
         if (!rlgym) throw new AppError(503, 'RLGYM_NOT_CONNECTED', 'RL Gym export receipt integration is unavailable.');
         const workspace = rlgym.workspaceFor(await projectWorkspace(tx, project.id));
         if (!workspaces.includes(workspace)) throw new AppError(409, 'WORKSPACE_NOT_ALLOWED', 'Choose a permitted RL Gym workspace on the Benchmark tab.');
@@ -711,8 +736,9 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         const prior = await tx.benchmarkV3Export.findUnique({
           where: { clientId_sha256: { clientId: actor.clientId, sha256 } }, include: { receipts: { take: 1, orderBy: { createdAt: 'desc' } } },
         });
+        if (prior && prior.gymProjectId !== gymProjectId) throw exportTargetMismatch();
         const row = prior ?? await tx.benchmarkV3Export.create({
-          data: { clientId: actor.clientId, projectId: project.id, gymProjectId: rlgymProjectId(project.id), workspace, sha256, body, requestedById: actor.userId },
+          data: { clientId: actor.clientId, projectId: project.id, gymProjectId, workspace, sha256, body, requestedById: actor.userId },
         });
         await audit({
           entityType: 'BenchmarkV3Export', entityId: row.id, action: prior ? 'benchmark.v3_export_reused' : 'benchmark.v3_export_ready',

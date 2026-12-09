@@ -5,6 +5,7 @@ import { GOLDEN_KYC_EXAMPLE, KYC_ACCOUNT_OPENING_PROFILE, KYC_V2_TOOLS } from '@
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { ProjectValueImport } from '../src/benchmark-v3/project-values';
+import { prepareHumanSuccessorExport } from '../src/benchmark-v3/project-export';
 import { jcs, jcsSha256 } from '../src/anvil/jcs';
 import { CANDIDATE_SESSION_COOKIE, createCandidateSession } from '../src/auth/sessions';
 import { sha256 } from '../src/lib/crypto';
@@ -54,6 +55,7 @@ describe('Praxis template API for Anvil', () => {
   let anvilKey: string;
   const studio = new Map<string, object>();
   const studioReads: string[] = [];
+  const gymReceipts = new Map<string, string>();
 
   beforeAll(async () => {
     app = await buildApp({
@@ -64,6 +66,13 @@ describe('Praxis template API for Anvil', () => {
       db, pingRedis: async () => true, selectionGate: stubSelectionGate,
       outboundFetch: async (url, init) => {
         expect(init.method).toBe('GET');
+        if (new URL(url).port === '8072') {
+          expect(init.headers.Authorization).toBe('Bearer test-receipt-service');
+          const bytes = gymReceipts.get(new URL(url).pathname);
+          return bytes
+            ? { status: 200, text: async () => bytes, headers: new Headers({ 'X-ADI-Content-SHA256': sha256(bytes) }) }
+            : { status: 404, text: async () => '' };
+        }
         expect(init.headers.Authorization).toBe('Bearer studio-test-read');
         studioReads.push(url);
         const content = studio.get(new URL(url).pathname);
@@ -74,6 +83,7 @@ describe('Praxis template API for Anvil', () => {
   beforeEach(async () => {
     await resetDb();
     studio.clear();
+    gymReceipts.clear();
     studioReads.length = 0;
     const { client } = await seed(db, { SEED_ADMIN_EMAIL: 'admin@test.local', SEED_ADMIN_PASSWORD: 'admin-password-123', TASKFLOW_PATH: '/none' });
     clientId = client.id;
@@ -96,7 +106,7 @@ describe('Praxis template API for Anvil', () => {
     expect((await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${anvilKey}` } })).statusCode).toBe(404);
   });
 
-  it('proves the exact ordinary human export from native sign-offs and independent acceptance', async () => {
+  it.each(['new destination', 'conflicting saved destination'])('proves the exact ordinary human export with %s', async (scenario) => {
     const ownerEmail = 'admin@test.local';
     const owner = await db.user.findUniqueOrThrow({ where: { email: ownerEmail } });
     const colleague = await createUser(clientId, ['ADMIN']);
@@ -115,7 +125,7 @@ describe('Praxis template API for Anvil', () => {
       },
     } });
     const project = await db.project.create({ data: {
-      clientId, templateId: template.id, templateVersion: 3, ownerId: owner.id, name: 'Human export QA', status: 'ACTIVE',
+      id: '44444444-4444-4444-8444-444444444444', clientId, templateId: template.id, templateVersion: 3, ownerId: owner.id, name: 'Human export QA', status: 'ACTIVE',
     } });
     await db.studioTemplateRelease.create({ data: {
       clientId, templateId: template.id, studioTemplateVersionId: randomUUID(), templateKey: 'aml-uc1',
@@ -163,17 +173,27 @@ describe('Praxis template API for Anvil', () => {
       assignedToId: candidate.id, submittedAt: new Date(), revision: 4,
     } });
     const submission = await db.taskSubmission.create({ data: {
-      clientId, taskInstanceId: task.id, version: 1, output,
+      id: '55555555-5555-4555-8555-555555555555', clientId, taskInstanceId: task.id, version: 1, output,
       checks: { bundle_sha256: bundleHash, rows_sha256: jcsSha256(authored.procedure_rows), receipt_sha256: '2'.repeat(64) },
     } });
-    for (const scope of ['procedure', 'coverage_attestation']) {
-      const signed = await app.inject({
-        method: 'POST', url: `/api/v1/me/tasks/${task.id}/signoffs`,
-        headers: { cookie: `${CANDIDATE_SESSION_COOKIE}=${token}`, ...idem() },
-        payload: { attest: true, scope, bundle_sha256: bundleHash, submission_version: 1 },
-      });
-      expect(signed.statusCode, signed.body).toBe(201);
-    }
+    const signBoth = async (taskId: string) => {
+      for (const scope of ['procedure', 'coverage_attestation']) {
+        const signed = await app.inject({
+          method: 'POST', url: `/api/v1/me/tasks/${taskId}/signoffs`,
+          headers: { cookie: `${CANDIDATE_SESSION_COOKIE}=${token}`, ...idem() },
+          payload: { attest: true, scope, bundle_sha256: bundleHash, submission_version: 1 },
+        });
+        expect(signed.statusCode, signed.body).toBe(201);
+      }
+    };
+    await signBoth(task.id);
+    // Newer signatures from the same SME on another task cannot satisfy this export.
+    const unrelated = await db.taskInstance.create({ data: {
+      clientId, projectId: project.id, taskType: 'AUTHORING', status: 'SUBMITTED', output: authored,
+      assignedToId: candidate.id, submittedAt: new Date(),
+    } });
+    await db.taskSubmission.create({ data: { clientId, taskInstanceId: unrelated.id, version: 1, output } });
+    await signBoth(unrelated.id);
     const decide = (cookie: string) => app.inject({
       method: 'POST', url: `/api/v1/projects/${project.id}/tasks/${task.id}/decision`,
       headers: { cookie, ...idem() },
@@ -190,9 +210,62 @@ describe('Praxis template API for Anvil', () => {
     expect((await exportProject()).statusCode).toBe(409);
     const accepted = await decide(colleagueCookie);
     expect(accepted.statusCode, accepted.body).toBe(200);
+    // Stand-in for the project's retained package and receipt from the previous delegated review.
+    const historicalReference = { previous: 'delegated review fixture' };
+    const historicalReferenceSha = jcsSha256(historicalReference);
+    await db.benchmarkDelegatedReviewReference.create({ data: {
+      clientId, projectId: project.id, reviewProjectId: randomUUID(), evidenceId: randomUUID(),
+      bundleSha256: bundleHash, releaseSha256: releaseHash, body: historicalReference, sha256: historicalReferenceSha,
+    } });
+    const historicalBody = {
+      schema_version: 'adi.forge.delegated-project-export.v1', project_id: project.id,
+      delegated_review_reference_sha256: historicalReferenceSha, workspace: 'human-proof',
+    };
+    const historicalSha = jcsSha256(historicalBody);
+    const historical = await db.benchmarkV3Export.create({ data: {
+      clientId, projectId: project.id, gymProjectId: 'historical-project', workspace: 'human-proof',
+      sha256: historicalSha, body: historicalBody, requestedById: owner.id,
+    } });
+    await db.benchmarkV3ExportReceipt.create({ data: {
+      clientId, exportId: historical.id, receiptId: 'historical-fixture', sha256: 'a'.repeat(64), state: 'imported', body: {},
+    } });
+    const exportStatus = () => app.inject({
+      method: 'GET', url: `/api/v1/projects/${project.id}/rlgym-export`, headers: { cookie: admin },
+    });
+    const ready = await exportStatus();
+    expect(ready.statusCode).toBe(200);
+    const humanGymId = 'prj_19549995213a59c5a506681ef5128fb6'; // Python uuid5 with the same namespace and immutable submission name.
+    expect(ready.json()).toMatchObject({ canExport: true, exported: false, v3: null, reason: null, rlgymProjectId: humanGymId });
+    expect(ready.json()).not.toHaveProperty('approval_provenance');
+    if (scenario === 'conflicting saved destination') {
+      const exactProject = await db.project.findUniqueOrThrow({
+        where: { id: project.id }, include: { template: { include: { studioRelease: true } } },
+      });
+      const record = await db.approvedTaskRecord.findFirstOrThrow({ where: { clientId, projectId: project.id } });
+      const compiled = await prepareHumanSuccessorExport(db, exactProject, [record]);
+      const body = { ...compiled.body, workspace: 'human-proof' };
+      const previous = await db.benchmarkV3Export.create({ data: {
+        clientId, projectId: project.id, gymProjectId: 'old-destination', workspace: body.workspace,
+        sha256: jcsSha256(body), body, requestedById: owner.id,
+      } });
+      expect((await exportStatus()).json()).toMatchObject({
+        canExport: false, exported: false, v3: null, reason: 'This saved export is pinned to a different RL Gym project.',
+      });
+      const rejected = await exportProject();
+      expect(rejected.statusCode).toBe(409);
+      expect(rejected.json().error).toBe('EXPORT_TARGET_MISMATCH');
+      expect(await db.benchmarkV3Export.findUniqueOrThrow({ where: { id: previous.id } })).toEqual(previous);
+      return;
+    }
     const exported = await exportProject();
     expect(exported.statusCode, exported.body).toBe(201);
     const exportSha: string = exported.json().export_sha256;
+    expect(exportSha).not.toBe(historicalSha);
+    expect((await exportStatus()).json()).toMatchObject({
+      canExport: true, v3: { export_sha256: exportSha, state: 'ready_for_pull' },
+    });
+    expect(await db.benchmarkV3Export.findUniqueOrThrow({ where: { id: historical.id } })).toEqual(historical);
+    expect(await db.benchmarkV3ExportReceipt.count({ where: { exportId: historical.id } })).toBe(1);
     const readExport = (hash: string, suffix = '', key = anvilKey) => app.inject({
       method: 'GET', url: `/api/v1/integrations/anvil/exports/projects/${project.id}/${hash}${suffix}`,
       headers: { authorization: `Bearer ${key}` },
@@ -228,6 +301,20 @@ describe('Praxis template API for Anvil', () => {
     expect((await readExport(exportSha, humanPath, foreign.json().key)).statusCode).toBe(404);
 
     const stored = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exportSha } } });
+    expect(stored.gymProjectId).toBe(humanGymId);
+    const gymReceipt = { export_sha256: exportSha, receipt_id: 'human-reciprocal-fixture', state: 'imported' };
+    const bytes = jcs(gymReceipt);
+    gymReceipts.set(`/api/v1/workspaces/human-proof/projects/${humanGymId}/exports/${exportSha}/receipt`, bytes);
+    const delivered = await app.inject({
+      method: 'POST', url: '/api/v1/integrations/rl-gym/export-receipts',
+      headers: { authorization: `Bearer ${anvilKey}` }, payload: {
+        export_sha256: exportSha, receipt_id: gymReceipt.receipt_id, receipt_sha256: sha256(bytes),
+      },
+    });
+    expect(delivered.statusCode, delivered.body).toBe(201);
+    expect((await exportStatus()).json()).toMatchObject({
+      exported: true, v3: { export_sha256: exportSha, state: 'imported', receipt_id: gymReceipt.receipt_id },
+    });
     const savedBody = base.json<{
       schema_version: string;
       tasks: { revision_chain: { sha256: string }[]; coverage_approval_sha256: string }[];

@@ -5,7 +5,6 @@ import type {
   ElicitationPresetDto,
   GenerationRunDto,
   ProjectDto,
-  SmeAuthoredTaskDto,
   StudioDeploymentDto,
   TemplateDirectoryResponse,
   TemplateDto,
@@ -38,7 +37,7 @@ async function get<T>(path: string): Promise<{ status: number; data: T | null }>
 }
 
 export const mcServer = {
-  directory: () => get<TemplateDirectoryResponse>('/templates/directory'),
+  directory: (archived = false) => get<TemplateDirectoryResponse>(`/templates/directory${archived ? '?archived=true' : ''}`),
   template: (id: string) => get<TemplateDto>(`/templates/${id}`),
   versions: (id: string) => get<{ items: TemplateDto[] }>(`/templates/${id}/versions`),
   blueprint: (id: string) => get<BlueprintResponse>(`/templates/${id}/blueprint`),
@@ -48,5 +47,4 @@ export const mcServer = {
   deployments: (id: string) => get<{ items: StudioDeploymentDto[] }>(`/templates/${id}/deployments`),
   generation: (id: string) => get<GenerationRunDto>(`/generations/${id}`),
   verification: (id: string) => get<VerificationRunDto>(`/verifications/${id}`),
-  studioTasks: () => get<{ items: SmeAuthoredTaskDto[] }>('/studio-tasks'),
 };

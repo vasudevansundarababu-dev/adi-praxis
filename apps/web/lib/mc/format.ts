@@ -14,6 +14,7 @@ export const STATUS_PILLS: Record<DirectoryStatus, { label: string; tone: string
   PUBLISHED: { label: 'Published', tone: 'pill-info' },
   DRAFT: { label: 'Draft', tone: '' },
   RETIRED: { label: 'Retired', tone: 'line-through' },
+  ARCHIVED: { label: 'Archived', tone: '' },
 };
 
 export const versionLabel = (v: number) => `v${v}`;

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { EdgeOutcomes, type MyOutcomeBatch } from '@/components/forge/edge-outcomes';
+import { TruthSpotReview, type TruthSpotBatch } from '@/components/forge/truth-spot-review';
 import { a11yProblems } from './a11y';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined }) }));
@@ -28,4 +29,19 @@ describe('Edge-case outcomes (SME app)', () => {
   it('says so when nothing is waiting', () => {
     expect(text(renderToStaticMarkup(<EdgeOutcomes batches={[]} />))).toContain('No edge-case outcomes are waiting for you.');
   });
+});
+
+it('REQ-B3 REQ-V6 hides computed truth before final spot-review submission', () => {
+  const batch: TruthSpotBatch = {
+    mode: 'blind_truth', id: 'spot-1', projectName: 'Fixture project', state: 'open', matched: 0, compared: 0,
+    items: [{ id: 'i1', case_id: 'fixture-case', evidence_refs: ['vetted:reference'], answer: null, comparison: { state: 'disputed', computed_decision: 'protected-fixture-decision' } }],
+  };
+  const open = renderToStaticMarkup(<TruthSpotReview batch={batch} />);
+  expect(open).not.toContain('protected-fixture-decision');
+  expect(text(open)).toContain('vetted:reference');
+  expect(open).toMatch(/<button[^>]*disabled[^>]*>Submit spot review<\/button>/);
+  expect(a11yProblems(open)).toEqual([]);
+  const submitted = renderToStaticMarkup(<TruthSpotReview batch={{ ...batch, state: 'submitted' }} />);
+  expect(text(submitted)).toContain('Computed truth disputed');
+  expect(text(submitted)).toContain('protected-fixture-decision');
 });

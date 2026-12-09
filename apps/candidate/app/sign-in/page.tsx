@@ -1,6 +1,6 @@
 import { safeReturnPath } from '@praxis/shared';
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { FullLogo } from '@/components/brand';
@@ -25,7 +25,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         </p>
       ) : (
         <p className="mt-2 text-sm text-fg-muted">
-          ADI Labs Forge invites subject-matter experts to write realistic, synthetic tasks. We check your identity to protect
+          ADI Forge invites subject-matter experts to write realistic, synthetic tasks. We check your identity to protect
           the contributor community, and we ask about your relevant experience to match you with suitable work.
         </p>
       )}

@@ -56,7 +56,6 @@ const STAFF_RECORDS: [RegExp, (m: RegExpMatchArray) => string, string][] = [
   [new RegExp(`^/review/applications/(${UUID})`), (m) => `/review/enrollments/${m[1]}`, 'application'],
   [new RegExp(`^/review/tasks/(${UUID})`), (m) => `/review/tasks/${m[1]}`, 'task under review'],
   [/^\/review\/policy-proposals\/?$/, () => '/review/policy-proposals', 'policy proposals'],
-  [new RegExp(`^/review/rl/(${UUID})`), (m) => `/review/rl/${m[1]}`, 'RL review'],
   [new RegExp(`^/projects/(${UUID})`), (m) => `/projects/${m[1]}`, 'project'],
   [new RegExp(`^/templates/(${UUID})`), (m) => `/templates/${m[1]}`, 'template'],
 ];

@@ -54,10 +54,7 @@ for (const v of ROLE) console.log(`  ${v}.mp4 ${(statSync(path.join(OUT, 'videos
 // In-app Tutorials: the console and partner portal serve theirs after a sign-in check (apps/web/tutorials, not public);
 // the candidate app's expert video and guide are public, so prospective applicants can watch before signing in.
 const WEB = path.join(ROOT, 'apps/web/tutorials');
-const CAND = path.join(ROOT, 'apps/candidate/public/tutorials');
-for (const d of [WEB, CAND]) { rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); }
-for (const v of ROLE) copyFileSync(path.join(OUT, 'videos', `${v}.mp4`), path.join(WEB, `${v}.mp4`));
+mkdirSync(WEB, { recursive: true });
+for (const v of ROLE.filter((name) => name !== '07-expert-sme')) copyFileSync(path.join(OUT, 'videos', `${v}.mp4`), path.join(WEB, `${v}.mp4`));
 for (const f of ['ADI-Praxis-User-Guide.pdf', 'ADI-Praxis-Partner-Guide.pdf']) copyFileSync(path.join(ROOT, 'out/user-guide', f), path.join(WEB, f));
-copyFileSync(path.join(OUT, 'videos', '07-expert-sme.mp4'), path.join(CAND, '07-expert-sme.mp4'));
-copyFileSync(path.join(ROOT, 'out/user-guide/ADI-Praxis-Expert-Guide.pdf'), path.join(CAND, 'ADI-Praxis-Expert-Guide.pdf'));
 console.log(`in-app tutorials: ${WEB} and ${CAND}`);

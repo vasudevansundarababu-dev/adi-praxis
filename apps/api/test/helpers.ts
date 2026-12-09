@@ -31,9 +31,11 @@ export const db: Db = createDb(TEST_DATABASE_URL);
  */
 export async function resetDb() {
   const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
+    SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename NOT IN ('_prisma_migrations', 'FailureReasonCode')`;
   if (tables.length === 0) return;
   const used = (await db.$queryRawUnsafe<{ t: string }[]>(tables.map((t) => `SELECT '${t.tablename}' AS t WHERE EXISTS (SELECT 1 FROM "${t.tablename}")`).join(' UNION ALL '))).map((u) => u.t);
+  // The global catalog is migration-owned reference data. Tenant-created review codes are test fixtures.
+  await db.failureReasonCode.deleteMany({ where: { clientId: { not: null } } });
   if (used.length === 0) return;
   const truncate = (names: string[]) => [db.$executeRawUnsafe(`SET LOCAL praxis.allow_truncate = 'on'`), db.$executeRawUnsafe(`TRUNCATE ${names.map((n) => `"${n}"`).join(', ')} CASCADE`)];
   try {

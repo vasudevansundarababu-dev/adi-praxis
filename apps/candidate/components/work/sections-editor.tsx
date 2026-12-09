@@ -24,6 +24,7 @@ import {
   keyValueText,
   newCriterionV2,
   outputsForCase,
+  publicText,
   rubricFillV2,
   SECTION_KIND_HELP,
   taskProblemsV2,
@@ -851,7 +852,7 @@ function StartingPoint({ facts, c, ctx, firstCase, job = null, set, ro, children
       <h3 id={`${facts.key}-start`} className="text-sm font-semibold">
         Starting point
       </h3>
-      <p className="text-xs text-fg-muted">{facts.help ?? 'The work item this task starts from. It comes from the project and the case, so it is not typed here.'}</p>
+      <p className="text-xs text-fg-muted">{facts.help ? publicText(facts.help) : 'The work item this task starts from. It comes from the project and the case, so it is not typed here.'}</p>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
         <dt className="text-fg-muted">Bank</dt>
         <dd>{profile ? `${profile.name} (${profile.entity})` : ctx.profiles.length ? 'Not chosen yet' : 'No confirmed bank profile yet'}</dd>
@@ -963,7 +964,7 @@ export function SectionsEditor({ task, form, ctx, onSubmitted, initialSection = 
   const casesKey = sections.find((x) => x.kind === 'cases')?.key;
   const firstCase = ((casesKey ? (value.sections?.[casesKey]?.cases as TaskCase[] | undefined) : undefined) ?? [])[0]?.baseFixture ?? null;
   const tab = tabs[active];
-  const instruction = tab ? (tab.section.help ?? SECTION_KIND_HELP[tab.section.kind as SectionKind]) : '';
+  const instruction = tab ? publicText(tab.section.help ?? SECTION_KIND_HELP[tab.section.kind as SectionKind]) : '';
   const setSection = (key: string, next: Record<string, unknown>) => {
     setFailures((m) => (m[key] ? { ...m, [key]: 0 } : m));
     update((prev) => {

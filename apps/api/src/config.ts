@@ -12,7 +12,7 @@ const Env = z.object({
   APP_ENV: z.enum(['local', 'staging', 'production', 'demo']).optional(),
   DELEGATED_PILOT_ACTOR_ENABLED: z.enum(['true', 'false']).default('false'),
   DELEGATED_PILOT_ACTOR_GRANT: z.string().default(''),
-  PILOT_UC2_OWNER_PASSWORD_SCOPE: z.string().default(''),
+  PILOT_UC1_OWNER_PASSWORD_SCOPE: z.string().default(''),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(4000),

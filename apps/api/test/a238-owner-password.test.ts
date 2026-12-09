@@ -136,7 +136,7 @@ describe('A238 private UC2 owner enrollment', () => {
     expect(await db.candidatePasswordToken.count()).toBe(0);
     const key = randomUUID();
     const issued = await request('POST', ownerCookie, { key });
-    expect(issued.statusCode, issued.body).toBe(201);
+    expect(issued.statusCode).toBe(201);
     expect(issued.headers.location).toBeUndefined();
     expect(issued.headers['cache-control']).toBe('no-store');
     const { token } = issued.json<{ token: string }>();

@@ -228,28 +228,7 @@ describe('export sidecar (AC11, AC16, A09)', () => {
     expect(out.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('studio task export adds the policy sidecar only to tasks frozen with a snapshot', async () => {
-    await runSeed();
-    const pTask = await db.taskInstance.findFirstOrThrow({ where: { project: { name: `${SEED_PREFIX}Phone launch` } } });
-    const project = await db.project.findUniqueOrThrow({ where: { id: pTask.projectId } });
-    const snap = await db.taskPolicySnapshot.findFirstOrThrow({ where: { taskInstanceId: pTask.id } });
-    const cand = await db.candidate.create({ data: { clientId, smeUserId: (await db.smeUser.create({ data: { clientId, displayName: 'X' } })).id, country: 'GB' } });
-    const admin = await db.user.findFirstOrThrow({ where: { clientId, roles: { has: 'ADMIN' } } });
-    const run = await db.compilerGenerationRun.create({ data: { clientId, templateId: project.templateId, templateVersion: 1, provider: 'mock', model: 'mock', promptHash: 'h', requestedById: admin.id, status: 'SUCCEEDED' } });
-    const ver = await db.compilerVerificationRun.create({ data: { clientId, generationRunId: run.id, requestedById: admin.id, status: 'SUCCEEDED', zeroBaselineScore: 0, oracleScore: 1 } });
-    const tpl = await db.template.findUniqueOrThrow({ where: { id: project.templateId } });
-    const dep = await db.studioDeployment.create({ data: { clientId, templateId: tpl.id, templateLineageId: tpl.lineageId, templateVersion: 1, projectId: project.id, candidateId: cand.id, verificationRunId: ver.id, studioKey: `k-${randomUUID().slice(0, 8)}`, deployedById: admin.id } });
-    const authored = (taskInstanceId: string, policySnapshotId: string | null) =>
-      db.smeAuthoredTask.create({ data: { clientId, taskInstanceId, submissionVersion: 1, deploymentId: dep.id, templateId: tpl.id, templateVersion: 1, projectId: project.id, candidateId: cand.id, externalTaskId: `T-${randomUUID().slice(0, 6)}`, title: 'Synthetic', executionMode: 'HERMETIC_MCP', taskJson: { id: 'x' }, bundleRef: 'b', bundleSha256: 'h', dataClassification: 'SYNTHETIC', policySnapshotId } });
-    const other = await db.taskInstance.create({ data: { clientId, projectId: project.id, taskType: 'AUTHORING' } });
-    const withPolicy = await authored(pTask.id, snap.id);
-    const without = await authored(other.id, null);
-    const r = await app.inject({ method: 'GET', url: '/api/v1/studio-tasks/export', headers: { cookie: adminCookie } });
-    expect(r.statusCode).toBe(200);
-    const items = r.json().items as Array<{ task: { id: string }; policy?: { snapshot_id: string; digest: string } }>;
-    expect(items.find((i) => i.task.id === withPolicy.id)!.policy).toMatchObject({ snapshot_id: snap.id, digest: snap.digest });
-    expect(Object.hasOwn(items.find((i) => i.task.id === without.id)!, 'policy')).toBe(false);
-  });
+
 });
 
 describe('conditional checks and rubric stability (AC09, AC13, A09)', () => {

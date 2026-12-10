@@ -8,9 +8,12 @@ import { CaseScriptsPanel, type CaseScriptsState } from '@/components/forge/case
 import { BenchmarkCoveragePanel, type BenchmarkCoverageState } from '@/components/forge/benchmark-coverage-panel';
 import type { ExportState } from '@/components/projects/export-panel';
 import { NoAccess } from '@/components/no-access';
+import { ShortHash } from '@/components/hash';
 import { apiGet, newFlowOn } from '@/lib/api';
 import { taskCodes } from '@/lib/forge-console';
 import { TaskChecks, type TaskChecksDto } from '@praxis/shared/ui/task-checks';
+
+type StudioCoverage = { approved: { sha256: string; content: { submitted_version?: number; coverage_rows?: string[]; dataset?: { alias: string; version: number; sha256: string } } } | null };
 
 export const metadata: Metadata = { title: 'Task' };
 
@@ -26,30 +29,45 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
         </Link>
       </div>
     );
-  const [v, list, people, exp, rubric, checks, keys, scripts, coverage] = await Promise.all([
-    apiGet<ForgeTaskView>(`/projects/${id}/forge-tasks/${taskId}`),
-    apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
-    apiGet<{ items: ProjectPersonDto[] }>(`/projects/${id}/people`),
-    apiGet<ExportState>(`/projects/${id}/export`),
-    // The rubric's internal details (RUBRIC_RECOMMENDATIONS_ENABLED); a 404 when the flag is off shows nothing extra.
-    apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
-    apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
-    // D-194: a job task's case keys (grader-only; the summary, and the Admin's upload).
-    apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
-    // D-198: the case scripts of a task whose dataset has the time layer (the clock and scripted outcomes; a PM may override one case).
-    apiGet<CaseScriptsState>(`/projects/${id}/tasks/${taskId}/case-scripts`),
-    apiGet<BenchmarkCoverageState>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`),
-  ]);
+  const v = await apiGet<ForgeTaskView>(`/projects/${id}/forge-tasks/${taskId}`);
   if (v.status === 403) return <NoAccess need="PMs and Admins" />;
   if (!v.data) notFound();
+  const studio = v.data.studioV3;
+  const [list, people, exp, rubric, checks, keys, scripts, coverage, studioCoverage] = await Promise.all([
+    apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
+    apiGet<{ items: ProjectPersonDto[] }>(`/projects/${id}/people`),
+    studio ? null : apiGet<ExportState>(`/projects/${id}/export`),
+    // The rubric's internal details (RUBRIC_RECOMMENDATIONS_ENABLED); a 404 when the flag is off shows nothing extra.
+    studio ? null : apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
+    studio ? null : apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
+    // D-194: a job task's case keys (grader-only; the summary, and the Admin's upload).
+    studio ? null : apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
+    // D-198: the case scripts of a task whose dataset has the time layer (the clock and scripted outcomes; a PM may override one case).
+    studio ? null : apiGet<CaseScriptsState>(`/projects/${id}/tasks/${taskId}/case-scripts`),
+    studio ? null : apiGet<BenchmarkCoverageState>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`),
+    studio ? apiGet<StudioCoverage>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`) : null,
+  ]);
   const code = taskCodes(list.data?.items ?? []).get(taskId) ?? 'Task';
   return (
     <>
-      {checks.data && <TaskChecks data={checks.data} />}
-      {keys.data?.applies && <CaseKeysPanel projectId={id} taskId={taskId} initial={keys.data} />}
-      {scripts.data?.applies && <CaseScriptsPanel projectId={id} taskId={taskId} initial={scripts.data} />}
-      {coverage.data && <BenchmarkCoveragePanel projectId={id} taskId={taskId} initial={coverage.data} />}
-      <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp.data} rubric={rubric.data} />
+      {checks?.data && <TaskChecks data={checks.data} />}
+      {keys?.data?.applies && <CaseKeysPanel projectId={id} taskId={taskId} initial={keys.data} />}
+      {scripts?.data?.applies && <CaseScriptsPanel projectId={id} taskId={taskId} initial={scripts.data} />}
+      {coverage?.data && <BenchmarkCoveragePanel projectId={id} taskId={taskId} initial={coverage.data} />}
+      {studio && (
+        <section className="card mb-4 space-y-2 p-4" aria-labelledby="task-benchmark">
+          <h2 id="task-benchmark" className="text-lg font-semibold">Benchmark</h2>
+          {studioCoverage?.data?.approved?.content.coverage_rows ? (
+            <>
+              <p className="text-sm">Approved coverage · <ShortHash value={studioCoverage.data.approved.sha256} label="coverage SHA-256" /></p>
+              <ul className="list-disc pl-5 text-sm">{studioCoverage.data.approved.content.coverage_rows.map((row) => <li key={row}>{row}</li>)}</ul>
+              {studioCoverage.data.approved.content.dataset && <p className="text-sm">Dataset {studioCoverage.data.approved.content.dataset.alias} · version {studioCoverage.data.approved.content.dataset.version}</p>}
+            </>
+          ) : <p className="text-sm">Waiting for approved coverage and a verified Studio dataset.</p>}
+          <Link className="text-sm text-link hover:underline" href={`/projects/${id}?tab=benchmark`}>Spot reviews and RL Gym export receipt</Link>
+        </section>
+      )}
+      <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp?.data ?? null} rubric={rubric?.data} />
     </>
   );
 }

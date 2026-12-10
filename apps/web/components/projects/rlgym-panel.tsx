@@ -15,7 +15,17 @@ import { ShortHash } from '@/components/hash';
 const ANSWER_LABEL = { accepted: 'accepted by RL Gym', duplicate: 'already in RL Gym (duplicate, unchanged)', rejected: 'rejected by RL Gym', not_answered: 'no answer from RL Gym' } as const;
 const OWNER_WORDS: Record<string, string> = { author: 'the author (send it back for rework)', pm: 'the PM', template: 'the template (Studio)', authoring: 'ADI Forge support', rlgym: 'RL Gym' };
 
+const V3_EXPORT_LABEL = {
+  ready_for_pull: 'Ready for RL Gym pull',
+  imported: 'Imported by RL Gym',
+  superseding: 'Superseding revision imported by RL Gym',
+  unchanged: 'Unchanged in RL Gym',
+  blocked: 'Blocked by RL Gym',
+} as const;
+
 export interface RlGymExportState {
+  studioV3?: true;
+  v3?: { export_sha256: string; state: keyof typeof V3_EXPORT_LABEL; receipt_id: string | null; receipt_sha256: string | null } | null;
   connected: boolean;
   canExport: boolean;
   reason: string | null;
@@ -99,7 +109,9 @@ export function RlGymExportPanel({ projectId, initial }: { projectId: string; in
         Export to RL Gym
       </h2>
       <p className="text-sm text-fg-muted">
-        Sends the approved tasks so far to RL Gym Evaluation. RL Gym recognises unchanged tasks; corrected tasks supersede their earlier revision.
+        {s.studioV3
+          ? 'Prepare an immutable package for RL Gym to retrieve.'
+          : 'Sends the approved tasks so far to RL Gym Evaluation. RL Gym recognises unchanged tasks. Corrected tasks supersede their earlier revision.'}
         {s.rlgymTemplate && (
           <>
             {' '}
@@ -109,10 +121,20 @@ export function RlGymExportPanel({ projectId, initial }: { projectId: string; in
       </p>
       {!s.connected && <p className="mt-2 text-sm">RL Gym isn’t connected yet.</p>}
       <button type="button" className="btn btn-primary mt-3" disabled={!s.canExport || pending} onClick={exportNow}>
-        {pending ? 'Sending…' : s.exported ? 'Re-export' : 'Export for benchmark'}
+        {s.studioV3 ? (pending ? 'Preparing…' : 'Prepare export') : (pending ? 'Sending…' : s.exported ? 'Re-export' : 'Export for benchmark')}
       </button>
       {s.reason && <p className="mt-2 text-sm text-fg-muted">{s.reason}</p>}
       <Err text={error} />
+      {s.v3 && (
+        <dl className="mt-3 space-y-1 text-sm" aria-label="RL Gym export receipt">
+          <div className="flex gap-2"><dt>Status</dt><dd role="status">{V3_EXPORT_LABEL[s.v3.state]}</dd></div>
+          <div className="flex gap-2"><dt>Export</dt><dd><ShortHash value={s.v3.export_sha256} label="export SHA-256" /></dd></div>
+          {s.v3.receipt_id && <div className="flex gap-2"><dt>Receipt ID</dt><dd>{s.v3.receipt_id}</dd></div>}
+          {s.v3.receipt_sha256 && (
+            <div className="flex gap-2"><dt>Receipt</dt><dd><ShortHash value={s.v3.receipt_sha256} label="receipt SHA-256" /></dd></div>
+          )}
+        </dl>
+      )}
       {s.tasks.length > 0 && (
         <table className="mt-4 w-full text-left text-sm">
           <caption className="sr-only">Approved tasks</caption>

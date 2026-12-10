@@ -54,13 +54,28 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
     if (templateStatus === 404) notFound();
     return (
       <div>
-        <McHeader isAdmin={isAdmin} />
+        <McHeader />
         <p role="alert" data-template-error={templateStatus} className="mt-6 text-error">
           Could not load this template ({templateStatus}). Try again in a moment.
         </p>
       </div>
     );
   }
+  if (anvil?.studioRelease) {
+    const { key, version, bundleSha256, receiptId } = anvil.studioRelease;
+    return (
+      <div>
+        <Link href="/templates" className="text-sm text-link hover:underline">Templates</Link>
+        <h1 className="mt-3 text-2xl font-semibold">{key}</h1>
+        <dl className="card mt-4 grid grid-cols-[auto_1fr] gap-3 p-4 text-sm">
+          <dt>Studio version</dt><dd>{version}</dd>
+          <dt>Bundle SHA-256</dt><dd className="break-all font-mono">{bundleSha256}</dd>
+          <dt>Qualification receipt</dt><dd>{receiptId ?? 'Pending qualification'}</dd>
+        </dl>
+      </div>
+    );
+  }
+
   const details = bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />;
 
   const heading = (
@@ -76,7 +91,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
   if (!isAdmin) {
     return (
       <div>
-        <McHeader isAdmin={false} active={{ workflowName: t.workflowName, version: t.version }} />
+        <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
         {heading}
         <TutorialSettings template={t} canEdit={false} />
         {details}
@@ -99,7 +114,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
 
   return (
     <div>
-      <McHeader isAdmin active={{ workflowName: t.workflowName, version: t.version }} />
+      <McHeader active={{ workflowName: t.workflowName, version: t.version }} />
       {heading}
       {/* keyed on updatedAt so stale action errors clear after a save */}
       <TemplateActions key={t.updatedAt} template={t} hasDraft={versions.some((v) => v.status === 'DRAFT')} forms={forms} />

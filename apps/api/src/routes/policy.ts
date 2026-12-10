@@ -1,3 +1,4 @@
+import { loadProject } from './projects';
 import { aiFailureKind, aiUnavailableMessage } from '../lib/ai-errors';
 import { randomUUID } from 'node:crypto';
 import '@fastify/multipart';
@@ -731,7 +732,8 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.get('/tasks/:taskId/policy', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: TaskParams } }, async (req) => {
     const actor = req.actor!;
     const t = await policyTask(db, actor, req.params.taskId);
-    const eff = await effectivePolicy(db, actor.clientId, t);
+    const release = (await loadProject(db, t.projectId, actor)).template.studioRelease;
+    const eff = await effectivePolicy(db, actor.clientId, t, release?.bundleSha256);
     const latest = await db.taskPolicySnapshot.findFirst({ where: { taskInstanceId: t.id }, orderBy: { version: 'desc' } });
     const changes = await db.taskPolicyChange.findMany({ where: { taskInstanceId: t.id, deletedAt: null }, orderBy: { createdAt: 'asc' } });
     if (!eff) return { configured: false, snapshot: null, changes: [], rules: [], anvil: 'Not tested' };
@@ -752,6 +754,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.post('/tasks/:taskId/policy/changes', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: TaskParams, body: TaskChangeInput } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const t = await policyTask(tx, actor, req.params.taskId);
+      if ((await loadProject(tx, t.projectId, actor)).template.studioRelease) throw new AppError(409, 'USE_PROJECT_VALUES', 'Update the project’s published policy and value mappings in Setup.');
       const row = await addChange(tx, { clientId: actor.clientId, projectId: t.projectId, taskId: t.id, actorId: actor.userId, change: req.body }, audit);
       return { status: 201, body: { id: row.id } };
     });
@@ -761,6 +764,7 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.delete('/tasks/:taskId/policy/changes/:changeId', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: TaskParams.extend({ changeId: z.string().uuid() }) } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const t = await policyTask(tx, actor, req.params.taskId);
+      if ((await loadProject(tx, t.projectId, actor)).template.studioRelease) throw new AppError(409, 'USE_PROJECT_VALUES', 'Update the project’s published policy and value mappings in Setup.');
       await removeChange(tx, { clientId: actor.clientId, taskId: t.id, changeId: req.params.changeId }, audit);
       return { status: 204, body: undefined };
     });
@@ -770,7 +774,8 @@ export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; stora
   app.post('/tasks/:taskId/policy/snapshot', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: TaskParams } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const t = await policyTask(tx, actor, req.params.taskId);
-      const r = await snapshotTask(tx, { clientId: actor.clientId, task: t, actorId: actor.userId });
+      const release = (await loadProject(tx, t.projectId, actor)).template.studioRelease;
+      const r = await snapshotTask(tx, { clientId: actor.clientId, task: t, actorId: actor.userId, studioBundleSha256: release?.bundleSha256 });
       if (!r) throw new AppError(409, 'NO_RULE_SET', 'This project has no published rule set.');
       await audit({ entityType: 'TaskPolicySnapshot', entityId: r.snapshot.id, action: r.created ? 'policy.task_snapshot_requested' : 'policy.task_snapshot_reused', after: { version: r.snapshot.version, digest: r.snapshot.digest } });
       return { status: r.created ? 201 : 200, body: { id: r.snapshot.id, version: r.snapshot.version, digest: r.snapshot.digest, created: r.created } };

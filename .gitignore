@@ -30,3 +30,20 @@ playwright-report/
 .terraform.lock.hcl.bak
 __pycache__/
 *.pyc
+
+# Local credentials and generated pilot evidence
+.secrets/
+*.env
+.local/
+*.key
+*.pem
+*.p12
+*.pfx
+*.token
+*.secret
+token.txt
+tokens.json
+/evidence/
+/artifacts/evidence/
+/M6-EVIDENCE/
+/comms/owner-steps/

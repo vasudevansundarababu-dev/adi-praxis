@@ -56,6 +56,7 @@ enum TemplateStatus {
   DRAFT
   PUBLISHED
   RETIRED
+  ARCHIVED
 }
 
 enum ExecutionMode {
@@ -141,6 +142,7 @@ enum ProjectStatus {
   PAUSED
   COMPLETED
   CANCELLED
+  ARCHIVED
 }
 
 enum CampaignChannel {
@@ -1210,7 +1212,9 @@ enum RLDeliveryStatus {
 
 model FailureReasonCode {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId  String   @map("client_id") @db.Uuid
+  // Archived review codes belong to a client. The version 3 catalog is global and categorized.
+  clientId  String?  @map("client_id") @db.Uuid
+  category  String?
   code      String
   label     String
   active    Boolean  @default(true)

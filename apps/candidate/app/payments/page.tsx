@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { pageTitle } from '@praxis/shared/theme';
+import { pageTitle } from '@/lib/brand';
 import { notFound, redirect } from 'next/navigation';
 import { Earnings } from '@/components/pay/earnings';
 import { PayeeSetup } from '@/components/pay/payee-setup';

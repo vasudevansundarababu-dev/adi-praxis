@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BRAND, FAMILY_NAME, PRODUCT_NAME, pageTitle } from '@praxis/shared/theme';
 import { BrandLockup } from '@praxis/shared/ui/brand-lockup';
+import { CANDIDATE_TITLE_SUFFIX, pageTitle as candidatePageTitle } from '../../candidate/lib/brand';
 import { ChecksPanel, EdgeCaseList } from '@praxis/shared/ui/benchmark-checks';
 import { templateVerifiers } from '@praxis/shared';
 
@@ -19,7 +20,10 @@ describe('ADI Labs Forge │ Authoring branding', () => {
     expect(PRODUCT_NAME).toBe('Authoring');
     expect(FAMILY_NAME).toBe('ADI Labs Forge');
     expect(pageTitle('Templates')).toBe('Templates · Authoring · ADI Labs Forge');
-    for (const f of ['apps/web/app/layout.tsx', 'apps/candidate/app/layout.tsx']) expect(src(f)).toContain("template: '%s · Authoring · ADI Labs Forge'");
+    expect(src('apps/web/app/layout.tsx')).toContain("template: '%s · Authoring · ADI Labs Forge'");
+    expect(CANDIDATE_TITLE_SUFFIX).toBe('Authoring · ADI Forge');
+    expect(candidatePageTitle('My tasks')).toBe('My tasks · Authoring · ADI Forge');
+    expect(src('apps/candidate/app/layout.tsx')).toContain('default: CANDIDATE_TITLE_SUFFIX');
   });
 
   it('the lockup reads ADI LABS-FORGE │ AUTHORING, in the brand colours for each tone', () => {
@@ -33,6 +37,9 @@ describe('ADI Labs Forge │ Authoring branding', () => {
     const light = renderToStaticMarkup(<BrandLockup tone="light" mark={<img alt="" />} />);
     expect(light).toContain(BRAND.navy);
     expect(light).toContain(BRAND.purple);
+    const candidate = renderToStaticMarkup(<BrandLockup shortFamilyName mark={<img alt="" />} />);
+    expect(candidate).toContain('aria-label="ADI Forge Authoring"');
+    expect(candidate).not.toContain('ADI LABS');
   });
 
   it('both apps’ headers and sign-in pages use the lockup; the shield is the mark and favicon', () => {

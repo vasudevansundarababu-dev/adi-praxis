@@ -106,7 +106,7 @@ const isAdmin = (actor: Actor | null) => !!actor?.roles.includes('ADMIN');
 const IdParams = z.object({ id: z.string().uuid() });
 const ListQuery = z.object({
   domainId: z.string().uuid().optional(),
-  view: z.enum(['offerable', 'latest', 'all']).optional(),
+  view: z.enum(['offerable', 'latest', 'all', 'archived']).optional(),
 });
 const ADMIN = ['ADMIN'] as const;
 const ADMIN_OR_PM = ['ADMIN', 'PM'] as const;
@@ -195,17 +195,17 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
     },
     async (req) => {
       // PMs only ever see what FLOW 1 may offer; Admins default to one row per workflow.
-      const view = isAdmin(req.actor) ? (req.query.view ?? 'latest') : 'offerable';
+      const view = req.query.view === 'archived' ? 'archived' : isAdmin(req.actor) ? (req.query.view ?? 'latest') : 'offerable';
       const rows = await db.template.findMany({
         where: {
           clientId: req.actor!.clientId,
           ...(req.query.domainId ? { domainId: req.query.domainId } : {}),
-          ...(view === 'offerable' ? { status: 'PUBLISHED', domain: { status: 'ACTIVE' } } : {}),
+          ...(view === 'offerable' ? { status: 'PUBLISHED', domain: { status: 'ACTIVE' } } : { status: view === 'archived' ? 'ARCHIVED' : { not: 'ARCHIVED' } }),
         },
         include: { domain: true },
         orderBy: [{ domain: { name: 'asc' } }, { workflowName: 'asc' }, { version: 'desc' }],
       });
-      return { items: selectView(rows, view).map(toTemplateDto) };
+      return { items: (view === 'archived' ? rows : selectView(rows, view)).map(toTemplateDto) };
     },
   );
 

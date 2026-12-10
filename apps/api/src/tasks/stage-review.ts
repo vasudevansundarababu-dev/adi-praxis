@@ -1,3 +1,6 @@
+import { studioApprovalSubmission } from '../benchmark-v3/approved-task';
+import { StudioTaskSubmission } from '../benchmark-v3/task-draft';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { caseLockProblem, hasQuotas } from './definitions';
 import { Prisma } from '@prisma/client';
 import { jsonDiff, materialPaths, STAGE_LABELS, type ExpertEditRequest, type PendingStage, type StageDecisionRequest } from '@praxis/shared';
@@ -116,7 +119,8 @@ export function assertCurrent(t: StageTask, body: { expectedVersion: number; exp
     );
   }
   if (t.revision !== body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'The task changed; reload before deciding.', { revision: t.revision });
-  if (contentHash(t.output) !== contentHash(v.output)) throw new AppError(409, 'VERSION_MISMATCH', 'The task content does not match its submitted version; reload before deciding.');
+  const expectedOutput = isStudioTemplateV3(t.project.template) ? StudioTaskSubmission.safeParse(v.output).data?.authored : v.output;
+  if (expectedOutput === undefined || contentHash(t.output) !== contentHash(expectedOutput)) throw new AppError(409, 'VERSION_MISMATCH', 'The task content does not match its submitted version; reload before deciding.');
   return v;
 }
 
@@ -180,6 +184,10 @@ export async function decideStageFor(tx: Tx, t: StageTask, reviewer: ReviewerIde
   }
   // D18: a pass or an approval re-runs the submit and export checks; a blocking failure sends the task back to its author.
   const revalidated = async (): Promise<ApprovalBlocked | null> => {
+    if (isStudioTemplateV3(t.project.template)) {
+      await studioApprovalSubmission(tx, t);
+      return null;
+    }
     // Owner, 23 Nov 2026: the approval that creates the dataset record first runs Validate's package check, so a task
     // the benchmark could not receive is never approved. The Expert's pass is not held up by a form problem.
     if (body.stage === 'PM_APPROVAL') {
@@ -197,7 +205,7 @@ export async function decideStageFor(tx: Tx, t: StageTask, reviewer: ReviewerIde
 
   if (body.decision === 'PASS') {
     const isOpen = t.slot?.isOpen ?? false;
-    if (isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before passing to PM approval.');
+    if (!isStudioTemplateV3(t.project.template) && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before passing to PM approval.');
     const blocked = await revalidated();
     if (blocked) return blocked;
     await record('PASS', { duplicateDecision: flaggedDuplicate ? 'ACCEPT_AS_DISTINCT' : null });
@@ -250,6 +258,7 @@ export async function decideStageFor(tx: Tx, t: StageTask, reviewer: ReviewerIde
 /** The content an Expert edit would store, pre-validated outside the transaction so the embedding can be computed first. */
 export async function editPreview(db: Db, actor: InternalActor, taskId: string, body: ExpertEditRequest) {
   const a = await reviewAccess(db, actor, taskId);
+  if (isStudioTemplateV3(a.t.project.template)) return null;
   if (!a.twoStage || a.t.taskType !== 'AUTHORING' || a.t.revision !== body.expectedRevision) return null;
   return evaluateTask(db, { ...a.t, output: body.output as Prisma.JsonValue });
 }
@@ -265,6 +274,7 @@ export async function expertEdit(tx: Tx, actor: InternalActor, taskId: string, b
   const t = a.t;
   if (!a.twoStage) throw new AppError(409, 'NOT_TWO_STAGE', 'Expert edits exist only on the SME → Expert → PM route.');
   assertRole(a, 'EXPERT_REVIEW');
+  if (isStudioTemplateV3(t.project.template)) throw new AppError(409, 'STUDIO_SME_RESUBMIT_REQUIRED', 'Return the task to its SME for a new Studio-validated revision.');
   const v = assertCurrent(t, body);
   const workflow = t.project.template.workflowName;
   const shape = t.taskType === 'AUTHORING' ? profileSaveProblems(t.project.template, body.output) : [];
@@ -339,9 +349,13 @@ export async function stageView(db: Db | Tx, a: ReviewAccess) {
   const inForce = passInForce(t);
   const actions: string[] = [];
   if (a.twoStage && t.status === 'SUBMITTED') {
-    if (t.reviewStage === 'EXPERT_REVIEW' && a.canExpert) actions.push('PASS', 'REWORK', 'REJECT', 'EDIT');
+    const studioV3 = isStudioTemplateV3(t.project.template);
+    if (t.reviewStage === 'EXPERT_REVIEW' && a.canExpert) {
+      actions.push('PASS', 'REWORK', 'REJECT');
+      if (!studioV3) actions.push('EDIT');
+    }
     if (t.reviewStage === 'PM_APPROVAL' && a.canPm) actions.push(...(inForce ? ['APPROVE'] : []), 'REWORK', 'REJECT');
-    if (t.reviewStage === 'PM_APPROVAL' && a.canExpert) actions.push('EDIT');
+    if (t.reviewStage === 'PM_APPROVAL' && a.canExpert && !studioV3) actions.push('EDIT');
   }
   return {
     reviewRoute: t.project.reviewRoute,

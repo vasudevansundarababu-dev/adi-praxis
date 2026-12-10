@@ -1,4 +1,4 @@
-import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, Template, User } from '@prisma/client';
+import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, ProjectStudioBindingEvent, StudioTemplateRelease, Template, User } from '@prisma/client';
 import {
   ENABLED_REVIEW_ROUTES,
   REVIEW_ROUTE_LABELS,
@@ -7,6 +7,8 @@ import {
   computeProjectFigures,
   CoverageQuotas,
   CreateProjectRequest,
+  StudioProjectPin,
+  studioProjectPinFromFields,
   DEFAULT_MAX_TASK_COUNT,
   ProjectDto,
   submitProblems,
@@ -19,24 +21,43 @@ import {
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Actor } from '../auth/actor';
+import { delegatedApprovalProof, delegatedPilotProjectReservation, readDelegatedApprovalProof } from '../auth/delegated-pilot';
 import type { Db, Tx } from '../db';
 import { caseSelectorOf, ensureSlots, ensureSlotTasks } from '../tasks/task-service';
 import { forgeSettings } from '../forge/settings';
 import { raisePlacesToTaskCount } from '../forge/sourcing';
 import { AppError, badRequest, conflict, notFound } from '../lib/errors';
-import { runCommand } from '../platform/command';
+import { runCommandPrepared, runCommand } from '../platform/command';
 import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/paging';
 import { toJdDto } from './job-descriptions';
 import { syncGeneratedJds } from '../projects/generated-jd';
+import { requireUnarchived } from '../benchmark-v3/archive';
+import { projectValuesStatus, type ProjectValuesVersion } from '../benchmark-v3/project-values';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { ensureStudioReleasePin, verifyStudioRelease } from '../benchmark-v3/studio-release';
+import { bindingView, recordReviewOnlyBinding } from '../benchmark-v3/project-review-binding';
+import type { StudioClient } from '../anvil/studio-client';
+import { anvilReadiness } from './anvil-templates';
 
 type ProjectFull = Project & {
-  template: Template & { domain: Domain };
+  template: Template & { domain: Domain; studioRelease: StudioTemplateRelease | null };
   jdSnapshot: JobDescriptionSnapshot | null;
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
+  valuesRevisions: ProjectValuesVersion[];
+  studioBindingEvents: ProjectStudioBindingEvent[];
 };
 
-const INCLUDE = { template: { include: { domain: true } }, owner: true, jdSnapshot: true, demographicFilters: { orderBy: { createdAt: 'asc' } } } as const;
+const DELEGATED_PROJECT_CREATE_SCOPE = 'authoring.project.create';
+
+const INCLUDE = {
+  template: { include: { domain: true, studioRelease: true } },
+  owner: true,
+  jdSnapshot: true,
+  demographicFilters: { orderBy: { createdAt: 'asc' } },
+  valuesRevisions: { take: 1, orderBy: { revision: 'desc' }, include: { approval: true } },
+  studioBindingEvents: { take: 1, orderBy: { sequence: 'desc' } },
+} as const;
 
 const isoDate = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const toDate = (s: string | null | undefined) => (s === undefined ? undefined : s === null ? null : new Date(`${s}T00:00:00Z`));
@@ -49,15 +70,25 @@ const toFilter = (f: ProjectDemographicFilter): DemographicFilterInput => ({
 });
 
 export function toProjectDto(p: ProjectFull): ProjectDto {
+  const revision = p.valuesRevisions[0];
+  const provenance = readDelegatedApprovalProof(p.delegatedApprovalProvenance, DELEGATED_PROJECT_CREATE_SCOPE);
   return {
     id: p.id,
     status: p.status,
     name: p.name,
     description: p.description,
     ownerId: p.ownerId,
-    ownerName: p.owner.name,
+    ownerName: provenance?.reason ?? p.owner.name,
+    ...(provenance ? { approval_provenance: provenance } : {}),
     templateId: p.templateId,
     templateVersion: p.templateVersion,
+    ...(p.template.studioRelease ? {
+      template: releaseProjectPin(p.template.studioRelease),
+      benchmark_binding: p.studioBindingEvents[0] ? bindingView(p.studioBindingEvents[0]) : {
+        state: 'qualified', bundle_sha256: p.template.studioRelease.bundleSha256,
+      },
+      values: projectValuesStatus(revision?.templateId === p.templateId ? revision : null),
+    } : {}),
     workflowName: p.template.workflowName,
     domainName: p.template.domain.name,
     authoringExperience: p.authoringExperience,
@@ -107,8 +138,31 @@ async function isOfferable(tx: Db | Tx, t: Template & { domain: Domain }) {
 
 async function offerableTemplate(tx: Tx, id: string, clientId: string) {
   const t = await tx.template.findFirst({ where: { id, clientId }, include: { domain: true } });
+  if (t) requireUnarchived(t);
+  if (t && isStudioTemplateV3(t)) throw new AppError(409, 'STUDIO_TEMPLATE_PIN_REQUIRED', 'Choose a qualified Studio template version by key, version and bundle hash.');
   if (!t || !(await isOfferable(tx, t))) throw badRequest('Choose a published template (only the latest version of each workflow can be used)');
   return t;
+}
+
+export function releaseProjectPin(pin: StudioTemplateRelease): StudioProjectPin {
+  return { key: pin.templateKey, version: pin.templateVersion, bundle_sha256: pin.bundleSha256 };
+}
+
+export async function qualifiedStudioProjectTemplate(tx: Db | Tx, clientId: string, pin: StudioProjectPin) {
+  const release = await tx.studioTemplateRelease.findUnique({
+    where: { clientId_templateKey_templateVersion: { clientId, templateKey: pin.key, templateVersion: String(pin.version) } },
+    include: { template: { include: { domain: true } } },
+  });
+  if (!release || release.bundleSha256 !== pin.bundle_sha256) {
+    throw new AppError(409, 'STUDIO_TEMPLATE_PIN_MISMATCH', 'Choose an exact Studio release by template key, version and bundle hash.');
+  }
+  const template = release.template;
+  requireUnarchived(template);
+  const ready = await anvilReadiness(tx, template);
+  if (template.domain.status !== 'ACTIVE' || !ready.anvilReady || ready.versionHash !== release.templateSha256) {
+    throw new AppError(409, 'STUDIO_TEMPLATE_NOT_QUALIFIED', 'The Studio release needs a current qualification for its exact hash.');
+  }
+  return release;
 }
 
 async function assertJd(tx: Tx, id: string | null | undefined, clientId: string) {
@@ -177,11 +231,11 @@ function scalarData(body: z.infer<typeof UpdateProjectRequest>): Prisma.ProjectU
 }
 
 const IdParams = z.object({ id: z.string().uuid() });
-const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFING', 'STAFFING', 'STAFFED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'CANCELLED']).optional() });
+const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFING', 'STAFFING', 'STAFFED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'CANCELLED', 'ARCHIVED']).optional() });
 const ACCESS = ['PM', 'ADMIN'] as const;
 
 /** FLOW 1: project creation (SPEC). */
-export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }> = async (app, { db, search }) => {
+export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; studio?: StudioClient | null }> = async (app, { db, search, studio = null }) => {
   // D24: optional `page` / `pageSize` (10 a page by default) and `q` (the console search); every row without `page`.
   app.get(
     '/projects',
@@ -193,7 +247,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
       const where: Prisma.ProjectWhereInput = {
         clientId: actor.clientId,
         ...(isAdmin(actor) ? {} : { ownerId: actor.userId }),
-        ...(req.query.status ? { status: req.query.status } : {}),
+        status: req.query.status ?? { not: 'ARCHIVED' },
         ...(ids ? { id: { in: ids } } : {}),
       };
       const { skip, take, info } = pageArgs(req.query, req.query.page ? await db.project.count({ where }) : 0);
@@ -210,14 +264,57 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
 
   app.post(
     '/projects',
-    { config: { access: ['PM', 'ADMIN'] }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
+    { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: { tags: ['projects'], body: CreateProjectRequest, response: { 201: ProjectDto } } },
     async (req, reply) => {
-      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
+      const pilot = req.pilotGrant;
+      const input = req.body;
+      const pin = 'template' in input ? input.template : 'template_key' in input ? studioProjectPinFromFields(input) : null;
+      if (pilot && ((!pin && !('review_only' in input)) || input.testOnly)) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose an exact ordinary pilot project or its pre-release review.');
+      }
+      const benchmarkOnly = !!pilot && !!pin;
+      if (benchmarkOnly && (input.jobDescriptionId || input.jdGenerated || input.startDate || input.endDate ||
+          input.demographicFilters?.length || input.taskCount || input.distinctTarget || input.maxPerExpert ||
+          input.tptMinutes || input.coverageQuotas)) {
+        throw new AppError(422, 'BENCHMARK_STAFFING_FIELDS_UNUSED', 'Benchmark projects do not use SME staffing fields.');
+      }
+      await runCommandPrepared(db, req, reply, async (actor) => {
+        if (!('review_only' in input)) {
+          if (pilot && pin) delegatedPilotProjectReservation(pilot.config, { family: pin.key, bundleSha256: pin.bundle_sha256, stage: 'ordinary' });
+          return null;
+        }
+        if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
+        const { template_version_id, bundle_sha256, metric_protocol_ref, sme_user_ids } = input.review_only;
+        const identity = await verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
+        if (pilot) delegatedPilotProjectReservation(pilot.config, { family: identity.key, bundleSha256: bundle_sha256, stage: 'review_only', smeUserIds: sme_user_ids });
+        return identity;
+      }, async ({ tx, actor, audit }, identity) => {
+        if ('client' in input && input.client && input.client !== actor.clientId) {
+          const client = await tx.client.findUniqueOrThrow({ where: { id: actor.clientId }, select: { name: true } });
+          if (input.client !== client.name) throw notFound('Project client not found');
+        }
+        const pending = 'review_only' in input && identity ? await ensureStudioReleasePin(tx, actor.clientId, input.review_only, identity) : null;
+        const qualified = pin ? await qualifiedStudioProjectTemplate(tx, actor.clientId, pin) : null;
+        const release = qualified ?? pending;
+        const stage = 'review_only' in input ? 'review_only' : 'ordinary';
+        const provenance = pilot ? delegatedApprovalProof(pilot.proof, DELEGATED_PROJECT_CREATE_SCOPE) : undefined;
+        const pilotRelease = qualified ?? pending?.release;
+        const reservedId = pilot && pilotRelease ? delegatedPilotProjectReservation(pilot.config, {
+          family: pilotRelease.templateKey, bundleSha256: pilotRelease.bundleSha256, stage,
+          smeUserIds: 'review_only' in input ? input.review_only.sme_user_ids : undefined,
+        }) : undefined;
+        if (reservedId) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${reservedId}))`;
+          if (await tx.project.findUnique({ where: { id: reservedId }, select: { id: true } })) {
+            throw new AppError(409, 'DELEGATED_PILOT_PROJECT_EXISTS', 'The reserved pilot project already exists.');
+          }
+        }
+        const t = 'templateId' in input ? await offerableTemplate(tx, input.templateId, actor.clientId) : release!.template;
         await assertUniqueName(tx, actor.clientId, req.body.name);
         await assertJd(tx, req.body.jobDescriptionId, actor.clientId);
         const taskMode = req.body.taskMode ?? (t.taskModes.includes('AUTHORING') ? 'AUTHORING' : t.taskModes[0]!);
-        if (taskMode === 'AUTHORING' && !req.body.authoringExperience) throw new AppError(400, 'AUTHORING_EXPERIENCE_REQUIRED', 'Choose Classic, Chatbot or Both before creating an authoring project.');
+        const authoringExperience = req.body.authoringExperience ?? (release ? 'CLASSIC' : undefined);
+        if (taskMode === 'AUTHORING' && !authoringExperience) throw new AppError(400, 'AUTHORING_EXPERIENCE_REQUIRED', 'Choose Classic, Chatbot or Both before creating an authoring project.');
         assertReviewRouteEnabled(req.body.reviewRoute);
         if (!t.taskModes.includes(taskMode)) throw badRequest(`This template does not allow ${taskMode.toLowerCase()} projects`);
 
@@ -235,7 +332,14 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
             // New projects generate their JDs from the template unless the PM picks one.
             jdGenerated: req.body.jdGenerated ?? !req.body.jobDescriptionId,
             ...(scalarData(req.body) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
+            ...(reservedId ? { id: reservedId } : {}),
+            ...(provenance ? { delegatedApprovalProvenance: provenance } : {}),
+            ...(benchmarkOnly ? {
+              taskCount: null, distinctTarget: null, maxPerExpert: null, openSlotShare: null, tptMinutes: null,
+              jobDescriptionId: null, jdGenerated: false,
+            } : {}),
             taskMode,
+            authoringExperience,
             clientId: actor.clientId,
             ownerId: actor.userId,
             templateId: t.id,
@@ -245,11 +349,12 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
             testOnly: req.body.testOnly ?? false,
           },
         });
-        if (req.body.demographicFilters) await replaceFilters(tx, created, req.body.demographicFilters);
-        await syncGeneratedJds(tx, created.id, audit);
+        if (pending && 'review_only' in input) await recordReviewOnlyBinding(tx, actor, created, pending.release, input.review_only, audit);
+        if (req.body.demographicFilters?.length) await replaceFilters(tx, created, req.body.demographicFilters);
+        if (!benchmarkOnly) await syncGeneratedJds(tx, created.id, audit);
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);
-        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly } });
+        await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, template: body.template, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly, ...(provenance ? { approval_provenance: provenance, stage } : {}) } });
         return { status: 201, body };
       });
       return reply;
@@ -276,6 +381,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
         if (req.body.authoringExperience && req.body.authoringExperience !== before.authoringExperience && await tx.taskInstance.count({where:{projectId:before.id}})) throw new AppError(409,'AUTHORING_CONFIGURATION_FROZEN','Authoring experience cannot change after tasks are assigned.');
         const data = scalarData(req.body);
         if (req.body.templateId !== undefined && req.body.templateId !== before.templateId) {
+          if (before.template.studioRelease) throw new AppError(409, 'USE_PROJECT_REBIND', 'Rebind this project from its Setup page to change the Studio release.');
           const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
           data.templateId = t.id;
           data.templateVersion = t.version;
@@ -325,6 +431,9 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }>
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
         const p = await loadProject(tx, req.params.id, actor);
+        if (p.studioBindingEvents[0]?.state === 'review_only') {
+          throw new AppError(409, 'STUDIO_REVIEW_ONLY', 'The project is restricted to SME review until Studio qualifies the signed bundle.');
+        }
         if (p.status !== 'DRAFT') throw new AppError(409, 'NOT_A_DRAFT', `Only drafts can be submitted (this project is ${p.status}).`);
 
         const [attributes, jd, reviewerJd, client] = await Promise.all([

@@ -1,5 +1,5 @@
 import type { Prisma, RlGymDecisionDelivery, RlGymReviewBatch, RlGymReviewDecision } from '@prisma/client';
-import { BatchDetailDto, BatchSummaryDto, DecisionDto, DecisionRequest, SME_DECISIONS_SCHEMA, SmeReviewPackage, type BenchmarkDecision } from '@praxis/shared';
+import { BatchDetailDto, BatchSummaryDto, DecisionDto, DecisionRequest, SME_DECISIONS_SCHEMA, SmeReviewPackage, clusterFields, scoreQueryClustering, type BenchmarkDecision, type TrajectoryStep } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -11,6 +11,8 @@ import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared, runStaffOrServiceCommand } from '../platform/command';
 import type { AuditInput } from '../platform/audit';
 import type { RlGymClient, RlGymResult } from '../anvil/rlgym-client';
+import { rlResultPayload } from '../rl/rl-records';
+import { toRecordDto } from './dataset';
 
 const ANVIL = { roles: [] as const, apiClient: 'ANVIL' as const };
 const STAFF = ['ADMIN', 'PM', 'REVIEWER'] as const;
@@ -31,6 +33,19 @@ export async function reviewableProject(db: Db | Tx, projectId: string, actor: A
   if (isAdmin(actor) || (actor.roles.includes('PM') && p.ownerId === actor.userId)) return p;
   if (actor.roles.includes('REVIEWER') && (await db.projectReviewer.findUnique({ where: { projectId_userId: { projectId, userId: actor.userId } } }))) return p;
   throw notFound('Project not found');
+}
+
+/**
+ * Q4 query clustering (owner, 12 Nov 2026): pairwise F1 of the run's clusters against the approved task's reference
+ * output. Advice for the Reviewer only; the verdict stays theirs. Null when no source is a per-query clustering task.
+ */
+function clusteringFor(sourceOutputs: unknown[], finalOutput: unknown) {
+  const reference = sourceOutputs
+    .map((o) => (o as { praxisContract?: { rubric?: { reference_output?: Record<string, unknown> } } } | null)?.praxisContract?.rubric?.reference_output)
+    .find((ref) => ref && clusterFields(ref).length);
+  if (!reference) return null;
+  if (!finalOutput || typeof finalOutput !== 'object' || Array.isArray(finalOutput)) return { available: false as const, reason: 'RL Gym did not send the run\'s output.json (final_output), so clustering F1 cannot be computed.' };
+  return { available: true as const, ...scoreQueryClustering(reference, finalOutput as Record<string, unknown>)! };
 }
 
 type Episode = { item_id: string; episode_id: string };
@@ -97,6 +112,58 @@ export const benchmarkReviewRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGym
       return { status: 202, body: { forge_batch_ref: ref } };
     });
     return reply;
+  });
+
+
+  const ArchiveParams = z.object({ id: z.string().uuid() });
+  app.get('/projects/:id/benchmark-reviews/archived', {
+    config: { access: STAFF }, schema: { tags: ['projects'], params: ArchiveParams },
+  }, async (req) => {
+    const clientId = req.actor!.clientId;
+    const project = await reviewableProject(db, req.params.id, req.actor!);
+    const tasks = await db.taskInstance.findMany({
+      where: { clientId, projectId: project.id, taskType: 'RL_REVIEW', rlReviewRequest: { clientId } },
+      select: {
+        id: true, status: true, createdAt: true,
+        rlReviewRequest: { select: {
+          rlRunId: true, rlTaskId: true,
+          records: { where: { clientId }, orderBy: { seq: 'desc' }, take: 1, select: { verdict: true } },
+        } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: 500,
+    });
+    return { items: tasks.flatMap((task) => task.rlReviewRequest ? [{
+      id: task.id, runId: task.rlReviewRequest.rlRunId, taskId: task.rlReviewRequest.rlTaskId,
+      status: task.status, verdict: task.rlReviewRequest.records[0]?.verdict ?? null, receivedAt: task.createdAt.toISOString(),
+    }] : []) };
+  });
+
+  app.get('/projects/:id/benchmark-reviews/archived/:taskId', { config: { access: STAFF }, schema: { tags: ['projects'], params: ArchiveParams.extend({ taskId: z.string().uuid() }) } }, async (req) => {
+    const clientId = req.actor!.clientId;
+    const project = await reviewableProject(db, req.params.id, req.actor!);
+    const t = await db.taskInstance.findFirst({
+      where: { id: req.params.taskId, projectId: project.id, clientId, taskType: 'RL_REVIEW', rlReviewRequest: { clientId } },
+      include: { rlReviewRequest: true, project: { include: { template: true } } },
+    });
+    const r = t?.rlReviewRequest;
+    if (!t || !r) throw notFound('Archived review not found');
+    const sources = await db.approvedTaskRecord.findMany({ where: { clientId, projectId: project.id, id: { in: r.sourceRecordIds } } });
+    const codes = await db.failureReasonCode.findMany({ where: { clientId: t.clientId, active: true }, orderBy: { code: 'asc' } });
+    const record = await db.rLReviewRecord.findFirst({ where: { clientId, rlReviewRequestId: r.id }, orderBy: { seq: 'desc' } });
+    const delivery = record ? await db.rLResultDelivery.findUnique({ where: { recordId: record.id } }) : null;
+    return {
+      id: t.id,
+      status: t.status,
+      request: { id: r.id, rlRunId: r.rlRunId, rlTaskId: r.rlTaskId, priority: r.priority, dueBy: r.dueBy?.toISOString() ?? null, rubricId: r.rubricId },
+      rubric: r.rubricId ? { id: r.rubricId, text: null } : { id: null, text: t.project.template.verificationCriteria },
+      sources: sources.map(toRecordDto),
+      evalResults: r.evalResults,
+      clustering: clusteringFor(sources.map((x) => x.output), r.finalOutput),
+      trajectory: (r.trajectories as { steps?: TrajectoryStep[] }).steps ?? null,
+      reasonCodes: codes.map((c) => ({ code: c.code, label: c.label })),
+      result: record ? { ...rlResultPayload(record), delivery: delivery ? { status: delivery.status, attempts: delivery.attempts, deliveredAt: delivery.deliveredAt?.toISOString() ?? null, lastError: delivery.lastError } : null } : null,
+    };
   });
 
   // ── Console: the project's batches ──

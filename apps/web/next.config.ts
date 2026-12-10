@@ -15,6 +15,7 @@ const config: NextConfig = {
   },
   // Container images (M8) ship the standalone server; tracing starts at the monorepo root.
   output: 'standalone',
+  outputFileTracingIncludes: { '/templates/*/archived/*': ['./tutorials/archived-sme/**/*'] },
   outputFileTracingRoot: path.join(process.cwd(), '../../'),
   // Same-origin API: the browser talks to /api/v1 on this app, so the session cookie is first-party.
 };

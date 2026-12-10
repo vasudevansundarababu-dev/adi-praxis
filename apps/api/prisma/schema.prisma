@@ -56,6 +56,7 @@ enum TemplateStatus {
   DRAFT
   PUBLISHED
   RETIRED
+  ARCHIVED
 }
 
 enum ExecutionMode {
@@ -141,6 +142,7 @@ enum ProjectStatus {
   PAUSED
   COMPLETED
   CANCELLED
+  ARCHIVED
 }
 
 enum CampaignChannel {
@@ -498,6 +500,7 @@ model Template {
   updatedAt             DateTime       @updatedAt @map("updated_at")
 
   domain           Domain                  @relation(fields: [domainId], references: [id])
+  studioRelease    StudioTemplateRelease?
   defaultJd        JobDescription?         @relation("TemplateDefaultJd", fields: [defaultJdId], references: [id])
   variantOf        Template?               @relation("TemplateVariant", fields: [variantOfId], references: [id])
   variants         Template[]              @relation("TemplateVariant")
@@ -668,6 +671,9 @@ model Project {
   /// When the last FLOW 2 match run finished.
   matchedAt              DateTime?                  @map("matched_at")
   sourcedPeople          SourcedPerson[]
+  valuesRevisions        ProjectValuesRevision[]
+  studioBindingEvents    ProjectStudioBindingEvent[]
+  truthSpotAgreement     Json?                      @map("truth_spot_agreement")
 
   @@unique([clientId, name])
   @@index([ownerId])
@@ -864,6 +870,24 @@ model TaskSubmission {
   taskInstance TaskInstance @relation(fields: [taskInstanceId], references: [id])
 
   @@unique([taskInstanceId, version])
+}
+
+/// The SME's explicit assertion about one immutable submission and exact Studio bundle.
+model BenchmarkSmeSignoff {
+  id              String   @id @db.Uuid
+  clientId        String   @map("client_id") @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  taskId          String   @map("task_id") @db.Uuid
+  submissionId    String   @map("submission_id") @db.Uuid
+  signerSmeUserId String   @map("signer_sme_user_id") @db.Uuid
+  bundleSha256    String   @map("bundle_sha256")
+  subjectSha256   String   @map("subject_sha256")
+  scope           String
+  sha256          String   @unique
+  signedAt        DateTime @map("signed_at")
+
+  @@unique([submissionId, signerSmeUserId, scope])
+  @@index([clientId, bundleSha256, scope, projectId])
 }
 
 /// A Reviewer's decision on a submitted task (TASK-KYC R03), with the completed checklist. Append-only.
@@ -1210,7 +1234,9 @@ enum RLDeliveryStatus {
 
 model FailureReasonCode {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId  String   @map("client_id") @db.Uuid
+  // Archived review codes belong to a client. The version 3 catalog is global and categorized.
+  clientId  String?  @map("client_id") @db.Uuid
+  category  String?
   code      String
   label     String
   active    Boolean  @default(true)
@@ -3396,6 +3422,55 @@ model AuthoredTaskPackage {
 
 /// New RL Gym: one press of Export / Re-export, with the body sent (no package content) and the RL Gym's answer.
 /// Append-only.
+/// Studio pilot evidence, recorded immutably by its authenticated release handoff.
+model BenchmarkPilotEvidence {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence         BigInt   @unique @default(autoincrement())
+  clientId         String   @map("client_id") @db.Uuid
+  projectId        String   @map("project_id") @db.Uuid
+  sha256           String
+  sourceEvidenceId String?  @map("source_evidence_id")
+  evidence         Json
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, sha256, sourceEvidenceId])
+  @@index([clientId, projectId, sequence])
+}
+
+/// Canonical Authoring v3 task packages consumed by RL Gym by content hash.
+model BenchmarkV3Export {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  gymProjectId  String   @map("gym_project_id")
+  workspace     String
+  sha256        String
+  body          Json
+  requestedById String   @map("requested_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  receipts BenchmarkV3ExportReceipt[]
+
+  @@unique([clientId, sha256])
+  @@index([projectId, createdAt])
+}
+
+model BenchmarkV3ExportReceipt {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  exportId    String   @map("export_id") @db.Uuid
+  receiptId   String   @map("receipt_id")
+  sha256      String
+  state       String
+  body        Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  export BenchmarkV3Export @relation(fields: [exportId], references: [id])
+
+  @@unique([clientId, receiptId])
+  @@index([exportId, createdAt])
+}
+
 model RlGymProjectExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid
@@ -3551,6 +3626,77 @@ model UploadedProfile {
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@index([clientId, workflowName])
+}
+
+/// Immutable pin for a Studio v3 template as registered by P-02.
+model StudioTemplateRelease {
+  templateId              String   @id @map("template_id") @db.Uuid
+  clientId                String   @map("client_id") @db.Uuid
+  studioTemplateVersionId String   @map("studio_template_version_id") @db.Uuid
+  templateKey             String   @map("template_key")
+  templateVersion         String   @map("template_version")
+  templateSha256          String   @map("template_sha256")
+  bundleSha256            String   @map("bundle_sha256")
+  metricProtocolSha256    String   @map("metric_protocol_sha256")
+  createdAt               DateTime @default(now()) @map("created_at")
+
+  template Template @relation(fields: [templateId], references: [id])
+  projectValues ProjectValuesRevision[]
+
+  @@unique([clientId, studioTemplateVersionId])
+  @@unique([clientId, templateKey, templateVersion])
+}
+
+/// Append-only project references for pre-release SME review and the later qualified binding.
+model ProjectStudioBindingEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence      BigInt   @unique @default(autoincrement())
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  templateId    String   @map("template_id") @db.Uuid
+  bundleSha256  String   @map("bundle_sha256")
+  state         String
+  smeUserIds    String[] @map("sme_user_ids") @db.Uuid
+  reason        String
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+
+  @@index([projectId, sequence])
+  @@index([clientId, bundleSha256])
+}
+
+/// A proposed value set for one exact Studio release. Approval is a separate append-only record.
+model ProjectValuesRevision {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId           String   @map("client_id") @db.Uuid
+  projectId          String   @map("project_id") @db.Uuid
+  templateId         String   @map("template_id") @db.Uuid
+  revision           Int
+  sha256             String
+  requirementsSha256 String   @map("requirements_sha256")
+  values             Json
+  unmapped           String[]
+  sources            Json
+  proposerId         String   @map("proposer_id") @db.Uuid
+  proposedBy         String   @map("proposed_by")
+  taskRunId          String?  @map("task_run_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  project  Project @relation(fields: [projectId], references: [id])
+  release  StudioTemplateRelease @relation(fields: [templateId], references: [templateId])
+  approval ProjectValuesApproval?
+
+  @@unique([projectId, revision])
+}
+
+model ProjectValuesApproval {
+  revisionId   String   @id @map("revision_id") @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  approvedById String   @map("approved_by_id") @db.Uuid
+  approvedAt   DateTime @default(now()) @map("approved_at")
+
+  revision ProjectValuesRevision @relation(fields: [revisionId], references: [id])
 }
 
 /// Template proposals from Anvil (Praxis-Anvil contract, 12 Nov 2026). Append-only. Anvil starts every new template or
@@ -3964,6 +4110,11 @@ model OutcomeBatch {
   sendOutcome       String?            @map("send_outcome")
   sendResponse      Json?              @map("send_response")
   requestSha256     String?            @map("request_sha256")
+  mode              String             @default("legacy")
+  bundleSha256      String?            @map("bundle_sha256")
+  environmentSha256 String?            @map("environment_sha256")
+  matchedCount      Int                @default(0) @map("matched_count")
+  comparedCount     Int                @default(0) @map("compared_count")
   items             OutcomeBatchItem[]
 
   @@index([projectId, createdAt])
@@ -3983,6 +4134,9 @@ model OutcomeBatchItem {
   boundary        String?
   /// The outcome on record when the batch was made (to confirm or change), if any.
   proposedOutcome Json?        @map("proposed_outcome")
+  blindEvidenceRefs String[]   @default([]) @map("blind_evidence_refs")
+  blindTruthRef     Json?      @map("blind_truth_ref")
+  blindComparison   Json?      @map("blind_comparison")
   /// {verdict: confirm|reject|cannot_decide, decision, fields, rationale, evidence}.
   answer          Json?
   answeredById    String?      @map("answered_by_id") @db.Uuid
@@ -3996,6 +4150,19 @@ model OutcomeBatchItem {
   batch           OutcomeBatch @relation(fields: [batchId], references: [id], onDelete: Restrict)
 
   @@unique([batchId, variantId])
+}
+
+/// Disagreement with the computed decision. Does not authorize changing the source truth.
+model ComputedTruthDispute {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId     String   @map("client_id") @db.Uuid
+  projectId    String   @map("project_id") @db.Uuid
+  batchItemId  String   @unique @map("batch_item_id") @db.Uuid
+  caseId       String   @map("case_id")
+  label        String   @default("computed truth")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
 }
 
 /// Owner and Jose, 27 Nov 2026: an open question's answer on a rule, stored verbatim with who answered and when, and

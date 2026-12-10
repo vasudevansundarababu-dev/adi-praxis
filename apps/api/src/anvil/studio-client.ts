@@ -1,4 +1,5 @@
 import type { FetchLike } from './rlgym-client';
+import type { StudioProcedureRows } from '../benchmark-v3/task-draft';
 
 /**
  * Server-side client for Studio's next-version inbox (AUTHORING-SPEC 1.5; AUTHORING-SNAPSHOT 3.3). Authoring sends
@@ -70,6 +71,34 @@ export class StudioClient {
   /** E-001 §6b: a batch of SME (or Admin) outcomes, outcome-request.v1; stored whole or not at all. */
   writeOutcomes(body: Record<string, unknown>, idempotencyKey: string) {
     return this.call('POST', '/api/v1/outcome-requests', body, idempotencyKey);
+  }
+
+  readCompiledBundle(sha256: string) {
+    return this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(sha256)}`);
+  }
+
+  async readV3AuthoringView(bundleSha256: string) {
+    const response = await this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/authoring-view`);
+    return response.ok ? response.data : null;
+  }
+
+  async validateV3Procedure(bundleSha256: string, input: { rows_sha256: string; rows: StudioProcedureRows }) {
+    const response = await this.call('POST', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/procedure-validations`, input);
+    return response.ok ? response.data : null;
+  }
+
+  async readProjectValueRequirements(bundleSha256: string) {
+    const result = await this.call('GET', `/api/v1/compiled-bundles/${encodeURIComponent(bundleSha256)}/project-value-requirements`);
+    if (!result.ok) return null;
+    return result.data;
+  }
+
+  readMetricProtocol(sha256: string) {
+    return this.call('GET', `/api/v1/metric-protocols/${encodeURIComponent(sha256)}`);
+  }
+
+  readPilotEvidence(sha256: string, sourceEvidenceId: string) {
+    return this.call('GET', `/api/v1/pilot-evidence/${encodeURIComponent(sha256)}?source_evidence_id=${encodeURIComponent(sourceEvidenceId)}`);
   }
 
   private headers(idempotencyKey?: string): Record<string, string> {

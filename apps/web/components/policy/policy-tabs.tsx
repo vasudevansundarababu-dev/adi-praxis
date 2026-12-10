@@ -1,7 +1,6 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 
 /**
  * The Policy page's five tabs (D-199; the owner's design, praxis/mockups/policy-tabs.html, 27 Nov 2026):
@@ -19,30 +18,27 @@ export interface PolicyTab {
   content: ReactNode;
 }
 
+function subscribeToTabUrl(onChange: () => void) {
+  window.addEventListener('popstate', onChange);
+  window.addEventListener('forge:urlchange', onChange);
+  return () => {
+    window.removeEventListener('popstate', onChange);
+    window.removeEventListener('forge:urlchange', onChange);
+  };
+}
+
 export function PolicyTabs({ tabs, initial, param = 'tab', label = 'Policy library steps', idPrefix = 'policy' }: { tabs: PolicyTab[]; initial: string; param?: string; label?: string; idPrefix?: string }) {
-  const keys = tabs.map((t) => t.key);
-  // Next keeps useSearchParams in step with history.pushState, router navigations and Back. `chosen` holds a choice
-  // made here until the URL reflects it: on first load Next's router settles the URL after this component's effects,
-  // so a tab opened from a #anchor is kept here and written to the URL once the router has settled.
-  const asked = useSearchParams()?.get(param) ?? null;
-  const [chosen, setChosen] = useState<string | null>(null);
-  const fromUrl = asked && keys.includes(asked) ? asked : initial;
-  const current = chosen ?? fromUrl;
+  // Back can restore the previous URL before hydration. Match the server-rendered
+  // panel first, then reconcile it with the actual address in the browser.
+  const tab = useSyncExternalStore(
+    subscribeToTabUrl,
+    () => new URLSearchParams(window.location.search).get(param),
+    () => initial,
+  );
+  const current = tab && tabs.some(({ key }) => key === tab) ? tab : initial;
   const currentRef = useRef(current);
   currentRef.current = current;
-  const lastAsked = useRef(asked);
-  useEffect(() => {
-    if (lastAsked.current === asked) return;
-    lastAsked.current = asked;
-    setChosen(null);
-  }, [asked]);
-  useEffect(() => {
-    const onPop = () => setChosen(null);
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
   const select = useCallback((key: string, opts: { replace?: boolean; keepHash?: boolean } = {}) => {
-    setChosen(key);
     const u = new URL(window.location.href);
     u.searchParams.set(param, key);
     if (!opts.keepHash) u.hash = '';

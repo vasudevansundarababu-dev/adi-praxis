@@ -38,7 +38,7 @@ async function get<T>(path: string): Promise<{ status: number; data: T | null }>
 }
 
 export const mcServer = {
-  directory: () => get<TemplateDirectoryResponse>('/templates/directory'),
+  directory: (archived = false) => get<TemplateDirectoryResponse>(`/templates/directory${archived ? '?archived=true' : ''}`),
   template: (id: string) => get<TemplateDto>(`/templates/${id}`),
   versions: (id: string) => get<{ items: TemplateDto[] }>(`/templates/${id}/versions`),
   blueprint: (id: string) => get<BlueprintResponse>(`/templates/${id}/blueprint`),

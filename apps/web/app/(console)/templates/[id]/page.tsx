@@ -61,6 +61,21 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
       </div>
     );
   }
+  if (anvil?.studioRelease) {
+    const { key, version, bundleSha256, receiptId } = anvil.studioRelease;
+    return (
+      <div>
+        <Link href="/templates" className="text-sm text-link hover:underline">Templates</Link>
+        <h1 className="mt-3 text-2xl font-semibold">{key}</h1>
+        <dl className="card mt-4 grid grid-cols-[auto_1fr] gap-3 p-4 text-sm">
+          <dt>Studio version</dt><dd>{version}</dd>
+          <dt>Bundle SHA-256</dt><dd className="break-all font-mono">{bundleSha256}</dd>
+          <dt>Qualification receipt</dt><dd>{receiptId ?? 'Pending qualification'}</dd>
+        </dl>
+      </div>
+    );
+  }
+
   const details = bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />;
 
   const heading = (

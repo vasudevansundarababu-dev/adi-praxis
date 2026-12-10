@@ -1,3 +1,4 @@
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { CoverageDimensions, CoverageQuotas, coverageStatus, effectiveCoverage, type CoverageTags } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -85,6 +86,7 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
   app.get('/review/tasks/:id', { config: { access: STAGED }, schema: { tags: ['review'], params: IdParams } }, async (req) => {
     const access = await reviewAccess(db, req.actor!, req.params.id);
     const t = access.t;
+    const studioV3 = isStudioTemplateV3(t.project.template);
     const template = await templateRef(db, t.project.templateId);
     const def = definitionFor(template);
     const checks = t.checks as StoredChecks | null;
@@ -96,11 +98,12 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       status: t.status,
       revision: t.revision,
       taskType: t.taskType,
+      ...(studioV3 ? { studioV3: true } : {}),
       definition: def.key,
       project: { id: t.projectId, name: t.project.name, workflow: template.workflowName, verificationCriteria: t.project.template.verificationCriteria, humanGate: t.project.template.humanGate, tptMinutes: t.project.tptMinutes },
       slot: t.slot ? { brief: t.slot.brief, isOpen: t.slot.isOpen, ...(t.slot.coverageTags as object) } : null,
       author: t.assignedTo?.smeUser?.displayName ?? null,
-      input: t.input,
+      input: studioV3 ? {} : t.input,
       output: t.output,
       coverageTags: t.coverageTags,
       coverageDimensions: template.coverageDimensions,
@@ -124,7 +127,7 @@ export const taskReviewRoutes: FastifyPluginAsyncZod<{ db: Db; embeddings?: Embe
       checklist: CHECKLIST,
       // M9 "How this task was made": sources (files open via /review/tasks/:id/sources/:sourceId/file), interview, drafts.
       // E-027 §7.1: and each "Author with AI from my document" run, with its times and the SME's marks per tab.
-      drafting: t.taskType === 'AUTHORING' ? { ...(await draftingView(db, t)), documentDrafts: await documentDraftHistory(db, t.id) } : null,
+      drafting: t.taskType === 'AUTHORING' && !studioV3 ? { ...(await draftingView(db, t)), documentDrafts: await documentDraftHistory(db, t.id) } : null,
     };
   });
 

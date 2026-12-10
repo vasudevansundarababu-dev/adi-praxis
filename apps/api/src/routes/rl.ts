@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { InternalActor } from '../auth/actor';
 import type { Db, Tx } from '../db';
 import { toRecordDto } from './dataset';
-import { AppError, badRequest, notFound } from '../lib/errors';
+import { AppError, notFound } from '../lib/errors';
 import { runCommand, runStaffOrServiceCommand } from '../platform/command';
 import { appendRlRecord, RL_RECORD_SCHEMA_VERSION, rlResultPayload } from '../rl/rl-records';
 
@@ -189,27 +189,27 @@ export const rlRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) =
     return reply;
   });
 
-  // Failure reason codes: seeded, Admin-editable.
+  app.get('/benchmark/failure-reason-codes', { config: { access: REVIEW }, schema: { tags: ['rl'] } }, async () => ({
+    items: await db.failureReasonCode.findMany({
+      where: { clientId: null, active: true },
+      orderBy: { category: 'asc' },
+      select: { code: true, category: true, label: true },
+    }),
+  }));
+
+  // Archived tenant codes remain readable with their legacy review records.
   app.get('/failure-reason-codes', { config: { access: REVIEW }, schema: { tags: ['rl'] } }, async (req) => ({
     items: (await db.failureReasonCode.findMany({ where: { clientId: req.actor!.clientId }, orderBy: { code: 'asc' } })).map((c) => ({ id: c.id, code: c.code, label: c.label, active: c.active })),
   }));
-  app.post('/failure-reason-codes', { config: { access: ['ADMIN'] }, schema: { tags: ['rl'], body: z.object({ code: z.string().trim().regex(/^[A-Z][A-Z0-9_]{1,40}$/), label: z.string().trim().min(1).max(100) }) } }, async (req, reply) => {
-    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const c = await tx.failureReasonCode.create({ data: { clientId: actor.clientId, code: req.body.code, label: req.body.label } });
-      await audit({ entityType: 'FailureReasonCode', entityId: c.id, action: 'failure_code.created', after: { code: c.code, label: c.label } });
-      return { status: 201, body: { id: c.id, code: c.code, label: c.label, active: c.active } };
-    });
-    return reply;
+  app.post('/failure-reason-codes', { config: { access: ['ADMIN'] }, schema: { tags: ['rl'] } }, async () => {
+    throw new AppError(409, 'ARCHIVED_SCHEMA', 'Archived failure reason codes can only be viewed.');
   });
-  app.patch('/failure-reason-codes/:id', { config: { access: ['ADMIN'] }, schema: { tags: ['rl'], params: IdParams, body: z.object({ label: z.string().trim().min(1).max(100).optional(), active: z.boolean().optional() }) } }, async (req, reply) => {
-    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const c = await tx.failureReasonCode.findFirst({ where: { id: req.params.id, clientId: actor.clientId } });
-      if (!c) throw notFound('Code not found');
-      if (req.body.label === undefined && req.body.active === undefined) throw badRequest('Nothing to change');
-      const next = await tx.failureReasonCode.update({ where: { id: c.id }, data: req.body });
-      await audit({ entityType: 'FailureReasonCode', entityId: c.id, action: 'failure_code.updated', before: { label: c.label, active: c.active }, after: { label: next.label, active: next.active } });
-      return { status: 200, body: { id: next.id, code: next.code, label: next.label, active: next.active } };
+  app.patch('/failure-reason-codes/:id', { config: { access: ['ADMIN'] }, schema: { tags: ['rl'], params: IdParams } }, async (req) => {
+    const code = await db.failureReasonCode.findFirst({
+      where: { id: req.params.id, clientId: req.actor!.clientId },
+      select: { id: true },
     });
-    return reply;
+    if (!code) throw notFound('Code not found');
+    throw new AppError(409, 'ARCHIVED_SCHEMA', 'Archived failure reason codes can only be viewed.');
   });
 };

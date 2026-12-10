@@ -24,7 +24,7 @@ import { redisConnection } from '../src/lib/redis';
 import { WebhookRlGymClient } from '../src/rl/rl-gym';
 import { TEST_REDIS_URL } from './env';
 import { PRAXIS_STAGED_EXAMPLE, PRAXIS_SYNTHETIC_EXAMPLE, KYC_EXAMPLE_TASK } from '@praxis/shared';
-import { createUser, db, idem, login, resetDb, testConfig } from './helpers';
+import { createClient, createUser, db, idem, login, resetDb, testConfig } from './helpers';
 
 const SECRET = 'test-mock-secret';
 type Who = { cookie: string; smeUserId: string; candidateId: string };
@@ -827,10 +827,10 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
         // a column; without the id grant every insert that references it fails on Cloud SQL (QA, 14 Nov 2026:
         // ExtractionJob -> PolicyDocumentVersion). The local superuser hides this, so check the grant itself.
         const referenced = await db.$queryRaw<{ t: string }[]>`SELECT DISTINCT c.relname AS t FROM pg_constraint k JOIN pg_class c ON c.oid = k.confrelid WHERE k.contype = 'f' AND c.relname = ANY(${tables})`;
-        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'PolicyDocumentVersion', 'RunReviewBatch', 'SelectionDecision', 'StudioDatasetVersion']);
+        expect(referenced.map((r) => r.t).sort()).toEqual(['ApprovedTaskRecord', 'BenchmarkV3Export', 'PolicyDocumentVersion', 'ProjectValuesRevision', 'RunReviewBatch', 'SelectionDecision', 'StudioDatasetVersion', 'StudioTemplateRelease']);
         for (const { t } of referenced) {
           const cols = await db.$queryRaw<{ c: string }[]>`SELECT column_name AS c FROM information_schema.column_privileges WHERE table_name = ${t} AND privilege_type = 'UPDATE'`;
-          expect(cols.map((x) => x.c), t).toEqual(['id']);
+          expect(cols.map((x) => x.c), t).toEqual([t === 'StudioTemplateRelease' ? 'template_id' : 'id']);
         }
       });
 
@@ -1066,14 +1066,49 @@ describe('M5a FLOW 3: slots, task generation, invites, pull, autosave, submit, r
           expect((await db.rLResultDelivery.findUniqueOrThrow({ where: { recordId } })).status).toBe('PULL_ONLY');
         });
 
-        it('Admins manage failure reason codes; reviewers can only read them', async () => {
+        it('REQ-R6 archived tenant codes can be read but cannot be created or edited', async () => {
           const created = await post(admin, '/failure-reason-codes', { code: 'HALLUCINATED_TOOL', label: 'Called a tool that does not exist' });
-          expect(created.statusCode).toBe(201);
-          expect((await app.inject({ method: 'PATCH', url: `/api/v1/failure-reason-codes/${created.json().id}`, headers: { cookie: admin, ...idem() }, payload: { active: false } })).json().active).toBe(false);
-          const r = await createUser(clientId, ['REVIEWER']);
-          const rc = await login(app, r.email);
-          expect((await get(rc, '/failure-reason-codes')).json().items.map((c: { code: string }) => c.code)).toContain('WRONG_ANSWER');
-          expect((await post(rc, '/failure-reason-codes', { code: 'X_Y', label: 'x' })).statusCode).toBe(403);
+          expect(created.statusCode).toBe(409);
+          expect(created.json().error).toBe('ARCHIVED_SCHEMA');
+          const reviewer = await createUser(clientId, ['REVIEWER']);
+          const reviewerCookie = await login(app, reviewer.email);
+          const { items } = (await get(reviewerCookie, '/failure-reason-codes')).json();
+          const archived = items.find((code: { code: string }) => code.code === 'WRONG_ANSWER');
+          expect(archived).toBeDefined();
+          const patched = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/failure-reason-codes/${archived.id}`,
+            headers: { cookie: admin, ...idem() },
+            payload: { active: false },
+          });
+          expect(patched.statusCode).toBe(409);
+          expect(patched.json().error).toBe('ARCHIVED_SCHEMA');
+          expect((await post(reviewerCookie, '/failure-reason-codes', { code: 'X_Y', label: 'x' })).statusCode).toBe(403);
+        });
+
+        it('REQ-R6 serves the same global categories to different clients and preserves the archived catalog', async () => {
+          const otherClient = await createClient();
+          const otherReviewer = await createUser(otherClient.id, ['REVIEWER']);
+          const otherCookie = await login(app, otherReviewer.email);
+
+          const global = await get(admin, '/benchmark/failure-reason-codes');
+          const other = await get(otherCookie, '/benchmark/failure-reason-codes');
+          expect(global.statusCode).toBe(200);
+          expect(other.statusCode).toBe(200);
+          expect(other.json()).toEqual(global.json());
+          expect(global.json().items).toHaveLength(7);
+
+          const legacy = await get(admin, '/failure-reason-codes');
+          expect(legacy.json().items.map((code: { code: string }) => code.code)).toContain('WRONG_ANSWER');
+          expect(legacy.json().items.map((code: { code: string }) => code.code)).not.toContain('RESULT');
+          const resultCode = await db.failureReasonCode.findFirstOrThrow({ where: { clientId: null, code: 'RESULT' } });
+          const patch = await app.inject({
+            method: 'PATCH',
+            url: `/api/v1/failure-reason-codes/${resultCode.id}`,
+            headers: { cookie: admin, ...idem() },
+            payload: { active: false },
+          });
+          expect(patch.statusCode).toBe(404);
         });
       });
 

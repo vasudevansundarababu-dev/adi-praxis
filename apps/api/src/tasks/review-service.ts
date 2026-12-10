@@ -1,3 +1,5 @@
+import { studioApprovalSubmission } from '../benchmark-v3/approved-task';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { hasQuotas } from './definitions';
 import { Prisma } from '@prisma/client';
 import { coverageStatus, CoverageDimensions, CoverageQuotas, effectiveCoverage, mayApprove, type CoverageTags } from '@praxis/shared';
@@ -141,7 +143,9 @@ export async function decideOneStep(
   const now = new Date();
   const isOpen = t.slot?.isOpen ?? false;
   if (body.decision === 'ACCEPT' && isOpen && hasQuotas(t.project.template) && !body.confirmedCoverage) throw new AppError(400, 'CONFIRM_TAGS', 'Open slot: confirm (or correct) the author’s coverage tags and edge case before accepting.');
-  if (body.decision === 'ACCEPT') {
+  if (body.decision === 'ACCEPT' && isStudioTemplateV3(t.project.template)) {
+    await studioApprovalSubmission(tx, t);
+  } else if (body.decision === 'ACCEPT') {
     // D18: the approval re-runs the submit and export checks; a blocking failure sends the task back to its author.
     const notExportable = await approvalExportBlocker(tx, t.project.template, t, authoredContent(t.output));
     if (notExportable) throw new AppError(409, 'NOT_EXPORTABLE', notExportable);

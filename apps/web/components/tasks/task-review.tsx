@@ -15,6 +15,7 @@ export interface TaskReviewData extends Partial<StageData> {
   status: string;
   revision: number;
   taskType: string;
+  studioV3?: true;
   definition: string;
   project: { id: string; name: string; workflow: string; verificationCriteria: string | null; humanGate: string | null; tptMinutes: number | null };
   slot: { brief: string; isOpen: boolean; tags: Record<string, string>; edgeCase: string | null } | null;

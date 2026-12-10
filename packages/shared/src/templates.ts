@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Tutorial } from './forge-help';
 
-export const TEMPLATE_STATUSES = ['DRAFT', 'PUBLISHED', 'RETIRED'] as const;
+export const TEMPLATE_STATUSES = ['DRAFT', 'PUBLISHED', 'RETIRED', 'ARCHIVED'] as const;
 export type TemplateStatus = (typeof TEMPLATE_STATUSES)[number];
 
 export const TASK_MODES = ['AUTHORING', 'ANNOTATION'] as const;

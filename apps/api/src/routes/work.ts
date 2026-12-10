@@ -9,8 +9,14 @@ import { CAPPED_TASK_STATUSES, identityEligible, OPEN_TASK_STATUSES, SaveTaskReq
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Db, Tx } from '../db';
+import type { CandidateActor } from '../auth/actor';
+import { isArchived } from '../benchmark-v3/archive';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
+import { studioTaskScope } from '../benchmark-v3/task-scope';
+import { StudioTaskDraft, StudioTaskPatch, StudioCommonProposal, studioAuthoringView, studioCompileResult, studioDraftProblems, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
+import { jcsSha256 } from '../anvil/jcs';
 import { AppError, notFound } from '../lib/errors';
-import { runCandidateCommand } from '../platform/command';
+import { runCandidateCommand, runCandidateCommandPrepared } from '../platform/command';
 import type { SelectionGate } from '../staffing/selection-gate';
 import type { EmbeddingProvider } from '../tasks/embeddings';
 import { caseLockProblem, definitionFor } from '../tasks/definitions';
@@ -119,7 +125,42 @@ const taskSummary = (t: { id: string; status: string; taskType: string; input: u
 });
 
 /** FLOW 3 for candidates: invite, project task list, pull, autosave, check and submit. */
-export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: SelectionGate; embeddings: EmbeddingProvider; rubricEnabled?: boolean; suggestionsEnabled?: boolean }> = async (app, { db, selectionGate, embeddings, rubricEnabled = false, suggestionsEnabled = false }) => {
+export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: SelectionGate; embeddings: EmbeddingProvider; rubricEnabled?: boolean; suggestionsEnabled?: boolean; studioAuthoring?: StudioTaskAuthoring }> = async (app, { db, selectionGate, embeddings, rubricEnabled = false, suggestionsEnabled = false, studioAuthoring }) => {
+  const studioContext = async (client: Db | Tx, task: Awaited<ReturnType<typeof ownTask>>, actor: CandidateActor) => {
+    const scope = await studioTaskScope(client, task, actor);
+    if (!scope.reviewOnly && !scope.readOnly) {
+      const ctx = await workContext(client, selectionGate, actor.smeUserId, task.projectId);
+      if (!ctx.ok) outstanding(ctx);
+    }
+    return scope;
+  };
+
+  const assertStudioEditable = (task: Awaited<ReturnType<typeof ownTask>>, readOnly: boolean, actor: CandidateActor) => {
+    if (readOnly || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(task.status)) throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
+    if (task.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'The project is paused.');
+    const consent = chatOf(task).consent;
+    if (consent?.version !== AUTHORSHIP_VERSION || consent.smeUserId !== actor.smeUserId) {
+      throw new AppError(409, 'AUTHORSHIP_CONSENT_REQUIRED', 'Accept the human-authorship terms before editing.');
+    }
+  };
+
+  const checkStudio = async (output: unknown, bundleSha256: string) => {
+    const authored = StudioTaskDraft.safeParse(output);
+    if (!authored.success) {
+      return { authored: null, receipt: null, issues: authored.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message, blocking: true })) };
+    }
+    const issues = studioDraftProblems(authored.data);
+    if (issues.length) return { authored: authored.data, receipt: null, issues };
+    if (!studioAuthoring) throw new AppError(503, 'STUDIO_COMPILE_UNAVAILABLE', 'Studio procedure validation is unavailable.');
+    const request = { rows_sha256: jcsSha256(authored.data.procedure_rows), rows: authored.data.procedure_rows };
+    const verified = studioCompileResult(await studioAuthoring.compile(bundleSha256, request));
+    if (!verified || verified.receipt.bundle_sha256 !== bundleSha256 || verified.receipt.rows_sha256 !== request.rows_sha256 ||
+      jcsSha256({ bundle_sha256: bundleSha256, rows_sha256: request.rows_sha256, issues: verified.issues }) !== verified.receipt.receipt_sha256) {
+      throw new AppError(502, 'STUDIO_COMPILE_MISMATCH', 'Studio did not validate the exact procedure rows and bundle.');
+    }
+    return { authored: authored.data, receipt: verified.receipt, issues: verified.issues };
+  };
+
   app.post('/me/invites/redeem', { config: { access: 'candidate', rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { tags: ['work'], body: z.object({ token: z.string().min(20).max(200) }) } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => ({ status: 200, body: await redeemInvite(tx, req.body.token, actor.smeUserId, audit) }));
     return reply;
@@ -156,7 +197,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       tasks: tasks.map(taskSummary),
       limits: { openCap: p.openTaskCapPerCandidate, open, perExpertCap: cap, used: capped },
       // New flow: the PM or Admin chooses each task, so nothing is pulled.
-      canPull: !ctx.direct && p.status !== 'PAUSED' && open < p.openTaskCapPerCandidate && (cap === null || capped < cap),
+      canPull: !ctx.direct && !isArchived(p) && p.status !== 'PAUSED' && open < p.openTaskCapPerCandidate && (cap === null || capped < cap),
     };
   });
 
@@ -174,6 +215,18 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
 
   app.get('/me/tasks/:id', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
+    if (isStudioTemplateV3(t.project.template)) {
+      const scope = await studioContext(db, t, req.candidate!);
+      const fetched = studioAuthoring ? studioAuthoringView(await studioAuthoring.view(scope.pin.bundleSha256)) : null;
+      const releaseView = fetched?.bundle_sha256 === scope.pin.bundleSha256 ? fetched : null;
+      return {
+        ...taskSummary(t), projectId: t.projectId, projectName: t.project.name, studioV3: true,
+        readOnly: scope.readOnly || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
+        authConsent: chatOf(t).consent?.version === AUTHORSHIP_VERSION,
+        studio: { key: scope.pin.templateKey, version: scope.pin.templateVersion, bundle_sha256: scope.pin.bundleSha256, review_only: scope.reviewOnly, releaseView },
+        output: t.quarantinedAt ? null : StudioTaskPatch.safeParse(t.output).data ?? null,
+      };
+    }
     const template = await templateRef(db, t.project.templateId);
     const checks = t.checks as StoredChecks | null;
     // E-021: a template whose form declares sections by kind: the form itself and what the project offers to link to.
@@ -227,7 +280,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
       checks: checks?.results ?? null,
       exportStatus: shownExportStatus({ workflowName: template.workflowName, profileId: template.profileId }, checks?.export),
       // Authors see only the closest tasks' briefs, never other authors' content.
-      readOnly: !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
+      readOnly: isArchived(t.project) || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
       review: review ? { decision: review.decision, comments: review.comments, notes: review.notes, rejectReason: review.rejectReason, at: review.createdAt.toISOString(), stage: review.stage, editReason: review.editReason, version: review.submissionVersion } : null,
     };
   });
@@ -278,6 +331,24 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      if (isStudioTemplateV3(t.project.template)) {
+        const scope = await studioContext(tx, t, actor);
+        assertStudioEditable(t, scope.readOnly, actor);
+        const output = StudioTaskPatch.safeParse(req.body.output);
+        if (!output.success) throw new AppError(422, 'STUDIO_TASK_FIELDS_INVALID', 'Only the Studio v3 SME-editable fields can be saved.', { issues: output.error.issues });
+        if (conversationInputProblems(JSON.stringify(output.data)).length) throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts before saving.');
+        const now = new Date();
+        const { count } = await tx.taskInstance.updateMany({
+          where: { id: t.id, revision: req.body.expectedRevision },
+          data: {
+            output: output.data, status: 'IN_PROGRESS', startedAt: t.startedAt ?? now, lastSavedAt: now,
+            activeSeconds: { increment: req.body.activeSecondsDelta }, revision: { increment: 1 },
+          },
+        });
+        if (!count) throw new AppError(409, 'STALE_REVISION', 'This task changed in another window. Reload to continue.', { revision: t.revision });
+        await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.studio_draft_saved', after: { revision: t.revision + 1, bundleSha256: scope.pin.bundleSha256 } });
+        return { status: 200, body: { revision: t.revision + 1, savedAt: now.toISOString() } };
+      }
       const formV2 = t.taskType === 'AUTHORING' ? await formV2Of(tx, t.project.template) : null;
       if (t.taskType === 'AUTHORING') {
         // D-156: a task in the template's own sections has one editor (the sections editor), whatever the project's
@@ -322,11 +393,39 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     return reply;
   });
 
+  app.post('/me/tasks/:id/studio-proposals', {
+    config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams, body: StudioCommonProposal },
+  }, async (req, reply) => {
+    await runCandidateCommandPrepared(
+      db, req, reply,
+      async (actor) => {
+        const task = await ownTask(db, req.params.id, actor.smeUserId);
+        const scope = await studioContext(db, task, actor);
+        assertStudioEditable(task, scope.readOnly, actor);
+        if (!studioAuthoring?.proposeCommon) throw new AppError(503, 'STUDIO_PROPOSALS_UNAVAILABLE', 'Studio Common procedure proposals are unavailable.');
+        const input = { ...req.body, task_id: task.id, bundle_sha256: scope.pin.bundleSha256 };
+        const result = z.object({ proposal_id: z.string().min(1) }).safeParse(await studioAuthoring.proposeCommon(input, jcsSha256(input)));
+        if (!result.success) throw new AppError(502, 'STUDIO_PROPOSAL_MISMATCH', 'Studio did not return a proposal reference.');
+        return { task, ...result.data };
+      },
+      async ({ audit }, { task, proposal_id }) => {
+        await audit({ entityType: 'TaskInstance', entityId: task.id, action: 'task.studio_common_proposed', after: { proposalId: proposal_id, commonId: req.body.common_id } });
+        return { status: 201, body: { proposal_id } };
+      },
+    );
+    return reply;
+  });
+
   // W06: run every automated check now (no state change) and show the closest existing tasks' briefs.
   // D-164 (UC2–UC4 rehearsal): the duplicate check's embedding is a model call. When it fails, the task's own checks
   // still come back, with a plain note that the duplicate check is unavailable. Submitting still waits for it.
   app.post('/me/tasks/:id/check', { config: { access: 'candidate', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
+    if (isStudioTemplateV3(t.project.template)) {
+      const scope = await studioContext(db, t, req.candidate!);
+      const result = await checkStudio(t.output, scope.pin.bundleSha256);
+      return { studioIssues: result.issues, valid: !!result.receipt && !result.issues.some((issue) => issue.blocking), checks: [], flags: [], similar: [] };
+    }
     const ev = await evaluateTask(db, t, { rubricChecks: rubricEnabled, suggestionChecks: suggestionsEnabled });
     let similar: { brief: string | null; score: number; flagged: boolean }[] = [];
     let similarityUnavailable: string | undefined;
@@ -349,6 +448,57 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
   app.post('/me/tasks/:id/submit', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams, body: SubmitTaskRequest } }, async (req, reply) => {
     // The embedding (a model call) is computed before the transaction; the revision check keeps it consistent.
     const pre = await ownTask(db, req.params.id, req.candidate!.smeUserId);
+    if (isStudioTemplateV3(pre.project.template)) {
+      await runCandidateCommandPrepared(
+        db,
+        req,
+        reply,
+        async (actor) => {
+          const scope = await studioContext(db, pre, actor);
+          assertStudioEditable(pre, scope.readOnly, actor);
+          if (pre.revision !== req.body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'Reload the current task revision before submitting.');
+          const result = await checkStudio(pre.output, scope.pin.bundleSha256);
+          if (!result.authored || !result.receipt || result.issues.some((issue) => issue.blocking)) {
+            throw new AppError(422, 'STUDIO_COMPILE_BLOCKED', 'Resolve the procedure issues before submitting.', { issues: result.issues });
+          }
+          return { authored: result.authored, receipt: result.receipt };
+        },
+        async ({ tx, actor, audit, emit }, { authored, receipt }) => {
+          await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${pre.projectId}::uuid FOR UPDATE`;
+          await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${pre.id}::uuid FOR UPDATE`;
+          const task = await ownTask(tx, pre.id, actor.smeUserId);
+          const scope = await studioContext(tx, task, actor);
+          assertStudioEditable(task, scope.readOnly, actor);
+          if (task.revision !== req.body.expectedRevision || scope.pin.bundleSha256 !== receipt.bundle_sha256) {
+            throw new AppError(409, 'STALE_REVISION', 'The task or Studio bundle changed. Reload before submitting.');
+          }
+          const latest = await tx.taskSubmission.findFirst({
+            where: { taskInstanceId: task.id, clientId: actor.clientId }, orderBy: { version: 'desc' }, select: { version: true },
+          });
+          const version = (latest?.version ?? 0) + 1;
+          await tx.taskSubmission.create({
+            data: {
+              clientId: actor.clientId, taskInstanceId: task.id, version,
+              output: { bundle_sha256: receipt.bundle_sha256, authored },
+              coverageTags: { rows: authored.coverage }, checks: receipt,
+            },
+          });
+          await tx.taskInstance.update({
+            where: { id: task.id },
+            data: { status: 'SUBMITTED', submittedAt: new Date(), revision: { increment: 1 }, checks: receipt },
+          });
+          await audit({
+            entityType: 'TaskInstance', entityId: task.id, action: 'task.studio_procedure_submitted',
+            after: { version, bundleSha256: receipt.bundle_sha256, procedureRowsSha256: receipt.rows_sha256 },
+          });
+          if (!scope.reviewOnly) {
+            await emit({ name: 'task.submitted', aggregateType: 'TaskInstance', aggregateId: task.id, payload: { taskId: task.id, projectId: task.projectId, version, flaggedDuplicate: false } });
+          }
+          return { status: 200, body: { status: 'SUBMITTED', version } };
+        },
+      );
+      return reply;
+    }
     let embedding: number[] | null = null;
     if (pre.taskType === 'AUTHORING' && pre.output && pre.revision === req.body.expectedRevision) {
       const ev = await evaluateTask(db, pre);

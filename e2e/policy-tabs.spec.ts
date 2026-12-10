@@ -48,10 +48,15 @@ test('Policy page tabs: each tab renders for the PM, the tab is in the URL, link
   await expect(page.locator('[data-tab-panel="export"]').getByRole('button', { name: 'Publish rule set' })).toBeVisible();
 
   // The tab survives a reload and the browser's Back.
-  await page.reload();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page).toHaveURL(/[?&]tab=export/);
   await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
-  await page.goBack();
+  await page.goBack({ waitUntil: 'commit' });
+  await expect(page).toHaveURL(/[?&]tab=review/);
   await expect(page.locator('[data-tab-panel="review"]')).toBeVisible();
+  await page.goForward({ waitUntil: 'commit' });
+  await expect(page).toHaveURL(/[?&]tab=export/);
+  await expect(page.locator('[data-tab-panel="export"]')).toBeVisible();
 
   // Links from the rule pages and the checklist (anchors) open the tab they point into.
   await page.goto(`${WEB}/projects/${fx.projectId}/policy?tab=documents#review-queue`);

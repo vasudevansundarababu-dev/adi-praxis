@@ -14,6 +14,9 @@ const DIR = path.resolve(import.meta.dirname, '../prisma/migrations');
 const PHASE_A = readdirSync(DIR).filter((d) => /^\d{14}_/.test(d) && d >= '20261208000000');
 
 const COVERAGE_TENANCY_MIGRATION = '20261220000000_benchmark_coverage_tenancy';
+const ARCHIVE_STATUS_MIGRATION = '20261220000200_v3_archive_existing';
+const ARCHIVE_STATUS_SHA256 = 'a7b27471c5173c8a850a4d61ed40eb667fc883b2cdcf88d97f829e73db9cf85f';
+
 const COVERAGE_TENANCY_SHA256 = '36fe812a5eeeeefbb31855ea70173d7e2922233a3992b3c721b2b8b2c53598b3';
 
 // This migration fills only the two new tenant columns from their parents, then
@@ -56,6 +59,14 @@ describe('Phase A migrations keep existing data', () => {
           expect(sql, d).toContain(statement);
           sql = sql.replace(statement, '');
         }
+      }
+      if (d === ARCHIVE_STATUS_MIGRATION) {
+        // M1-T3 authorizes exactly two archive-marker assignments. Freeze the
+        // original SQL so the exception cannot expand to another field or table.
+        expect(createHash('sha256').update(source).digest('hex'), d).toBe(ARCHIVE_STATUS_SHA256);
+        sql = sql
+          .replace(`UPDATE "Template" SET "status" = 'ARCHIVED' WHERE "status" <> 'ARCHIVED';`, '')
+          .replace(`UPDATE "Project" SET "status" = 'ARCHIVED' WHERE "status" <> 'ARCHIVED';`, '');
       }
       expect(sql, d).not.toMatch(/^\s*(UPDATE|DELETE|TRUNCATE)\b|\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bRENAME\b|\bALTER\s+COLUMN\b/im);
       // A dropped check constraint is only ever re-added wider in the same migration.

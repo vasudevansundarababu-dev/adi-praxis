@@ -16,6 +16,8 @@ import { notFound } from '../lib/errors';
 import { formV2Of } from '../projects/setup';
 import { approvedBenchmarkProtocol, benchmarkCoverageView, saveBenchmarkCoverage } from '../tasks/benchmark-coverage';
 import { jcs } from '../anvil/jcs';
+import { isArchived } from '../benchmark-v3/archive';
+import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 
 const ACCESS = ['ADMIN', 'PM'] as const;
 const IdParams = z.object({ id: z.string().uuid() });
@@ -32,7 +34,7 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
     const p = await sourcingProject(db, actor, req.params.id);
     await requireNewFlow(db, p.clientId);
     // One row per task the project defines: rows are made on first need (audited when any are made).
-    await db.$transaction(async (tx) => {
+    if (!isArchived(p)) await db.$transaction(async (tx) => {
       if (!(await forgeSettings(tx, p.clientId)).newFlow) return;
       const made = await ensureSlotTasks(tx, p.id);
       const audit = (i: AuditInput) => writeAudit(tx, { clientId: actor.clientId, actorType: 'USER', actorId: actor.userId, requestId: String(req.id) }, i);
@@ -115,8 +117,9 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
   app.get('/projects/:id/tasks/:taskId/case-keys', { config: { access: ACCESS }, schema: { tags: ['tasks'], params: TaskParams } }, async (req) => {
     const actor = req.actor!;
     await sourcingProject(db, actor, req.params.id);
-    const t = await db.taskInstance.findFirst({ where: { id: req.params.taskId, projectId: req.params.id, clientId: actor.clientId }, select: { caseKeys: true, status: true, taskType: true, project: { select: { template: { select: { workflowName: true, profileId: true } } } } } });
+    const t = await db.taskInstance.findFirst({ where: { id: req.params.taskId, projectId: req.params.id, clientId: actor.clientId }, select: { caseKeys: true, status: true, taskType: true, project: { select: { template: { select: { workflowName: true, profileId: true, anvilSpec: true } } } } } });
     if (!t) throw notFound('Task not found');
+    if (isStudioTemplateV3(t.project.template)) return { applies: false, keys: null, canLoad: false };
     // Keys apply to a task whose template has a Cases section (sections by kind).
     const form = t.taskType === 'AUTHORING' ? await formV2Of(db, t.project.template) : null;
     const applies = !!form && taskSectionsOf(form).some((x) => x.kind === 'cases');

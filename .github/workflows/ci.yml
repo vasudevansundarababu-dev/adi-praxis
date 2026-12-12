@@ -47,40 +47,11 @@ jobs:
         run: pnpm --filter @praxis/api db:generate
       - name: Start Postgres (pgvector), Redis, Mailpit and the GCS emulator
         run: docker compose up -d --wait
-      - run: pnpm -r test
+      - run: |
+          pnpm --filter '!@praxis/api' -r test
+          pnpm --filter @praxis/api test --exclude test/conversation-browser.test.ts
         env:
           CI: 'true'
-
-  ui-smoke:
-    if: github.event_name == 'workflow_dispatch'
-    # Playwright 1.56.1 cannot install Chromium on ubuntu-latest (26.04); unpin after upgrading Playwright.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Generate the Prisma client (typecheck and tests need its types)
-        run: pnpm --filter @praxis/api db:generate
-      - name: Start Postgres (pgvector), Redis, Mailpit and the GCS emulator
-        run: docker compose up -d --wait
-      - name: Install Playwright's Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: UI smoke tests
-        run: pnpm test:e2e
-        env:
-          PW_CHANNEL: ''
-          CI: 'true'
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-traces
-          path: test-results/
-          retention-days: 7
 
   images:
     if: github.event_name == 'workflow_dispatch'

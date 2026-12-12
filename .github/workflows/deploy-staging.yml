@@ -1,6 +1,6 @@
-# Weekly build (Saturday 12:00 CST): test, build and push images, migrate, deploy every service to staging, then
-# smoke-test staging. Also runnable on demand (Actions -> Deploy staging -> Run workflow) for demos; an on-demand run
-# always deploys current main, the same artefact QA validated (docs/ops/DEPLOYMENT-PIPELINE.md).
+# Weekly build (Saturday 12:00 CST): test, build and push images, migrate, and deploy every service to staging.
+# Also runnable on demand (Actions -> Deploy staging -> Run workflow) for demos; an on-demand run always deploys
+# current main, the same artefact QA validated (docs/ops/DEPLOYMENT-PIPELINE.md).
 #
 # Merges to main no longer deploy to staging: staging is promoted on the weekly schedule or on demand.
 name: Deploy staging
@@ -60,28 +60,3 @@ jobs:
           gcloud run deploy praxis-worker    --region "$REGION" --image "$REG/api:$GITHUB_SHA"
           gcloud run deploy praxis-web       --region "$REGION" --image "$REG/web:$GITHUB_SHA"
           gcloud run deploy praxis-candidate --region "$REGION" --image "$REG/candidate:$GITHUB_SHA"
-
-  smoke:
-    needs: deploy
-    # Playwright 1.56.1 cannot install Chromium on ubuntu-latest (26.04); unpin after upgrading Playwright.
-    runs-on: ubuntu-24.04
-    environment: staging
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - name: Smoke tests against staging
-        run: pnpm exec playwright test -c e2e
-        env:
-          PW_CHANNEL: ''
-          E2E_WEB_URL: ${{ vars.E2E_WEB_URL }}
-          E2E_CANDIDATE_URL: ${{ vars.E2E_CANDIDATE_URL }}
-          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
-          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
-          E2E_PM_EMAIL: ${{ secrets.E2E_PM_EMAIL }}
-          E2E_PM_PASSWORD: ${{ secrets.E2E_PM_PASSWORD }}

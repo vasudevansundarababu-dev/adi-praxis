@@ -1,0 +1,7 @@
+@import "tailwindcss";
+@import "./only-theme-colours.css";
+@import "../theme/theme.css";
+@source "../src";
+@source ".";
+
+body { margin: 0; }

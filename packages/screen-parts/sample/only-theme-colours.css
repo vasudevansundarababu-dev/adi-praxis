@@ -1,0 +1,2 @@
+/* The sample page has the one theme's colours and no others: Tailwind's own palette is switched off here, so a part that used a colour outside the theme would show as uncoloured. */
+@theme { --color-*: initial; }

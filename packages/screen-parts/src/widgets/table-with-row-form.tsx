@@ -1,0 +1,69 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { Button, cx, panel } from '../ui';
+import { Table, type TableProps } from './table';
+import type { Row } from './table-logic';
+
+interface SidePanelProps {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/** The panel a row's form opens in. Beside the table on a desktop; a full screen with Back on a phone. */
+export function SidePanel({ title, onClose, children }: SidePanelProps) {
+  return (
+    <aside data-side-panel data-phone-form="full-screen-with-back" aria-label={title} className={cx('fixed inset-0 z-40 flex flex-col gap-4 overflow-y-auto bg-page p-4 sm:static sm:z-auto sm:w-96 sm:shrink-0 sm:overflow-visible sm:p-4', 'sm:rounded-xl sm:border sm:border-line sm:bg-panel sm:shadow-panel')}>
+      <div className="flex items-center justify-between gap-3">
+        <Button look="quiet" data-action="back" className="sm:hidden" onClick={onClose}><span aria-hidden="true">←</span> Back</Button>
+        <h2 className="font-display text-lg font-semibold text-ink">{title}</h2>
+        <span data-desktop-form="close" className="hidden sm:inline-flex"><Button data-action="close" onClick={onClose}>Close</Button></span>
+        <span className="w-16 sm:hidden" />
+      </div>
+      {children}
+    </aside>
+  );
+}
+
+interface Props extends Omit<TableProps, 'mainAction' | 'rowActions'> {
+  /** The word on the button that adds a row: "Add a step". */
+  addLabel: string;
+  /** The row being edited, 'new' when adding, or null when the form is closed. */
+  editing: Row | 'new' | null;
+  onAdd: () => void;
+  onEdit: (row: Row) => void;
+  onClose: () => void;
+  onRemove?: (row: Row) => void;
+  /** The form for one row, drawn from the standard controls. */
+  rowForm: (row: Row | null) => ReactNode;
+  /** A full page is used only when the row's form has tabs of its own. */
+  rowFormHasTabs?: boolean;
+  /** The row's name in the panel's title. */
+  rowName?: (row: Row) => string;
+}
+
+/** 5.3 Table with row form. The Table, plus Add and Edit opening the Form in a side panel. */
+export function TableWithRowForm({ addLabel, editing, onAdd, onEdit, onClose, onRemove, rowForm, rowFormHasTabs, rowName, ...table }: Props) {
+  const title = editing === 'new' ? addLabel : editing ? `Edit ${rowName ? rowName(editing) : String(editing.values[table.columns[0]?.id ?? ''] ?? '')}` : '';
+  const actions = [{ label: 'Edit', onAction: onEdit }, ...(onRemove ? [{ label: 'Remove', onAction: onRemove }] : [])];
+  if (editing && rowFormHasTabs) {
+    return (
+      <section data-widget="table-with-row-form" data-row-form="full-page" className={cx(panel, 'flex w-full min-w-0 flex-col gap-4 p-4')}>
+        <div className="flex items-center justify-between gap-3">
+          <Button look="quiet" data-action="back" onClick={onClose}><span aria-hidden="true">←</span> Back to {table.title.toLowerCase()}</Button>
+          <h2 className="font-display text-lg font-semibold text-ink">{title}</h2>
+        </div>
+        {rowForm(editing === 'new' ? null : editing)}
+      </section>
+    );
+  }
+  return (
+    <div data-widget="table-with-row-form" data-row-form={editing ? 'side-panel' : 'closed'} className="flex w-full min-w-0 flex-col items-start gap-4 sm:flex-row">
+      <div className="w-full min-w-0 sm:flex-1">
+        <Table {...table} mainAction={{ label: addLabel, onAction: onAdd }} rowActions={actions} />
+      </div>
+      {editing ? <SidePanel title={title} onClose={onClose}>{rowForm(editing === 'new' ? null : editing)}</SidePanel> : null}
+    </div>
+  );
+}

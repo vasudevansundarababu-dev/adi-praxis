@@ -1,0 +1,392 @@
+Common screen parts: full test run on this Mac
+12 Dec 2026, 15:08 CST
+node v24.21.0, pnpm 10.34.5
+
+== pnpm --filter @praxis/screen-parts typecheck ==
+(no lines above this one means no type errors)
+
+== pnpm --filter @praxis/screen-parts test (vitest run --reporter=verbose) ==
+
+ RUN  v3.2.7 <repository>/packages/screen-parts
+
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > charts/chart.tsx: nothing is shown, hidden or enabled on hover alone 1ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/choices.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/date-time.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/field-shell.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/file-upload.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/searchable.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/text.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > frame/page-frame.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > renderer/renderer.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > skills/skills-icon.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > skills/skills-screen.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > ui.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/document-library.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/floating-help.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/form.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/help-mascot.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/judgement.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/message.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/pick-from-list.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/progress.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/request-form.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/showing.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/status-pill.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/table-with-row-form.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/table.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/tabs.tsx: nothing is shown, hidden or enabled on hover alone 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > charts/chart.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/choices.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/date-time.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/field-shell.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/file-upload.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/searchable.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > controls/text.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > frame/page-frame.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > renderer/renderer.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > skills/skills-icon.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > skills/skills-screen.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > ui.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/document-library.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/floating-help.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/form.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/help-mascot.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/judgement.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/message.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/pick-from-list.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/progress.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/request-form.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/showing.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/status-pill.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/table-with-row-form.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/table.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/phone.test.tsx > REQ-F12 nothing depends on hovering; nothing forces the page wider than a phone > widgets/tabs.tsx: no fixed width wider than a phone without a phone form 0ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > has every named colour of guidelines 8a, in light and in dark 1ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > keeps the values in theme.css and tokens.ts equal, so a value lives in one place 0ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > names the three typefaces: Inter for text, Geist for headings, Geist Mono for numbers 0ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > never uses a status colour as a chart series, or the other way round 0ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > text meets the contrast needed to be read, in light 0ms
+ ✓ test/theme.test.ts > REQ-C01 the one theme > text meets the contrast needed to be read, in dark 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > finds the parts to check 1ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/charts/chart-data.ts uses theme names only 1ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/charts/chart.tsx uses theme names only 1ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/choices.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/control-for.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/date-time.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/field-shell.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/file-upload.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/searchable.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/controls/text.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/format.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/frame/page-frame.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/index.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/renderer/check.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/renderer/definition.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/renderer/renderer.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/skills/skills-icon.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/skills/skills-screen.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/skills/where.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/ui.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/document-library.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/floating-help.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/form.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/help-mascot.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/judgement.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/message.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/pick-from-list.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/progress.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/request-form.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/showing.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/status-pill.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/table-logic.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/table-with-row-form.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/table.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > src/widgets/tabs.tsx uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/content.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/index.html uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/main.tsx uses theme names only 1ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/only-theme-colours.css uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/sample.css uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > sample/vite.config.ts uses theme names only 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > keeps the character drawing to the one file, and that file sets nothing else of its own 0ms
+ ✓ test/theme-only.test.ts > REQ-C01 a screen part never sets its own colour, font or spacing > moved the purple helper in unchanged: the drawing equals the one in the SME app 0ms
+ ✓ test/theme-only.test.ts > REQ-A01 nothing names a template, project, task, person or use case > holds no such name in any file of the package, sample content and tests included 4ms
+ ✓ test/theme-only.test.ts > REQ-A01 nothing names a template, project, task, person or use case > the page frame holds no product name; the product supplies it 0ms
+ ✓ test/theme-only.test.ts > REQ-A10 no browser check is added to any workflow > this package has no browser-test tool and no workflow of its own 2ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > short_text with 0 choices is always text_box 1ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > long_text with 0 choices is always long_text_box 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > number with 0 choices is always number_box 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > date with 0 choices is always date_picker 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > time with 0 choices is always time 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > date_time with 0 choices is always date_picker_and_time 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > yes_no with 0 choices is always yes_no 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > list with 0 choices is always table_with_row_form 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > record with 0 choices is always grouped_fields 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > document with 0 choices is always document_library 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > reference with 0 choices is always pick_from_list 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 2 choices is always choice_radio 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 5 choices is always choice_radio 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 6 choices is always pick_list 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 10 choices is always pick_list 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 11 choices is always searchable_pick_list 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > one_of with 200 choices is always searchable_pick_list 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > several_of with 1 choices is always multi_choice 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > several_of with 10 choices is always multi_choice 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > several_of with 11 choices is always searchable_multi_pick 0ms
+ ✓ test/control-for.test.ts > REQ-C04 each kind of field always gets the same control > covers every kind a template may declare 1ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "json" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "code" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "object" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "html" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "slider" 0ms
+ ✓ test/control-for.test.ts > REQ-C12 a kind no control covers is refused, with the reason > refuses "Short_Text" 0ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > shows a date as day, short month, four-digit year 1ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > shows nothing for something that is not a real date 0ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > reads a typed date in the common ways and gives the same stored value 0ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > refuses a typed date that does not exist 0ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > shows a time with its zone, and refuses to show one without 0ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > shows a moment in the zone given, in the one date format 9ms
+ ✓ test/format.test.ts > REQ-C06 one date format, 12 Dec 2026; a time always with its zone > shows a file size in words 0ms
+ ✓ test/skills.test.tsx > REQ-C17 the Skills screen lists all the skills, on a chat-like screen > the list equals the skills available, in the same order, each with what it does 15ms
+ ✓ test/skills.test.tsx > REQ-C17 the Skills screen lists all the skills, on a chat-like screen > is a chat-like screen: a conversation, a message box and Send, with the full character image 2ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > only the exact word "gcp" means GCP; anything else, or nothing, is local 0ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > when the product says "local": no skill can be started and no call is made 4ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > when the product says "undefined": no skill can be started and no call is made 7ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > when the product says "anything else": no skill can be started and no call is made 3ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > the one door a skill is started through stays shut when local, even if called directly 0ms
+ ✓ test/skills.test.tsx > REQ-C18 the first check is local or GCP; when local it does nothing > simply showing the screen makes no call, local or not 3ms
+ ✓ test/skills.test.tsx > REQ-C19 in GCP the screen hands the skill on (what happens there is not built or exercised before GCP is deployed) > lets a skill be chosen and hands the skill and the message to the product; the screen itself still makes no call 6ms
+stderr | test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > no legend for a single series
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > as 'Studio': branding, who and where, top menu, notifications, sign out, page head, one column 16ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > as 'Authoring': branding, who and where, top menu, notifications, sign out, page head, one column 2ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > as 'RL Gym': branding, who and where, top menu, notifications, sign out, page head, one column 3ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > as 'SME app': branding, who and where, top menu, notifications, sign out, page head, one column 9ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > the parts are in the same order for every product: brand, menu, notifications, then sign out far right; the head is below the bar 9ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > notifications open a list, newest first, each linking to what it is about 6ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > sign out is always there and is the last thing in the bar 3ms
+ ✓ test/frame.test.tsx > REQ-C02 one page frame on every page > REQ-F13 on a phone: brand and the person's name stay; the menu folds into one menu button; notifications and sign out stay one tap away 7ms
+ ✓ test/frame.test.tsx > REQ-C16 the Skills icon in Studio, the RL Gym and Authoring > 'Studio': the orange character, in a simple flat form, next to notifications 2ms
+ ✓ test/frame.test.tsx > REQ-C16 the Skills icon in Studio, the RL Gym and Authoring > 'Authoring': the orange character, in a simple flat form, next to notifications 2ms
+ ✓ test/frame.test.tsx > REQ-C16 the Skills icon in Studio, the RL Gym and Authoring > 'RL Gym': the orange character, in a simple flat form, next to notifications 2ms
+ ✓ test/frame.test.tsx > REQ-C16 the Skills icon in Studio, the RL Gym and Authoring > the SME app has no Skills icon; the purple character stays its help icon 2ms
+stderr | test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > the table is directly below, or one click away
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+React expects the `children` prop of <title> tags to be a string, number, bigint, or object with a novel `toString` method but found an Array with length 5 instead. Browsers treat all child Nodes of <title> tags as Text content and React expects to be able to convert `children` of <title> tags to a single string value which is why Arrays of length greater than 1 are not supported. When using JSX it can be common to combine text nodes and value nodes. For example: <title>hello {nameOfUser}</title>. While not immediately apparent, `children` in this case is an Array with length 2. If your `children` prop is using this form try rewriting it using a template string: <title>{`hello ${nameOfUser}`}</title>.
+
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > has exactly five kinds 1ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > bars: has its title, its drawing and its table with the same numbers 22ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > dot_plot: has its title, its drawing and its table with the same numbers 9ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > scatter: has its title, its drawing and its table with the same numbers 4ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > stacked_bar: has its title, its drawing and its table with the same numbers 4ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > heat_map: has its title, its drawing and its table with the same numbers 3ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > bars: a legend when there is more than one series, in the same order 5ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > dot_plot: a legend when there is more than one series, in the same order 3ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > stacked_bar: a legend when there is more than one series, in the same order 3ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > scatter: a legend when there is more than one series, in the same order 2ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > no legend for a single series 4ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > colours come from the theme in a fixed order: the same place always has the same colour 7ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > the value is on each mark (shown on hover) and also in words beside it, so nothing depends on hovering 4ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > one scale: every series in a chart is drawn against the same ends 1ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > refuses a sixth kind, a second scale, a chart without a title, and more things than there are series colours 1ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > heat map: five steps of one colour, and a cell with nothing says so 2ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > the table is directly below, or one click away 3ms
+ ✓ test/charts.test.tsx > REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart > there is no combined or composite figure: the table holds only the numbers given 0ms
+ ✓ test/table.test.tsx > REQ-C07 tables: the rules, one by one > search looks in the searchable columns only 1ms
+ ✓ test/table.test.tsx > REQ-C07 tables: the rules, one by one > filters by a column value 0ms
+ ✓ test/table.test.tsx > REQ-C07 tables: the rules, one by one > sorts ascending, then descending, then back to the default order; numbers as numbers 5ms
+ ✓ test/table.test.tsx > REQ-C07 tables: the rules, one by one > pages with a choice of 10, 25 or 50 rows and says "21 to 30 of 143" 0ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > starts at 10 rows with search, a count and paging; never an endless list 38ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > search narrows the rows, and "no matches" names what was typed and offers Clear 17ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > filters sit beside the search 15ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > columns sort from their heading, and the heading says which way 7ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > one main action top right and row actions in the last column 4ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > empty: says what goes here and shows the action that adds the first row 1ms
+ ✓ test/table.test.tsx > REQ-C07 tables: on the screen > loading and error each have one look, in words 3ms
+ ✓ test/table.test.tsx > REQ-F13 on a phone a table becomes cards > each row is a card showing the same columns as label and value; search and paging stay; actions sit at the foot 5ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > the same definition gives the same screen every time 35ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > the order the fields are listed in does not matter; their stated order does 11ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > draws each field with the control its kind decides, with its label, help and example from the definition 30ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > works unchanged for a different template and screen (nothing is written for one) 4ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > what a person enters is handed back against the field's id, so moving a field loses nothing 7ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > a project's own wording replaces the label, help and example, and nothing else 4ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.1 Form > has a title, one line of help, fields in one column, and says its state 9ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.1 Form > each state has one look in words; saved carries the time and who 0ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.1 Form > headings group fields, which is also how a record with parts is shown 2ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > Save and Submit are both there, top and bottom, side by side 2ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > when Submit cannot be pressed it is greyed, never hidden, with the reason beside it 2ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > shows unsaved changes, and Saved with the time 4ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > says what Submit will do before doing something that cannot be undone 3ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > says clearly when a save has not reached the server, and that what was typed is kept 0ms
+ ✓ test/widgets.test.tsx > REQ-C08 Save at top and bottom; Submit always shown, greyed with its reason > REQ-F13 on a phone the bottom bar is fixed at the bottom of the screen, as well as the one at the top 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.3 Table with row form > Add and Edit open the Form in a side panel 7ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.3 Table with row form > a full page is used only when the row's form has tabs of its own 11ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.3 Table with row form > REQ-F13 on a phone the side panel becomes a full screen with Back 4ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.4 Document library > is the Table with Upload, version, status, who and when 7ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.4 Document library > shows each state in words: uploading with progress, uploaded, refused with the reason, superseded 6ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.4 Document library > has Approve only where the flow has one 13ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.5 Pick from a list > is a searchable list showing name and version, and never takes free text 4ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.6 Request form with preview > draft: the form, and nothing is previewed or made yet 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.6 Request form with preview > checking: shows progress 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.6 Request form with preview > ready: previews what will be made and what is refused, each refusal with its reason, then Confirm 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.6 Request form with preview > refused: Confirm is off with the reason when nothing can be made; done says what was made 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.7 Judgement control > shows the thing judged, where it came from, and three choices: Correct, Change, Exclude 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.7 Judgement control > never has a default: nothing counts as judged until the person chooses 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.7 Judgement control > Change opens the field; Exclude asks for a reason and is not judged without one 4ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.7 Judgement control > once judged it says who and when 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.8 to 5.12 Showing > 5.8 Record view: one item, read-only, labelled values in two columns under headings 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.8 to 5.12 Showing > 5.9 Readiness card: "X of N complete", each line with an Open link 2ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.8 to 5.12 Showing > 5.10 Status pill: five looks only, always with words, never colour alone 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.8 to 5.12 Showing > 5.11 Headline figure tile: a number, its label, what it is out of, up to two pills; a row of at most four 2ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.8 to 5.12 Showing > 5.12 Key findings card: up to six sentences, each opening its evidence; labelled when the model wrote it 2ms
+ ✓ test/widgets.test.tsx > REQ-C11 5.14 Tabs: each marked complete, has errors or untouched > tabs across the top, each with its mark in words, and one line under them saying what to do 1ms
+ ✓ test/widgets.test.tsx > REQ-C11 5.14 Tabs: each marked complete, has errors or untouched > a "what is left" strip jumps to the first tab with something missing 1ms
+ ✓ test/widgets.test.tsx > REQ-C11 5.14 Tabs: each marked complete, has errors or untouched > works from the keyboard: arrows, Home and End move between tabs 1ms
+ ✓ test/widgets.test.tsx > REQ-C11 5.14 Tabs: each marked complete, has errors or untouched > REQ-F13 on a phone the tabs are one row that scrolls sideways with the same marks, and the strip stays on top 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: the label sits above the control and help sits under the label 10ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: the label sits above the control and help sits under the label 2ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: the label sits above the control and help sits under the label 3ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: the label sits above the control and help sits under the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: an error shows beside the control, in words, and is tied to it 7ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: an error shows beside the control, in words, and is tied to it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: an error shows beside the control, in words, and is tied to it 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: a control that cannot be used is greyed, with the reason beside it 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: a control that cannot be used is greyed, with the reason beside it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: a read-only value is shown as text, not as a greyed box 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: a read-only value is shown as text, not as a greyed box 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: a read-only value is shown as text, not as a greyed box 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: a read-only value is shown as text, not as a greyed box 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: a read-only value is shown as text, not as a greyed box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: a value filled in by AI carries the Proposed mark until the person accepts it 3ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: a value filled in by AI carries the Proposed mark until the person accepts it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: a value filled in by AI carries the Proposed mark until the person accepts it 5ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: a value filled in by AI carries the Proposed mark until the person accepts it 2ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: a value filled in by AI carries the Proposed mark until the person accepts it 2ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: a value filled in by AI carries the Proposed mark until the person accepts it 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: a value filled in by AI carries the Proposed mark until the person accepts it 2ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: a value filled in by AI carries the Proposed mark until the person accepts it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: a value filled in by AI carries the Proposed mark until the person accepts it 2ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: a value filled in by AI carries the Proposed mark until the person accepts it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: a value filled in by AI carries the Proposed mark until the person accepts it 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: works from the keyboard (a real control that takes focus, never a clickable picture) 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: works from the keyboard (a real control that takes focus, never a clickable picture) 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: works from the keyboard (a real control that takes focus, never a clickable picture) 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: works from the keyboard (a real control that takes focus, never a clickable picture) 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: works from the keyboard (a real control that takes focus, never a clickable picture) 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > text_box: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 3ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > long_text_box: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > number_box: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > choice_radio: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > multi_choice: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > yes_no: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > pick_list: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > searchable_pick_list: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > date_picker: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > time: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > file_upload: same height as the others, at least 44 px on a phone, 16 px text so the phone does not zoom 0ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > a placeholder is an example only, never the label 1ms
+ ✓ test/controls.test.tsx > REQ-C05 every field control meets its standard > a control is as wide as what goes in it: short for a number, full for a sentence 0ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > text box: shows the limit and trims spaces at the ends 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > long text box: grows with the text up to a set height, then scrolls; shows the count against the limit 0ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > number box: unit beside it, states the range, refuses letters, never a slider 9ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > choice (radio): all choices visible, one per line, nothing chosen until the person chooses 2ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > choice and multi-choice: the whole line is tappable, not only the small circle or box 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > multi-choice: "Select all" only when there are more than 5, and it selects all 2ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > yes or no: a single checkbox whose label is a statement, never a pick list 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > pick list: shows "Select…" until chosen; choices in the stated order; the device's own picker 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > searchable pick list: type to search, choose with the keyboard, Escape closes 4ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > searchable pick list for several: what is chosen is shown as removable chips 3ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > date picker: one box in the one format; typing a date also works; states earliest and latest; never three boxes 2ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > time: always shown with its time zone; there is no time without one 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > file upload: the allowed kinds and size are stated before choosing 1ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > file upload: a wrong kind or size is refused in words, never silently 0ms
+ ✓ test/controls.test.tsx > REQ-C05 each control: what it always does > file upload: progress while uploading; the file name, size and Remove after 1ms
+ ✓ test/renderer.test.tsx > REQ-C13 one renderer draws a screen from a stored definition > a list of values is edited through the Table with row form, and handed back by field id 12ms
+ ✓ test/renderer.test.tsx > REQ-C03 a dynamic screen uses the seventeen standard widgets and nothing else > there are seventeen 0ms
+ ✓ test/renderer.test.tsx > REQ-C03 a dynamic screen uses the seventeen standard widgets and nothing else > refuses an unknown widget 0ms
+ ✓ test/renderer.test.tsx > REQ-C03 a dynamic screen uses the seventeen standard widgets and nothing else > refuses a definition that names a widget, known or not: the kind decides 1ms
+ ✓ test/renderer.test.tsx > REQ-C03 a dynamic screen uses the seventeen standard widgets and nothing else > refuses a definition that sets colours, fonts or spacing 0ms
+ ✓ test/renderer.test.tsx > REQ-C03 a dynamic screen uses the seventeen standard widgets and nothing else > everything drawn on every tab is one of the standard widgets or controls 9ms
+ ✓ test/renderer.test.tsx > REQ-C12 no raw JSON or code is ever shown; a kind no control covers is refused > refuses a template field whose kind no control covers, with the reason, and draws nothing 1ms
+ ✓ test/renderer.test.tsx > REQ-C12 no raw JSON or code is ever shown; a kind no control covers is refused > refuses such a kind inside a record or a list too 0ms
+ ✓ test/renderer.test.tsx > REQ-C12 no raw JSON or code is ever shown; a kind no control covers is refused > a record and a list are shown as fields and rows, never as JSON, even when they hold values 14ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > passes the two made-up definitions 0ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > refuses a field the template does not have 0ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > refuses a screen that leaves out a required field 0ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > refuses a field without a label, placed twice, or on a tab that does not exist 0ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > refuses a definition that sets a field's kind or required mark (they are the template's) 0ms
+ ✓ test/renderer.test.tsx > the fit check (guidelines section 3) the renderer makes before drawing > refuses project wording that changes anything other than wording 0ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > REQ-C08 Save at the top and again at the bottom; Submit always shown, next to Save 13ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > REQ-C08 Submit is greyed with its reason while a required field is empty or there is an error, and on once there is none 10ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > REQ-C10 an error is shown at the top and beside its field, and the list jumps to the field's tab 4ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > REQ-C11 a screen with more than one tab uses Tabs, each marked complete, has errors or untouched 5ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > every field on every tab has a label 14ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > a value the AI filled in carries the Proposed mark until accepted 3ms
+ ✓ test/renderer.test.tsx > the standard inclusions on every drawn screen (guidelines 6 and 10.4) > REQ-F12 the drawn screen leaves room for the phone's fixed Save bar so it never covers the last field 2ms
+ ✓ test/widgets.test.tsx > REQ-C09 5.15 Progress: an AI call shows progress in words and ends by saying what it produced or why it failed > a slow call: says what is happening and roughly how long, then that it finished and what it produced 32ms
+ ✓ test/widgets.test.tsx > REQ-C09 5.15 Progress: an AI call shows progress in words and ends by saying what it produced or why it failed > a failing call: says it failed and why, and hands back nothing, so nothing is half-applied 0ms
+ ✓ test/widgets.test.tsx > REQ-C09 5.15 Progress: an AI call shows progress in words and ends by saying what it produced or why it failed > a cancelled call hands back nothing even if the call itself went on to finish 31ms
+ ✓ test/widgets.test.tsx > REQ-C09 5.15 Progress: an AI call shows progress in words and ends by saying what it produced or why it failed > on the screen: running lets the person keep working or cancel; done and failed are said in words 1ms
+ ✓ test/widgets.test.tsx > REQ-C09 5.15 Progress: an AI call shows progress in words and ends by saying what it produced or why it failed > the floating help shows progress while the in-app model answers, then the answer 8ms
+ ✓ test/widgets.test.tsx > REQ-C10 5.16 Message: an error is shown at the top and beside its field, in plain words, all errors listed together > three kinds, each named in words, never colour alone 1ms
+ ✓ test/widgets.test.tsx > REQ-C10 5.16 Message: an error is shown at the top and beside its field, in plain words, all errors listed together > several errors are listed together, each linking to its field; the same text is beside the field 1ms
+ ✓ test/widgets.test.tsx > REQ-C10 5.16 Message: an error is shown at the top and beside its field, in plain words, all errors listed together > a refusal by the product says which rule refused it and who can fix it 0ms
+ ✓ test/widgets.test.tsx > REQ-C10 5.16 Message: an error is shown at the top and beside its field, in plain words, all errors listed together > never a code on its own, and never "Something went wrong" 0ms
+ ✓ test/widgets.test.tsx > REQ-C10 5.16 Message: an error is shown at the top and beside its field, in plain words, all errors listed together > stays on the screen: it is part of the page, not a pop-up that disappears 0ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.17 Floating help > is the same floating icon, the purple helper, in the same corner, above the Save bar 1ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.17 Floating help > is contextual: it knows the screen, the tab and the field, and hands them on with the question 5ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.17 Floating help > explains only: it is given no way to fill, save, submit or judge, and says so 2ms
+ ✓ test/widgets.test.tsx > REQ-C03 5.17 Floating help > REQ-F13 on a phone the help opens as a sheet from the bottom, above the Save bar 1ms
+
+ Test Files  12 passed (12)
+      Tests  359 passed (359)
+   Start at  15:08:58
+   Duration  699ms (transform 404ms, setup 0ms, collect 1.88s, tests 793ms, environment 1.94s, prepare 567ms)
+

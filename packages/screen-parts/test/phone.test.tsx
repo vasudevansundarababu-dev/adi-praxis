@@ -21,7 +21,8 @@ describe('REQ-F12 nothing depends on hovering; nothing forces the page wider tha
     }
     expect(text).not.toMatch(/\b(?:group-)?hover:/);
     expect(text).not.toMatch(/onMouseEnter|onMouseOver|onMouseLeave|onPointerEnter/);
-    expect(text).not.toMatch(/<[a-z][a-z0-9]*\s[^<>]*\btitle=/); // a tooltip on a plain element is hover-only (the parts' own "title" is a heading, not a tooltip)
+    // A tooltip on a plain element is hover-only, unless the same element can also be reached by tap and focus (it carries data-value and tabIndex).
+    for (const m of text.matchAll(/<[a-z][a-z0-9]*\s[^<>]*\btitle=[^<>]*>/g)) expect(m[0], 'a hover-only title').toMatch(/data-value=[^<>]*tabIndex=\{0\}|tabIndex=\{0\}[^<>]*data-value=/);
   });
 
   it.each(files.map((f) => path.relative(src, f)))('%s: no fixed width wider than a phone without a phone form', (file) => {

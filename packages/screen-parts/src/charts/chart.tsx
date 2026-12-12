@@ -1,8 +1,10 @@
 'use client';
 
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
 import { cx, panel, smallLabel } from '../ui';
-import { chartTable, checkChart, heatStep, legendNames, scaleOf, showValue, type ChartSpec, type HeatData, type ScatterData, type SeriesData } from './chart-data';
+import { chartTable, checkChart, heatStep, isFirstFive, legendNames, scaleOf, showValue, type ChartSpec, type HeatData, type ScatterData, type SeriesData } from './chart-data';
+import { KINDS } from './kinds';
+import { ColourOfPlaceProvider } from './kit';
 
 /** The eight series colours, always in the same order. The same thing keeps the same place, so it keeps the same colour. */
 const FILL = ['fill-series-1', 'fill-series-2', 'fill-series-3', 'fill-series-4', 'fill-series-5', 'fill-series-6', 'fill-series-7', 'fill-series-8'] as const;
@@ -196,8 +198,8 @@ interface ChartProps {
 
 /**
  * The Chart widget. Every chart has a title that says what it shows, one scale, a legend when there is more than
- * one series, the value on each mark (also shown on hover), and its table. Colours come from the theme in a fixed
- * order. There is no combined or composite figure.
+ * one series, the value on each mark (also shown on hover), and its table (or, for a kind with no natural table, the
+ * same content as a plain list). Colours come from the theme in a fixed order. There is no combined or composite figure.
  */
 export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps) {
   checkChart(spec);
@@ -208,30 +210,50 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
   const read = (target: EventTarget | null) => { const at = (target as Element | null)?.closest?.('[data-value]'); if (at) setReadout(at.getAttribute('data-value')); };
   const names = legendNames(spec);
   const t = chartTable(spec);
-  const theTable = (
-    <div className="w-full overflow-x-auto rounded-lg border border-line">
+  const Drawn = isFirstFive(spec) ? null : (KINDS as Record<string, { Draw: (p: { data: never }) => ReactElement }>)[spec.kind]!.Draw;
+  const theTable = 'list' in t ? (
+    <ul data-chart-list className="m-0 flex list-disc flex-col gap-1 pl-5 font-sans text-sm text-ink">{t.list.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}</ul>
+  ) : (
+    <>
+    {/* On a phone, and when printed narrow, each row is a card of label and value: nothing scrolls sideways. */}
+    <ul data-phone-form="chart-cards" className="m-0 flex list-none flex-col gap-2 p-0 sm:hidden">
+      {t.rows.map((r, ri) => (
+        <li key={`${ri}-${r[0]}`} data-chart-card className="rounded-lg border border-line bg-panel p-3 font-sans text-sm text-ink">
+          <dl className="m-0 flex flex-col gap-1">
+            {r.map((c, i) => (
+              <div key={i} className="flex items-start justify-between gap-3">
+                <dt className={smallLabel}>{t.head[i] || 'Name'}</dt>
+                <dd className={cx('m-0 min-w-0 break-words text-right', i === 0 ? 'font-semibold' : 'font-mono tabular-nums')}>{c}</dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+      ))}
+    </ul>
+    <div data-desktop-form="chart-table" className="hidden w-full overflow-x-auto rounded-lg border border-line sm:block">
       <table data-chart-table className="w-full border-collapse font-sans text-sm text-ink">
         <caption className="sr-only">{spec.title}: the figures</caption>
         <thead><tr>{t.head.map((h, i) => <th key={`${h}-${i}`} scope="col" className={cx('border-b border-line px-3 py-2', smallLabel, i === 0 ? 'text-left' : 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>
           {t.rows.map((r) => (
-            <tr key={r[0]} className="border-b border-line last:border-b-0">
+            <tr key={`${r.join('|')}-${r.length}`} className="border-b border-line last:border-b-0">
               {r.map((c, i) => i === 0 ? <th key={i} scope="row" className="px-3 py-2 text-left font-semibold">{c}</th> : <td key={i} className="px-3 py-2 text-right font-mono tabular-nums">{c}</td>)}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+    </>
   );
   return (
     <figure data-widget="chart" data-kind={spec.kind} className={cx(panel, 'm-0 flex w-full min-w-0 flex-col gap-3 p-4')}>
       <figcaption className="font-display text-lg font-semibold text-ink">{spec.title}</figcaption>
       {names.length ? (
         <ul data-legend className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 font-sans text-sm text-ink">
-          {names.map((n, i) => <li key={n} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={cx('size-2.5 rounded-sm', SWATCH[colour(n, i)])} />{n}</li>)}
+          {names.map((n, i) => <li key={`${i}-${n}`} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={cx('size-2.5 rounded-sm', SWATCH[colour(n, i)])} />{n}</li>)}
         </ul>
       ) : null}
-      {spec.kind === 'heat_map' ? (
+      {spec.kind === 'heat_map' || (KINDS as Record<string, { scale?: boolean }>)[spec.kind]?.scale ? (
         <div data-legend="scale" className="flex items-center gap-2 font-sans text-sm text-muted">
           <span>Lower</span>
           {HEAT_SWATCH.map((c) => <span key={c} aria-hidden="true" className={cx('h-2.5 w-6 rounded-sm', c)} />)}
@@ -244,12 +266,13 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
         {spec.kind === 'scatter' ? <Scatter data={spec.data} colour={colour} /> : null}
         {spec.kind === 'stacked_bar' ? <StackedBar data={spec.data} colour={colour} /> : null}
         {spec.kind === 'heat_map' ? <HeatMap data={spec.data} /> : null}
+        {Drawn ? <ColourOfPlaceProvider value={(place) => (place < names.length ? colour(names[place]!, place) : place)}><Drawn data={spec.data as never} /></ColourOfPlaceProvider> : null}
       </div>
-      <p data-chart-readout role="status" aria-live="polite" className="font-sans text-sm text-ink">{readout ?? 'Tap a mark, or move to it with the Tab key, to read its value here. Every value is also in the table.'}</p>
+      <p data-chart-readout role="status" aria-live="polite" className="font-sans text-sm text-ink">{readout ?? `Tap a mark, or move to it with the Tab key, to read its value here. Every value is also in the ${'list' in t ? 'list' : 'table'}.`}</p>
       {caption ? <p className="font-sans text-sm text-muted">{caption}</p> : null}
       {table === 'below' ? theTable : (
         <details data-chart-table-one-click>
-          <summary className="min-h-11 cursor-pointer font-sans text-base text-action sm:min-h-0 sm:text-sm">Show the table</summary>
+          <summary className="min-h-11 cursor-pointer font-sans text-base text-action sm:min-h-0 sm:text-sm">{'list' in t ? 'Show the list' : 'Show the table'}</summary>
           {theTable}
         </details>
       )}

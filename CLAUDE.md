@@ -44,3 +44,29 @@ TypeScript monorepo (pnpm workspaces): `apps/web`, `apps/candidate`, `apps/api`,
 `packages/shared`. Next.js + Tailwind, Node API with Zod + OpenAPI, PostgreSQL +
 Prisma + pgvector, Redis + BullMQ, Vitest + Playwright, docker-compose for local dev,
 Terraform + GitHub Actions for GCP (M8).
+
+## Product principles (approved by the owner, 12 Dec 2026)
+
+Read `docs/PRINCIPLES.md` before any design or code change. It holds 24 principles, each with a
+one-line test, and it is the same in the Studio, Authoring and RL Gym repositories.
+
+- Check every design, change request, skill and code change against every principle before it is
+  shown to the owner or opened as a pull request.
+- End each design or pull request description with a short "Principles check": each principle it
+  touches, and how it complies.
+- If a change conflicts with a principle, stop and say which one. Do not propose or build around
+  it, and do not decide it yourself. Only the owner changes the list.
+
+The ones most often at stake in code:
+- The template carries no data, and nothing in its compiled form changes when cases are added.
+- Studio does not plan and does not solve cases; the model makes its own plan for every case.
+- Bank content (SOPs, rules, policies, queues, time zone) belongs to the project, not the template.
+- Tools live in the environment; a new tool is a new environment version, never a template change.
+- The suite ties project, task, environment, dataset and scoring profile; the RL Gym does not check
+  dataset hashes in the template, and nothing about scoring is chosen in the template.
+- Nothing is written for one template, project, task or person: no use-case names or constants.
+- Automation acts as the person, on the same screens; no service or automation account does a
+  person's step.
+- Code check-in: until GCP deployment is enabled, no browser checks run on GitHub. Before a push or
+  pull request, read the workflows on the target branch; if a browser job would start, mark the
+  commit to skip checks or stop and ask.

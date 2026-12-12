@@ -33,7 +33,9 @@ export function mount(ui: ReactElement) {
 /** The part as markup, with no page. */
 export const markup = (ui: ReactElement) => renderToStaticMarkup(ui);
 
-export const click = (el: Element) => act(() => { (el as HTMLElement).click(); });
+/** A press: the element's own click where it has one (an HTML element), otherwise a click event (an SVG mark). */
+export const click = (el: Element) => act(() => { if (typeof (el as HTMLElement).click === 'function') (el as HTMLElement).click(); else el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
+export const focusOf = (el: Element) => (typeof (el as HTMLElement).focus === 'function' ? (el as HTMLElement).focus() : undefined);
 
 /** Types into a box the way a person does, so React sees the change. */
 export function type(el: Element, value: string) {
@@ -46,7 +48,7 @@ export function type(el: Element, value: string) {
 }
 
 export const key = (el: Element, k: string) => act(() => { el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
-export const focus = (el: Element) => act(() => { (el as HTMLElement).focus(); el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+export const focus = (el: Element) => act(() => { focusOf(el); el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
 export const blur = (el: Element) => act(() => { el.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); (el as HTMLElement).blur(); });
 
 /** Whether `first` comes before `second` on the screen. */

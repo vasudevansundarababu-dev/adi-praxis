@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { controlBox, cx } from '../ui';
 import { describedBy, FieldShell, widthClass, type FieldProps } from './field-shell';
 
@@ -67,15 +68,18 @@ interface NumberProps extends FieldProps {
   decimals?: boolean;
 }
 
-/** Keeps digits, one leading minus and (when allowed) one decimal point. Letters are refused. */
-export function keepNumber(text: string, decimals = false): string {
-  let out = '';
-  for (const ch of text) {
-    if (ch >= '0' && ch <= '9') out += ch;
-    else if (ch === '-' && out === '') out += ch;
-    else if (ch === '.' && decimals && !out.includes('.')) out += ch;
-  }
-  return out;
+/** Whether what is in the box could still become a number as the person types: digits, one leading minus and (when allowed) one decimal point. */
+export function couldBeNumber(text: string, decimals = false): boolean {
+  return (decimals ? /^-?\d*(\.\d*)?$/ : /^-?\d*$/).test(text);
+}
+
+/** What is wrong with a typed number, in plain words, or null. An empty box is not a problem here; "required" is checked elsewhere. */
+export function numberProblem(text: string, want: { min?: number; max?: number; decimals?: boolean } = {}): string | null {
+  if (text === '') return null;
+  if (!couldBeNumber(text, want.decimals) || !/\d/.test(text) || text.endsWith('.')) return 'This is not a whole number yet. Finish it or clear it.'.replace('a whole number', want.decimals ? 'a number' : 'a whole number');
+  const n = Number(text);
+  if ((want.min !== undefined && n < want.min) || (want.max !== undefined && n > want.max)) return `${n.toLocaleString('en-GB')} is outside what is allowed. ${rangeText(want.min, want.max)}`;
+  return null;
 }
 
 /** The allowed range in words, or nothing when there is none. */
@@ -87,12 +91,21 @@ export function rangeText(min?: number, max?: number): string | undefined {
   return undefined;
 }
 
-/** Number box: the unit beside it; states the allowed range; refuses letters. Never a slider. */
+/**
+ * Number box: the unit beside it; states the allowed range; refuses letters. Never a slider.
+ * A letter typed is simply not taken. A paste that is not a number is not taken either, and says so: it is never
+ * quietly turned into a different number. A number left unfinished or out of range shows an error.
+ */
 export function NumberBox(p: NumberProps) {
   const noteId = `${p.id}-range`;
   const range = rangeText(p.min, p.max);
+  const [notTaken, setNotTaken] = useState<string | null>(null);
+  const problem = numberProblem(p.value, p);
+  const { onProblem } = p;
+  useEffect(() => { onProblem?.(problem); }, [problem, onProblem]);
+  const error = p.error ?? notTaken ?? problem ?? undefined;
   return (
-    <FieldShell {...p} width={p.width ?? 'short'} readOnlyText={p.value ? `${p.value}${p.unit ? ` ${p.unit}` : ''}` : ''} note={range ? <span id={noteId}>{range}</span> : undefined}>
+    <FieldShell {...p} error={error} width={p.width ?? 'short'} readOnlyText={p.value ? `${p.value}${p.unit ? ` ${p.unit}` : ''}` : ''} note={range ? <span id={noteId}>{range}</span> : undefined}>
       <div className="flex items-center gap-2">
         <input
           id={p.id}
@@ -104,9 +117,13 @@ export function NumberBox(p: NumberProps) {
           placeholder={p.example}
           required={p.required}
           disabled={Boolean(p.offReason)}
-          aria-invalid={p.error ? true : undefined}
-          aria-describedby={describedBy(p, range ? noteId : undefined)}
-          onChange={(e) => p.onChange(keepNumber(e.target.value, p.decimals))}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy({ ...p, error }, range ? noteId : undefined)}
+          onChange={(e) => {
+            const typed = e.target.value;
+            if (couldBeNumber(typed, p.decimals)) { setNotTaken(null); p.onChange(typed); return; }
+            setNotTaken(typed.length - p.value.length > 1 ? `"${typed}" was not entered: it is not a number. Nothing was changed.` : null);
+          }}
         />
         {p.unit ? <span data-unit className="font-sans text-base text-ink sm:text-sm">{p.unit}</span> : null}
       </div>

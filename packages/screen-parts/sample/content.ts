@@ -72,12 +72,11 @@ export const FIELDS: TemplateField[] = [
 ];
 
 export const DEFINITION: ScreenDefinition = {
-  template: { id: 'example-template', version: '2' },
+  template: { key: 'example-template', version: 2 },
   screen: 'sme_task',
-  version: '3',
+  version: 3,
   isDefault: false,
-  approvedBy: 'Example Admin',
-  approvedAt: '2026-12-12',
+  approved: { by: 'Example Admin', at: '2026-12-12T09:00:00Z' },
   title: 'Example task',
   tabs: [
     { id: 'read', label: 'Read first', line: 'Read this first. Nothing to enter on this tab.', group: 'Understand' },

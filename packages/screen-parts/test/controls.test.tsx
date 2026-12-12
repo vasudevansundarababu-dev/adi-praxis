@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { allowedText, ChoiceRadio, DatePicker, FileUpload, keepNumber, LongTextBox, MultiChoice, NumberBox, PickList, refuseFile, SearchablePickList, TextBox, TimeField, YesNo } from '../src';
+import { allowedText, ChoiceRadio, DatePicker, couldBeNumber, FileUpload, LongTextBox, numberProblem, MultiChoice, NumberBox, PickList, refuseFile, SearchablePickList, TextBox, TimeField, YesNo } from '../src';
 import { before, blur, click, focus, key, markup, mount, type } from './helpers';
 
 const few = (n: number) => Array.from({ length: n }, (_, i) => ({ value: `v${i + 1}`, label: `Choice ${i + 1}` }));
@@ -121,11 +121,12 @@ describe('REQ-C05 each control: what it always does', () => {
     const s = mount(<NumberBox id="n" label="Amount" unit="units" min={1} max={5000} value="" onChange={change} />);
     expect(s.one('[data-unit]').textContent).toBe('units');
     expect(s.text()).toContain('Between 1 and 5,000.');
-    type(s.one('input'), '12ab3');
-    expect(change).toHaveBeenLastCalledWith('123');
+    type(s.one('input'), '12');
+    expect(change).toHaveBeenLastCalledWith('12');
     expect(s.all('input[type="range"]')).toEqual([]);
-    expect(keepNumber('-4.5x', true)).toBe('-4.5');
-    expect(keepNumber('4.5', false)).toBe('45');
+    expect(couldBeNumber('-4.5', true)).toBe(true);
+    expect(couldBeNumber('4.5', false)).toBe(false);
+    expect(couldBeNumber('12a', false)).toBe(false);
   });
 
   it('choice (radio): all choices visible, one per line, nothing chosen until the person chooses', () => {
@@ -213,7 +214,7 @@ describe('REQ-C05 each control: what it always does', () => {
     expect(change).toHaveBeenCalledWith('2027-04-01');
     type(box, 'not a date');
     blur(box);
-    expect(s.one('[role="alert"]').textContent).toContain('This is not a date. Enter it like 12 Dec 2026.');
+    expect(s.one('[role="alert"]').textContent).toContain('"not a date" is not a date. Enter it like 12 Dec 2026.');
     expect(s.one('button').getAttribute('aria-label')).toBe('Open the calendar for Starts on');
     expect(s.all('input[type="date"]')).toHaveLength(1);
   });

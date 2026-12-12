@@ -41,10 +41,12 @@ interface Props extends Omit<TableProps, 'mainAction' | 'rowActions'> {
   rowFormHasTabs?: boolean;
   /** The row's name in the panel's title. */
   rowName?: (row: Row) => string;
+  /** When the field cannot be used: no Add, Edit or Remove. */
+  off?: boolean;
 }
 
 /** 5.3 Table with row form. The Table, plus Add and Edit opening the Form in a side panel. */
-export function TableWithRowForm({ addLabel, editing, onAdd, onEdit, onClose, onRemove, rowForm, rowFormHasTabs, rowName, ...table }: Props) {
+export function TableWithRowForm({ addLabel, editing, onAdd, onEdit, onClose, onRemove, rowForm, rowFormHasTabs, rowName, off, ...table }: Props) {
   const title = editing === 'new' ? addLabel : editing ? `Edit ${rowName ? rowName(editing) : String(editing.values[table.columns[0]?.id ?? ''] ?? '')}` : '';
   const actions = [{ label: 'Edit', onAction: onEdit }, ...(onRemove ? [{ label: 'Remove', onAction: onRemove }] : [])];
   if (editing && rowFormHasTabs) {
@@ -61,7 +63,7 @@ export function TableWithRowForm({ addLabel, editing, onAdd, onEdit, onClose, on
   return (
     <div data-widget="table-with-row-form" data-row-form={editing ? 'side-panel' : 'closed'} className="flex w-full min-w-0 flex-col items-start gap-4 sm:flex-row">
       <div className="w-full min-w-0 sm:flex-1">
-        <Table {...table} mainAction={{ label: addLabel, onAction: onAdd }} rowActions={actions} />
+        <Table {...table} mainAction={off ? undefined : { label: addLabel, onAction: onAdd }} rowActions={off ? undefined : actions} />
       </div>
       {editing ? <SidePanel title={title} onClose={onClose}>{rowForm(editing === 'new' ? null : editing)}</SidePanel> : null}
     </div>

@@ -62,7 +62,7 @@ export function ErrorSummary({ errors, onGoTo }: { errors: FieldError[]; onGoTo?
       <ul data-error-list className="m-0 flex list-none flex-col gap-1 p-0">
         {errors.map((e) => (
           <li key={e.fieldId}>
-            <a href={`#${e.fieldId}`} className={linkLook} onClick={onGoTo ? () => onGoTo(e) : undefined}>{e.where}: {e.text}</a>
+            <a href={`#${e.fieldId}`} className={linkLook} onClick={onGoTo ? (ev) => { ev.preventDefault(); onGoTo(e); } : undefined}>{e.where}: {e.text}</a>
           </li>
         ))}
       </ul>

@@ -29,6 +29,8 @@ export interface TableProps {
   emptyText: string;
   /** A note under the table. */
   note?: string;
+  /** The title is said by the field's own label just above; it is kept for screen readers only. */
+  titleHidden?: boolean;
 }
 
 /**
@@ -56,7 +58,7 @@ export function Table(p: TableProps) {
   return (
     <section data-widget="table" data-state={state} className={cx(panel, 'flex w-full min-w-0 flex-col gap-3 p-4')}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-lg font-semibold text-ink">{p.title}</h2>
+        <h2 className={p.titleHidden ? 'sr-only' : 'font-display text-lg font-semibold text-ink'}>{p.title}</h2>
         {p.mainAction ? <Button look="main" data-action="main" onClick={p.mainAction.onAction}>{p.mainAction.label}</Button> : null}
       </div>
       <div className="flex flex-wrap items-end gap-3">

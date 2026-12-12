@@ -34,6 +34,8 @@ interface Props {
   onJudge: (judgement: Judgement) => void;
   /** The field that opens on Change. */
   changeField?: ReactNode;
+  /** Whether a replacement value has been given. Change does not count as judged until it has. */
+  replacementGiven?: boolean;
   /** The choices. Correct, Change, Exclude unless a fixed screen gives its own. */
   choices?: ReadonlyArray<{ value: string; label: string }>;
   /** Which choices ask for a reason. Exclude unless stated. */
@@ -45,15 +47,24 @@ interface Props {
   lockedWhy?: string;
 }
 
-/** Nothing counts as judged until the person chooses; a choice that asks for a reason is not judged until the reason is given. */
-export function isJudged(j: Judgement, reasonFor: string[] = ['exclude']): boolean {
-  return j.choice !== '' && (!reasonFor.includes(j.choice) || j.reason.trim() !== '');
+/**
+ * Nothing counts as judged until the person chooses. Only these count: Correct; Change, once a replacement value
+ * exists; Exclude (or any choice that asks for a reason), once the reason is given. A choice that is not one of the
+ * choices offered never counts.
+ */
+export function isJudged(j: Judgement, rules: { choices?: ReadonlyArray<{ value: string }>; reasonFor?: string[]; replacementGiven?: boolean } = {}): boolean {
+  const choices = rules.choices ?? JUDGEMENT_CHOICES;
+  const reasonFor = rules.reasonFor ?? ['exclude'];
+  if (!choices.some((c) => c.value === j.choice)) return false;
+  if (j.choice === 'change' && !rules.replacementGiven) return false;
+  if (reasonFor.includes(j.choice) && j.reason.trim() === '') return false;
+  return true;
 }
 
 export function JudgementControl(p: Props) {
   const choices = p.choices ?? JUDGEMENT_CHOICES;
   const reasonFor = p.reasonFor ?? ['exclude'];
-  const judged = isJudged(p.judgement, reasonFor);
+  const judged = isJudged(p.judgement, { choices, reasonFor, replacementGiven: p.replacementGiven });
   return (
     <section data-widget="judgement" data-judged={judged ? 'true' : 'false'} className={cx(panel, 'flex w-full min-w-0 flex-col gap-3 p-4 font-sans text-base text-ink sm:text-sm')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -80,7 +91,7 @@ export function JudgementControl(p: Props) {
       {reasonFor.includes(p.judgement.choice) ? (
         <LongTextBox id={`judgement-${p.id}-reason`} label="Reason" required help="Say why, in a sentence." value={p.judgement.reason} offReason={p.lockedWhy} onChange={(reason) => p.onJudge({ choice: p.judgement.choice, reason })} />
       ) : null}
-      {!judged ? <p className="text-muted">Nothing counts as judged until you choose.</p> : null}
+      {!judged ? <p data-not-judged-why className="text-muted">{p.judgement.choice === 'change' && !p.replacementGiven ? 'Change does not count until you give the value to use in its place.' : reasonFor.includes(p.judgement.choice) ? 'This does not count until you give the reason.' : 'Nothing counts as judged until you choose.'}</p> : null}
     </section>
   );
 }

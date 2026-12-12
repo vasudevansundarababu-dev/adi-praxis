@@ -17,7 +17,7 @@ export function standardWidget(name: string): WidgetName {
 
 const LOOKS = ['widget', 'control', 'colour', 'color', 'font', 'spacing', 'style', 'className', 'layout', 'width'];
 const TEMPLATE_OWNED = ['kind', 'required', 'choices'];
-const WORDING_ALLOWED = ['label', 'help', 'examples', 'placeholder'];
+const WORDING_ALLOWED = ['label', 'help', 'helpSteps', 'examples', 'placeholder'];
 
 /**
  * The fit check the renderer makes before it draws anything. Every reason it finds is returned, in plain words.
@@ -43,6 +43,7 @@ export function checkScreen(definition: ScreenDefinition, fields: TemplateField[
     for (const k of extra.filter((x) => x !== 'widget' && x !== 'control')) reasons.push(`The field "${placed.fieldId}" is refused: the definition sets "${k}". Colours, fonts and spacing belong to the theme.`);
     for (const k of Object.keys(placed).filter((x) => TEMPLATE_OWNED.includes(x))) reasons.push(`The field "${placed.fieldId}" is refused: the definition sets "${k}", which belongs to the template.`);
     if (!byId.has(placed.fieldId)) reasons.push(`The field "${placed.fieldId}" is refused: the template does not have it.`);
+    if (definition.fields.some((other) => other !== placed && other.tab === placed.tab && other.order === placed.order)) reasons.push(`The field "${placed.fieldId}" is refused: another field on the tab "${placed.tab}" has the same order (${placed.order}).`);
     if (seen.has(placed.fieldId)) reasons.push(`The field "${placed.fieldId}" is refused: it is placed more than once.`);
     seen.add(placed.fieldId);
     if (!tabs.has(placed.tab)) reasons.push(`The field "${placed.fieldId}" is refused: its tab "${placed.tab}" is not one of the screen's tabs.`);
@@ -62,7 +63,7 @@ export function checkScreen(definition: ScreenDefinition, fields: TemplateField[
   kinds(fields);
   for (const [fieldId, words] of Object.entries(wording ?? {})) {
     if (!byId.has(fieldId)) reasons.push(`The project wording for "${fieldId}" is refused: the template does not have that field.`);
-    for (const k of Object.keys(words).filter((x) => !WORDING_ALLOWED.includes(x))) reasons.push(`The project wording for "${fieldId}" is refused: it changes "${k}". A project may change labels, help text, examples and placeholder text only.`);
+    for (const k of Object.keys(words).filter((x) => !WORDING_ALLOWED.includes(x))) reasons.push(`The project wording for "${fieldId}" is refused: it changes "${k}". A project may change labels, help text and help steps, examples and placeholder text only.`);
   }
   return reasons;
 }

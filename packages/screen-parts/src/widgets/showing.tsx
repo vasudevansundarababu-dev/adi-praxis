@@ -53,7 +53,9 @@ export function ReadinessCard({ title, lines }: { title: string; lines: Readines
             <StatusPill look={l.look ?? (l.done ? 'good' : 'attention')}>{l.stateWords ?? (l.done ? 'Complete' : 'Missing')}</StatusPill>
             {l.href
               ? <a href={l.href} className={linkLook} onClick={l.onOpen}>Open<span className="sr-only"> {l.label}</span></a>
-              : <button type="button" className={linkLook} onClick={l.onOpen}>Open<span className="sr-only"> {l.label}</span></button>}
+              : l.onOpen
+                ? <button type="button" className={linkLook} onClick={l.onOpen}>Open<span className="sr-only"> {l.label}</span></button>
+                : <span data-nothing-to-open className="font-sans text-sm text-muted">Nothing to open</span>}
           </li>
         ))}
       </ul>

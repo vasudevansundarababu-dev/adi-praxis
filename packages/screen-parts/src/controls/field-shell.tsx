@@ -12,6 +12,10 @@ export interface FieldProps {
   id: string;
   label: string;
   help?: string;
+  /** Steps of help, shown as a numbered list under the help text. */
+  helpSteps?: string[];
+  /** Told when the control itself finds what was typed cannot stand (a date that cannot be read, a number out of range), and when that clears. The screen lists it at the top with the other errors. */
+  onProblem?: (problem: string | null) => void;
   /** An example only. Never the label. */
   example?: string;
   required?: boolean;
@@ -33,7 +37,7 @@ export const reasonId = (id: string) => `${id}-reason`;
 
 /** The ids a control points at with aria-describedby, in reading order. */
 export function describedBy(p: Pick<FieldProps, 'id' | 'help' | 'error' | 'offReason'>, extra?: string): string | undefined {
-  const ids = [p.help && helpId(p.id), extra, p.error && errorId(p.id), p.offReason && reasonId(p.id)].filter(Boolean);
+  const ids = [p.help && helpId(p.id), extra, p.error && errorId(p.id), p.offReason && p.offReason.trim() && reasonId(p.id)].filter(Boolean);
   return ids.length ? ids.join(' ') : undefined;
 }
 
@@ -69,13 +73,14 @@ export function FieldShell(p: ShellProps) {
     <>
       {head}
       {p.help ? <p id={helpId(p.id)} className="font-sans text-sm text-muted">{p.help}</p> : null}
+      {p.helpSteps && p.helpSteps.length ? <ol data-help-steps className="m-0 flex list-decimal flex-col gap-0.5 pl-5 font-sans text-sm text-muted">{p.helpSteps.map((step) => <li key={step}>{step}</li>)}</ol> : null}
       {p.readOnly ? (
         <p data-read-only className="font-sans text-base text-ink sm:text-sm">{p.readOnlyText || 'Not given'}</p>
       ) : (
         <div className="flex flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-start sm:gap-3">
           <div className={cx('min-w-0', widthClass(p.width) === 'w-full' ? 'w-full sm:flex-1' : 'w-full sm:w-auto')}>{p.children}</div>
           {p.error ? <p id={errorId(p.id)} role="alert" className="font-sans text-sm font-semibold text-problem sm:max-w-xs sm:pt-2">{p.error}</p> : null}
-          {p.offReason ? <p id={reasonId(p.id)} className="font-sans text-sm text-muted sm:max-w-xs sm:pt-2">{p.offReason}</p> : null}
+          {p.offReason && p.offReason.trim() ? <p id={reasonId(p.id)} className="font-sans text-sm text-muted sm:max-w-xs sm:pt-2">{p.offReason}</p> : null}
         </div>
       )}
       {!p.readOnly && p.note ? <div className="font-sans text-sm text-muted">{p.note}</div> : null}
@@ -86,7 +91,7 @@ export function FieldShell(p: ShellProps) {
   );
   const common = { 'data-field': p.id, 'data-proposed': p.proposed ? 'true' : undefined, 'data-has-error': p.error ? 'true' : undefined };
   return p.group && !p.readOnly ? (
-    <fieldset {...common} className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" aria-describedby={describedBy(p)}>{body}</fieldset>
+    <fieldset {...common} id={p.id} disabled={Boolean(p.offReason)} className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" aria-describedby={describedBy(p)}>{body}</fieldset>
   ) : (
     <div {...common} className="flex min-w-0 flex-col gap-1">{body}</div>
   );

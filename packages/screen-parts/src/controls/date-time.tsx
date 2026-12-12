@@ -22,6 +22,14 @@ export function dateLimitsText(earliest?: string, latest?: string): string | und
   return undefined;
 }
 
+/** What is wrong with a date against the earliest and latest allowed, in plain words, or null. */
+export function dateProblem(value: string, earliest?: string, latest?: string): string | null {
+  if (!value) return null;
+  if (earliest && value < earliest) return `${formatDate(value)} is before the earliest date allowed, ${formatDate(earliest)}.`;
+  if (latest && value > latest) return `${formatDate(value)} is after the latest date allowed, ${formatDate(latest)}.`;
+  return null;
+}
+
 /**
  * Date picker: one box in the one date format (12 Dec 2026). Typing a date also works. The calendar button opens the
  * device's own calendar, which on a phone is the phone's own picker. Never three separate boxes.
@@ -43,7 +51,10 @@ export function DatePicker(p: DateProps) {
     setText(formatDate(parsed));
     if (parsed !== p.value) p.onChange(parsed);
   };
-  const error = p.error ?? (notADate ? 'This is not a date. Enter it like 12 Dec 2026.' : undefined);
+  const problem = notADate ? `"${text.trim()}" is not a date. Enter it like 12 Dec 2026.` : dateProblem(p.value, p.earliest, p.latest);
+  const { onProblem } = p;
+  useEffect(() => { onProblem?.(problem); }, [problem, onProblem]);
+  const error = p.error ?? problem ?? undefined;
 
   return (
     <FieldShell {...p} error={error} width={p.width ?? 'short'} readOnlyText={formatDate(p.value)} note={limits ? <span id={noteId}>{limits}</span> : undefined}>

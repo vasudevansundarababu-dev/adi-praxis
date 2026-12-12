@@ -57,6 +57,10 @@ interface Props {
   onUploadClose?: () => void;
   /** Given only where the flow has an approval. */
   onApprove?: (id: string) => void;
+  /** The title is said by the field's own label just above. */
+  titleHidden?: boolean;
+  /** When the field cannot be used: no Upload or Approve. */
+  off?: boolean;
 }
 
 export function DocumentLibrary(p: Props) {
@@ -67,11 +71,12 @@ export function DocumentLibrary(p: Props) {
       <div className="w-full min-w-0 sm:flex-1">
         <Table
           title={p.title}
+          titleHidden={p.titleHidden}
           columns={COLUMNS}
           rows={rows}
           emptyText={p.emptyText}
-          mainAction={{ label: 'Upload', onAction: p.onUploadOpen }}
-          rowActions={p.onApprove ? [{ label: 'Approve', onAction: (r) => p.onApprove?.(r.id) }] : undefined}
+          mainAction={p.off ? undefined : { label: 'Upload', onAction: p.onUploadOpen }}
+          rowActions={p.onApprove && !p.off ? [{ label: 'Approve', onAction: (r) => p.onApprove?.(r.id) }] : undefined}
           draw={(row, column) => {
             const d = byId.get(row.id);
             if (column.id !== 'state' || !d) return undefined;

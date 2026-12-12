@@ -23,7 +23,7 @@ const FIELDS_ONE: TemplateField[] = [
   { id: 'based_on', kind: 'reference' },
 ];
 const DEF_ONE: ScreenDefinition = {
-  template: { id: 'template-one', version: '2' }, screen: 'sme_task', version: '3', isDefault: false, approvedBy: 'Example Admin', approvedAt: '2026-12-12', title: 'Task one',
+  template: { key: 'template-one', version: 2 }, screen: 'sme_task', version: 3, isDefault: false, approved: { by: 'Example Admin', at: '2026-12-12T09:00:00Z' }, title: 'Task one',
   tabs: [{ id: 'basics', label: 'Basics', line: 'Say what this is.' }, { id: 'choices', label: 'Choices', line: 'Choose what applies.' }, { id: 'more', label: 'More', line: 'Add the rest.' }],
   fields: [
     { fieldId: 'title', tab: 'basics', order: 1, label: 'Title', help: 'A few words.', examples: ['Example title'] },
@@ -45,7 +45,7 @@ const DEF_ONE: ScreenDefinition = {
 };
 const FIELDS_TWO: TemplateField[] = [{ id: 'name', kind: 'short_text', required: true }, { id: 'zone', kind: 'one_of', required: true, choices: few(8) }, { id: 'limit', kind: 'number', unit: 'units' }];
 const DEF_TWO: ScreenDefinition = {
-  template: { id: 'template-two', version: '1' }, screen: 'project_setup', version: '1', isDefault: true, title: 'Setup two',
+  template: { key: 'template-two', version: 1 }, screen: 'project_setup', version: 1, isDefault: true, title: 'Setup two',
   tabs: [{ id: 'about', label: 'About', line: 'Tell us about it.' }, { id: 'limits', label: 'Limits', line: 'Set the limits.' }],
   fields: [{ fieldId: 'name', tab: 'about', order: 1, label: 'Name' }, { fieldId: 'zone', tab: 'about', order: 2, label: 'Zone' }, { fieldId: 'limit', tab: 'limits', order: 1, label: 'Limit' }],
 };
@@ -71,13 +71,13 @@ describe('REQ-C13 one renderer draws a screen from a stored definition', () => {
 
   it('draws each field with the control its kind decides, with its label, help and example from the definition', () => {
     const basics = mount(screen({ tab: 'basics' }));
-    expect(basics.all('[data-field]').map((f) => f.getAttribute('data-field'))).toEqual(['title', 'summary', 'amount', 'starts', 'opens', 'contact.role', 'contact.hours']);
+    expect(basics.all('[data-field]').map((f) => f.getAttribute('data-field'))).toEqual(['title', 'summary', 'amount', 'starts', 'opens', 'contact', 'contact.role', 'contact.hours']);
     expect(basics.one('[data-field="title"] label').textContent).toContain('Title');
     expect(basics.one('#title-help').textContent).toBe('A few words.');
     expect(basics.one<HTMLInputElement>('#title').placeholder).toBe('Example title');
     expect(basics.one<HTMLInputElement>('#title').value).toBe('Example title');
     expect(basics.one('[data-field="opens"] [data-zone]').textContent).toBe('Asia/Kolkata');
-    expect(basics.one('[data-form-group] legend').textContent).toBe('Who to ask');
+    expect(basics.one('fieldset[data-field="contact"] legend').textContent).toBe('Who to ask');
     expect(basics.one<HTMLInputElement>('[id="contact.role"]').value).toBe('Reviewer');
     const choices = mount(screen({ tab: 'choices' }));
     expect(choices.all('[data-control]').map((c) => c.getAttribute('data-control'))).toEqual(['choice_radio', 'pick_list', 'searchable_pick_list', 'multi_choice', 'searchable_multi_pick', 'yes_no']);

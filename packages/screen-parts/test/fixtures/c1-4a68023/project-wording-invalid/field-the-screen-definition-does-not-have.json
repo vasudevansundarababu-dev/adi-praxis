@@ -1,0 +1,33 @@
+{
+  "schema_version": "adi.utility.project-wording.v1",
+  "project": {
+    "id": "sample-project"
+  },
+  "definition": {
+    "template": {
+      "key": "sample-procedure",
+      "version": 1
+    },
+    "screen": "sme_task",
+    "version": 2
+  },
+  "fields": [
+    {
+      "field": "limit_rule_used",
+      "label": "Rule our limit check relies on",
+      "help": "Pick the rule from this project's rule list.",
+      "help_steps": [
+        "Open the rule list",
+        "Pick the rule that names the limit"
+      ],
+      "examples": [
+        "The limit rule in section two of the procedure"
+      ],
+      "placeholder": "Pick a rule"
+    },
+    {
+      "field": "parcel_weight",
+      "placeholder": "Anything the reviewer should know"
+    }
+  ]
+}

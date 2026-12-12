@@ -1,0 +1,87 @@
+import { Refused } from '../controls/control-for';
+
+/** 5.13 Chart. Five kinds only. A sixth needs the owner's approval like any new widget. */
+export const CHART_KINDS = ['bars', 'dot_plot', 'scatter', 'stacked_bar', 'heat_map'] as const;
+export type ChartKind = (typeof CHART_KINDS)[number];
+export const MAX_SERIES = 8;
+
+/** Bars, dot plot and stacked bar: rows down the side, one value per row for each series, all on one scale. */
+export interface SeriesData {
+  rows: string[];
+  series: Array<{ name: string; values: number[] }>;
+  /** The unit after each value: "%", " cases". */
+  unit?: string;
+  /** The one scale's ends. Worked out from the values when left out. */
+  from?: number;
+  to?: number;
+}
+/** Scatter: two measures against each other, one point per thing. */
+export interface ScatterData {
+  points: Array<{ name: string; x: number; y: number }>;
+  xLabel: string;
+  yLabel: string;
+  xUnit?: string;
+  yUnit?: string;
+}
+/** Heat map: a grid of rows by columns. A cell with nothing to show is null. */
+export interface HeatData {
+  rows: string[];
+  columns: string[];
+  values: Array<Array<number | null>>;
+  unit?: string;
+  from?: number;
+  to?: number;
+}
+
+export type ChartSpec =
+  | { kind: 'bars' | 'dot_plot' | 'stacked_bar'; title: string; data: SeriesData }
+  | { kind: 'scatter'; title: string; data: ScatterData }
+  | { kind: 'heat_map'; title: string; data: HeatData };
+
+/** Refuses anything that is not one of the five kinds, a chart without a title, and more series than the theme has colours. */
+export function checkChart(spec: { kind: string; title: string; data: unknown }): void {
+  if (!(CHART_KINDS as readonly string[]).includes(spec.kind)) throw new Refused(`The chart kind "${spec.kind}" is refused: there are five kinds only (bars, dot plot, scatter, stacked bar, heat map). A sixth needs the owner's approval.`);
+  if (!spec.title.trim()) throw new Refused('A chart is refused without a title that says what it shows.');
+  const d = spec.data as { series?: unknown[]; points?: unknown[]; y2?: unknown; secondScale?: unknown };
+  if (d.y2 !== undefined || d.secondScale !== undefined) throw new Refused('A chart has one scale, never two.');
+  const count = spec.kind === 'scatter' ? d.points?.length ?? 0 : d.series?.length ?? 0;
+  if (spec.kind !== 'heat_map' && count > MAX_SERIES) throw new Refused(`A chart shows at most ${MAX_SERIES} things, one for each series colour. This one has ${count}.`);
+}
+
+/** The names that need a legend: more than one series. */
+export function legendNames(spec: ChartSpec): string[] {
+  const names = spec.kind === 'scatter' ? spec.data.points.map((p) => p.name) : spec.kind === 'heat_map' ? [] : spec.data.series.map((s) => s.name);
+  return names.length > 1 ? names : [];
+}
+
+const show = (v: number | null | undefined, unit = '') => (v === null || v === undefined ? 'n/a' : `${v.toLocaleString('en-GB')}${unit}`);
+
+/** The table that goes with every chart: the same numbers, in words and figures. */
+export function chartTable(spec: ChartSpec): { head: string[]; rows: string[][] } {
+  if (spec.kind === 'scatter') {
+    const d = spec.data;
+    return { head: ['', d.xLabel, d.yLabel], rows: d.points.map((p) => [p.name, show(p.x, d.xUnit), show(p.y, d.yUnit)]) };
+  }
+  if (spec.kind === 'heat_map') {
+    const d = spec.data;
+    return { head: ['', ...d.columns], rows: d.rows.map((r, i) => [r, ...d.columns.map((_, j) => show(d.values[i]?.[j], d.unit))]) };
+  }
+  const d = spec.data;
+  return { head: ['', ...d.series.map((s) => s.name)], rows: d.rows.map((r, i) => [r, ...d.series.map((s) => show(s.values[i], d.unit))]) };
+}
+
+/** The one scale for a chart: from zero (or the lowest value, if below zero) to the highest, unless stated. */
+export function scaleOf(values: number[], from?: number, to?: number): { from: number; to: number } {
+  const lo = from ?? Math.min(0, ...values);
+  const hi = to ?? Math.max(...values, lo + 1);
+  return { from: lo, to: hi === lo ? lo + 1 : hi };
+}
+
+/** Which of the five heat steps a value falls in, 1 (lowest) to 5 (highest); 0 for nothing to show. */
+export function heatStep(value: number | null | undefined, from: number, to: number): 0 | 1 | 2 | 3 | 4 | 5 {
+  if (value === null || value === undefined) return 0;
+  const share = to === from ? 1 : (value - from) / (to - from);
+  return Math.min(5, Math.max(1, Math.floor(share * 5) + 1)) as 1 | 2 | 3 | 4 | 5;
+}
+
+export { show as showValue };

@@ -1,0 +1,120 @@
+{
+  "note": "Each file must be refused. Schema: schemas/shared/screen-definition.v1.schema.json. refused_by says whether the schema refuses it (pointer and keyword of the one error) or a rule in contracts/shared_rules.py does (the rule's name and pointer); the rule samples pass the schema.",
+  "schema": "screen-definition.v1",
+  "cases": {
+    "names-a-widget.json": {
+      "refused_by": "schema",
+      "pointer": "/fields/1",
+      "keyword": "additionalProperties",
+      "reason": "The field's kind decides the widget; no layer chooses it.",
+      "mentions": "widget"
+    },
+    "carries-a-required-mark.json": {
+      "refused_by": "schema",
+      "pointer": "/fields/3",
+      "keyword": "additionalProperties",
+      "reason": "A field's required mark is the template's.",
+      "mentions": "required"
+    },
+    "carries-a-colour.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "Colours, fonts and spacing are the theme's.",
+      "mentions": "colour"
+    },
+    "not-default-and-not-approved.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "required",
+      "reason": "A definition that is not the default says who approved it and when.",
+      "mentions": "approved"
+    },
+    "places-a-field-the-template-does-not-have.json": {
+      "refused_by": "rule",
+      "rule": "screen.field_exists_in_template",
+      "pointer": "/fields/4",
+      "reason": "Nothing on the screen is unknown to the template."
+    },
+    "leaves-out-a-required-field.json": {
+      "refused_by": "rule",
+      "rule": "screen.required_field_is_placed",
+      "pointer": "/fields",
+      "reason": "Every field the template requires is on the screen."
+    },
+    "tab-without-its-one-line.json": {
+      "refused_by": "schema",
+      "pointer": "/tabs/0",
+      "keyword": "required",
+      "reason": "Each tab carries the one line saying what to do here.",
+      "mentions": "what_to_do"
+    },
+    "task-screen-tab-without-a-group.json": {
+      "refused_by": "schema",
+      "pointer": "/tabs/2",
+      "keyword": "required",
+      "reason": "On the SME task screen each tab sits in one of the four groups.",
+      "mentions": "group"
+    },
+    "task-screen-tab-in-an-unknown-group.json": {
+      "refused_by": "schema",
+      "pointer": "/tabs/3/group",
+      "keyword": "enum",
+      "reason": "The SME task screen has four tab groups and no others."
+    },
+    "field-on-a-tab-the-screen-does-not-have.json": {
+      "refused_by": "rule",
+      "rule": "screen.field_tab_exists",
+      "pointer": "/fields/3/tab",
+      "reason": "A field sits on a tab the definition has."
+    },
+    "tab-groups-out-of-order.json": {
+      "refused_by": "rule",
+      "rule": "screen.tab_groups_are_in_order",
+      "pointer": "/tabs/3/group",
+      "reason": "The four tab groups always come in the same order."
+    },
+    "project-setup-tab-with-a-group.json": {
+      "refused_by": "schema",
+      "pointer": "/tabs/0",
+      "keyword": "not",
+      "reason": "Project Setup has no tab groups."
+    },
+    "project-setup-tab-holds-two-kinds-of-need.json": {
+      "refused_by": "rule",
+      "rule": "screen.setup_tabs_are_one_per_kind_of_need",
+      "pointer": "/fields/7/tab",
+      "reason": "Project Setup's tabs are one per kind of setup need."
+    },
+    "project-setup-with-an-empty-extra-tab.json": {
+      "refused_by": "rule",
+      "rule": "screen.setup_tabs_are_one_per_kind_of_need",
+      "pointer": "/tabs/6",
+      "reason": "Project Setup has exactly one tab per kind of setup need, and none is empty."
+    },
+    "task-screen-without-all-four-groups.json": {
+      "refused_by": "schema",
+      "pointer": "/tabs",
+      "keyword": "contains",
+      "reason": "On the SME task screen all four tab groups appear."
+    },
+    "two-tabs-with-the-same-id.json": {
+      "refused_by": "rule",
+      "rule": "screen.tab_ids_are_unique",
+      "pointer": "/tabs/5/id",
+      "reason": "A tab's id is used once."
+    },
+    "same-field-placed-twice.json": {
+      "refused_by": "rule",
+      "rule": "screen.field_is_placed_once",
+      "pointer": "/fields/4",
+      "reason": "A field is placed once."
+    },
+    "two-fields-with-the-same-order-on-one-tab.json": {
+      "refused_by": "rule",
+      "rule": "screen.order_is_unique_on_a_tab",
+      "pointer": "/fields/1/order",
+      "reason": "On one tab each field has its own place."
+    }
+  }
+}

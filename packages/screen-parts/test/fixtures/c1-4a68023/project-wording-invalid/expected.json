@@ -1,0 +1,51 @@
+{
+  "note": "Each file must be refused. Schema: schemas/shared/project-wording.v1.schema.json. refused_by says whether the schema refuses it (pointer and keyword of the one error) or a rule in contracts/shared_rules.py does (the rule's name and pointer); the rule samples pass the schema.",
+  "schema": "project-wording.v1",
+  "cases": {
+    "changes-a-required-mark.json": {
+      "refused_by": "schema",
+      "pointer": "/fields/1",
+      "keyword": "additionalProperties",
+      "reason": "A project can never change a field's required mark.",
+      "mentions": "required"
+    },
+    "moves-a-field-to-another-tab.json": {
+      "refused_by": "schema",
+      "pointer": "/fields/0",
+      "keyword": "additionalProperties",
+      "reason": "A project can never change tabs or their order.",
+      "mentions": "tab"
+    },
+    "changes-nothing.json": {
+      "refused_by": "schema",
+      "pointer": "/fields/1",
+      "keyword": "minProperties",
+      "reason": "An entry adjusts at least one of the wordings it may adjust."
+    },
+    "field-the-screen-definition-does-not-have.json": {
+      "refused_by": "rule",
+      "rule": "wording.field_exists_in_screen_definition",
+      "pointer": "/fields/1/field",
+      "reason": "A project words only fields its screen definition has."
+    },
+    "names-another-version-of-the-screen-definition.json": {
+      "refused_by": "rule",
+      "rule": "wording.names_this_screen_definition",
+      "pointer": "/definition",
+      "reason": "Wording is checked against the screen definition and version it names."
+    },
+    "names-no-screen-definition.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "required",
+      "reason": "Wording names the screen definition and version it applies to.",
+      "mentions": "definition"
+    },
+    "same-field-worded-twice.json": {
+      "refused_by": "rule",
+      "rule": "wording.field_is_worded_once",
+      "pointer": "/fields/2/field",
+      "reason": "A field is worded once."
+    }
+  }
+}

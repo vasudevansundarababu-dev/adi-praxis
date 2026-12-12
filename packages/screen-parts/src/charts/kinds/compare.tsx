@@ -1,9 +1,10 @@
 import type { SeriesData } from '../chart-data';
-import { allValues, arcPath, Axes, axis, checkSeries, fillOf, fit, frame, grid, isList, isNum, isText, label, marks, pathOf, polar, seriesLegend, seriesTable, show, span, strokeOf, Svg, sum, tick, W, type KindDef } from '../kit';
+import { allValues, arcPath, Axes, axis, checkSeries, fit, frame, grid, isList, isNum, isText, label, marks, pathOf, polar, seriesLegend, seriesTable, show, span, Svg, sum, tick, W, type KindDef, useSeries } from '../kit';
 
 /** Batch 1 of the catalogue: comparing amounts and showing trends. */
 
 function Columns({ data }: { data: SeriesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const s = span(allValues(data), data.from, data.to);
   const f = frame(data.rows.length, s);
   const per = data.series.length;
@@ -17,7 +18,7 @@ function Columns({ data }: { data: SeriesData }) {
         const x = f.x(ri) - (w * per) / 2 + si * w;
         return (
           <g key={`${row}-${sr.name}`}>
-            <rect x={x + 1} y={top} width={Math.max(w - 2, 1)} height={Math.max(bottom - top, 1)} rx={2} className={fillOf(si)}><title>{sr.name} · {row} · {show(v, data.unit)}</title></rect>
+            <rect x={x + 1} y={top} width={Math.max(w - 2, 1)} height={Math.max(bottom - top, 1)} rx={2} className={fillOf(si)} tabIndex={0} data-value={`${sr.name} · ${row} · ${show(v, data.unit)}`} aria-label={`${sr.name} · ${row} · ${show(v, data.unit)}`}><title>{`${sr.name} · ${row} · ${show(v, data.unit)}`}</title></rect>
             {per * data.rows.length <= 16 ? <text x={x + w / 2} y={top - 3} textAnchor="middle" className={tick}>{show(v, data.unit)}</text> : null}
           </g>
         );
@@ -28,6 +29,7 @@ function Columns({ data }: { data: SeriesData }) {
 }
 
 function Lines({ data, fillUnder = false }: { data: SeriesData; fillUnder?: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const s = span(allValues(data), data.from, data.to);
   const f = frame(data.rows.length, s);
   return (
@@ -39,7 +41,7 @@ function Lines({ data, fillUnder = false }: { data: SeriesData; fillUnder?: bool
           <g key={sr.name}>
             {fillUnder ? <path d={`${pathOf(pts)} L${f.x(pts.length - 1)},${f.y(Math.max(s.from, 0))} L${f.x(0)},${f.y(Math.max(s.from, 0))} Z`} className={`${fillOf(si)} opacity-30`} /> : null}
             <path d={pathOf(pts)} className={`fill-none stroke-2 ${strokeOf(si)}`} />
-            {pts.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={pts.length > 24 ? 2 : 4} className={`${fillOf(si)} stroke-panel`}><title>{sr.name} · {data.rows[i]} · {show(sr.values[i], data.unit)}</title></circle>)}
+            {pts.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={pts.length > 24 ? 2 : 4} className={`${fillOf(si)} stroke-panel`} tabIndex={0} data-value={`${sr.name} · ${data.rows[i]} · ${show(sr.values[i], data.unit)}`} aria-label={`${sr.name} · ${data.rows[i]} · ${show(sr.values[i], data.unit)}`}><title>{`${sr.name} · ${data.rows[i]} · ${show(sr.values[i], data.unit)}`}</title></circle>)}
             {data.series.length <= 4 ? <text x={Math.min(pts[pts.length - 1]![0] + 6, W - 4)} y={pts[pts.length - 1]![1] - 6} textAnchor="end" className={label}>{fit(sr.name, 14)}</text> : null}
           </g>
         );
@@ -55,6 +57,7 @@ export function stackLayers(data: SeriesData, centre = false): Array<Array<[numb
   return data.series.map((s) => s.values.map((v, ri) => { const lo = base[ri]!; base[ri] = lo + v; return [lo, lo + v] as [number, number]; }));
 }
 function Stacked({ data, centre = false }: { data: SeriesData; centre?: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const layers = stackLayers(data, centre);
   const flat = layers.flat(2);
   const s = centre ? { from: Math.min(...flat), to: Math.max(...flat) } : span(flat, data.from, data.to);
@@ -65,13 +68,14 @@ function Stacked({ data, centre = false }: { data: SeriesData; centre?: boolean 
       {layers.map((layer, si) => {
         const top = layer.map(([, hi], i) => [f.x(i), f.y(hi)] as [number, number]);
         const bottom = layer.map(([lo], i) => [f.x(i), f.y(lo)] as [number, number]).reverse();
-        return <path key={data.series[si]!.name} d={pathOf([...top, ...bottom], true)} className={`${fillOf(si)} stroke-panel`}><title>{data.series[si]!.name} · {data.series[si]!.values.map((v, i) => `${data.rows[i]} ${show(v, data.unit)}`).join(', ')}</title></path>;
+        return <path key={data.series[si]!.name} d={pathOf([...top, ...bottom], true)} className={`${fillOf(si)} stroke-panel`} tabIndex={0} data-value={`${data.series[si]!.name} · ${data.series[si]!.values.map((v, i) => `${data.rows[i]} ${show(v, data.unit)}`).join(', ')}`} aria-label={`${data.series[si]!.name} · ${data.series[si]!.values.map((v, i) => `${data.rows[i]} ${show(v, data.unit)}`).join(', ')}`}><title>{`${data.series[si]!.name} · ${data.series[si]!.values.map((v, i) => `${data.rows[i]} ${show(v, data.unit)}`).join(', ')}`}</title></path>;
       })}
     </Svg>
   );
 }
 
 function RadialBars({ data }: { data: SeriesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const values = data.series[0]!.values;
   const s = span(values, data.from, data.to);
   const [cx, cy, r] = [W / 2, 170, 150];
@@ -84,7 +88,7 @@ function RadialBars({ data }: { data: SeriesData }) {
         return (
           <g key={data.rows[i]}>
             <path d={arcPath(cx, cy, r1 - ring + 3, r1, 0, 0.75)} className="fill-heat-0" />
-            {share > 0 ? <path d={arcPath(cx, cy, r1 - ring + 3, r1, 0, share)} className={fillOf(0)}><title>{data.rows[i]} · {show(v, data.unit)}</title></path> : null}
+            {share > 0 ? <path d={arcPath(cx, cy, r1 - ring + 3, r1, 0, share)} className={fillOf(0)} tabIndex={0} data-value={`${data.rows[i]} · ${show(v, data.unit)}`} aria-label={`${data.rows[i]} · ${show(v, data.unit)}`}><title>{`${data.rows[i]} · ${show(v, data.unit)}`}</title></path> : null}
             <text x={cx - 8} y={cy - r1 + ring / 2 + 5} textAnchor="end" className={label}>{fit(data.rows[i]!, 22)} · {show(v, data.unit)}</text>
           </g>
         );
@@ -94,6 +98,7 @@ function RadialBars({ data }: { data: SeriesData }) {
 }
 
 function RadialColumns({ data, rose = false }: { data: SeriesData; rose?: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const values = data.series[0]!.values;
   const s = span(values, rose ? 0 : data.from, data.to);
   const [cx, cy, r0, r1] = [W / 2, 180, rose ? 0 : 36, 140];
@@ -108,7 +113,7 @@ function RadialColumns({ data, rose = false }: { data: SeriesData; rose?: boolea
         const [lx, ly] = polar(cx, cy, r1 + 16, (i + 0.5) / n);
         return (
           <g key={data.rows[i]}>
-            <path d={arcPath(cx, cy, r0, Math.max(radius(v), r0 + 1), i / n + pad, (i + 1) / n - pad)} className={`${fillOf(0)} stroke-panel`}><title>{data.rows[i]} · {show(v, data.unit)}</title></path>
+            <path d={arcPath(cx, cy, r0, Math.max(radius(v), r0 + 1), i / n + pad, (i + 1) / n - pad)} className={`${fillOf(0)} stroke-panel`} tabIndex={0} data-value={`${data.rows[i]} · ${show(v, data.unit)}`} aria-label={`${data.rows[i]} · ${show(v, data.unit)}`}><title>{`${data.rows[i]} · ${show(v, data.unit)}`}</title></path>
             <text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(data.rows[i]!, 12)}</text>
           </g>
         );
@@ -119,6 +124,7 @@ function RadialColumns({ data, rose = false }: { data: SeriesData; rose?: boolea
 }
 
 function Pyramid({ data }: { data: SeriesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const top = Math.max(...allValues(data), 1);
   const [mid, gap, half] = [W / 2, 46, W / 2 - 46 - 44];
   const rowH = Math.min(26, 260 / data.rows.length);
@@ -135,7 +141,7 @@ function Pyramid({ data }: { data: SeriesData }) {
               const x = si === 0 ? mid - gap - w : mid + gap;
               return (
                 <g key={sr.name}>
-                  <rect x={x} y={y + 2} width={Math.max(w, 1)} height={rowH - 4} rx={2} className={fillOf(si)}><title>{sr.name} · {row} · {show(sr.values[ri], data.unit)}</title></rect>
+                  <rect x={x} y={y + 2} width={Math.max(w, 1)} height={rowH - 4} rx={2} className={fillOf(si)} tabIndex={0} data-value={`${sr.name} · ${row} · ${show(sr.values[ri], data.unit)}`} aria-label={`${sr.name} · ${row} · ${show(sr.values[ri], data.unit)}`}><title>{`${sr.name} · ${row} · ${show(sr.values[ri], data.unit)}`}</title></rect>
                   <text x={si === 0 ? x - 4 : x + w + 4} y={y + rowH / 2 + 3} textAnchor={si === 0 ? 'end' : 'start'} className={tick}>{show(sr.values[ri], data.unit)}</text>
                 </g>
               );
@@ -161,6 +167,7 @@ function checkRanges(d: RangeData, needValue: boolean): string | null {
   return null;
 }
 function Ranges({ data, bars }: { data: RangeData; bars: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const s = span(data.rows.flatMap((r) => [r.from, r.to]), data.scaleFrom, data.scaleTo);
   const f = frame(data.rows.length, s);
   const w = Math.min(f.band * 0.5, 40);
@@ -169,7 +176,7 @@ function Ranges({ data, bars }: { data: RangeData; bars: boolean }) {
       <Axes f={f} scale={s} rows={data.rows.map((r) => r.name)} unit={data.unit} />
       {data.rows.map((r, i) => (bars ? (
         <g key={r.name}>
-          <rect x={f.x(i) - w / 2} y={f.y(r.to)} width={w} height={Math.max(f.y(r.from) - f.y(r.to), 2)} rx={3} className={fillOf(0)}><title>{r.name} · {show(r.from, data.unit)} to {show(r.to, data.unit)}</title></rect>
+          <rect x={f.x(i) - w / 2} y={f.y(r.to)} width={w} height={Math.max(f.y(r.from) - f.y(r.to), 2)} rx={3} className={fillOf(0)} tabIndex={0} data-value={`${r.name} · ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`} aria-label={`${r.name} · ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`}><title>{`${r.name} · ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`}</title></rect>
           <text x={f.x(i)} y={f.y(r.to) - 3} textAnchor="middle" className={tick}>{show(r.to, data.unit)}</text>
           <text x={f.x(i)} y={f.y(r.from) + 12} textAnchor="middle" className={tick}>{show(r.from, data.unit)}</text>
         </g>
@@ -178,7 +185,7 @@ function Ranges({ data, bars }: { data: RangeData; bars: boolean }) {
           <line x1={f.x(i)} y1={f.y(r.to)} x2={f.x(i)} y2={f.y(r.from)} className="stroke-ink stroke-2" />
           <line x1={f.x(i) - 7} y1={f.y(r.to)} x2={f.x(i) + 7} y2={f.y(r.to)} className="stroke-ink stroke-2" />
           <line x1={f.x(i) - 7} y1={f.y(r.from)} x2={f.x(i) + 7} y2={f.y(r.from)} className="stroke-ink stroke-2" />
-          <circle cx={f.x(i)} cy={f.y(r.value ?? r.from)} r={5} className={`${fillOf(0)} stroke-panel stroke-2`}><title>{r.name} · {show(r.value, data.unit)}, from {show(r.from, data.unit)} to {show(r.to, data.unit)}</title></circle>
+          <circle cx={f.x(i)} cy={f.y(r.value ?? r.from)} r={5} className={`${fillOf(0)} stroke-panel stroke-2`} tabIndex={0} data-value={`${r.name} · ${show(r.value, data.unit)}, from ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`} aria-label={`${r.name} · ${show(r.value, data.unit)}, from ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`}><title>{`${r.name} · ${show(r.value, data.unit)}, from ${show(r.from, data.unit)} to ${show(r.to, data.unit)}`}</title></circle>
           <text x={f.x(i) + 10} y={f.y(r.value ?? r.from) + 4} className={tick}>{show(r.value, data.unit)}</text>
         </g>
       )))}
@@ -189,6 +196,7 @@ function Ranges({ data, bars }: { data: RangeData; bars: boolean }) {
 /** Bullet graph: a measure against its target, over up to three bands, every row on the one scale. */
 export interface BulletData { rows: Array<{ name: string; value: number; target: number }>; bands?: Array<{ name: string; upTo: number }>; unit?: string; to?: number }
 function Bullets({ data }: { data: BulletData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const bands = data.bands ?? [];
   const top = data.to ?? Math.max(...data.rows.flatMap((r) => [r.value, r.target]), ...bands.map((b) => b.upTo), 1);
   const [x0, x1] = [150, W - 16];
@@ -201,8 +209,8 @@ function Bullets({ data }: { data: BulletData }) {
           <g key={r.name}>
             <text x={x0 - 10} y={y + 20} textAnchor="end" className={label}>{fit(r.name, 20)}</text>
             <rect x={x0} y={y} width={x1 - x0} height={30} className="fill-heat-0" />
-            {[...bands].reverse().map((b, bi) => <rect key={b.name} x={x0} y={y} width={x(b.upTo) - x0} height={30} className={['fill-heat-0', 'fill-heat-1', 'fill-heat-2'][Math.max(0, bands.length - 1 - bi)] ?? 'fill-heat-0'}><title>{b.name}: up to {show(b.upTo, data.unit)}</title></rect>)}
-            <rect x={x0} y={y + 10} width={Math.max(x(r.value) - x0, 1)} height={10} className={fillOf(0)}><title>{r.name} · {show(r.value, data.unit)} against a target of {show(r.target, data.unit)}</title></rect>
+            {[...bands].reverse().map((b, bi) => <rect key={b.name} x={x0} y={y} width={x(b.upTo) - x0} height={30} className={['fill-heat-0', 'fill-heat-1', 'fill-heat-2'][Math.max(0, bands.length - 1 - bi)] ?? 'fill-heat-0'} tabIndex={0} data-value={`${b.name}: up to ${show(b.upTo, data.unit)}`} aria-label={`${b.name}: up to ${show(b.upTo, data.unit)}`}><title>{`${b.name}: up to ${show(b.upTo, data.unit)}`}</title></rect>)}
+            <rect x={x0} y={y + 10} width={Math.max(x(r.value) - x0, 1)} height={10} className={fillOf(0)} tabIndex={0} data-value={`${r.name} · ${show(r.value, data.unit)} against a target of ${show(r.target, data.unit)}`} aria-label={`${r.name} · ${show(r.value, data.unit)} against a target of ${show(r.target, data.unit)}`}><title>{`${r.name} · ${show(r.value, data.unit)} against a target of ${show(r.target, data.unit)}`}</title></rect>
             <rect x={x(r.target) - 2} y={y + 3} width={4} height={24} className="fill-ink" />
             <text x={x0} y={y + 42} className={tick}>{show(r.value, data.unit)} · target {show(r.target, data.unit)}</text>
           </g>

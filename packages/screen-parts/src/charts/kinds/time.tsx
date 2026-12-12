@@ -1,6 +1,6 @@
 import type { SeriesData } from '../chart-data';
 import { formatDate, formatTime } from '../../format';
-import { Axes, checkSeries, fillOf, fit, frame, grid, HEAT, isList, isNum, isText, label, marks, pathOf, polar, seriesLegend, seriesTable, show, span, strokeOf, Svg, tick, W, type KindDef } from '../kit';
+import { Axes, checkSeries, fit, frame, grid, HEAT, isList, isNum, isText, label, marks, pathOf, polar, seriesLegend, seriesTable, show, span, Svg, tick, W, type KindDef, useSeries } from '../kit';
 import { Stacked } from './compare';
 import { figureColumns, kagiLines } from './price';
 
@@ -13,6 +13,7 @@ const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 
 function Radar({ data }: { data: SeriesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const s = span(data.series.flatMap((x) => x.values), 0, data.to);
   const [cx, cy, r] = [W / 2, 170, 130];
   const n = data.rows.length;
@@ -30,7 +31,7 @@ function Radar({ data }: { data: SeriesData }) {
         <g key={sr.name}>
           <path d={pathOf(sr.values.map((v, i) => at(i, v)), true)} className={`${fillOf(si)} opacity-20`} />
           <path d={pathOf(sr.values.map((v, i) => at(i, v)), true)} className={`fill-none stroke-2 ${strokeOf(si)}`} />
-          {sr.values.map((v, i) => { const [x, y] = at(i, v); return <circle key={i} cx={x} cy={y} r={3.5} className={`${fillOf(si)} stroke-panel`}><title>{sr.name} · {data.rows[i]} · {show(v, data.unit)}</title></circle>; })}
+          {sr.values.map((v, i) => { const [x, y] = at(i, v); return <circle key={i} cx={x} cy={y} r={3.5} className={`${fillOf(si)} stroke-panel`} tabIndex={0} data-value={`${sr.name} · ${data.rows[i]} · ${show(v, data.unit)}`} aria-label={`${sr.name} · ${data.rows[i]} · ${show(v, data.unit)}`}><title>{`${sr.name} · ${data.rows[i]} · ${show(v, data.unit)}`}</title></circle>; })}
         </g>
       ))}
     </Svg>
@@ -40,6 +41,7 @@ function Radar({ data }: { data: SeriesData }) {
 /** Several measures side by side, each on its own upright line, with a line across for each thing. */
 export interface ParallelData { measures: Array<{ name: string; unit?: string }>; items: Array<{ name: string; values: number[] }> }
 function Parallel({ data }: { data: ParallelData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const [x0, x1, y0, y1] = [50, W - 50, 250, 40];
   const n = data.measures.length;
   const xs = (i: number) => x0 + ((x1 - x0) * i) / (n - 1);
@@ -58,7 +60,7 @@ function Parallel({ data }: { data: ParallelData }) {
       {data.items.map((it, k) => (
         <g key={it.name}>
           <path d={pathOf(it.values.map((v, i) => [xs(i), y(i, v)] as [number, number]))} className={`fill-none stroke-2 ${strokeOf(k)}`} />
-          {it.values.map((v, i) => <circle key={i} cx={xs(i)} cy={y(i, v)} r={4} className={`${fillOf(k)} stroke-panel`}><title>{it.name} · {data.measures[i]!.name} · {show(v, data.measures[i]!.unit)}</title></circle>)}
+          {it.values.map((v, i) => <circle key={i} cx={xs(i)} cy={y(i, v)} r={4} className={`${fillOf(k)} stroke-panel`} tabIndex={0} data-value={`${it.name} · ${data.measures[i]!.name} · ${show(v, data.measures[i]!.unit)}`} aria-label={`${it.name} · ${data.measures[i]!.name} · ${show(v, data.measures[i]!.unit)}`}><title>{`${it.name} · ${data.measures[i]!.name} · ${show(v, data.measures[i]!.unit)}`}</title></circle>)}
         </g>
       ))}
     </Svg>
@@ -68,6 +70,7 @@ function Parallel({ data }: { data: ParallelData }) {
 /** Values in time order wound round a spiral, one turn for each cycle (such as a year of months). */
 export interface SpiralData extends SeriesData { perTurn: number }
 function Spiral({ data }: { data: SpiralData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const values = data.series[0]!.values;
   const top = Math.max(...values, 1);
   const [cx, cy] = [W / 2, 180];
@@ -78,7 +81,7 @@ function Spiral({ data }: { data: SpiralData }) {
     <Svg h={360}>
       <path d={pathOf(Array.from({ length: values.length * 6 }, (_, k) => polar(cx, cy, rAt(k / 6), ((k / 6) % data.perTurn) / data.perTurn)))} className={`fill-none ${grid}`} />
       {Array.from({ length: data.perTurn }, (_, i) => { const [x, y] = polar(cx, cy, 162, i / data.perTurn); return <text key={i} x={x} y={y + 4} textAnchor="middle" className={tick}>{fit(data.rows[i] ?? '', 6)}</text>; })}
-      {values.map((v, i) => <circle key={i} cx={pts[i]![0]} cy={pts[i]![1]} r={Math.max(9 * Math.sqrt(Math.max(v, 0) / top), 1.5)} className={`${fillOf(0)} stroke-panel`}><title>{data.rows[i]} · {show(v, data.unit)}</title></circle>)}
+      {values.map((v, i) => <circle key={i} cx={pts[i]![0]} cy={pts[i]![1]} r={Math.max(9 * Math.sqrt(Math.max(v, 0) / top), 1.5)} className={`${fillOf(0)} stroke-panel`} tabIndex={0} data-value={`${data.rows[i]} · ${show(v, data.unit)}`} aria-label={`${data.rows[i]} · ${show(v, data.unit)}`}><title>{`${data.rows[i]} · ${show(v, data.unit)}`}</title></circle>)}
       <text x={cx} y={cy + 4} textAnchor="middle" className={tick}>start</text>
     </Svg>
   );
@@ -109,7 +112,7 @@ function Calendar({ data }: { data: CalendarData }) {
         if (day < first || day > last) return null;
         const d = byDay.get(day);
         const step = d ? Math.min(5, Math.max(1, Math.ceil((d.value / top) * 5))) : 0;
-        return <rect key={k} x={42 + Math.floor(k / 7) * cell} y={22 + (k % 7) * cell} width={cell - 2} height={cell - 2} rx={2} className={HEAT[d && d.value > 0 ? step : 0]}><title>{formatDate(iso(day))} · {d ? show(d.value, data.unit) : 'nothing recorded'}</title></rect>;
+        return <rect key={k} x={42 + Math.floor(k / 7) * cell} y={22 + (k % 7) * cell} width={cell - 2} height={cell - 2} rx={2} className={HEAT[d && d.value > 0 ? step : 0]} tabIndex={0} data-value={`${formatDate(iso(day))} · ${d ? show(d.value, data.unit) : 'nothing recorded'}`} aria-label={`${formatDate(iso(day))} · ${d ? show(d.value, data.unit) : 'nothing recorded'}`}><title>{`${formatDate(iso(day))} · ${d ? show(d.value, data.unit) : 'nothing recorded'}`}</title></rect>;
       })}
     </Svg>
   );
@@ -118,6 +121,7 @@ function Calendar({ data }: { data: CalendarData }) {
 /** Things that happened, each on a date. */
 export interface TimelineData { events: Array<{ date: string; what: string }> }
 function Timeline({ data }: { data: TimelineData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const events = [...data.events].sort((a, b) => a.date.localeCompare(b.date));
   const [x0, rowH] = [130, 38];
   return (
@@ -127,7 +131,7 @@ function Timeline({ data }: { data: TimelineData }) {
         const gap = i > 0 ? dayOf(e.date) - dayOf(events[i - 1]!.date) : 0;
         return (
           <g key={`${e.date}-${e.what}`}>
-            <circle cx={x0} cy={20 + i * rowH} r={6} className={`${fillOf(0)} stroke-panel stroke-2`}><title>{formatDate(e.date)} · {e.what}</title></circle>
+            <circle cx={x0} cy={20 + i * rowH} r={6} className={`${fillOf(0)} stroke-panel stroke-2`} tabIndex={0} data-value={`${formatDate(e.date)} · ${e.what}`} aria-label={`${formatDate(e.date)} · ${e.what}`}><title>{`${formatDate(e.date)} · ${e.what}`}</title></circle>
             <text x={x0 - 14} y={24 + i * rowH} textAnchor="end" className={label}>{formatDate(e.date)}</text>
             <text x={x0 + 14} y={24 + i * rowH} className={label}>{fit(e.what, 56)}</text>
             {i > 0 ? <text x={x0 - 14} y={24 + i * rowH - rowH / 2} textAnchor="end" className={tick}>{gap} {gap === 1 ? 'day' : 'days'} later</text> : null}
@@ -142,6 +146,7 @@ function Timeline({ data }: { data: TimelineData }) {
 export interface GanttData { tasks: Array<{ name: string; start: string; end: string; group?: string }> }
 const groupsOf = (d: GanttData) => [...new Set(d.tasks.map((t) => t.group ?? ''))].filter(Boolean);
 function Gantt({ data }: { data: GanttData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const [first, last] = [Math.min(...data.tasks.map((t) => dayOf(t.start))), Math.max(...data.tasks.map((t) => dayOf(t.end))) + 1];
   const [x0, x1, rowH] = [160, W - 12, 26];
   const x = (day: number) => x0 + ((x1 - x0) * (day - first)) / (last - first);
@@ -153,7 +158,7 @@ function Gantt({ data }: { data: GanttData }) {
       {data.tasks.map((t, i) => (
         <g key={t.name}>
           <text x={x0 - 8} y={22 + i * rowH + 16} textAnchor="end" className={label}>{fit(t.name, 22)}</text>
-          <rect x={x(dayOf(t.start))} y={22 + i * rowH + 3} width={Math.max(x(dayOf(t.end) + 1) - x(dayOf(t.start)), 3)} height={rowH - 8} rx={3} className={fillOf(Math.max(0, groups.indexOf(t.group ?? '')))}><title>{t.name} · {formatDate(t.start)} to {formatDate(t.end)}{t.group ? ` · ${t.group}` : ''}</title></rect>
+          <rect x={x(dayOf(t.start))} y={22 + i * rowH + 3} width={Math.max(x(dayOf(t.end) + 1) - x(dayOf(t.start)), 3)} height={rowH - 8} rx={3} className={fillOf(Math.max(0, groups.indexOf(t.group ?? '')))} tabIndex={0} data-value={`${t.name} · ${formatDate(t.start)} to ${formatDate(t.end)}${t.group ? ` · ${t.group}` : ''}`} aria-label={`${t.name} · ${formatDate(t.start)} to ${formatDate(t.end)}${t.group ? ` · ${t.group}` : ''}`}><title>{`${t.name} · ${formatDate(t.start)} to ${formatDate(t.end)}${t.group ? ` · ${t.group}` : ''}`}</title></rect>
         </g>
       ))}
     </Svg>
@@ -163,6 +168,7 @@ function Gantt({ data }: { data: GanttData }) {
 /** What happens when, through a day, for each row (a room, a person, a line). Every time is in the one stated zone. */
 export interface TimetableData { entries: Array<{ row: string; what: string; from: string; to: string }>; zone: string }
 function Timetable({ data }: { data: TimetableData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const rows = [...new Set(data.entries.map((e) => e.row))];
   const [lo, hi] = [Math.floor(Math.min(...data.entries.map((e) => minutesOf(e.from))) / 60) * 60, Math.ceil(Math.max(...data.entries.map((e) => minutesOf(e.to))) / 60) * 60];
   const [x0, x1, rowH] = [120, W - 26, 40];
@@ -178,7 +184,7 @@ function Timetable({ data }: { data: TimetableData }) {
         const y = 22 + rows.indexOf(e.row) * rowH + 3;
         return (
           <g key={k}>
-            <rect x={a + 1} y={y} width={Math.max(b - a - 2, 2)} height={rowH - 6} rx={3} className={fillOf(rows.indexOf(e.row))}><title>{e.row} · {e.what} · {formatTime(e.from, data.zone)} to {formatTime(e.to, data.zone)}</title></rect>
+            <rect x={a + 1} y={y} width={Math.max(b - a - 2, 2)} height={rowH - 6} rx={3} className={fillOf(rows.indexOf(e.row))} tabIndex={0} data-value={`${e.row} · ${e.what} · ${formatTime(e.from, data.zone)} to ${formatTime(e.to, data.zone)}`} aria-label={`${e.row} · ${e.what} · ${formatTime(e.from, data.zone)} to ${formatTime(e.to, data.zone)}`}><title>{`${e.row} · ${e.what} · ${formatTime(e.from, data.zone)} to ${formatTime(e.to, data.zone)}`}</title></rect>
             {b - a > 40 ? <text x={a + 5} y={y + rowH / 2} className="fill-panel font-sans text-xs">{fit(e.what, Math.floor((b - a - 8) / 6.5))}</text> : null}
           </g>
         );
@@ -203,6 +209,7 @@ function checkPrices(d: PriceData): string | null {
 const priceTable = (d: PriceData) => ({ head: ['', 'Open', 'High', 'Low', 'Close'], rows: d.periods.map((p) => [p.label, show(p.open, d.unit), show(p.high, d.unit), show(p.low, d.unit), show(p.close, d.unit)]) });
 const priceLegend = () => ['Closed higher than it opened', 'Closed lower than it opened'];
 function Prices({ data, candles }: { data: PriceData; candles: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const lo = Math.min(...data.periods.map((p) => p.low));
   const s = span(data.periods.map((p) => p.high), lo - (Math.max(...data.periods.map((p) => p.high)) - lo) * 0.05);
   const f = frame(data.periods.length, s);
@@ -217,11 +224,11 @@ function Prices({ data, candles }: { data: PriceData; candles: boolean }) {
         return candles ? (
           <g key={p.label}>
             <line x1={x} y1={f.y(p.high)} x2={x} y2={f.y(p.low)} className={strokeOf(up ? 0 : 1)} />
-            <rect x={x - w / 2} y={f.y(Math.max(p.open, p.close))} width={w} height={Math.max(Math.abs(f.y(p.open) - f.y(p.close)), 1.5)} className={`${up ? 'fill-panel' : fillOf(1)} ${strokeOf(up ? 0 : 1)} stroke-2`}><title>{tip}</title></rect>
+            <rect x={x - w / 2} y={f.y(Math.max(p.open, p.close))} width={w} height={Math.max(Math.abs(f.y(p.open) - f.y(p.close)), 1.5)} className={`${up ? 'fill-panel' : fillOf(1)} ${strokeOf(up ? 0 : 1)} stroke-2`} tabIndex={0} data-value={`${tip}`} aria-label={`${tip}`}><title>{`${tip}`}</title></rect>
           </g>
         ) : (
           <g key={p.label} className={`${strokeOf(up ? 0 : 1)} stroke-2`}>
-            <line x1={x} y1={f.y(p.high)} x2={x} y2={f.y(p.low)}><title>{tip}</title></line>
+            <line x1={x} y1={f.y(p.high)} x2={x} y2={f.y(p.low)} tabIndex={0} data-value={`${tip}`} aria-label={`${tip}`}><title>{`${tip}`}</title></line>
             <line x1={x - w / 2} y1={f.y(p.open)} x2={x} y2={f.y(p.open)} />
             <line x1={x} y1={f.y(p.close)} x2={x + w / 2} y2={f.y(p.close)} />
           </g>
@@ -246,6 +253,7 @@ function checkTurns(d: TurnsData, need: 'reversal' | 'box'): string | null {
 }
 const turnsTable = (d: TurnsData) => ({ head: ['', 'Value'], rows: d.points.map((p) => [p.label, show(p.value, d.unit)]) });
 function Kagi({ data }: { data: TurnsData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const lines = kagiLines(data.points.map((p) => p.value), data.reversal!);
   const columns = Math.max(...lines.map((l) => l.column)) + 1;
   const all = lines.flatMap((l) => [l.from, l.to]);
@@ -254,13 +262,14 @@ function Kagi({ data }: { data: TurnsData }) {
   return (
     <Svg h={f.h}>
       <Axes f={f} scale={s} rows={Array.from({ length: columns }, () => '')} unit={data.unit} />
-      {lines.map((l, i) => <line key={i} x1={f.x(l.column)} y1={f.y(l.from)} x2={f.x(l.column)} y2={f.y(l.to)} className={`${strokeOf(0)} ${l.thick ? 'stroke-4' : 'stroke-1'}`}><title>{l.thick ? 'Thick' : 'Thin'} line from {show(l.from, data.unit)} to {show(l.to, data.unit)}</title></line>)}
+      {lines.map((l, i) => <line key={i} x1={f.x(l.column)} y1={f.y(l.from)} x2={f.x(l.column)} y2={f.y(l.to)} className={`${strokeOf(0)} ${l.thick ? 'stroke-4' : 'stroke-1'}`} tabIndex={0} data-value={`${l.thick ? 'Thick' : 'Thin'} line from ${show(l.from, data.unit)} to ${show(l.to, data.unit)}`} aria-label={`${l.thick ? 'Thick' : 'Thin'} line from ${show(l.from, data.unit)} to ${show(l.to, data.unit)}`}><title>{`${l.thick ? 'Thick' : 'Thin'} line from ${show(l.from, data.unit)} to ${show(l.to, data.unit)}`}</title></line>)}
       {Array.from({ length: columns - 1 }, (_, c) => { const end = [...lines].reverse().find((l) => l.column === c)!; return <line key={`j${c}`} x1={f.x(c)} y1={f.y(end.to)} x2={f.x(c + 1)} y2={f.y(end.to)} className={`${strokeOf(0)} ${end.thick ? 'stroke-4' : 'stroke-1'}`} />; })}
       <text x={f.x1} y={f.h - 6} textAnchor="end" className={tick}>A new line starts when the value turns back by {show(data.reversal, data.unit)} or more.</text>
     </Svg>
   );
 }
 function PointAndFigure({ data }: { data: TurnsData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const cols = figureColumns(data.points.map((p) => p.value), data.box!, data.reversal ?? 3);
   const [lo, hi] = [Math.min(...cols.map((c) => c.low)), Math.max(...cols.map((c) => c.high))];
   const size = Math.min(22, (W - 70) / cols.length, 280 / (hi - lo + 1));
@@ -272,8 +281,8 @@ function PointAndFigure({ data }: { data: TurnsData }) {
       {cols.map((c, ci) => Array.from({ length: c.high - c.low + 1 }, (_, k) => c.low + k).map((b) => {
         const [x, top, r] = [58 + ci * size, y(b), size / 2 - 2.5];
         return c.rising
-          ? <path key={`${ci}-${b}`} d={`M${x + 2.5},${top + 2.5} l${r * 2},${r * 2} M${x + 2.5 + r * 2},${top + 2.5} l${-r * 2},${r * 2}`} className={`fill-none stroke-2 ${strokeOf(0)}`}><title>Rising · {show(b * data.box!, data.unit)}</title></path>
-          : <circle key={`${ci}-${b}`} cx={x + size / 2} cy={top + size / 2} r={r} className={`fill-none stroke-2 ${strokeOf(1)}`}><title>Falling · {show(b * data.box!, data.unit)}</title></circle>;
+          ? <path key={`${ci}-${b}`} d={`M${x + 2.5},${top + 2.5} l${r * 2},${r * 2} M${x + 2.5 + r * 2},${top + 2.5} l${-r * 2},${r * 2}`} className={`fill-none stroke-2 ${strokeOf(0)}`} tabIndex={0} data-value={`Rising · ${show(b * data.box!, data.unit)}`} aria-label={`Rising · ${show(b * data.box!, data.unit)}`}><title>{`Rising · ${show(b * data.box!, data.unit)}`}</title></path>
+          : <circle key={`${ci}-${b}`} cx={x + size / 2} cy={top + size / 2} r={r} className={`fill-none stroke-2 ${strokeOf(1)}`} tabIndex={0} data-value={`Falling · ${show(b * data.box!, data.unit)}`} aria-label={`Falling · ${show(b * data.box!, data.unit)}`}><title>{`Falling · ${show(b * data.box!, data.unit)}`}</title></circle>;
       }))}
       <text x={W - 10} y={H - 6} textAnchor="end" className={tick}>One box is {show(data.box, data.unit)}. A new column starts after a turn of {data.reversal ?? 3} boxes.</text>
     </Svg>

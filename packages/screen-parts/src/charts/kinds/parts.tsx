@@ -1,6 +1,6 @@
 import { pack, partition, treemap, type HierarchyCircularNode, type HierarchyRectangularNode } from 'd3-hierarchy';
 import type { SeriesData } from '../chart-data';
-import { arcPath, checkSeries, fillOf, fit, isList, isNum, isText, label, polar, seriesLegend, seriesTable, show, Svg, sum, tick, W, type KindDef, type TableData } from '../kit';
+import { arcPath, checkSeries, fit, isList, isNum, isText, label, polar, seriesLegend, seriesTable, show, Svg, sum, tick, W, type KindDef, type TableData, useSeries } from '../kit';
 import { RadialColumns } from './compare';
 import { branchIndex, checkTree, sized, totalOf, treeLegend, treeTable, type TreeData } from './tree-data';
 
@@ -32,6 +32,7 @@ const partsTable = (d: PartsData): TableData => { const whole = sum(d.parts.map(
 const partsLegend = (d: PartsData) => (d.parts.length > 1 ? d.parts.map((p) => p.name) : []);
 
 function Pie({ data, hole = 0 }: { data: PartsData; hole?: number }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const whole = sum(data.parts.map((p) => p.value));
   const [cx, cy, r] = [W / 2, 150, 120];
   let at = 0;
@@ -44,7 +45,7 @@ function Pie({ data, hole = 0 }: { data: PartsData; hole?: number }) {
         const [lx, ly] = polar(cx, cy, r + 14, (from + at) / 2);
         return (
           <g key={p.name}>
-            <path d={arcPath(cx, cy, hole, r, from, at)} className={`${fillOf(i)} stroke-panel stroke-2`}><title>{p.name} · {show(p.value, data.unit)} · {share(p.value, whole)}</title></path>
+            <path d={arcPath(cx, cy, hole, r, from, at)} className={`${fillOf(i)} stroke-panel stroke-2`} tabIndex={0} data-value={`${p.name} · ${show(p.value, data.unit)} · ${share(p.value, whole)}`} aria-label={`${p.name} · ${show(p.value, data.unit)} · ${share(p.value, whole)}`}><title>{`${p.name} · ${show(p.value, data.unit)} · ${share(p.value, whole)}`}</title></path>
             <text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(p.name, 14)} {share(p.value, whole)}</text>
           </g>
         );
@@ -55,6 +56,7 @@ function Pie({ data, hole = 0 }: { data: PartsData; hole?: number }) {
 }
 
 function Marimekko({ data }: { data: SeriesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const totals = data.rows.map((_, ri) => sum(data.series.map((s) => s.values[ri] ?? 0)));
   const whole = sum(totals);
   const [x0, x1, y0, y1] = [10, W - 10, 250, 20];
@@ -73,7 +75,7 @@ function Marimekko({ data }: { data: SeriesData }) {
               y -= h;
               return h > 0 ? (
                 <g key={sr.name}>
-                  <rect x={left + 1} y={y + 1} width={Math.max(w - 2, 1)} height={Math.max(h - 2, 1)} className={fillOf(si)}><title>{row} · {sr.name} · {show(sr.values[ri], data.unit)} ({share(sr.values[ri] ?? 0, totals[ri]!)} of {row})</title></rect>
+                  <rect x={left + 1} y={y + 1} width={Math.max(w - 2, 1)} height={Math.max(h - 2, 1)} className={fillOf(si)} tabIndex={0} data-value={`${row} · ${sr.name} · ${show(sr.values[ri], data.unit)} (${share(sr.values[ri] ?? 0, totals[ri]!)} of ${row})`} aria-label={`${row} · ${sr.name} · ${show(sr.values[ri], data.unit)} (${share(sr.values[ri] ?? 0, totals[ri]!)} of ${row})`}><title>{`${row} · ${sr.name} · ${show(sr.values[ri], data.unit)} (${share(sr.values[ri] ?? 0, totals[ri]!)} of ${row})`}</title></rect>
                   {w > 44 && h > 16 ? <text x={left + w / 2} y={y + h / 2 + 4} textAnchor="middle" className="fill-panel font-sans text-xs">{show(sr.values[ri], data.unit)}</text> : null}
                 </g>
               ) : null;
@@ -88,19 +90,21 @@ function Marimekko({ data }: { data: SeriesData }) {
 }
 
 function DotMatrix({ data }: { data: PartsData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const each = data.each ?? 1;
   const dots = data.parts.flatMap((p, i) => Array.from({ length: Math.round(p.value / each) }, () => i));
   const perRow = 25;
   const size = (W - 20) / perRow;
   return (
     <Svg h={Math.ceil(dots.length / perRow) * size + 28}>
-      {dots.map((part, i) => <circle key={i} cx={10 + (i % perRow) * size + size / 2} cy={Math.floor(i / perRow) * size + size / 2} r={size / 2 - 2.5} className={fillOf(part)}><title>{data.parts[part]!.name}</title></circle>)}
+      {dots.map((part, i) => <circle key={i} cx={10 + (i % perRow) * size + size / 2} cy={Math.floor(i / perRow) * size + size / 2} r={size / 2 - 2.5} className={fillOf(part)} tabIndex={0} data-value={`${data.parts[part]!.name}`} aria-label={`${data.parts[part]!.name}`}><title>{`${data.parts[part]!.name}`}</title></circle>)}
       <text x={10} y={Math.ceil(dots.length / perRow) * size + 18} className={tick}>One dot stands for {show(each, data.unit)}. {data.parts.map((p) => `${p.name}: ${show(p.value, data.unit)}`).join(' · ')}</text>
     </Svg>
   );
 }
 
 function Pictogram({ data }: { data: PartsData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const each = data.each ?? 1;
   const [x0, size] = [150, 18];
   return (
@@ -127,6 +131,7 @@ function Pictogram({ data }: { data: PartsData }) {
 }
 
 function ProportionalArea({ data }: { data: PartsData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const top = Math.max(...data.parts.map((p) => p.value));
   const slot = (W - 20) / data.parts.length;
   const rMax = Math.min(slot / 2 - 4, 90);
@@ -136,7 +141,7 @@ function ProportionalArea({ data }: { data: PartsData }) {
     <Svg h={rMax * 2 + 50}>
       {data.parts.map((p, i) => (
         <g key={p.name}>
-          <circle cx={10 + slot * (i + 0.5)} cy={rMax + 6} r={Math.max(radius(p.value), 1)} className={fillOf(i)}><title>{p.name} · {show(p.value, data.unit)}</title></circle>
+          <circle cx={10 + slot * (i + 0.5)} cy={rMax + 6} r={Math.max(radius(p.value), 1)} className={fillOf(i)} tabIndex={0} data-value={`${p.name} · ${show(p.value, data.unit)}`} aria-label={`${p.name} · ${show(p.value, data.unit)}`}><title>{`${p.name} · ${show(p.value, data.unit)}`}</title></circle>
           <text x={10 + slot * (i + 0.5)} y={rMax * 2 + 24} textAnchor="middle" className={label}>{fit(p.name, Math.max(3, Math.floor(slot / 7)))}</text>
           <text x={10 + slot * (i + 0.5)} y={rMax * 2 + 40} textAnchor="middle" className={tick}>{show(p.value, data.unit)}</text>
         </g>
@@ -146,6 +151,7 @@ function ProportionalArea({ data }: { data: PartsData }) {
 }
 
 function Treemap({ data }: { data: TreeData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const H = 340;
   const root = treemap<TreeData>().size([W, H]).paddingInner(2).paddingTop((n) => (n.depth === 1 ? 16 : 0)).round(true)(sized(data));
   const nodes = root.descendants() as Array<HierarchyRectangularNode<TreeData>>;
@@ -154,7 +160,7 @@ function Treemap({ data }: { data: TreeData }) {
       {nodes.filter((n) => n.depth === 1).map((n) => <text key={`b-${n.data.name}`} x={n.x0 + 2} y={n.y0 + 12} className={label}>{fit(n.data.name, Math.max(2, Math.floor((n.x1 - n.x0) / 7)))}</text>)}
       {nodes.filter((n) => !n.children).map((n, i) => (
         <g key={`${i}-${n.data.name}`}>
-          <rect x={n.x0} y={n.y0} width={Math.max(n.x1 - n.x0, 1)} height={Math.max(n.y1 - n.y0, 1)} rx={2} className={fillOf(branchIndex(n, data))}><title>{n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · {show(n.value, data.unit)}</title></rect>
+          <rect x={n.x0} y={n.y0} width={Math.max(n.x1 - n.x0, 1)} height={Math.max(n.y1 - n.y0, 1)} rx={2} className={fillOf(branchIndex(n, data))} tabIndex={0} data-value={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`} aria-label={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}><title>{`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}</title></rect>
           {n.x1 - n.x0 > 50 && n.y1 - n.y0 > 30 ? <><text x={n.x0 + 4} y={n.y0 + 14} className="fill-panel font-sans text-xs">{fit(n.data.name, Math.floor((n.x1 - n.x0 - 6) / 7))}</text><text x={n.x0 + 4} y={n.y0 + 28} className="fill-panel font-sans text-xs">{show(n.value, data.unit)}</text></> : null}
         </g>
       ))}
@@ -163,6 +169,7 @@ function Treemap({ data }: { data: TreeData }) {
 }
 
 function Sunburst({ data }: { data: TreeData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const root = partition<TreeData>().size([1, 1])(sized(data));
   const nodes = root.descendants() as Array<HierarchyRectangularNode<TreeData>>;
   const [cx, cy, r] = [W / 2, 170, 160];
@@ -174,7 +181,7 @@ function Sunburst({ data }: { data: TreeData }) {
         const [lx, ly] = polar(cx, cy, (r0 + r1) / 2, (n.x0 + n.x1) / 2);
         return (
           <g key={`${i}-${n.data.name}`}>
-            <path d={arcPath(cx, cy, r0, r1, n.x0, n.x1)} className={`${fillOf(branchIndex(n, data))} stroke-panel ${n.depth > 1 ? 'opacity-75' : ''}`}><title>{n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · {show(n.value, data.unit)}</title></path>
+            <path d={arcPath(cx, cy, r0, r1, n.x0, n.x1)} className={`${fillOf(branchIndex(n, data))} stroke-panel ${n.depth > 1 ? 'opacity-75' : ''}`} tabIndex={0} data-value={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`} aria-label={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}><title>{`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}</title></path>
             {n.x1 - n.x0 > 0.06 ? <text x={lx} y={ly + 4} textAnchor="middle" className="fill-panel font-sans text-xs">{fit(n.data.name, 9)}</text> : null}
           </g>
         );
@@ -185,6 +192,7 @@ function Sunburst({ data }: { data: TreeData }) {
 }
 
 function CirclePacking({ data }: { data: TreeData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const H = 360;
   const root = pack<TreeData>().size([W, H]).padding(4)(sized(data));
   const nodes = root.descendants() as Array<HierarchyCircularNode<TreeData>>;
@@ -192,7 +200,7 @@ function CirclePacking({ data }: { data: TreeData }) {
     <Svg h={H}>
       {nodes.map((n, i) => (
         <g key={`${i}-${n.data.name}`}>
-          <circle cx={n.x} cy={n.y} r={Math.max(n.r, 1)} className={n.children ? 'fill-heat-0 stroke-line' : fillOf(branchIndex(n, data))}><title>{n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · {show(n.value, data.unit)}</title></circle>
+          <circle cx={n.x} cy={n.y} r={Math.max(n.r, 1)} className={n.children ? 'fill-heat-0 stroke-line' : fillOf(branchIndex(n, data))} tabIndex={0} data-value={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`} aria-label={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}><title>{`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')} · ${show(n.value, data.unit)}`}</title></circle>
           {!n.children && n.r > 20 ? <text x={n.x} y={n.y + 4} textAnchor="middle" className="fill-panel font-sans text-xs">{fit(n.data.name, Math.floor((n.r * 2) / 7))}</text> : null}
         </g>
       ))}

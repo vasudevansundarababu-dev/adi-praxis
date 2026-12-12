@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CHART_SAMPLES } from '../sample/chart-samples';
-import { Chart, chartTable, checkChart, KINDS, legendNames, Refused, type ChartSpec, type KindId } from '../src';
-import { markup, mount } from './helpers';
+import { Chart, chartTable, checkChart, KINDS, legendNames, Refused, SeriesColourKey, type ChartSpec, type KindId } from '../src';
+import { click, markup, mount } from './helpers';
 import { BAD } from './chart-kinds-bad';
 
 const ids = Object.keys(KINDS) as KindId[];
@@ -83,5 +83,36 @@ describe('REQ-C14 every chart kind added from the catalogue', () => {
   it.each(ids)('%s: refuses a missing title, and nothing at all for data, without breaking', (id) => {
     expect(() => checkChart({ kind: id, title: ' ', data: spec(id).data })).toThrow(/title/);
     for (const nothing of [null, undefined, {}, [], 'text', 7]) expect(() => checkChart({ kind: id, title: 'A title', data: nothing }), String(nothing)).toThrow(Refused);
+  });
+});
+
+/** The fixes from the check of checkpoint 5, carried into every new kind. */
+describe('REQ-C14 every new kind: one string in each title, its values reachable by tap and keyboard, colour by name', () => {
+  it.each(ids)('%s: no React warning about a title, and every title is one string', (id) => {
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const s = mount(<Chart spec={spec(id)} />);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('<title>'))).toEqual([]);
+    warn.mockRestore();
+    for (const t of s.all('svg title')) expect(t.childNodes.length).toBeLessThanOrEqual(1);
+  });
+  it.each(ids)('%s: every mark that carries a value can be reached by the Tab key and read in words when tapped or focused', (id) => {
+    const s = mount(<Chart spec={spec(id)} />);
+    const marks = s.all('[data-value]');
+    const titled = s.all('svg title').length;
+    if (titled === 0) { expect(marks).toEqual([]); return; }
+    expect(marks.length).toBeGreaterThan(0);
+    for (const m of marks) { expect(m.getAttribute('tabindex')).toBe('0'); expect(m.getAttribute('aria-label') ?? m.getAttribute('data-value')).toBe(m.getAttribute('data-value')); }
+    click(marks[0]!);
+    expect(s.one('[data-chart-readout]').textContent).toBe(marks[0]!.getAttribute('data-value'));
+  });
+  it('the same name keeps the same colour across two kinds when the screen gives its key', () => {
+    const multi = { kind: 'multi_set_bar', title: 'Bars', data: { rows: ['R'], series: [{ name: 'Beta', values: [2] }, { name: 'Alpha', values: [1] }] } } as ChartSpec;
+    const pie = { kind: 'pie', title: 'Pie', data: { parts: [{ name: 'Alpha', value: 1 }, { name: 'Beta', value: 2 }] } } as ChartSpec;
+    const s = mount(<SeriesColourKey names={['Alpha', 'Beta']}><Chart spec={multi} /><Chart spec={pie} /></SeriesColourKey>);
+    const fillOfName = (figure: Element, name: string) => [...figure.querySelectorAll('[data-value]')].find((m) => m.getAttribute('data-value')!.startsWith(name))!.getAttribute('class')!.match(/fill-series-\d/)![0];
+    const [a, b] = s.all('figure');
+    expect(fillOfName(a!, 'Beta')).toBe('fill-series-2');
+    expect(fillOfName(b!, 'Beta')).toBe('fill-series-2');
+    expect(fillOfName(a!, 'Alpha')).toBe(fillOfName(b!, 'Alpha'));
   });
 });

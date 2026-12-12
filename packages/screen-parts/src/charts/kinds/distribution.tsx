@@ -1,4 +1,4 @@
-import { Axes, fillOf, fit, frame, grid, isList, isNum, isText, label, marks, pathOf, show, span, strokeOf, Svg, tick, W, type KindDef, type TableData } from '../kit';
+import { Axes, fit, frame, grid, isList, isNum, isText, label, marks, pathOf, show, span, Svg, tick, W, type KindDef, type TableData, useSeries } from '../kit';
 import { binValues, density, fiveNumbers, stemsAndLeaves } from './stats';
 
 /** Batch 3 of the catalogue: how values are spread. */
@@ -23,6 +23,7 @@ const valuesLegend = (d: ValuesData) => (d.groups.length > 1 ? d.groups.map((g) 
 const fiveTable = (d: ValuesData): TableData => ({ head: ['', 'Values', 'Lowest', 'Lower quarter', 'Middle', 'Upper quarter', 'Highest'], rows: d.groups.map((g) => { const f = fiveNumbers(g.values); return [g.name, String(g.values.length), show(f.lowest, d.unit), show(f.lowerQuarter, d.unit), show(f.middle, d.unit), show(f.upperQuarter, d.unit), show(f.highest, d.unit)]; }) });
 
 function Histogram({ data }: { data: ValuesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const bins = binValues(data.groups[0]!.values, data.bins);
   const s = span(bins.map((b) => b.count));
   const f = frame(bins.length, s);
@@ -31,7 +32,7 @@ function Histogram({ data }: { data: ValuesData }) {
       <Axes f={f} scale={s} rows={bins.map((b) => show(b.from))} every={Math.ceil(bins.length / 8)} />
       {bins.map((b, i) => (
         <g key={i}>
-          <rect x={f.x(i) - f.band / 2 + 0.5} y={f.y(b.count)} width={f.band - 1} height={Math.max(f.y0 - f.y(b.count), 0)} className={fillOf(0)}><title>{show(b.from, data.unit)} to {show(b.to, data.unit)} · {b.count} values</title></rect>
+          <rect x={f.x(i) - f.band / 2 + 0.5} y={f.y(b.count)} width={f.band - 1} height={Math.max(f.y0 - f.y(b.count), 0)} className={fillOf(0)} tabIndex={0} data-value={`${show(b.from, data.unit)} to ${show(b.to, data.unit)} · ${b.count} values`} aria-label={`${show(b.from, data.unit)} to ${show(b.to, data.unit)} · ${b.count} values`}><title>{`${show(b.from, data.unit)} to ${show(b.to, data.unit)} · ${b.count} values`}</title></rect>
           {b.count ? <text x={f.x(i)} y={f.y(b.count) - 3} textAnchor="middle" className={tick}>{b.count}</text> : null}
         </g>
       ))}
@@ -40,6 +41,7 @@ function Histogram({ data }: { data: ValuesData }) {
 }
 
 function Boxes({ data, violin = false }: { data: ValuesData; violin?: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const s = span(all(data), Math.min(...all(data)) >= 0 ? undefined : Math.min(...all(data)));
   const f = frame(data.groups.length, s);
   const half = Math.min(f.band * 0.32, 44);
@@ -57,7 +59,7 @@ function Boxes({ data, violin = false }: { data: ValuesData; violin?: boolean })
           const left = curve.map((c) => [x - (half * c.height) / top, f.y(c.at)] as [number, number]).reverse();
           return (
             <g key={g.name}>
-              <path d={pathOf([...right, ...left], true)} className={`${fillOf(i)} opacity-75`}><title>{tip}</title></path>
+              <path d={pathOf([...right, ...left], true)} className={`${fillOf(i)} opacity-75`} tabIndex={0} data-value={`${tip}`} aria-label={`${tip}`}><title>{`${tip}`}</title></path>
               <line x1={x} y1={f.y(n.upperQuarter)} x2={x} y2={f.y(n.lowerQuarter)} className="stroke-ink stroke-2" />
               <circle cx={x} cy={f.y(n.middle)} r={4} className="fill-panel stroke-ink stroke-2" />
               <text x={x + half + 4} y={f.y(n.middle) + 4} className={tick}>{show(n.middle, data.unit)}</text>
@@ -69,7 +71,7 @@ function Boxes({ data, violin = false }: { data: ValuesData; violin?: boolean })
             <line x1={x} y1={f.y(n.highest)} x2={x} y2={f.y(n.lowest)} className="stroke-ink" />
             <line x1={x - half / 2} y1={f.y(n.highest)} x2={x + half / 2} y2={f.y(n.highest)} className="stroke-ink" />
             <line x1={x - half / 2} y1={f.y(n.lowest)} x2={x + half / 2} y2={f.y(n.lowest)} className="stroke-ink" />
-            <rect x={x - half} y={f.y(n.upperQuarter)} width={half * 2} height={Math.max(f.y(n.lowerQuarter) - f.y(n.upperQuarter), 1)} className={`${fillOf(i)} stroke-ink`}><title>{tip}</title></rect>
+            <rect x={x - half} y={f.y(n.upperQuarter)} width={half * 2} height={Math.max(f.y(n.lowerQuarter) - f.y(n.upperQuarter), 1)} className={`${fillOf(i)} stroke-ink`} tabIndex={0} data-value={`${tip}`} aria-label={`${tip}`}><title>{`${tip}`}</title></rect>
             <line x1={x - half} y1={f.y(n.middle)} x2={x + half} y2={f.y(n.middle)} className="stroke-ink stroke-2" />
             <text x={x + half + 4} y={f.y(n.middle) + 4} className={tick}>{show(n.middle, data.unit)}</text>
           </g>
@@ -80,6 +82,7 @@ function Boxes({ data, violin = false }: { data: ValuesData; violin?: boolean })
 }
 
 function Density({ data }: { data: ValuesData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const [lo, hi] = [Math.min(...all(data)), Math.max(...all(data))];
   const pad = (hi - lo) * 0.1 || 1;
   const curves = data.groups.map((g) => density(g.values, lo - pad, hi + pad));
@@ -95,7 +98,7 @@ function Density({ data }: { data: ValuesData }) {
         return (
           <g key={data.groups[i]!.name}>
             <path d={`${pathOf(pts)} L${x1},${y0} L${x0},${y0} Z`} className={`${fillOf(i)} opacity-30`} />
-            <path d={pathOf(pts)} className={`fill-none stroke-2 ${strokeOf(i)}`}><title>{data.groups[i]!.name} · {data.groups[i]!.values.length} values, thickest near {show(peak.at, data.unit)}</title></path>
+            <path d={pathOf(pts)} className={`fill-none stroke-2 ${strokeOf(i)}`} tabIndex={0} data-value={`${data.groups[i]!.name} · ${data.groups[i]!.values.length} values, thickest near ${show(peak.at, data.unit)}`} aria-label={`${data.groups[i]!.name} · ${data.groups[i]!.values.length} values, thickest near ${show(peak.at, data.unit)}`}><title>{`${data.groups[i]!.name} · ${data.groups[i]!.values.length} values, thickest near ${show(peak.at, data.unit)}`}</title></path>
             <text x={x(peak.at)} y={y0 - ((y0 - y1) * peak.height) / top - 4} textAnchor="middle" className={label}>{fit(data.groups[i]!.name, 14)}</text>
           </g>
         );
@@ -148,6 +151,7 @@ function Tally({ data }: { data: TallyData }) {
 /** Things placed by two measures, with a third shown by the size of the bubble. */
 export interface BubbleData { points: Array<{ name: string; x: number; y: number; size: number }>; xLabel: string; yLabel: string; sizeLabel: string; xUnit?: string; yUnit?: string; sizeUnit?: string }
 function Bubbles({ data }: { data: BubbleData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const H = 320;
   const [x0, x1, y0, y1] = [64, W - 40, H - 46, 30];
   const sx = span(data.points.map((p) => p.x));
@@ -163,7 +167,7 @@ function Bubbles({ data }: { data: BubbleData }) {
       <text x={14} y={(y0 + y1) / 2} textAnchor="middle" transform={`rotate(-90 14 ${(y0 + y1) / 2})`} className={label}>{data.yLabel}</text>
       {[...data.points].sort((a, b) => b.size - a.size).map((p) => (
         <g key={p.name}>
-          <circle cx={px(p.x)} cy={py(p.y)} r={Math.max(28 * Math.sqrt(p.size / top), 2)} className={`${fillOf(0)} stroke-panel opacity-75`}><title>{p.name} · {data.xLabel} {show(p.x, data.xUnit)} · {data.yLabel} {show(p.y, data.yUnit)} · {data.sizeLabel} {show(p.size, data.sizeUnit)}</title></circle>
+          <circle cx={px(p.x)} cy={py(p.y)} r={Math.max(28 * Math.sqrt(p.size / top), 2)} className={`${fillOf(0)} stroke-panel opacity-75`} tabIndex={0} data-value={`${p.name} · ${data.xLabel} ${show(p.x, data.xUnit)} · ${data.yLabel} ${show(p.y, data.yUnit)} · ${data.sizeLabel} ${show(p.size, data.sizeUnit)}`} aria-label={`${p.name} · ${data.xLabel} ${show(p.x, data.xUnit)} · ${data.yLabel} ${show(p.y, data.yUnit)} · ${data.sizeLabel} ${show(p.size, data.sizeUnit)}`}><title>{`${p.name} · ${data.xLabel} ${show(p.x, data.xUnit)} · ${data.yLabel} ${show(p.y, data.yUnit)} · ${data.sizeLabel} ${show(p.size, data.sizeUnit)}`}</title></circle>
           <text x={px(p.x)} y={py(p.y) + 4} textAnchor="middle" className={label}>{fit(p.name, 12)}</text>
         </g>
       ))}

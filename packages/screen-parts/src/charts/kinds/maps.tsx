@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { WORLD, WORLD_SIZE, type MapRegion } from '../maps/world';
-import { fillOf, HEAT, isList, isNum, isText, show, strokeOf, type KindDef, type TableData } from '../kit';
+import { HEAT, isList, isNum, isText, show, type KindDef, type TableData, useSeries } from '../kit';
 
 /**
  * Batch 6 of the catalogue: maps. The outlines are the world's countries from Natural Earth (public domain), held
@@ -21,7 +21,7 @@ const where = (lon: number, lat: number) => `${Math.abs(lat).toFixed(1)}° ${lat
 function World({ children, fills, tips }: { children?: ReactNode; fills?: Map<string, string>; tips?: Map<string, string> }) {
   return (
     <svg viewBox={`0 0 ${WORLD_SIZE.width} ${WORLD_SIZE.height}`} role="img" className="block h-auto w-full">
-      {WORLD.map((r) => <path key={r.name} data-region={r.name} d={r.d} className={`${fills?.get(r.name) ?? 'fill-heat-0'} stroke-line`}>{tips?.get(r.name) ? <title>{tips.get(r.name)}</title> : null}</path>)}
+      {WORLD.map((r) => <path key={r.name} data-region={r.name} d={r.d} tabIndex={tips?.get(r.name) ? 0 : undefined} data-value={tips?.get(r.name)} aria-label={tips?.get(r.name)} className={`${fills?.get(r.name) ?? 'fill-heat-0'} stroke-line`}>{tips?.get(r.name) ? <title>{tips.get(r.name)}</title> : null}</path>)}
       {children}
     </svg>
   );
@@ -40,12 +40,13 @@ function Choropleth({ data }: { data: RegionsData }) {
 /** Places, each with where it is. A bubble map also gives each a value; a dot map does not. */
 export interface PlacesData { points: Array<{ name?: string; lon: number; lat: number; value?: number }>; unit?: string }
 function Points({ data, sized }: { data: PlacesData; sized: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const top = Math.max(...data.points.map((p) => p.value ?? 1));
   return (
     <World>
       {[...data.points].sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).map((p, i) => {
         const [x, y] = onMap(p.lon, p.lat);
-        return <circle key={`${i}-${p.name ?? ''}`} cx={x} cy={y} r={sized ? Math.max(22 * Math.sqrt((p.value ?? 0) / top), 2) : 3} className={`${fillOf(0)} stroke-panel ${sized ? 'opacity-75' : ''}`}><title>{p.name ?? where(p.lon, p.lat)}{sized ? ` · ${show(p.value, data.unit)}` : ''}</title></circle>;
+        return <circle key={`${i}-${p.name ?? ''}`} cx={x} cy={y} r={sized ? Math.max(22 * Math.sqrt((p.value ?? 0) / top), 2) : 3} className={`${fillOf(0)} stroke-panel ${sized ? 'opacity-75' : ''}`} tabIndex={0} data-value={`${p.name ?? where(p.lon, p.lat)}${sized ? ` · ${show(p.value, data.unit)}` : ''}`} aria-label={`${p.name ?? where(p.lon, p.lat)}${sized ? ` · ${show(p.value, data.unit)}` : ''}`}><title>{`${p.name ?? where(p.lon, p.lat)}${sized ? ` · ${show(p.value, data.unit)}` : ''}`}</title></circle>;
       })}
     </World>
   );
@@ -63,6 +64,7 @@ function checkRoutes(d: RoutesData, values: boolean): string | null {
   return null;
 }
 function Routes({ data, flows }: { data: RoutesData; flows: boolean }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const at = new Map(data.places.map((p) => [p.id, onMap(p.lon, p.lat)]));
   const name = (id: string) => data.places.find((p) => p.id === id)!.name;
   const top = Math.max(...data.links.map((l) => l.value ?? 1));
@@ -72,9 +74,9 @@ function Routes({ data, flows }: { data: RoutesData; flows: boolean }) {
       {data.links.map((l, i) => {
         const [a, b] = [at.get(l.from)!, at.get(l.to)!];
         const lift = Math.min(Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.2, 40);
-        return <path key={i} d={`M${a[0]},${a[1]} Q${(a[0] + b[0]) / 2},${(a[1] + b[1]) / 2 - lift} ${b[0]},${b[1]}`} strokeWidth={flows ? 1 + (5 * (l.value ?? 1)) / top : 1.2} markerEnd={flows ? 'url(#map-arrow)' : undefined} className={`fill-none ${strokeOf(0)} opacity-75`}><title>{name(l.from)} to {name(l.to)}{flows ? ` · ${show(l.value, data.unit)}` : ''}</title></path>;
+        return <path key={i} d={`M${a[0]},${a[1]} Q${(a[0] + b[0]) / 2},${(a[1] + b[1]) / 2 - lift} ${b[0]},${b[1]}`} strokeWidth={flows ? 1 + (5 * (l.value ?? 1)) / top : 1.2} markerEnd={flows ? 'url(#map-arrow)' : undefined} className={`fill-none ${strokeOf(0)} opacity-75`} tabIndex={0} data-value={`${name(l.from)} to ${name(l.to)}${flows ? ` · ${show(l.value, data.unit)}` : ''}`} aria-label={`${name(l.from)} to ${name(l.to)}${flows ? ` · ${show(l.value, data.unit)}` : ''}`}><title>{`${name(l.from)} to ${name(l.to)}${flows ? ` · ${show(l.value, data.unit)}` : ''}`}</title></path>;
       })}
-      {data.places.map((p) => { const [x, y] = at.get(p.id)!; return <g key={p.id}><circle cx={x} cy={y} r={3.5} className="fill-ink stroke-panel"><title>{p.name}</title></circle><text x={x + 6} y={y + 4} className="fill-ink font-sans text-xs">{p.name}</text></g>; })}
+      {data.places.map((p) => { const [x, y] = at.get(p.id)!; return <g key={p.id}><circle cx={x} cy={y} r={3.5} className="fill-ink stroke-panel" tabIndex={0} data-value={`${p.name}`} aria-label={`${p.name}`}><title>{`${p.name}`}</title></circle><text x={x + 6} y={y + 4} className="fill-ink font-sans text-xs">{p.name}</text></g>; })}
     </World>
   );
 }

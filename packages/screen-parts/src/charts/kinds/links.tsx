@@ -2,7 +2,7 @@ import { chord as chordLayout, ribbon } from 'd3-chord';
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, type SimulationLinkDatum, type SimulationNodeDatum } from 'd3-force';
 import { tree as treeLayout, hierarchy } from 'd3-hierarchy';
 import { sankey, sankeyLeft, sankeyLinkHorizontal, type SankeyLink, type SankeyNode } from 'd3-sankey';
-import { arcPath, fillOf, fit, isList, isNum, isText, label, polar, show, strokeOf, Svg, sum, tick, W, type KindDef, type ListData, type TableData } from '../kit';
+import { arcPath, fit, isList, isNum, isText, label, polar, show, Svg, sum, tick, W, type KindDef, type ListData, type TableData, useSeries } from '../kit';
 import { branchIndex, checkTree, everyNode, type TreeData } from './tree-data';
 
 /** Batch 5 of the catalogue: links, flows and ideas. */
@@ -38,6 +38,7 @@ const groupsOf = (d: LinksData) => [...new Set(d.nodes.map((n) => n.group ?? '')
 type FlowNode = SankeyNode<{ id: string; name: string }, { value: number }>;
 type FlowLink = SankeyLink<{ id: string; name: string }, { value: number }>;
 function Flow({ data, heads }: { data: LinksData; heads?: string[] }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const H = 320;
   const top = heads ? 22 : 6;
   const laid = sankey<{ id: string; name: string }, { value: number }>().nodeId((n) => n.id).nodeAlign(sankeyLeft).nodeWidth(12).nodePadding(12).extent([[2, top], [W - 2, H - 6]])({
@@ -49,12 +50,12 @@ function Flow({ data, heads }: { data: LinksData; heads?: string[] }) {
   return (
     <Svg h={H}>
       {heads?.map((h, i) => <text key={h} x={Math.min(Math.max((columns[i] ?? 0) + 6, 4), W - 4)} y={12} textAnchor={i === 0 ? 'start' : i === heads.length - 1 ? 'end' : 'middle'} className={label}>{fit(h, 20)}</text>)}
-      {(laid.links as FlowLink[]).map((l, i) => <path key={i} d={path(l) ?? ''} strokeWidth={Math.max(l.width ?? 1, 1)} className={`fill-none ${strokeOf(0)} opacity-40`}><title>{(l.source as FlowNode).name} to {(l.target as FlowNode).name} · {show(l.value, data.unit)}</title></path>)}
+      {(laid.links as FlowLink[]).map((l, i) => <path key={i} d={path(l) ?? ''} strokeWidth={Math.max(l.width ?? 1, 1)} className={`fill-none ${strokeOf(0)} opacity-40`} tabIndex={0} data-value={`${(l.source as FlowNode).name} to ${(l.target as FlowNode).name} · ${show(l.value, data.unit)}`} aria-label={`${(l.source as FlowNode).name} to ${(l.target as FlowNode).name} · ${show(l.value, data.unit)}`}><title>{`${(l.source as FlowNode).name} to ${(l.target as FlowNode).name} · ${show(l.value, data.unit)}`}</title></path>)}
       {(laid.nodes as FlowNode[]).map((n) => {
         const right = (n.x0 ?? 0) > W / 2;
         return (
           <g key={n.id}>
-            <rect x={n.x0} y={n.y0} width={(n.x1 ?? 0) - (n.x0 ?? 0)} height={Math.max((n.y1 ?? 0) - (n.y0 ?? 0), 1)} className="fill-ink"><title>{n.name} · {show(n.value, data.unit)}</title></rect>
+            <rect x={n.x0} y={n.y0} width={(n.x1 ?? 0) - (n.x0 ?? 0)} height={Math.max((n.y1 ?? 0) - (n.y0 ?? 0), 1)} className="fill-ink" tabIndex={0} data-value={`${n.name} · ${show(n.value, data.unit)}`} aria-label={`${n.name} · ${show(n.value, data.unit)}`}><title>{`${n.name} · ${show(n.value, data.unit)}`}</title></rect>
             <text x={right ? (n.x0 ?? 0) - 5 : (n.x1 ?? 0) + 5} y={((n.y0 ?? 0) + (n.y1 ?? 0)) / 2 + 4} textAnchor={right ? 'end' : 'start'} className={label}>{fit(n.name, 18)} {show(n.value, data.unit)}</text>
           </g>
         );
@@ -76,6 +77,7 @@ const setsAsLinks = (d: SetsData): LinksData => {
 };
 
 function Chord({ data }: { data: LinksData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const index = new Map(data.nodes.map((n, i) => [n.id, i]));
   const matrix = data.nodes.map(() => data.nodes.map(() => 0));
   for (const l of data.links) matrix[index.get(l.from)!]![index.get(l.to)!]! += l.value ?? 1;
@@ -86,13 +88,13 @@ function Chord({ data }: { data: LinksData }) {
   return (
     <Svg h={340}>
       <g transform={`translate(${cx} ${cy})`}>
-        {laid.map((c, i) => <path key={i} d={String(band(c as never) ?? '')} className={`${fillOf(c.source.index)} opacity-60`}><title>{data.nodes[c.source.index]!.name} to {data.nodes[c.target.index]!.name} · {show(c.source.value, data.unit)}{c.target.value ? `; back · ${show(c.target.value, data.unit)}` : ''}</title></path>)}
+        {laid.map((c, i) => <path key={i} d={String(band(c as never) ?? '')} className={`${fillOf(c.source.index)} opacity-60`} tabIndex={0} data-value={`${data.nodes[c.source.index]!.name} to ${data.nodes[c.target.index]!.name} · ${show(c.source.value, data.unit)}${c.target.value ? `; back · ${show(c.target.value, data.unit)}` : ''}`} aria-label={`${data.nodes[c.source.index]!.name} to ${data.nodes[c.target.index]!.name} · ${show(c.source.value, data.unit)}${c.target.value ? `; back · ${show(c.target.value, data.unit)}` : ''}`}><title>{`${data.nodes[c.source.index]!.name} to ${data.nodes[c.target.index]!.name} · ${show(c.source.value, data.unit)}${c.target.value ? `; back · ${show(c.target.value, data.unit)}` : ''}`}</title></path>)}
       </g>
       {laid.groups.map((g) => {
         const [lx, ly] = polar(cx, cy, r + 26, turn((g.startAngle + g.endAngle) / 2));
         return (
           <g key={g.index}>
-            <path d={arcPath(cx, cy, r, r + 12, turn(g.startAngle), turn(g.endAngle))} className={fillOf(g.index)}><title>{data.nodes[g.index]!.name} · {show(g.value, data.unit)}</title></path>
+            <path d={arcPath(cx, cy, r, r + 12, turn(g.startAngle), turn(g.endAngle))} className={fillOf(g.index)} tabIndex={0} data-value={`${data.nodes[g.index]!.name} · ${show(g.value, data.unit)}`} aria-label={`${data.nodes[g.index]!.name} · ${show(g.value, data.unit)}`}><title>{`${data.nodes[g.index]!.name} · ${show(g.value, data.unit)}`}</title></path>
             <text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(data.nodes[g.index]!.name, 14)}</text>
           </g>
         );
@@ -102,30 +104,32 @@ function Chord({ data }: { data: LinksData }) {
 }
 
 function Ring({ data }: { data: LinksData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const [cx, cy, r] = [W / 2, 170, 125];
   const n = data.nodes.length;
   const at = new Map(data.nodes.map((node, i) => [node.id, polar(cx, cy, r, i / n)]));
   return (
     <Svg h={340}>
-      {data.links.map((l, i) => { const [a, b] = [at.get(l.from)!, at.get(l.to)!]; return <path key={i} d={`M${a[0]},${a[1]} Q${cx},${cy} ${b[0]},${b[1]}`} className={`fill-none ${strokeOf(0)} opacity-60`}><title>{nameOf(data, l.from)} to {nameOf(data, l.to)}</title></path>; })}
+      {data.links.map((l, i) => { const [a, b] = [at.get(l.from)!, at.get(l.to)!]; return <path key={i} d={`M${a[0]},${a[1]} Q${cx},${cy} ${b[0]},${b[1]}`} className={`fill-none ${strokeOf(0)} opacity-60`} tabIndex={0} data-value={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}`} aria-label={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}`}><title>{`${nameOf(data, l.from)} to ${nameOf(data, l.to)}`}</title></path>; })}
       {data.nodes.map((node, i) => {
         const [x, y] = at.get(node.id)!;
         const [lx, ly] = polar(cx, cy, r + 14, i / n);
-        return <g key={node.id}><circle cx={x} cy={y} r={5} className="fill-ink"><title>{node.name}</title></circle><text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(node.name, 14)}</text></g>;
+        return <g key={node.id}><circle cx={x} cy={y} r={5} className="fill-ink" tabIndex={0} data-value={`${node.name}`} aria-label={`${node.name}`}><title>{`${node.name}`}</title></circle><text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(node.name, 14)}</text></g>;
       })}
     </Svg>
   );
 }
 
 function Arcs({ data }: { data: LinksData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const [x0, x1, base] = [56, W - 56, 250];
   const n = data.nodes.length;
   const x = new Map(data.nodes.map((node, i) => [node.id, x0 + ((x1 - x0) * i) / (n - 1)]));
   const top = Math.max(...data.links.map((l) => l.value ?? 1));
   return (
     <Svg h={310}>
-      {data.links.map((l, i) => { const [a, b] = [x.get(l.from)!, x.get(l.to)!]; const rad = Math.abs(b - a) / 2; return <path key={i} d={`M${Math.min(a, b)},${base} A${rad},${Math.min(rad, base - 14)} 0 0 1 ${Math.max(a, b)},${base}`} strokeWidth={1 + (5 * (l.value ?? 1)) / top} className={`fill-none ${strokeOf(0)} opacity-60`}><title>{nameOf(data, l.from)} to {nameOf(data, l.to)}{l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}</title></path>; })}
-      {data.nodes.map((node, i) => <g key={node.id}><circle cx={x.get(node.id)} cy={base} r={5} className="fill-ink"><title>{node.name}</title></circle><text x={x.get(node.id)} y={base + (i % 2 ? 34 : 20)} textAnchor="middle" className={label}>{fit(node.name, Math.max(4, Math.floor(((x1 - x0) / n) * 2 / 7)))}</text></g>)}
+      {data.links.map((l, i) => { const [a, b] = [x.get(l.from)!, x.get(l.to)!]; const rad = Math.abs(b - a) / 2; return <path key={i} d={`M${Math.min(a, b)},${base} A${rad},${Math.min(rad, base - 14)} 0 0 1 ${Math.max(a, b)},${base}`} strokeWidth={1 + (5 * (l.value ?? 1)) / top} className={`fill-none ${strokeOf(0)} opacity-60`} tabIndex={0} data-value={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`} aria-label={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`}><title>{`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`}</title></path>; })}
+      {data.nodes.map((node, i) => <g key={node.id}><circle cx={x.get(node.id)} cy={base} r={5} className="fill-ink" tabIndex={0} data-value={`${node.name}`} aria-label={`${node.name}`}><title>{`${node.name}`}</title></circle><text x={x.get(node.id)} y={base + (i % 2 ? 34 : 20)} textAnchor="middle" className={label}>{fit(node.name, Math.max(4, Math.floor(((x1 - x0) / n) * 2 / 7)))}</text></g>)}
     </Svg>
   );
 }
@@ -142,17 +146,19 @@ export function networkPlaces(d: LinksData, w = W, h = 340): Array<{ id: string;
   return nodes.map((n) => ({ id: n.id, x: Math.round(fitTo(n.x ?? 0, Math.min(...xs), Math.max(...xs), w) * 10) / 10, y: Math.round(fitTo(n.y ?? 0, Math.min(...ys), Math.max(...ys), h) * 10) / 10 }));
 }
 function Network({ data }: { data: LinksData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const at = new Map(networkPlaces(data).map((p) => [p.id, p]));
   const groups = groupsOf(data);
   return (
     <Svg h={340}>
-      {data.links.map((l, i) => <line key={i} x1={at.get(l.from)!.x} y1={at.get(l.from)!.y} x2={at.get(l.to)!.x} y2={at.get(l.to)!.y} className="stroke-muted"><title>{nameOf(data, l.from)} and {nameOf(data, l.to)}</title></line>)}
-      {data.nodes.map((n) => <g key={n.id}><circle cx={at.get(n.id)!.x} cy={at.get(n.id)!.y} r={8} className={`${fillOf(Math.max(0, groups.indexOf(n.group ?? '')))} stroke-panel stroke-2`}><title>{n.name}{n.group ? ` · ${n.group}` : ''}</title></circle><text x={at.get(n.id)!.x} y={at.get(n.id)!.y - 12} textAnchor="middle" className={label}>{fit(n.name, 14)}</text></g>)}
+      {data.links.map((l, i) => <line key={i} x1={at.get(l.from)!.x} y1={at.get(l.from)!.y} x2={at.get(l.to)!.x} y2={at.get(l.to)!.y} className="stroke-muted" tabIndex={0} data-value={`${nameOf(data, l.from)} and ${nameOf(data, l.to)}`} aria-label={`${nameOf(data, l.from)} and ${nameOf(data, l.to)}`}><title>{`${nameOf(data, l.from)} and ${nameOf(data, l.to)}`}</title></line>)}
+      {data.nodes.map((n) => <g key={n.id}><circle cx={at.get(n.id)!.x} cy={at.get(n.id)!.y} r={8} className={`${fillOf(Math.max(0, groups.indexOf(n.group ?? '')))} stroke-panel stroke-2`} tabIndex={0} data-value={`${n.name}${n.group ? ` · ${n.group}` : ''}`} aria-label={`${n.name}${n.group ? ` · ${n.group}` : ''}`}><title>{`${n.name}${n.group ? ` · ${n.group}` : ''}`}</title></circle><text x={at.get(n.id)!.x} y={at.get(n.id)!.y - 12} textAnchor="middle" className={label}>{fit(n.name, 14)}</text></g>)}
     </Svg>
   );
 }
 
 function TreeDiagram({ data }: { data: TreeData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const root = treeLayout<TreeData>().size([1, 1])(hierarchy(data));
   const count = root.leaves().length;
   const H = Math.max(count * 26 + 20, 120);
@@ -161,12 +167,13 @@ function TreeDiagram({ data }: { data: TreeData }) {
   return (
     <Svg h={H}>
       {root.links().map((l, i) => <path key={i} d={`M${px(l.source.y)},${py(l.source.x)} C${(px(l.source.y) + px(l.target.y)) / 2},${py(l.source.x)} ${(px(l.source.y) + px(l.target.y)) / 2},${py(l.target.x)} ${px(l.target.y)},${py(l.target.x)}`} className="fill-none stroke-muted" />)}
-      {root.descendants().map((n, i) => <g key={i}><circle cx={px(n.y)} cy={py(n.x)} r={4} className={fillOf(0)}><title>{n.ancestors().reverse().map((a) => a.data.name).join(' › ')}</title></circle><text x={px(n.y) + 8} y={py(n.x) + (n.children ? -6 : 4)} className={label}>{fit(n.data.name, 18)}</text></g>)}
+      {root.descendants().map((n, i) => <g key={i}><circle cx={px(n.y)} cy={py(n.x)} r={4} className={fillOf(0)} tabIndex={0} data-value={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`} aria-label={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`}><title>{`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`}</title></circle><text x={px(n.y) + 8} y={py(n.x) + (n.children ? -6 : 4)} className={label}>{fit(n.data.name, 18)}</text></g>)}
     </Svg>
   );
 }
 
 function Brainstorm({ data }: { data: TreeData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const root = treeLayout<TreeData>().size([1, 1]).separation((a, b) => (a.parent === b.parent ? 1 : 2) / Math.max(a.depth, 1))(hierarchy(data));
   const [cx, cy, r] = [W / 2, 190, 150];
   const at = (n: { x: number; y: number }) => polar(cx, cy, r * n.y, n.x);
@@ -177,7 +184,7 @@ function Brainstorm({ data }: { data: TreeData }) {
         const [x, y] = at(n);
         return n.depth === 0
           ? <g key={i}><circle cx={x} cy={y} r={30} className="fill-ink" /><text x={x} y={y + 4} textAnchor="middle" className="fill-panel font-sans text-xs">{fit(n.data.name, 9)}</text></g>
-          : <g key={i}><circle cx={x} cy={y} r={5} className={fillOf(branchIndex(n, data))}><title>{n.ancestors().reverse().map((a) => a.data.name).join(' › ')}</title></circle><text x={x + (x < cx ? -8 : 8)} y={y + 4} textAnchor={x < cx ? 'end' : 'start'} className={label}>{fit(n.data.name, 16)}</text></g>;
+          : <g key={i}><circle cx={x} cy={y} r={5} className={fillOf(branchIndex(n, data))} tabIndex={0} data-value={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`} aria-label={`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`}><title>{`${n.ancestors().reverse().map((a) => a.data.name).join(' › ')}`}</title></circle><text x={x + (x < cx ? -8 : 8)} y={y + 4} textAnchor={x < cx ? 'end' : 'start'} className={label}>{fit(n.data.name, 16)}</text></g>;
       })}
     </Svg>
   );
@@ -228,6 +235,7 @@ function FlowChart({ data }: { data: FlowChartData }) {
 export interface VennData { sets: Array<{ name: string; size: number }>; shared: Array<{ sets: string[]; size: number }>; unit?: string }
 const sharedBy = (d: VennData, names: string[]) => d.shared.find((s) => s.sets.length === names.length && names.every((n) => s.sets.includes(n)));
 function Venn({ data }: { data: VennData }) {
+  const { fill: fillOf, stroke: strokeOf } = useSeries();
   const three = data.sets.length === 3;
   const [cx, cy, r, off] = [W / 2, three ? 150 : 130, 95, 58];
   const centres = three ? [[cx - off, cy - off * 0.55], [cx + off, cy - off * 0.55], [cx, cy + off * 0.95]] : [[cx - off, cy], [cx + off, cy]];
@@ -236,7 +244,7 @@ function Venn({ data }: { data: VennData }) {
   const mid = (i: number, j: number, push = 0): [number, number] => [(centres[i]![0]! + centres[j]![0]!) / 2 + (three ? ((centres[i]![0]! + centres[j]![0]!) / 2 - cx) * push : 0), (centres[i]![1]! + centres[j]![1]!) / 2 + (three ? ((centres[i]![1]! + centres[j]![1]!) / 2 - (cy + 8)) * push : 0)];
   return (
     <Svg h={three ? 330 : 270}>
-      {data.sets.map((s, i) => <circle key={s.name} cx={centres[i]![0]} cy={centres[i]![1]} r={r} className={`${fillOf(i)} opacity-40`}><title>{s.name} · {show(s.size, data.unit)}</title></circle>)}
+      {data.sets.map((s, i) => <circle key={s.name} cx={centres[i]![0]} cy={centres[i]![1]} r={r} className={`${fillOf(i)} opacity-40`} tabIndex={0} data-value={`${s.name} · ${show(s.size, data.unit)}`} aria-label={`${s.name} · ${show(s.size, data.unit)}`}><title>{`${s.name} · ${show(s.size, data.unit)}`}</title></circle>)}
       {data.sets.map((s, i) => {
         const [x, y] = [centres[i]![0]! + (centres[i]![0]! - cx) * (three ? 0.9 : 0.75), centres[i]![1]! + (three ? (centres[i]![1]! - (cy + 8)) * 0.9 : 0)];
         return <g key={`l-${s.name}`}><text x={x} y={y - 4} textAnchor="middle" className={label}>{fit(s.name, 14)}</text><text x={x} y={y + 12} textAnchor="middle" className={tick}>{show(s.size, data.unit)} in all</text></g>;
@@ -271,7 +279,7 @@ export function placeWords(d: WordsData, w = W, h = 300): PlacedWord[] {
   });
 }
 function WordCloud({ data }: { data: WordsData }) {
-  return <Svg h={300}>{placeWords(data).map((p) => <text key={p.text} x={p.x} y={p.y} textAnchor="middle" fontSize={p.size} className="fill-series-1 font-display font-semibold"><title>{p.text} · {show(p.weight)}</title>{p.text}</text>)}</Svg>;
+  return <Svg h={300}>{placeWords(data).map((p) => <text key={p.text} x={p.x} y={p.y} textAnchor="middle" fontSize={p.size} tabIndex={0} data-value={`${p.text} · ${show(p.weight)}`} className="fill-series-1 font-display font-semibold"><title>{`${p.text} · ${show(p.weight)}`}</title>{p.text}</text>)}</Svg>;
 }
 
 /** A picture with numbered notes on it. The product supplies the picture. */
@@ -284,7 +292,7 @@ function Illustration({ data }: { data: IllustrationData }) {
       <image href={data.picture.src} width={width} height={height} />
       {data.notes.map((n, i) => (
         <g key={n.label}>
-          <circle cx={n.across * width} cy={n.down * height} r={mark} className="fill-ink stroke-panel stroke-2"><title>{i + 1}. {n.label}: {n.text}</title></circle>
+          <circle cx={n.across * width} cy={n.down * height} r={mark} className="fill-ink stroke-panel stroke-2" tabIndex={0} data-value={`${i + 1}. ${n.label}: ${n.text}`} aria-label={`${i + 1}. ${n.label}: ${n.text}`}><title>{`${i + 1}. ${n.label}: ${n.text}`}</title></circle>
           <text x={n.across * width} y={n.down * height + mark * 0.4} textAnchor="middle" fontSize={mark * 1.1} className="fill-panel font-sans font-semibold">{i + 1}</text>
         </g>
       ))}

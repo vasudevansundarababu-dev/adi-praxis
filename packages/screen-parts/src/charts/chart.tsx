@@ -4,6 +4,7 @@ import { createContext, useContext, useState, type ReactElement, type ReactNode 
 import { cx, panel, smallLabel } from '../ui';
 import { chartTable, checkChart, heatStep, isFirstFive, legendNames, scaleOf, showValue, type ChartSpec, type HeatData, type ScatterData, type SeriesData } from './chart-data';
 import { KINDS } from './kinds';
+import { ColourOfPlaceProvider } from './kit';
 
 /** The eight series colours, always in the same order. The same thing keeps the same place, so it keeps the same colour. */
 const FILL = ['fill-series-1', 'fill-series-2', 'fill-series-3', 'fill-series-4', 'fill-series-5', 'fill-series-6', 'fill-series-7', 'fill-series-8'] as const;
@@ -248,7 +249,7 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
         {spec.kind === 'scatter' ? <Scatter data={spec.data} colour={colour} /> : null}
         {spec.kind === 'stacked_bar' ? <StackedBar data={spec.data} colour={colour} /> : null}
         {spec.kind === 'heat_map' ? <HeatMap data={spec.data} /> : null}
-        {Drawn ? <Drawn data={spec.data as never} /> : null}
+        {Drawn ? <ColourOfPlaceProvider value={(place) => (place < names.length ? colour(names[place]!, place) : place)}><Drawn data={spec.data as never} /></ColourOfPlaceProvider> : null}
       </div>
       <p data-chart-readout role="status" aria-live="polite" className="font-sans text-sm text-ink">{readout ?? 'Tap a mark, or move to it with the Tab key, to read its value here. Every value is also in the table.'}</p>
       {caption ? <p className="font-sans text-sm text-muted">{caption}</p> : null}

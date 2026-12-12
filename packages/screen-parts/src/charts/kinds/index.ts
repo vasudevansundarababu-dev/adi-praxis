@@ -1,0 +1,31 @@
+import { COMPARE } from './compare';
+
+/** Every chart kind beyond the first five, by its id. */
+export const KINDS = { ...COMPARE };
+export type KindId = keyof typeof KINDS;
+type DataOf<K extends KindId> = (typeof KINDS)[K] extends { Draw: (props: { data: infer D }) => unknown } ? D : never;
+/** A chart of one of these kinds: its kind, its title and the data that kind needs. */
+export type CatalogueSpec = { [K in KindId]: { kind: K; title: string; data: DataOf<K> } }[KindId];
+
+/**
+ * The sixty kinds of the Data Visualisation Catalogue, each with the kind (or kinds) of the Chart widget that
+ * draws it. Four were already among the first five; the horizontal "bars" and the upright "column" are both the
+ * catalogue's Bar Chart. An empty list means the kind is not built yet.
+ */
+export const CATALOGUE: Array<{ name: string; kinds: string[] }> = [
+  { name: 'Arc Diagram', kinds: [] }, { name: 'Area Graph', kinds: ['area'] }, { name: 'Bar Chart', kinds: ['column', 'bars'] }, { name: 'Box and Whisker Plot', kinds: [] },
+  { name: 'Brainstorm', kinds: [] }, { name: 'Bubble Chart', kinds: [] }, { name: 'Bubble Map', kinds: [] }, { name: 'Bullet Graph', kinds: ['bullet'] },
+  { name: 'Calendar', kinds: [] }, { name: 'Candlestick Chart', kinds: [] }, { name: 'Chord Diagram', kinds: [] }, { name: 'Choropleth Map', kinds: [] },
+  { name: 'Circle Packing', kinds: [] }, { name: 'Connection Map', kinds: [] }, { name: 'Density Plot', kinds: [] }, { name: 'Donut Chart', kinds: [] },
+  { name: 'Dot Map', kinds: [] }, { name: 'Dot Matrix Chart', kinds: [] }, { name: 'Error Bars', kinds: ['error_bars'] }, { name: 'Flow Chart', kinds: [] },
+  { name: 'Flow Map', kinds: [] }, { name: 'Gantt Chart', kinds: [] }, { name: 'Heatmap', kinds: ['heat_map'] }, { name: 'Histogram', kinds: [] },
+  { name: 'Illustration Diagram', kinds: [] }, { name: 'Kagi Chart', kinds: [] }, { name: 'Line Graph', kinds: ['line'] }, { name: 'Marimekko Chart', kinds: [] },
+  { name: 'Multi-set Bar Chart', kinds: ['multi_set_bar'] }, { name: 'Network Diagram', kinds: [] }, { name: 'Nightingale Rose Chart', kinds: [] }, { name: 'Non-ribbon Chord Diagram', kinds: [] },
+  { name: 'Open-high-low-close Chart', kinds: [] }, { name: 'Parallel Coordinates Plot', kinds: [] }, { name: 'Parallel Sets', kinds: [] }, { name: 'Pictogram Chart', kinds: [] },
+  { name: 'Pie Chart', kinds: [] }, { name: 'Point and Figure Chart', kinds: [] }, { name: 'Population Pyramid', kinds: ['population_pyramid'] }, { name: 'Proportional Area Chart', kinds: [] },
+  { name: 'Radar Chart', kinds: [] }, { name: 'Radial Bar Chart', kinds: ['radial_bar'] }, { name: 'Radial Column Chart', kinds: ['radial_column'] }, { name: 'Sankey Diagram', kinds: [] },
+  { name: 'Scatterplot', kinds: ['scatter'] }, { name: 'Span Chart', kinds: ['span'] }, { name: 'Spiral Plot', kinds: [] }, { name: 'Stacked Area Graph', kinds: ['stacked_area'] },
+  { name: 'Stacked Bar Graph', kinds: ['stacked_bar'] }, { name: 'Stem and Leaf Plot', kinds: [] }, { name: 'Stream Graph', kinds: [] }, { name: 'Sunburst Diagram', kinds: [] },
+  { name: 'Tally Chart', kinds: [] }, { name: 'Timeline', kinds: [] }, { name: 'Timetable', kinds: [] }, { name: 'Tree Diagram', kinds: [] },
+  { name: 'Treemap', kinds: [] }, { name: 'Venn Diagram', kinds: [] }, { name: 'Violin Plot', kinds: [] }, { name: 'Word Cloud', kinds: [] },
+];

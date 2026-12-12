@@ -25,6 +25,8 @@ export * from './widgets/floating-help';
 export { EmberMark, HelpMascot } from './widgets/help-mascot';
 export * from './charts/chart-data';
 export * from './charts/chart';
+export { CATALOGUE, KINDS, type CatalogueSpec, type KindId } from './charts/kinds';
+export type { KindDef, ListData, TableData } from './charts/kit';
 export * from './frame/page-frame';
 export * from './skills/where';
 export * from './skills/skills-icon';

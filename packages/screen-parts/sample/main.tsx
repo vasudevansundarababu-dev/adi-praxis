@@ -6,13 +6,14 @@ import {
   Button, Chart, ChoiceRadio, DatePicker, DocumentLibrary, ErrorSummary, FileUpload, FloatingHelp, Form, FormGroup, HeadlineTile, JudgementControl,
   KeyFindings, LongTextBox, Message, MultiChoice, NumberBox, PageFrame, PickFromList, PickList, Progress, ReadinessCard, RecordView, Refusal,
   RequestForm, SaveSubmit, ScreenRenderer, SearchablePickList, SkillsScreen, StatusPill, Table, TableWithRowForm, Tabs, TextBox, TileRow, TimeField,
-  useFieldInFocus, useTracked, YesNo, type ChosenFile, type Entered, type Judgement, type RequestState, type Row,
+  CATALOGUE, KINDS, useFieldInFocus, useTracked, YesNo, type ChartSpec, type ChosenFile, type Entered, type Judgement, type RequestState, type Row,
 } from '../src';
 import { CHARTS, CHOICES_14, CHOICES_3, CHOICES_4, CHOICES_7, DEFINITION, DOCUMENTS, EXISTING, FIELDS, menuFor, NOTIFICATIONS, PRODUCTS, ROWS, SKILLS, type ProductKey } from './content';
+import { CHART_SAMPLES } from './chart-samples';
 import './sample.css';
 
 const ZONE = 'Asia/Kolkata';
-const SECTIONS = ['Theme', 'Controls', 'Capturing', 'Showing', 'Charts', 'Guiding', 'A drawn screen', 'Skills'] as const;
+const SECTIONS = ['Theme', 'Controls', 'Capturing', 'Showing', 'Charts', 'Chart kinds', 'Guiding', 'A drawn screen', 'Skills'] as const;
 type Section = (typeof SECTIONS)[number];
 
 const query = new URLSearchParams(window.location.search);
@@ -304,6 +305,16 @@ function Sample() {
         {shown === 'Capturing' ? <CapturingSection /> : null}
         {shown === 'Showing' ? <ShowingSection /> : null}
         {shown === 'Charts' ? <Block title="5.13 Chart" note="Five kinds only. Each has a title, one scale, a legend when there is more than one series, and its table.">{CHARTS.map((c, i) => <Chart key={c.title} spec={c} table={i === 4 ? 'one_click' : 'below'} caption={i === 4 ? 'The table is one click away on this one.' : undefined} />)}</Block> : null}
+        {shown === 'Chart kinds' ? (
+          <Block title="The chart kinds of the catalogue" note={`${CATALOGUE.filter((c) => c.kinds.length > 0).length} of the catalogue's 60 kinds are drawn by the Chart widget. Each shows what data it needs. The first five are under "Charts".`}>
+            {(Object.keys(KINDS) as Array<keyof typeof KINDS>).map((id) => (
+              <div key={id} className="flex min-w-0 flex-col gap-1">
+                <p className="font-sans text-sm text-muted"><span className="font-semibold text-ink">{KINDS[id].name}</span> · {KINDS[id].needs}</p>
+                <Chart spec={CHART_SAMPLES[id] as ChartSpec} table="one_click" />
+              </div>
+            ))}
+          </Block>
+        ) : null}
         {shown === 'Guiding' ? <GuidingSection help={p.help} /> : null}
         {shown === 'A drawn screen' ? <DrawnSection /> : null}
         {p.help ? <SampleHelp section={shown} /> : null}

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { Chart, CHART_KINDS, chartTable, checkChart, heatStep, legendNames, Refused, scaleOf, type ChartSpec } from '../src';
+import { CATALOGUE, Chart, CHART_KINDS, chartTable, checkChart, FIRST_FIVE, heatStep, KINDS, legendNames, Refused, scaleOf, type ChartSpec, type FirstFiveSpec } from '../src';
 import { markup, mount } from './helpers';
 
 const series = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Thing ${i + 1}`, values: [10 + i, 20 + i, 30 + i] }));
 const rowsData = (n: number) => ({ rows: ['Row one', 'Row two', 'Row three'], series: series(n), unit: '%' });
-const SPECS: Record<(typeof CHART_KINDS)[number], ChartSpec> = {
+const SPECS: Record<(typeof FIRST_FIVE)[number], FirstFiveSpec> = {
   bars: { kind: 'bars', title: 'Amounts by row', data: rowsData(3) },
   dot_plot: { kind: 'dot_plot', title: 'Shares by row', data: rowsData(3) },
   scatter: { kind: 'scatter', title: 'One measure against another', data: { points: [{ name: 'Thing 1', x: 1, y: 10 }, { name: 'Thing 2', x: 2, y: 30 }], xLabel: 'Minutes', yLabel: 'Share', yUnit: '%' } },
@@ -12,12 +12,23 @@ const SPECS: Record<(typeof CHART_KINDS)[number], ChartSpec> = {
   heat_map: { kind: 'heat_map', title: 'Rows by columns', data: { rows: ['Row one', 'Row two'], columns: ['Col one', 'Col two', 'Col three'], values: [[10, 50, 90], [30, null, 70]], unit: '%' } },
 };
 
-describe('REQ-C14 charts: five kinds only, one scale, a legend for more than one series, a table with every chart', () => {
-  it('has exactly five kinds', () => {
-    expect([...CHART_KINDS]).toEqual(['bars', 'dot_plot', 'scatter', 'stacked_bar', 'heat_map']);
+describe('REQ-C14 charts: the standard kinds, one scale, a legend for more than one series, a table with every chart', () => {
+  it('has the first five kinds and, after them, the kinds added from the catalogue (owner, 12 Dec 2026), and no other', () => {
+    expect([...FIRST_FIVE]).toEqual(['bars', 'dot_plot', 'scatter', 'stacked_bar', 'heat_map']);
+    expect([...CHART_KINDS]).toEqual([...FIRST_FIVE, ...Object.keys(KINDS)]);
+    expect(new Set(CHART_KINDS).size).toBe(CHART_KINDS.length);
   });
 
-  it.each(CHART_KINDS)('%s: has its title, its drawing and its table with the same numbers', (kind) => {
+  it('the catalogue list has its sixty names, each once, and names only kinds that exist', () => {
+    expect(CATALOGUE).toHaveLength(60);
+    expect(new Set(CATALOGUE.map((c) => c.name)).size).toBe(60);
+    for (const c of CATALOGUE) for (const k of c.kinds) expect(CHART_KINDS, `${c.name}: ${k}`).toContain(k);
+    const drawn = CATALOGUE.flatMap((c) => c.kinds);
+    for (const k of Object.keys(KINDS)) expect(drawn, `${k} is in the catalogue list`).toContain(k);
+    for (const [id, kind] of Object.entries(KINDS)) expect(CATALOGUE.find((c) => c.kinds.includes(id))?.name, id).toBe(kind.name);
+  });
+
+  it.each(FIRST_FIVE)('%s: has its title, its drawing and its table with the same numbers', (kind) => {
     const s = mount(<Chart spec={SPECS[kind]} />);
     expect(s.one('figure').getAttribute('data-kind')).toBe(kind);
     expect(s.one('figcaption').textContent).toBe(SPECS[kind].title);
@@ -60,13 +71,13 @@ describe('REQ-C14 charts: five kinds only, one scale, a legend for more than one
     expect(b! / a!).toBeCloseTo(2, 5);
   });
 
-  it('refuses a sixth kind, a second scale, a chart without a title, and more things than there are series colours', () => {
-    expect(() => checkChart({ kind: 'pie', title: 'A pie', data: {} })).toThrow(Refused);
-    expect(() => checkChart({ kind: 'line', title: 'A line', data: {} })).toThrow(/five kinds only/);
+  it('refuses a kind that is not a standard one, a second scale, a chart without a title, and more things than there are series colours', () => {
+    expect(() => checkChart({ kind: 'gauge', title: 'A gauge', data: {} })).toThrow(Refused);
+    expect(() => checkChart({ kind: 'funnel', title: 'A funnel', data: {} })).toThrow(/not one of the standard chart kinds/);
     expect(() => checkChart({ kind: 'bars', title: 'Two scales', data: { ...rowsData(2), y2: {} } })).toThrow(/one scale, never two/);
     expect(() => checkChart({ kind: 'bars', title: ' ', data: rowsData(2) })).toThrow(/title/);
     expect(() => checkChart({ kind: 'bars', title: 'Nine', data: rowsData(9) })).toThrow(/at most 8/);
-    expect(() => markup(<Chart spec={{ kind: 'pie', title: 'A pie', data: rowsData(2) } as unknown as ChartSpec} />)).toThrow(Refused);
+    expect(() => markup(<Chart spec={{ kind: 'gauge', title: 'A gauge', data: rowsData(2) } as unknown as ChartSpec} />)).toThrow(Refused);
   });
 
   it('heat map: five steps of one colour, and a cell with nothing says so', () => {

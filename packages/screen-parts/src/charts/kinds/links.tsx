@@ -375,6 +375,16 @@ export const LINKS = {
         if (want.length === 3) { const most = Math.min(...pairs.map((pr) => sharedBy(d, pr)?.size ?? 0)); if (found.size > most) return `All three are said to share ${found.size}, which is more than ${most}, the least that any two of them share.`; }
         if (found.size > Math.min(...want.map((n) => d.sets.find((s) => s.name === n)!.size))) return `${want.join(' and ')} are said to share ${found.size}, which is more than the smaller of them holds.`;
       }
+      if (names.length === 3) {
+        /** Every part of the drawing must hold zero or more: what a set shares with the other two, counting what all three share once, must fit in the set. */
+        const all3 = sharedBy(d, names)!.size;
+        for (const [i, n] of names.entries()) {
+          const [o1, o2] = names.filter((_, j) => j !== i) as [string, string];
+          const needs = sharedBy(d, [n, o1])!.size + sharedBy(d, [n, o2])!.size - all3;
+          const size = d.sets[i]!.size;
+          if (needs > size) return `${n} holds ${size}, but what it is said to share with ${o1} and ${o2} needs at least ${needs}.`;
+        }
+      }
       return null;
     },
     table: (d) => ({ head: ['', 'Size'], rows: [...d.sets.map((s) => [s.name, show(s.size, d.unit)]), ...d.shared.map((s) => [`Shared by ${s.sets.join(' and ')}`, show(s.size, d.unit)])] }),

@@ -45,8 +45,9 @@ function Parallel({ data }: { data: ParallelData }) {
   const [x0, x1, y0, y1] = [50, W - 50, 250, 40];
   const n = data.measures.length;
   const xs = (i: number) => x0 + ((x1 - x0) * i) / (n - 1);
-  const ends = data.measures.map((_, i) => { const v = data.items.map((it) => it.values[i]!); const [lo, hi] = [Math.min(...v), Math.max(...v)]; return { lo, hi: hi === lo ? lo + 1 : hi }; });
-  const y = (i: number, v: number) => y0 - ((y0 - y1) * (v - ends[i]!.lo)) / (ends[i]!.hi - ends[i]!.lo);
+  /** Each measure's own lowest and highest value, which its labels give. A measure whose values are all the same is drawn across the middle of its line. */
+  const ends = data.measures.map((_, i) => { const v = data.items.map((it) => it.values[i]!); return { lo: Math.min(...v), hi: Math.max(...v) }; });
+  const y = (i: number, v: number) => (ends[i]!.hi === ends[i]!.lo ? (y0 + y1) / 2 : y0 - ((y0 - y1) * (v - ends[i]!.lo)) / (ends[i]!.hi - ends[i]!.lo));
   return (
     <Svg h={290}>
       {data.measures.map((m, i) => (

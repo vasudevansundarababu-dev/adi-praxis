@@ -13,7 +13,18 @@ interface SidePanelProps {
 
 /** Whether the screen is phone width, where the panel covers the whole screen. */
 export const isPhoneWidth = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 640px)').matches;
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable="true"]';
+/**
+ * The panel's stops in the order the Tab key visits them: only what can take focus by Tab (not disabled, not taken
+ * out with tabindex -1, not hidden from assistive technology or in a part shown only on a desktop), with any positive
+ * tabindex first, as a browser does.
+ */
+export function tabStops(root: HTMLElement): HTMLElement[] {
+  const stops = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) =>
+    el.tabIndex >= 0 && !(el as HTMLInputElement).disabled && (el as HTMLInputElement).type !== 'hidden' &&
+    !el.closest('[aria-hidden="true"], [hidden], [inert], [data-desktop-form], fieldset:disabled'));
+  return [...stops.filter((el) => el.tabIndex > 0).sort((a, b) => a.tabIndex - b.tabIndex), ...stops.filter((el) => el.tabIndex === 0)];
+}
 
 /**
  * The panel a row's form opens in. Beside the table on a desktop; a full screen with Back on a phone. On a phone,
@@ -24,18 +35,19 @@ export function SidePanel({ title, onClose, children }: SidePanelProps) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    if (isPhoneWidth()) [...(box.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find((el) => !el.closest('[data-desktop-form]'))?.focus();
+    if (isPhoneWidth() && box.current) tabStops(box.current)[0]?.focus();
     return () => { if (before && document.contains(before)) before.focus(); };
   }, []);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!isPhoneWidth()) return;
     if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
     if (e.key !== 'Tab' || !box.current) return;
-    const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest('[data-desktop-form]'));
+    const all = tabStops(box.current);
     if (!all.length) return;
     const [first, last] = [all[0]!, all[all.length - 1]!];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (e.shiftKey && (at <= 0)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (at === -1 || at === all.length - 1)) { e.preventDefault(); first.focus(); }
   };
   return (
     <aside ref={box} onKeyDown={onKeyDown} role="dialog" aria-modal={isPhoneWidth() || undefined} data-side-panel data-phone-form="full-screen-with-back" aria-label={title} className={cx('fixed inset-0 z-40 flex flex-col gap-4 overflow-y-auto bg-page p-4 sm:static sm:z-auto sm:w-96 sm:shrink-0 sm:overflow-visible sm:p-4', 'sm:rounded-xl sm:border sm:border-line sm:bg-panel sm:shadow-panel')}>

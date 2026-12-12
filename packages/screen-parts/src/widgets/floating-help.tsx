@@ -80,7 +80,13 @@ export function useHelpClearance(place: () => HTMLElement | null, icon: { width:
     measure();
     const events = ['resize', 'scroll', 'focusin', 'focusout'] as const;
     for (const e of events) window.addEventListener(e, measure, true);
-    return () => { for (const e of events) window.removeEventListener(e, measure, true); };
+    /** The Save bar can grow or shrink with no resize (a reason line appears, words wrap): watch the page and the bar themselves. */
+    const changes = typeof MutationObserver === 'function' ? new MutationObserver((records) => { if (records.some((r) => !place()?.contains(r.target))) measure(); }) : null;
+    changes?.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    const bar = document.querySelector('[data-inclusion="save-submit"][data-place="bottom"]');
+    if (bar) sizes?.observe(bar);
+    return () => { for (const e of events) window.removeEventListener(e, measure, true); changes?.disconnect(); sizes?.disconnect(); };
   }, [place, icon.width, icon.height, icon.right, resting]);
   return bottom;
 }

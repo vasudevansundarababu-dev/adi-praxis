@@ -58,6 +58,14 @@ export interface ScreenRendererProps {
 }
 
 const SCREEN_WORDS = { sme_task: 'Task', project_setup: 'Project setup' } as const;
+/**
+ * A value held under a field's id, looked up as the record's own property only. A field may be called anything the
+ * contract allows, including a name every ordinary object already has (constructor, valueof): such a name must find
+ * nothing unless the record really holds it.
+ */
+export function own<T>(record: Record<string, T> | undefined | null, key: string): T | undefined {
+  return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
 /** A part with no wording of its own is labelled by its id made readable: "hours_each_week" reads "Hours each week". */
 const readable = (id: string) => id.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -73,19 +81,22 @@ export function isAnswered(field: TemplateField, raw: unknown): boolean {
   const value = valueOf(field, raw);
   switch (field.kind) {
     case 'yes_no': return typeof value === 'boolean';
-    case 'time': return typeof value === 'object' && value !== null && Boolean((value as TimeValue).time);
-    case 'date_time': return typeof value === 'object' && value !== null && Boolean((value as DateTimeValue).date) && Boolean((value as DateTimeValue).time);
+    case 'time': return typeof value === 'object' && value !== null && Boolean((value as TimeValue).time) && hasZone(value);
+    case 'date_time': return typeof value === 'object' && value !== null && Boolean((value as DateTimeValue).date) && Boolean((value as DateTimeValue).time) && hasZone(value);
     case 'record': {
       if (typeof value !== 'object' || value === null) return false;
       const parts = field.parts ?? [];
       const required = parts.filter((p) => p.required);
-      return required.length ? required.every((p) => isAnswered(p, (value as Record<string, unknown>)[p.id])) : parts.some((p) => isAnswered(p, (value as Record<string, unknown>)[p.id]));
+      return required.length ? required.every((p) => isAnswered(p, own(value as Record<string, unknown>, p.id))) : parts.some((p) => isAnswered(p, own(value as Record<string, unknown>, p.id)));
     }
     case 'list': case 'several_of': return Array.isArray(value) && value.length > 0;
     case 'document': return Array.isArray(value) ? value.length > 0 : Boolean(value);
     default: return value !== undefined && value !== null && String(value).trim() !== '';
   }
 }
+
+/** A stored time is only an answer with its zone. */
+const hasZone = (value: object) => typeof (value as TimeValue).zone === 'string' && (value as TimeValue).zone.trim() !== '';
 
 /** A value as words, for a table cell or a read-only line. Never raw JSON. */
 export function asWords(field: TemplateField, raw: unknown): string {
@@ -101,7 +112,7 @@ export function asWords(field: TemplateField, raw: unknown): string {
     case 'several_of': return (value as unknown[]).map(label).join(', ');
     case 'number': return `${String(value)}${field.unit ? ` ${field.unit}` : ''}`;
     case 'list': return `${(value as unknown[]).length} ${(value as unknown[]).length === 1 ? 'entry' : 'entries'}`;
-    case 'record': return (field.parts ?? []).map((p) => asWords(p, (value as Record<string, unknown>)[p.id])).filter(Boolean).join(', ');
+    case 'record': return (field.parts ?? []).map((p) => asWords(p, own(value as Record<string, unknown>, p.id))).filter(Boolean).join(', ');
     default: return String(value);
   }
 }
@@ -119,7 +130,7 @@ export function tabMarks(definition: ScreenDefinition, fields: TemplateField[], 
     const errorCount = on.reduce((n, p) => n + errorsOf(p.fieldId, errors).length, 0);
     if (on.length === 0) return { id: t.id, label: t.label, group: t.group, mark: 'read_only' as const };
     if (errorCount) return { id: t.id, label: t.label, group: t.group, mark: 'errors' as const, errorCount };
-    const answered = (p: PlacedField) => isAnswered(byId.get(p.fieldId)!, entered[p.fieldId]);
+    const answered = (p: PlacedField) => isAnswered(byId.get(p.fieldId)!, own(entered, p.fieldId));
     const required = on.filter((p) => byId.get(p.fieldId)?.required);
     const complete = required.length ? required.every(answered) : on.some(answered);
     return { id: t.id, label: t.label, group: t.group, mark: complete ? ('complete' as const) : ('untouched' as const) };
@@ -198,8 +209,14 @@ interface Shared {
   onAccept?: () => void;
   offReason?: string;
   onProblem: (id: string) => (problem: string | null) => void;
+  /** What the parts' own controls found wrong with what is typed in the open row. */
+  problems: Record<string, string>;
+  /** A request, from a link in the error list, to open a row; `token` changes on each request. */
+  openRow?: { row: number; token: number };
+  /** Told when the requested row is open, so the link can then put focus in its part. */
+  onRowOpened?: () => void;
 }
-const partLabel = (placed: PlacedField, id: string) => placed.parts?.[id]?.label ?? readable(id);
+const partLabel = (placed: PlacedField, id: string) => own(placed.parts, id)?.label ?? readable(id);
 
 /** A list of values: the Table with row form, inside the same shell as every other field. Each row is edited with the standard controls. */
 function ListField(p: Shared) {
@@ -208,10 +225,20 @@ function ListField(p: Shared) {
   const [editing, setEditing] = useState<number | 'new' | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const rows: Row[] = list.map((item, i) => ({ id: String(i), values: Object.fromEntries(parts.map((part) => [part.id, asWords(part, item[part.id])])) }));
+  const partKey = (id: string) => `${p.placed.fieldId}.${id}`;
   const open = (i: number | 'new') => { setEditing(i); setDraft(i === 'new' ? {} : { ...(list[i] ?? {}) }); };
-  const close = () => setEditing(null);
+  /** Whatever the open row's controls found wrong belongs to that row only: closing it, by Keep, Cancel, Close or Back, takes it away. */
+  const close = () => { for (const part of parts) p.onProblem(partKey(part.id))(null); setEditing(null); };
   const keep = () => { p.onChange(editing === 'new' ? [...list, draft] : list.map((item, i) => (i === editing ? draft : item))); close(); };
-  const missing = parts.filter((part) => part.required && !isAnswered(part, draft[part.id]));
+  const missing = parts.filter((part) => part.required && !isAnswered(part, own(draft, part.id)));
+  const wrong = editing === null ? [] : parts.filter((part) => own(p.problems, partKey(part.id)));
+  const { openRow, onRowOpened } = p;
+  useEffect(() => {
+    if (!openRow) return;
+    open(list.length ? Math.min(openRow.row, list.length - 1) : 'new');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRow?.token]);
+  useEffect(() => { if (openRow && editing !== null) onRowOpened?.(); }, [openRow?.token, editing, onRowOpened, openRow]);
   return (
     <FieldShell id={p.placed.fieldId} label={p.label} help={p.help} helpSteps={p.helpSteps} required={p.field.required} group error={p.error} proposed={p.proposed} onAccept={p.onAccept} offReason={p.offReason} readOnlyText="">
       <TableWithRowForm
@@ -233,18 +260,19 @@ function ListField(p: Shared) {
               field: part,
               id: `${p.placed.fieldId}.${part.id}`,
               label: partLabel(p.placed, part.id),
-              help: p.placed.parts?.[part.id]?.help,
-              example: p.placed.parts?.[part.id]?.examples?.[0],
-              value: draft[part.id],
+              help: own(p.placed.parts, part.id)?.help,
+              example: own(p.placed.parts, part.id)?.examples?.[0],
+              value: own(draft, part.id),
               onChange: (v) => setDraft((dr) => ({ ...dr, [part.id]: v })),
-              error: p.partErrors[`${p.placed.fieldId}.${part.id}`],
-              onProblem: p.onProblem(`${p.placed.fieldId}.${part.id}`),
+              error: own(p.partErrors, partKey(part.id)),
+              onProblem: p.onProblem(partKey(part.id)),
               zone: p.zone,
             }))}
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {missing.length ? <span className="font-sans text-sm text-muted">Keep is off: {missing.map((m) => partLabel(p.placed, m.id)).join(', ')} {missing.length === 1 ? 'is' : 'are'} required.</span> : null}
+              {wrong.length ? <span className="font-sans text-sm text-muted">Keep is off: {wrong.map((m) => partLabel(p.placed, m.id)).join(', ')} {wrong.length === 1 ? 'needs' : 'need'} fixing.</span>
+                : missing.length ? <span className="font-sans text-sm text-muted">Keep is off: {missing.map((m) => partLabel(p.placed, m.id)).join(', ')} {missing.length === 1 ? 'is' : 'are'} required.</span> : null}
               <Button onClick={close}>Cancel</Button>
-              <Button data-action="keep-row" disabled={missing.length > 0} onClick={keep}>Keep</Button>
+              <Button data-action="keep-row" disabled={missing.length > 0 || wrong.length > 0} onClick={keep}>Keep</Button>
             </div>
           </div>
         )}
@@ -262,6 +290,10 @@ export function ScreenRenderer(p: ScreenRendererProps) {
   const [ownTab, setOwnTab] = useState(p.definition.tabs[0]?.id ?? '');
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [goTo, setGoTo] = useState<string | null>(null);
+  /** A link to a part of a list asks that list to open the row; the list says when it is open, and focus then follows. */
+  const [rowRequest, setRowRequest] = useState<{ fieldId: string; row: number; token: number } | null>(null);
+  const [rowsOpened, setRowsOpened] = useState(0);
+  const onRowOpened = useCallback(() => setRowsOpened((n) => n + 1), []);
   const root = useRef<HTMLDivElement>(null);
   useAskBeforeLeaving(p.state === 'unsaved');
 
@@ -287,13 +319,24 @@ export function ScreenRenderer(p: ScreenRendererProps) {
   /** After a link in the error list is followed, the field it names is brought into view and given focus, on whatever tab it is. */
   useEffect(() => {
     if (!goTo || !root.current) return;
-    const at = root.current.querySelector<HTMLElement>(`[id="${goTo}"]`) ?? root.current.querySelector<HTMLElement>(`[data-field="${goTo}"]`);
-    if (!at) return;
-    const focusable = at.matches('input, select, textarea, button') ? at : at.querySelector<HTMLElement>('input:not([type="hidden"]):not([aria-hidden="true"]), select, textarea, button');
-    at.scrollIntoView?.({ block: 'center' });
-    (focusable ?? at).focus();
+    const [fieldId, second, third] = goTo.split('.');
+    const row = second !== undefined && /^\d+$/.test(second) ? Number(second) : null;
+    const target = row !== null && third !== undefined ? `${fieldId}.${third}` : goTo;
+    const field = p.fields.find((f) => f.id === fieldId);
+    const at = root.current.querySelector<HTMLElement>(`[id="${CSS.escape(target)}"]`);
+    if (!at && field?.kind === 'list' && target !== fieldId) {
+      /** The part is in a row whose editor is closed: ask the list to open it, then wait until it says it is open. */
+      if (!rowRequest || rowRequest.fieldId !== fieldId) setRowRequest({ fieldId: fieldId!, row: row ?? 0, token: Date.now() });
+      return;
+    }
+    const found = at ?? root.current.querySelector<HTMLElement>(`[data-field="${CSS.escape(fieldId!)}"]`);
+    if (!found) return;
+    const focusable = found.matches('input, select, textarea, button') ? found : found.querySelector<HTMLElement>('input:not([type="hidden"]):not([aria-hidden="true"]), select, textarea, button');
+    found.scrollIntoView?.({ block: 'center' });
+    (focusable ?? found).focus();
     setGoTo(null);
-  }, [goTo, tab]);
+    setRowRequest(null);
+  }, [goTo, tab, rowsOpened, rowRequest, p.fields]);
 
   const reasons = useMemo(() => checkScreen(p.definition, p.fields, p.wording), [p.definition, p.fields, p.wording]);
   if (reasons.length) {
@@ -304,22 +347,24 @@ export function ScreenRenderer(p: ScreenRendererProps) {
       </Message>
     );
   }
-  const errors = { ...problems, ...(p.errors ?? {}) };
+  const errors: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, problems, p.errors ?? {});
   const byId = new Map(p.fields.map((f) => [f.id, f]));
   const tabs = tabMarks(p.definition, p.fields, p.entered, errors);
   const here = p.definition.tabs.find((t) => t.id === tab) ?? p.definition.tabs[0];
   const title = p.definition.title ?? SCREEN_WORDS[p.definition.screen];
   const worded = (placed: PlacedField) => {
-    const w = p.wording?.[placed.fieldId];
+    const w = own(p.wording, placed.fieldId);
     return { label: w?.label ?? placed.label, help: w?.help ?? placed.help, helpSteps: w?.helpSteps ?? placed.helpSteps, example: w?.placeholder ?? w?.examples?.[0] ?? placed.examples?.[0] };
   };
   const ordered = [...p.definition.fields].sort((a, b) => p.definition.tabs.findIndex((t) => t.id === a.tab) - p.definition.tabs.findIndex((t) => t.id === b.tab) || a.order - b.order);
   const errorList: FieldError[] = ordered.flatMap((f) => errorsOf(f.fieldId, errors).map((key) => {
-    const part = key.slice(f.fieldId.length + 1);
-    const where = part ? `${worded(f).label} · ${part === 'date' || part === 'time' ? readable(part) : partLabel(f, part.split('.')[0]!)}` : worded(f).label;
-    return { fieldId: key, where, text: errors[key] ?? '', tab: f.tab };
+    const bits = key.slice(f.fieldId.length + 1).split('.').filter(Boolean);
+    const rowNo = bits[0] !== undefined && /^\d+$/.test(bits[0]) ? Number(bits.shift()) + 1 : null;
+    const part = bits[0];
+    const where = [worded(f).label, rowNo ? `Row ${rowNo}` : null, part ? (part === 'date' || part === 'time' ? readable(part) : partLabel(f, part)) : null].filter(Boolean).join(' · ');
+    return { fieldId: key, where, text: own(errors, key) ?? '', tab: f.tab };
   }));
-  const missing = ordered.filter((f) => byId.get(f.fieldId)?.required && !isAnswered(byId.get(f.fieldId)!, p.entered[f.fieldId]));
+  const missing = ordered.filter((f) => byId.get(f.fieldId)?.required && !isAnswered(byId.get(f.fieldId)!, own(p.entered, f.fieldId)));
   const submitOff = errorList.length
     ? `${errorList.length === 1 ? '1 error' : `${errorList.length} errors`} to fix`
     : missing.length
@@ -341,8 +386,9 @@ export function ScreenRenderer(p: ScreenRendererProps) {
     const field = byId.get(placed.fieldId)!;
     const w = worded(placed);
     const shared: Shared = {
-      placed, field, label: w.label, help: w.help, helpSteps: w.helpSteps, value: p.entered[field.id], onChange: (v) => p.onEnter(field.id, v), zone: p.zone,
-      error: errors[field.id], partErrors: errors, proposed: p.proposed?.includes(field.id), onAccept: p.onAccept ? () => p.onAccept?.(field.id) : undefined, offReason: p.offReasons?.[field.id], onProblem,
+      placed, field, label: w.label, help: w.help, helpSteps: w.helpSteps, value: own(p.entered, field.id), onChange: (v) => p.onEnter(field.id, v), zone: p.zone,
+      error: own(errors, field.id), partErrors: errors, proposed: p.proposed?.includes(field.id), onAccept: p.onAccept ? () => p.onAccept?.(field.id) : undefined, offReason: own(p.offReasons, field.id), onProblem,
+      problems, openRow: rowRequest?.fieldId === field.id ? rowRequest : undefined, onRowOpened,
     };
     const kind = controlFor(field.kind, field.choices?.length ?? 0);
     if (kind === 'table_with_row_form') { flush(); blocks.push(<ListField key={field.id} {...shared} />); }
@@ -350,19 +396,19 @@ export function ScreenRenderer(p: ScreenRendererProps) {
       flush();
       blocks.push(
         <FieldShell key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} group error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason}>
-          <DocumentLibrary title={w.label} titleHidden off={Boolean(shared.offReason)} documents={p.documents?.[field.id] ?? []} emptyText={`No ${w.label.toLowerCase()} yet. Upload the first one.`} onUploadOpen={() => p.onUpload?.(field.id)} />
+          <DocumentLibrary title={w.label} titleHidden off={Boolean(shared.offReason)} documents={own(p.documents, field.id) ?? []} emptyText={`No ${w.label.toLowerCase()} yet. Upload the first one.`} onUploadOpen={() => p.onUpload?.(field.id)} />
         </FieldShell>,
       );
     } else if (kind === 'pick_from_list') {
-      run.push(<PickFromList key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason} items={p.existing?.[field.id] ?? []} value={typeof shared.value === 'string' ? shared.value : ''} onChange={shared.onChange} />);
+      run.push(<PickFromList key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason} items={own(p.existing, field.id) ?? []} value={typeof shared.value === 'string' ? shared.value : ''} onChange={shared.onChange} />);
     } else if (kind === 'grouped_fields') {
       const record = (typeof shared.value === 'object' && shared.value ? shared.value : {}) as Record<string, unknown>;
       run.push(
         <FieldShell key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} group error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason} readOnlyText={asWords(field, record)}>
           <div className="flex flex-col gap-4 border-l-2 border-line pl-4">
             {(field.parts ?? []).map((part) => drawControl({
-              field: part, id: `${field.id}.${part.id}`, label: partLabel(placed, part.id), help: placed.parts?.[part.id]?.help, example: placed.parts?.[part.id]?.examples?.[0],
-              value: record[part.id], onChange: (v) => shared.onChange({ ...record, [part.id]: v }), error: errors[`${field.id}.${part.id}`], onProblem: onProblem(`${field.id}.${part.id}`), zone: p.zone,
+              field: part, id: `${field.id}.${part.id}`, label: partLabel(placed, part.id), help: own(placed.parts, part.id)?.help, example: own(placed.parts, part.id)?.examples?.[0],
+              value: own(record, part.id), onChange: (v) => shared.onChange({ ...record, [part.id]: v }), error: own(errors, `${field.id}.${part.id}`), onProblem: onProblem(`${field.id}.${part.id}`), zone: p.zone,
             }))}
           </div>
         </FieldShell>,

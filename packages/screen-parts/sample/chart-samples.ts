@@ -1,4 +1,5 @@
 /** One made-up, neutral example of every chart kind added from the catalogue. Used by the sample page and by the tests. */
+import picture from '../assets/skills-character.webp';
 import type { CatalogueSpec, KindId } from '../src';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -21,6 +22,11 @@ const SPREADS = [{ name: 'Example A', values: spread(40, 30, 14, 1) }, { name: '
 const day = (n: number) => new Date(Date.UTC(2026, 8, 1) + n * 86_400_000).toISOString().slice(0, 10);
 const PRICES = Array.from({ length: 16 }, (_, i) => { const open = 50 + Math.round(8 * Math.sin(i / 2.1) + i); const close = open + Math.round(5 * Math.cos(i * 1.3)); return { label: `Week ${i + 1}`, open, close, high: Math.max(open, close) + 2 + (i % 3), low: Math.min(open, close) - 1 - (i % 4) }; });
 const TURNS = [50, 52, 55, 53, 57, 61, 58, 54, 50, 52, 49, 46, 50, 55, 59, 64, 62, 66, 61, 57, 60, 65, 70, 68].map((value, i) => ({ label: `Day ${i + 1}`, value }));
+
+const STAGES = { nodes: [{ id: 'in-a', name: 'Source A' }, { id: 'in-b', name: 'Source B' }, { id: 'in-c', name: 'Source C' }, { id: 'sort', name: 'Sorted' }, { id: 'held', name: 'Held' }, { id: 'done', name: 'Finished' }, { id: 'back', name: 'Sent back' }], links: [{ from: 'in-a', to: 'sort', value: 40 }, { from: 'in-b', to: 'sort', value: 25 }, { from: 'in-b', to: 'held', value: 10 }, { from: 'in-c', to: 'held', value: 15 }, { from: 'sort', to: 'done', value: 50 }, { from: 'sort', to: 'back', value: 15 }, { from: 'held', to: 'done', value: 18 }, { from: 'held', to: 'back', value: 7 }] };
+const TEAMS = { nodes: ['Team one', 'Team two', 'Team three', 'Team four', 'Team five'].map((name, i) => ({ id: `t${i}`, name })), links: [{ from: 't0', to: 't1', value: 12 }, { from: 't1', to: 't0', value: 7 }, { from: 't0', to: 't2', value: 5 }, { from: 't2', to: 't3', value: 9 }, { from: 't3', to: 't1', value: 6 }, { from: 't4', to: 't0', value: 8 }, { from: 't2', to: 't4', value: 4 }] };
+const PEOPLE = { nodes: Array.from({ length: 12 }, (_, i) => ({ id: `p${i}`, name: `Person ${i + 1}`, group: ['Desk one', 'Desk two', 'Desk three'][i % 3]! })), links: [[0, 1], [0, 2], [0, 3], [1, 4], [2, 5], [3, 6], [4, 7], [5, 7], [6, 8], [8, 9], [9, 10], [10, 11], [11, 6], [2, 9]].map(([a, b]) => ({ from: `p${a}`, to: `p${b}` })) };
+const IDEAS = { name: 'The topic', children: [{ name: 'First idea', children: [{ name: 'A detail' }, { name: 'Another detail' }] }, { name: 'Second idea', children: [{ name: 'An example' }, { name: 'A question' }, { name: 'A risk' }] }, { name: 'Third idea' }, { name: 'Fourth idea', children: [{ name: 'A next step' }] }] };
 
 export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }> } = {
   column: { kind: 'column', title: 'Items handled, by group', data: { rows: GROUPS, series: [{ name: 'Items', values: [42, 58, 35, 71, 49] }] } },
@@ -63,4 +69,16 @@ export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }>
   ohlc: { kind: 'ohlc', title: 'A made-up index, week by week, as open, high, low and close', data: { periods: PRICES } },
   kagi: { kind: 'kagi', title: 'A made-up index, by its turns of 4 or more', data: { points: TURNS, reversal: 4 } },
   point_and_figure: { kind: 'point_and_figure', title: 'A made-up index, in boxes of 2', data: { points: TURNS, box: 2 } },
+  sankey: { kind: 'sankey', title: 'Where 90 items came from and where they ended', data: STAGES },
+  parallel_sets: { kind: 'parallel_sets', title: 'Items by source, size and how they ended', data: { dimensions: ['Source', 'Size', 'Ended'], rows: [{ path: ['Source A', 'Small', 'Finished'], value: 22 }, { path: ['Source A', 'Large', 'Finished'], value: 10 }, { path: ['Source A', 'Large', 'Sent back'], value: 8 }, { path: ['Source B', 'Small', 'Finished'], value: 14 }, { path: ['Source B', 'Small', 'Sent back'], value: 6 }, { path: ['Source B', 'Large', 'Finished'], value: 15 }] } },
+  chord: { kind: 'chord', title: 'Items passed between teams', data: TEAMS },
+  non_ribbon_chord: { kind: 'non_ribbon_chord', title: 'Which teams pass items to each other', data: { nodes: TEAMS.nodes, links: TEAMS.links.map(({ from, to }) => ({ from, to })) } },
+  arc: { kind: 'arc', title: 'Items passed between teams, along a line', data: TEAMS },
+  network: { kind: 'network', title: 'Who works with whom', data: PEOPLE },
+  tree: { kind: 'tree', title: 'How the topic breaks down', data: IDEAS },
+  flow_chart: { kind: 'flow_chart', title: 'How one item is handled', data: { steps: [{ id: 'start', label: 'Item arrives', shape: 'start' }, { id: 'check', label: 'Check it is complete', shape: 'step' }, { id: 'ok', label: 'Is anything missing?', shape: 'decision' }, { id: 'ask', label: 'Ask for what is missing', shape: 'step' }, { id: 'do', label: 'Do the work', shape: 'step' }, { id: 'end', label: 'Close the item', shape: 'end' }], arrows: [{ from: 'start', to: 'check' }, { from: 'check', to: 'ok' }, { from: 'ok', to: 'ask', when: 'Yes' }, { from: 'ok', to: 'do', when: 'No' }, { from: 'ask', to: 'check', when: 'When it arrives' }, { from: 'do', to: 'end' }] } },
+  venn: { kind: 'venn', title: 'Items that needed each kind of check', data: { sets: [{ name: 'First check', size: 60 }, { name: 'Second check', size: 45 }, { name: 'Third check', size: 30 }], shared: [{ sets: ['First check', 'Second check'], size: 20 }, { sets: ['First check', 'Third check'], size: 12 }, { sets: ['Second check', 'Third check'], size: 9 }, { sets: ['First check', 'Second check', 'Third check'], size: 5 }] } },
+  word_cloud: { kind: 'word_cloud', title: 'Words used most in the notes', data: { words: ['review', 'check', 'item', 'wait', 'approve', 'missing', 'return', 'complete', 'query', 'reply', 'late', 'urgent', 'copy', 'file', 'form', 'signed', 'date', 'total', 'match', 'record', 'note', 'call', 'email', 'agree'].map((text, i) => ({ text, weight: Math.round(90 / (i + 1) + 4) })) } },
+  brainstorm: { kind: 'brainstorm', title: 'Ideas about the topic', data: IDEAS },
+  illustration: { kind: 'illustration', title: 'The parts of the Skills character', data: { picture: { src: picture, describes: 'A round orange character with two eyes, a smile and a small drop above it.', width: 400, height: 400 }, notes: [{ label: 'Body', text: 'One round shape.', across: 0.3, down: 0.75 }, { label: 'Eyes', text: 'Two, dark, with a highlight.', across: 0.38, down: 0.5 }, { label: 'Drop', text: 'A small drop above the body.', across: 0.79, down: 0.21 }] } },
 };

@@ -8,6 +8,8 @@ const nine = Array.from({ length: 9 }, (_, i) => ({ name: `S${i}`, values: [1, 2
 
 const TURNS_FLAT = [10, 11, 12, 11, 13].map((value, i) => ({ label: `D${i}`, value }));
 
+const AB = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+
 export const BAD: Record<KindId, Array<{ data: unknown; why: RegExp }>> = {
   column: [{ data: { rows, series: two }, why: /needs exactly 1 series; it was given 2/ }, { data: { rows, series: [{ name: 'A', values: [1, 2] }] }, why: /has 2 values for 3 rows/ }, { data: { rows, series: [{ name: 'A', values: [1, 'x', 3] }] }, why: /not a number/ }],
   multi_set_bar: [{ data: { rows, series: one }, why: /at least 2 series; it was given 1/ }, { data: { rows, series: nine }, why: /at most 8 series/ }],
@@ -49,4 +51,16 @@ export const BAD: Record<KindId, Array<{ data: unknown; why: RegExp }>> = {
   ohlc: [{ data: { periods: [{ label: 'P', open: 5, high: 9, low: 6, close: 7 }] }, why: /does not fit together/ }],
   kagi: [{ data: { points: TURNS_FLAT }, why: /needs the reversal amount/ }, { data: { points: TURNS_FLAT, reversal: 50 }, why: /never move by the reversal amount \(50\)/ }, { data: { points: TURNS_FLAT.slice(0, 2), reversal: 1 }, why: /at least three values/ }],
   point_and_figure: [{ data: { points: TURNS_FLAT }, why: /needs the size of one box/ }, { data: { points: TURNS_FLAT, box: 0.01 }, why: /more than 60 boxes/ }, { data: { points: TURNS_FLAT, box: 500 }, why: /never move by a whole box/ }],
+  sankey: [{ data: { nodes: AB, links: [{ from: 'a', to: 'b', value: 1 }, { from: 'b', to: 'a', value: 1 }] }, why: /go round in a loop/ }, { data: { nodes: AB, links: [{ from: 'a', to: 'b' }] }, why: /needs a value above zero/ }, { data: { nodes: AB, links: [{ from: 'a', to: 'z', value: 1 }] }, why: /not in the list of things/ }],
+  parallel_sets: [{ data: { dimensions: ['One'], rows: [{ path: ['x'], value: 1 }] }, why: /two to five named features; it was given 1/ }, { data: { dimensions: ['One', 'Two'], rows: [{ path: ['x'], value: 1 }] }, why: /one category for each of the 2 features/ }],
+  chord: [{ data: { nodes: Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, name: `N${i}` })), links: [{ from: 'n0', to: 'n1', value: 1 }] }, why: /at most 8 things/ }, { data: { nodes: AB, links: [{ from: 'a', to: 'a', value: 1 }] }, why: /linked to itself/ }],
+  non_ribbon_chord: [{ data: { nodes: AB, links: [] }, why: /at least one link/ }],
+  arc: [{ data: { nodes: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }], links: [{ from: 'a', to: 'a' }] }, why: /used for more than one thing/ }],
+  network: [{ data: { nodes: [{ id: 'a', name: 'A' }], links: [] }, why: /at least two things to link/ }, { data: { nodes: Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, name: `N${i}`, group: `G${i}` })), links: [{ from: 'n0', to: 'n1' }] }, why: /at most 8 groups/ }],
+  tree: [{ data: { name: 'Top' }, why: /has no parts/ }, { data: { name: 'Top', children: [{ name: 'A', children: 'x' }] }, why: /are not a list/ }],
+  flow_chart: [{ data: { steps: [{ id: 's', label: 'Start' }, { id: 'd', label: 'Choose', shape: 'decision' }, { id: 'e', label: 'End' }], arrows: [{ from: 's', to: 'd' }, { from: 'd', to: 'e' }] }, why: /decision "Choose" needs at least two arrows out, each saying when/ }, { data: { steps: [{ id: 's', label: 'Start' }, { id: 'e', label: 'End' }], arrows: [{ from: 's', to: 'x' }] }, why: /is not a step/ }],
+  venn: [{ data: { sets: [{ name: 'A', size: 5 }, { name: 'B', size: 9 }], shared: [] }, why: /How much A and B share is missing/ }, { data: { sets: [{ name: 'A', size: 5 }, { name: 'B', size: 9 }], shared: [{ sets: ['A', 'B'], size: 7 }] }, why: /more than the smaller of them holds/ }, { data: { sets: [{ name: 'A', size: 5 }], shared: [] }, why: /two or three sets; it was given 1/ }],
+  word_cloud: [{ data: { words: [{ text: 'one', weight: 2 }, { text: 'one', weight: 3 }] }, why: /given more than once/ }, { data: { words: [{ text: 'one', weight: 0 }, { text: 'two', weight: 3 }] }, why: /needs a weight above zero/ }],
+  brainstorm: [{ data: { name: 'Topic', children: Array.from({ length: 9 }, (_, i) => ({ name: `Idea ${i}` })) }, why: /at most 8/ }],
+  illustration: [{ data: { picture: { src: '/p.png', width: 10, height: 10 }, notes: [{ label: 'A', text: 'B', across: 0.5, down: 0.5 }] }, why: /needs a sentence describing it/ }, { data: { picture: { src: '/p.png', describes: 'A picture.', width: 10, height: 10 }, notes: [{ label: 'A', text: 'B', across: 5, down: 0.5 }] }, why: /each from 0 to 1/ }, { data: { picture: { src: '/p.png', describes: 'A picture.', width: 10, height: 10 }, notes: [] }, why: /at least one note/ }],
 };

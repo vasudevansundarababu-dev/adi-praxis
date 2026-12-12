@@ -56,7 +56,8 @@ describe('REQ-C14 every chart kind added from the catalogue', () => {
   });
 
   it.each(ids)('%s: colours come from the theme only; a status colour is never a series', (id) => {
-    const html = markup(<Chart spec={spec(id)} />);
+    // The thickness of a line that carries a value is geometry, set as a number on the line; it is not a colour.
+    const html = markup(<Chart spec={spec(id)} />).replace(/ stroke-width="[\d.]+"/g, '');
     expect(html).not.toMatch(/(?:fill|stroke|bg)-(?:good|attention|problem|neutral|proposed)\b/);
     expect(html).not.toMatch(/#[0-9a-fA-F]{6}\b|rgb\(|style="/);
     const used = [...html.matchAll(/(?:fill|stroke|bg)-([a-z]+(?:-[a-z]+)*(?:-\d)?)/g)].map((m) => m[1]!.replace(/-\d$/, ''));

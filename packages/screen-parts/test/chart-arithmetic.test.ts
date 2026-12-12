@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { roundUp } from '../src/charts/kit';
 import { stackLayers } from '../src/charts/kinds/compare';
+import { CHART_SAMPLES } from '../sample/chart-samples';
+import { flowRows, networkPlaces, placeWords } from '../src/charts/kinds/links';
 import { figureColumns, kagiLines } from '../src/charts/kinds/price';
 import { binValues, density, fiveNumbers, quantile, stemsAndLeaves } from '../src/charts/kinds/stats';
 
@@ -58,5 +60,25 @@ describe('REQ-C14 the arithmetic behind the chart kinds', () => {
     expect(figureColumns([10, 10.4, 10.9], 1)).toEqual([]);
     expect(figureColumns([20, 18, 21], 1)).toEqual([{ rising: false, low: 18, high: 20 }, { rising: true, low: 19, high: 21 }]);
     expect(figureColumns([10, 14, 12], 1, 2)).toEqual([{ rising: true, low: 10, high: 14 }, { rising: false, high: 13, low: 12 }]);
+  });
+  it('a network is laid out the same way every time, inside the picture, with no two things on one spot', () => {
+    const first = networkPlaces(CHART_SAMPLES.network.data);
+    expect(networkPlaces(structuredClone(CHART_SAMPLES.network.data))).toEqual(first);
+    expect(first).toHaveLength(12);
+    for (const p of first) { expect(p.x).toBeGreaterThanOrEqual(30); expect(p.x).toBeLessThanOrEqual(530); expect(p.y).toBeGreaterThanOrEqual(30); expect(p.y).toBeLessThanOrEqual(310); }
+    expect(new Set(first.map((p) => `${Math.round(p.x / 8)}:${Math.round(p.y / 8)}`)).size).toBe(12);
+  });
+  it('a word cloud places every word, the heaviest largest and in the middle, and no word over another', () => {
+    const placed = placeWords(CHART_SAMPLES.word_cloud.data);
+    expect(placed).toHaveLength(CHART_SAMPLES.word_cloud.data.words.length);
+    expect(placed[0]!.text).toBe('review');
+    expect(placed[0]!.size).toBe(Math.max(...placed.map((p) => p.size)));
+    expect(Math.abs(placed[0]!.x - 280)).toBeLessThan(2);
+    const box = (p: (typeof placed)[number]) => [p.x - (p.text.length * p.size * 0.6) / 2, p.y - p.size, p.x + (p.text.length * p.size * 0.6) / 2, p.y] as const;
+    for (const a of placed) for (const b of placed) if (a !== b) { const [p, q] = [box(a), box(b)]; expect(p[0] < q[2] && p[2] > q[0] && p[1] < q[3] && p[3] > q[1], `${a.text} over ${b.text}`).toBe(false); }
+  });
+  it('a flow chart puts each step one row below the step that first leads to it, and a loop back does not move it', () => {
+    const rows = flowRows(CHART_SAMPLES.flow_chart.data);
+    expect(Object.fromEntries(rows)).toEqual({ start: 0, check: 1, ok: 2, ask: 3, do: 3, end: 4 });
   });
 });

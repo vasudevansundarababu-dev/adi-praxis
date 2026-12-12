@@ -108,7 +108,7 @@ function RadialColumns({ data, rose = false }: { data: SeriesData; rose?: boolea
         const [lx, ly] = polar(cx, cy, r1 + 16, (i + 0.5) / n);
         return (
           <g key={data.rows[i]}>
-            <path d={arcPath(cx, cy, r0, Math.max(radius(v), r0 + 1), i / n + pad, (i + 1) / n - pad)} className={`${fillOf(rose ? i : 0)} stroke-panel`}><title>{data.rows[i]} · {show(v, data.unit)}</title></path>
+            <path d={arcPath(cx, cy, r0, Math.max(radius(v), r0 + 1), i / n + pad, (i + 1) / n - pad)} className={`${fillOf(0)} stroke-panel`}><title>{data.rows[i]} · {show(v, data.unit)}</title></path>
             <text x={lx} y={ly + 4} textAnchor={lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle'} className={label}>{fit(data.rows[i]!, 12)}</text>
           </g>
         );

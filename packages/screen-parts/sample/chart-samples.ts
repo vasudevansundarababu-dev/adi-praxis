@@ -6,6 +6,14 @@ const GROUPS = ['Group one', 'Group two', 'Group three', 'Group four', 'Group fi
 const wave = (n: number, base: number, swing: number, shift = 0) => Array.from({ length: n }, (_, i) => Math.round(base + swing * Math.sin((i + shift) / 1.7) + i * 1.5));
 const three = (n: number) => ['Example A', 'Example B', 'Example C'].map((name, i) => ({ name, values: wave(n, 30 + i * 12, 9, i * 2) }));
 
+const PARTS = [{ name: 'Finished', value: 46 }, { name: 'Under way', value: 28 }, { name: 'Waiting', value: 17 }, { name: 'Stopped', value: 9 }];
+const TREE = { name: 'All items', children: [
+  { name: 'Group one', children: [{ name: 'Kind A', value: 34 }, { name: 'Kind B', value: 21 }, { name: 'Kind C', value: 12 }] },
+  { name: 'Group two', children: [{ name: 'Kind D', value: 27 }, { name: 'Kind E', value: 16 }] },
+  { name: 'Group three', children: [{ name: 'Kind F', value: 19 }, { name: 'Kind G', children: [{ name: 'Sort one', value: 8 }, { name: 'Sort two', value: 6 }] }] },
+  { name: 'Group four', value: 14 },
+] };
+
 export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }> } = {
   column: { kind: 'column', title: 'Items handled, by group', data: { rows: GROUPS, series: [{ name: 'Items', values: [42, 58, 35, 71, 49] }] } },
   multi_set_bar: { kind: 'multi_set_bar', title: 'Items handled, by group and example', data: { rows: GROUPS.slice(0, 4), series: three(4) } },
@@ -18,4 +26,14 @@ export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }>
   radial_column: { kind: 'radial_column', title: 'Items handled in each month of the year', data: { rows: MONTHS, series: [{ name: 'Items', values: wave(12, 40, 14) }] } },
   population_pyramid: { kind: 'population_pyramid', title: 'People in each age band, two places', data: { rows: ['70 and over', '60 to 69', '50 to 59', '40 to 49', '30 to 39', '20 to 29', 'Under 20'], series: [{ name: 'Place one', values: [8, 14, 19, 23, 26, 21, 17] }, { name: 'Place two', values: [11, 15, 18, 21, 24, 23, 19] }] } },
   error_bars: { kind: 'error_bars', title: 'Average time for each group, with its range', data: { rows: GROUPS.map((name, i) => ({ name, value: 12 + i * 2, from: 9 + i * 2, to: 16 + i * 2.5 })), unit: ' min' } },
+  pie: { kind: 'pie', title: 'Where the 100 items stand', data: { parts: PARTS } },
+  donut: { kind: 'donut', title: 'Where the 100 items stand, with the total', data: { parts: PARTS } },
+  marimekko: { kind: 'marimekko', title: 'Items by group (width) and by example (height)', data: { rows: GROUPS.slice(0, 4), series: [{ name: 'Example A', values: [30, 12, 22, 8] }, { name: 'Example B', values: [20, 18, 10, 6] }, { name: 'Example C', values: [10, 9, 14, 4] }] } },
+  dot_matrix: { kind: 'dot_matrix', title: 'Where the 100 items stand, one dot for each', data: { parts: PARTS } },
+  pictogram: { kind: 'pictogram', title: 'People in each team', data: { parts: [{ name: 'Team one', value: 60 }, { name: 'Team two', value: 35 }, { name: 'Team three', value: 80 }], each: 5, unit: ' people' } },
+  proportional_area: { kind: 'proportional_area', title: 'Items handled by each group', data: { parts: GROUPS.map((name, i) => ({ name, value: [120, 45, 80, 20, 60][i]! })) } },
+  nightingale_rose: { kind: 'nightingale_rose', title: 'Items handled in each month, as a rose', data: { rows: MONTHS, series: [{ name: 'Items', values: wave(12, 40, 14) }] } },
+  treemap: { kind: 'treemap', title: 'Items by group and kind', data: TREE },
+  sunburst: { kind: 'sunburst', title: 'Items by group and kind, in rings', data: TREE },
+  circle_packing: { kind: 'circle_packing', title: 'Items by group and kind, as circles', data: TREE },
 };

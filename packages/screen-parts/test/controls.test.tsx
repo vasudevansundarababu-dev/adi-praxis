@@ -62,7 +62,6 @@ describe('REQ-C05 every field control meets its standard', () => {
   });
 
   it.each(names)('%s: a value filled in by AI carries the Proposed mark until the person accepts it', (name) => {
-    if (name === 'yes_no') return; // a tick box has no value to propose apart from the tick itself; the mark is carried by the renderer's group
     const accept = vi.fn();
     const s = mount(each({ proposed: true, onAccept: accept })[name]);
     expect(s.one('[data-widget="status-pill"]').textContent).toBe('Proposed');

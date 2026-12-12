@@ -8,7 +8,7 @@ import { SearchablePickList } from '../controls/searchable';
 import { LongTextBox, NumberBox, TextBox } from '../controls/text';
 import { formatDate } from '../format';
 import { DocumentLibrary, type LibraryDocument } from '../widgets/document-library';
-import { Form, FormGroup, SaveSubmit, type FormState } from '../widgets/form';
+import { Form, FormGroup, SaveSubmit, useAskBeforeLeaving, type FormState } from '../widgets/form';
 import { ErrorSummary, Message, type FieldError } from '../widgets/message';
 import { PickFromList, type Existing } from '../widgets/pick-from-list';
 import { TableWithRowForm } from '../widgets/table-with-row-form';
@@ -192,6 +192,7 @@ function ListField(p: { field: TemplateField; placed: PlacedField; label: string
  */
 export function ScreenRenderer(p: ScreenRendererProps) {
   const [ownTab, setOwnTab] = useState(p.definition.tabs[0]?.id ?? '');
+  useAskBeforeLeaving(p.state === 'unsaved');
   const reasons = checkScreen(p.definition, p.fields, p.wording);
   if (reasons.length) {
     return (

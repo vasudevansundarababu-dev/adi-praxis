@@ -282,6 +282,13 @@ describe('the standard inclusions on every drawn screen (guidelines 6 and 10.4)'
     click(s.all('[data-field="summary"] button').find((b) => b.textContent === 'Accept')!);
     expect(accept).toHaveBeenCalledWith('summary');
   });
+  it('leaving with unsaved changes asks first; with nothing unsaved it does not', () => {
+    const leave = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    const s = mount(screen({ state: 'unsaved' }));
+    expect(leave()).toBe(true);
+    s.rerender(screen({ state: 'saved', savedAt: '14:02' }));
+    expect(leave()).toBe(false);
+  });
   it('REQ-F12 the drawn screen leaves room for the phone\'s fixed Save bar so it never covers the last field', () => {
     const s = mount(screen());
     expect(s.one('[data-renderer]').className).toContain('pb-24');

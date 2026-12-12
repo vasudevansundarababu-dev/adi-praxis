@@ -1,6 +1,7 @@
 'use client';
 
-import { controlBox, cx, focusRing } from '../ui';
+import { Button, controlBox, cx, focusRing } from '../ui';
+import { StatusPill } from '../widgets/status-pill';
 import { describedBy, FieldShell, widthClass, type FieldProps } from './field-shell';
 
 export interface Choice {
@@ -83,6 +84,8 @@ export function YesNo(p: YesNoProps) {
           <input id={p.id} type="checkbox" data-control="yes_no" className={mark} checked={p.value} disabled={Boolean(p.offReason)} aria-invalid={p.error ? true : undefined} aria-describedby={describedBy(p)} onChange={(e) => p.onChange(e.target.checked)} />
           <span>{p.label}{p.required ? <span aria-hidden="true"> *</span> : null}</span>
         </label>
+        {p.proposed ? <StatusPill look="proposed">Proposed</StatusPill> : null}
+        {p.proposed && p.onAccept ? <Button onClick={p.onAccept}>Accept</Button> : null}
         {p.error ? <p id={`${p.id}-error`} role="alert" className="font-sans text-sm font-semibold text-problem">{p.error}</p> : null}
         {p.offReason ? <p id={`${p.id}-reason`} className="font-sans text-sm text-muted">{p.offReason}</p> : null}
       </div>

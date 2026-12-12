@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChoiceRadio, dateProblem, DatePicker, isAnswered, isJudged, JudgementControl, numberProblem, NumberBox, ReadinessCard, ScreenRenderer, SearchablePickList, tabMarks, TextBox, type ScreenDefinition, type ScreenRendererProps, type TemplateField } from '../src';
-import { blur, click, focus, key, markup, mount, settle, type } from './helpers';
+import { blur, click, fire, focus, key, markup, mount, settle, type } from './helpers';
 
 /** The defects the checker (Codex) found in checkpoint 5, one block each, numbered as in the coordinator's list. */
 
@@ -140,8 +140,8 @@ describe('6. the searchable pick list works by touch, keyboard and assistive tec
     const s = mount(<><SearchablePickList id="s" label="Place" choices={few(12)} value={[]} onChange={nothing} /><button type="button" id="elsewhere">Elsewhere</button></>);
     focus(s.one('input'));
     expect(s.all('[role="listbox"]')).toHaveLength(1);
-    s.one('#elsewhere').focus();
-    s.one('input').dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: s.one('#elsewhere') }));
+    focus(s.one('#elsewhere'));
+    fire(s.one('input'), new FocusEvent('focusout', { bubbles: true, relatedTarget: s.one('#elsewhere') }));
     return settle().then(() => expect(s.all('[role="listbox"]')).toEqual([]));
   });
   it('a chip\'s Remove is a full-size touch target on a phone', () => {
@@ -214,7 +214,7 @@ describe('11. a link in the error list reaches its field, on another tab and ins
   it('the link does not jump the page by its address; it is followed by the screen', () => {
     const s = mount(<ScreenRenderer {...props({ errors: { title: 'Give a title.' } })} />);
     const e = new MouseEvent('click', { bubbles: true, cancelable: true });
-    s.one('[data-error-list] a').dispatchEvent(e);
+    fire(s.one('[data-error-list] a'), e);
     expect(e.defaultPrevented).toBe(true);
   });
 });

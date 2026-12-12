@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Chart, colourIndex, FloatingHelp, helpClearance, SeriesColourKey, SidePanel, TextBox, type ChartSpec } from '../src';
-import { click, focus, key, mount, settle } from './helpers';
+import { click, fire, focus, key, mount, settle } from './helpers';
 
 /** The defects the checker (Codex) found in checkpoint 5, continued. */
 
@@ -119,7 +119,7 @@ describe('12. the floating help never sits on the Save bar or the field being ty
     s.one('[data-place="bottom"]').getBoundingClientRect = () => ({ top: 650, bottom: 740, left: 0, right: 360, width: 360, height: 90, x: 0, y: 650, toJSON: () => ({}) });
     s.one('[data-place="bottom"]').setAttribute('style', 'position: fixed');
     s.one('#t').getBoundingClientRect = () => ({ top: 20, bottom: 700, left: 16, right: 344, width: 328, height: 680, x: 16, y: 20, toJSON: () => ({}) });
-    window.dispatchEvent(new Event('resize'));
+    fire(window, new Event('resize'));
     await settle();
     expect(s.one<HTMLElement>('[data-help-fab]').style.bottom).toBe('98px');
     focus(s.one('#t'));

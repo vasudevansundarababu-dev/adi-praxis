@@ -56,3 +56,6 @@ export const before = (first: Element, second: Element) => Boolean(first.compare
 
 /** Lets promises and timers settle. */
 export const settle = async (ms = 0) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); };
+
+/** Sends any event the way a person's action would, so React sees the change. */
+export const fire = (el: EventTarget, event: Event) => act(() => { el.dispatchEvent(event); });

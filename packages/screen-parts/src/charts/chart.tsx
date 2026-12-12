@@ -214,19 +214,36 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
   const theTable = 'list' in t ? (
     <ul data-chart-list className="m-0 flex list-disc flex-col gap-1 pl-5 font-sans text-sm text-ink">{t.list.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}</ul>
   ) : (
-    <div className="w-full overflow-x-auto rounded-lg border border-line">
+    <>
+    {/* On a phone, and when printed narrow, each row is a card of label and value: nothing scrolls sideways. */}
+    <ul data-phone-form="chart-cards" className="m-0 flex list-none flex-col gap-2 p-0 sm:hidden">
+      {t.rows.map((r, ri) => (
+        <li key={`${ri}-${r[0]}`} data-chart-card className="rounded-lg border border-line bg-panel p-3 font-sans text-sm text-ink">
+          <dl className="m-0 flex flex-col gap-1">
+            {r.map((c, i) => (
+              <div key={i} className="flex items-start justify-between gap-3">
+                <dt className={smallLabel}>{t.head[i] || 'Name'}</dt>
+                <dd className={cx('m-0 min-w-0 break-words text-right', i === 0 ? 'font-semibold' : 'font-mono tabular-nums')}>{c}</dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+      ))}
+    </ul>
+    <div data-desktop-form="chart-table" className="hidden w-full overflow-x-auto rounded-lg border border-line sm:block">
       <table data-chart-table className="w-full border-collapse font-sans text-sm text-ink">
         <caption className="sr-only">{spec.title}: the figures</caption>
         <thead><tr>{t.head.map((h, i) => <th key={`${h}-${i}`} scope="col" className={cx('border-b border-line px-3 py-2', smallLabel, i === 0 ? 'text-left' : 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>
           {t.rows.map((r) => (
-            <tr key={r.join('|')} className="border-b border-line last:border-b-0">
+            <tr key={`${r.join('|')}-${r.length}`} className="border-b border-line last:border-b-0">
               {r.map((c, i) => i === 0 ? <th key={i} scope="row" className="px-3 py-2 text-left font-semibold">{c}</th> : <td key={i} className="px-3 py-2 text-right font-mono tabular-nums">{c}</td>)}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+    </>
   );
   return (
     <figure data-widget="chart" data-kind={spec.kind} className={cx(panel, 'm-0 flex w-full min-w-0 flex-col gap-3 p-4')}>
@@ -251,7 +268,7 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
         {spec.kind === 'heat_map' ? <HeatMap data={spec.data} /> : null}
         {Drawn ? <ColourOfPlaceProvider value={(place) => (place < names.length ? colour(names[place]!, place) : place)}><Drawn data={spec.data as never} /></ColourOfPlaceProvider> : null}
       </div>
-      <p data-chart-readout role="status" aria-live="polite" className="font-sans text-sm text-ink">{readout ?? 'Tap a mark, or move to it with the Tab key, to read its value here. Every value is also in the table.'}</p>
+      <p data-chart-readout role="status" aria-live="polite" className="font-sans text-sm text-ink">{readout ?? `Tap a mark, or move to it with the Tab key, to read its value here. Every value is also in the ${'list' in t ? 'list' : 'table'}.`}</p>
       {caption ? <p className="font-sans text-sm text-muted">{caption}</p> : null}
       {table === 'below' ? theTable : (
         <details data-chart-table-one-click>

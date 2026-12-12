@@ -60,7 +60,7 @@ function Stacked({ data, centre = false }: { data: SeriesData; centre?: boolean 
   const { fill: fillOf, stroke: strokeOf } = useSeries();
   const layers = stackLayers(data, centre);
   const flat = layers.flat(2);
-  const s = centre ? { from: Math.min(...flat), to: Math.max(...flat) } : span(flat, data.from, data.to);
+  const s = centre ? { from: Math.min(...flat), to: Math.max(...flat) === Math.min(...flat) ? Math.min(...flat) + 1 : Math.max(...flat) } : span(flat, data.from, data.to);
   const f = frame(data.rows.length, s);
   return (
     <Svg h={f.h}>

@@ -32,7 +32,26 @@ function checkLinks(d: LinksData, want: { maxNodes: number; values: boolean; noL
   return null;
 }
 const nameOf = (d: LinksData, id: string) => d.nodes.find((n) => n.id === id)?.name ?? id;
-const linksTable = (d: LinksData): TableData => ({ head: ['From', 'To', ...(d.links.some((l) => l.value !== undefined) ? ['Value'] : [])], rows: d.links.map((l) => [nameOf(d, l.from), nameOf(d, l.to), ...(d.links.some((x) => x.value !== undefined) ? [show(l.value, d.unit)] : [])]) });
+/** One row for each link; then one for each thing no link touches, so nothing drawn is missing from the table. */
+const linksTable = (d: LinksData): TableData => {
+  const valued = d.links.some((l) => l.value !== undefined);
+  const linked = new Set(d.links.flatMap((l) => [l.from, l.to]));
+  return {
+    head: ['From', 'To', ...(valued ? ['Value'] : [])],
+    rows: [
+      ...d.links.map((l) => [nameOf(d, l.from), nameOf(d, l.to), ...(valued ? [show(l.value, d.unit)] : [])]),
+      ...d.nodes.filter((n) => !linked.has(n.id)).map((n) => [n.name, 'No link', ...(valued ? [''] : [])]),
+    ],
+  };
+};
+/** A network: one row for each thing, with its group and what it is linked to. */
+const networkTable = (d: LinksData): TableData => ({
+  head: ['', ...(groupsOf(d).length ? ['Group'] : []), 'Linked to'],
+  rows: d.nodes.map((n) => {
+    const others = d.links.flatMap((l) => (l.from === n.id ? [l.to] : l.to === n.id ? [l.from] : [])).map((id) => nameOf(d, id));
+    return [n.name, ...(groupsOf(d).length ? [n.group ?? ''] : []), others.length ? others.join(', ') : 'No link'];
+  }),
+});
 const groupsOf = (d: LinksData) => [...new Set(d.nodes.map((n) => n.group ?? ''))].filter(Boolean);
 
 type FlowNode = SankeyNode<{ id: string; name: string }, { value: number }>;
@@ -125,7 +144,7 @@ function Arcs({ data }: { data: LinksData }) {
   const [x0, x1, base] = [56, W - 56, 250];
   const n = data.nodes.length;
   const x = new Map(data.nodes.map((node, i) => [node.id, x0 + ((x1 - x0) * i) / (n - 1)]));
-  const top = Math.max(...data.links.map((l) => l.value ?? 1));
+  const top = Math.max(...data.links.map((l) => l.value ?? 1)) || 1;
   return (
     <Svg h={310}>
       {data.links.map((l, i) => { const [a, b] = [x.get(l.from)!, x.get(l.to)!]; const rad = Math.abs(b - a) / 2; return <path key={i} d={`M${Math.min(a, b)},${base} A${rad},${Math.min(rad, base - 14)} 0 0 1 ${Math.max(a, b)},${base}`} strokeWidth={1 + (5 * (l.value ?? 1)) / top} className={`fill-none ${strokeOf(0)} opacity-60`} tabIndex={0} data-value={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`} aria-label={`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`}><title>{`${nameOf(data, l.from)} to ${nameOf(data, l.to)}${l.value !== undefined ? ` · ${show(l.value, data.unit)}` : ''}`}</title></path>; })}
@@ -219,7 +238,8 @@ function FlowChart({ data }: { data: FlowChartData }) {
         const { x, y } = place.get(s.id)!;
         const shape = s.shape ?? 'step';
         return (
-          <g key={s.id}>
+          <g key={s.id} tabIndex={0} data-value={`${s.label} · ${{ start: 'Start', step: 'Step', decision: 'Decision', end: 'End' }[shape]}`} aria-label={`${s.label} · ${{ start: 'Start', step: 'Step', decision: 'Decision', end: 'End' }[shape]}`}>
+            <title>{`${s.label} · ${{ start: 'Start', step: 'Step', decision: 'Decision', end: 'End' }[shape]}`}</title>
             {shape === 'decision'
               ? <path d={`M${x},${y - bh / 2 - 6} L${x + bw / 2 + 8},${y} L${x},${y + bh / 2 + 6} L${x - bw / 2 - 8},${y} Z`} className="fill-panel stroke-ink" />
               : <rect x={x - bw / 2} y={y - bh / 2} width={bw} height={bh} rx={shape === 'step' ? 4 : 20} className={shape === 'step' ? 'fill-panel stroke-ink' : 'fill-ink stroke-ink'} />}
@@ -318,7 +338,7 @@ export const LINKS = {
   chord: { id: 'chord', name: 'Chord Diagram', needs: 'Two to eight things, and links between them, each with how much flows from one to the other. The width of a band at each end carries its value.', check: (d) => checkLinks(d, { maxNodes: 8, values: true }), table: linksTable, legend: (d) => d.nodes.map((n) => n.name), Draw: Chord } satisfies KindDef<LinksData>,
   non_ribbon_chord: { id: 'non_ribbon_chord', name: 'Non-ribbon Chord Diagram', needs: 'Up to twenty things round a circle, and which of them are linked. It shows that a link exists, not how big it is.', check: (d) => checkLinks(d, { maxNodes: 20, values: false }), table: linksTable, Draw: Ring } satisfies KindDef<LinksData>,
   arc: { id: 'arc', name: 'Arc Diagram', needs: 'Up to twenty things along a line, in the order given, and the links between them. A link may carry a value, shown by its thickness.', check: (d) => checkLinks(d, { maxNodes: 20, values: false }), table: linksTable, Draw: Arcs } satisfies KindDef<LinksData>,
-  network: { id: 'network', name: 'Network Diagram', needs: 'Up to forty things and which of them are linked. Each thing may have a group (up to eight groups), shown by its colour.', check: (d) => checkLinks(d, { maxNodes: 40, values: false }) ?? (groupsOf(d).length > 8 ? `A network shows at most 8 groups, one for each series colour; it was given ${groupsOf(d).length}.` : null), table: linksTable, legend: (d) => (groupsOf(d).length > 1 ? groupsOf(d) : []), Draw: Network } satisfies KindDef<LinksData>,
+  network: { id: 'network', name: 'Network Diagram', needs: 'Up to forty things and which of them are linked. Each thing may have a group (up to eight groups), shown by its colour.', check: (d) => checkLinks(d, { maxNodes: 40, values: false }) ?? (groupsOf(d).length > 8 ? `A network shows at most 8 groups, one for each series colour; it was given ${groupsOf(d).length}.` : null), table: networkTable, legend: (d) => (groupsOf(d).length > 1 ? groupsOf(d) : []), Draw: Network } satisfies KindDef<LinksData>,
   tree: { id: 'tree', name: 'Tree Diagram', needs: 'One thing at the top with a name, and its parts under it, up to five levels down and sixty at the lowest level.', check: (d) => checkTree(d, { values: false, maxDepth: 5, maxLeaves: 60, maxBranches: 20 }), table: (d) => ({ head: ['Part', 'Under'], rows: everyNode(d).map((n) => [n.node.name, n.path.slice(0, -1).join(' › ') || '(the top)']) }), Draw: TreeDiagram } satisfies KindDef<TreeData>,
   flow_chart: {
     id: 'flow_chart', name: 'Flow Chart', needs: 'Up to twenty steps, the first being where it starts, each with an id and a few words; and the arrows between them. An arrow out of a decision says when it is taken.',
@@ -332,7 +352,14 @@ export const LINKS = {
       for (const s of d.steps.filter((x) => x.shape === 'decision')) { const out = d.arrows.filter((a) => a.from === s.id); if (out.length < 2 || out.some((a) => !isText(a.when))) return `The decision "${s.label}" needs at least two arrows out, each saying when it is taken.`; }
       return null;
     },
-    table: (d) => ({ head: ['From', 'To', 'When'], rows: d.arrows.map((a) => [d.steps.find((s) => s.id === a.from)!.label, d.steps.find((s) => s.id === a.to)!.label, a.when ?? 'always']) }), Draw: FlowChart,
+    table: (d) => ({
+      head: ['Step', 'Shape', 'Leads to'],
+      rows: d.steps.map((st) => {
+        const out = d.arrows.filter((a) => a.from === st.id).map((a) => `${d.steps.find((x) => x.id === a.to)!.label}${a.when ? ` (${a.when})` : ''}`);
+        return [st.label, { start: 'Start', step: 'Step', decision: 'Decision', end: 'End' }[st.shape ?? 'step'], out.length ? out.join('; ') : 'Nothing'];
+      }),
+    }),
+    Draw: FlowChart,
   } satisfies KindDef<FlowChartData>,
   venn: {
     id: 'venn', name: 'Venn Diagram', needs: 'Two or three named sets, how big each is, and how much each pair shares (and, for three, how much all three share). The circles are not drawn to scale; the figures give the sizes.',
@@ -345,6 +372,7 @@ export const LINKS = {
       for (const want of [...pairs, ...(names.length === 3 ? [names] : [])]) {
         const found = sharedBy(d, want);
         if (!found || !isNum(found.size) || found.size < 0) return `How much ${want.join(' and ')} share is missing.`;
+        if (want.length === 3) { const most = Math.min(...pairs.map((pr) => sharedBy(d, pr)?.size ?? 0)); if (found.size > most) return `All three are said to share ${found.size}, which is more than ${most}, the least that any two of them share.`; }
         if (found.size > Math.min(...want.map((n) => d.sets.find((s) => s.name === n)!.size))) return `${want.join(' and ')} are said to share ${found.size}, which is more than the smaller of them holds.`;
       }
       return null;
@@ -363,7 +391,7 @@ export const LINKS = {
     },
     table: (d) => ({ head: ['Word', 'Weight'], rows: [...d.words].sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text)).map((w) => [w.text, show(w.weight)]) }), Draw: WordCloud,
   } satisfies KindDef<WordsData>,
-  brainstorm: { id: 'brainstorm', name: 'Brainstorm', needs: 'One idea in the middle with a name, and up to eight ideas round it, each of which may have ideas of its own (three levels at most, forty at the lowest level).', check: (d) => checkTree(d, { values: false, maxDepth: 3, maxLeaves: 40 }), table: treeList, Draw: Brainstorm } satisfies KindDef<TreeData>,
+  brainstorm: { id: 'brainstorm', name: 'Brainstorm', needs: 'One idea in the middle with a name, and up to eight ideas round it, each of which may have ideas of its own (three levels at most, forty at the lowest level).', check: (d) => checkTree(d, { values: false, maxDepth: 3, maxLeaves: 40 }), table: treeList, legend: (d) => ((d.children ?? []).length > 1 ? d.children!.map((c) => c.name) : []), Draw: Brainstorm } satisfies KindDef<TreeData>,
   illustration: {
     id: 'illustration', name: 'Illustration Diagram', needs: 'A picture (its address, its width and height, and a sentence describing it for someone who cannot see it), and one to twelve notes, each with a label, its text, and where on the picture it points (how far across and how far down, as a share from 0 to 1).',
     check: (d) => {

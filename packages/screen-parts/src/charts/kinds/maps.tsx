@@ -80,7 +80,16 @@ function Routes({ data, flows }: { data: RoutesData; flows: boolean }) {
     </World>
   );
 }
-const routesTable = (d: RoutesData, flows: boolean): TableData => ({ head: ['From', 'To', ...(flows ? ['Value'] : [])], rows: d.links.map((l) => [d.places.find((p) => p.id === l.from)!.name, d.places.find((p) => p.id === l.to)!.name, ...(flows ? [show(l.value, d.unit)] : [])]) });
+/** One row for each place: where it is and what it is linked to (with how much, on a flow map). A place with no link is still listed. */
+const routesTable = (d: RoutesData, flows: boolean): TableData => ({
+  head: ['Place', 'Where', flows ? 'Sends to' : 'Linked to', ...(flows ? ['Receives from'] : [])],
+  rows: d.places.map((p) => {
+    const name = (id: string) => d.places.find((x) => x.id === id)!.name;
+    const out = d.links.filter((l) => l.from === p.id).map((l) => (flows ? `${name(l.to)} (${show(l.value, d.unit)})` : name(l.to)));
+    const back = d.links.filter((l) => l.to === p.id).map((l) => (flows ? `${name(l.from)} (${show(l.value, d.unit)})` : name(l.from)));
+    return flows ? [p.name, where(p.lon, p.lat), out.join('; ') || 'Nothing', back.join('; ') || 'Nothing'] : [p.name, where(p.lon, p.lat), [...out, ...back].join('; ') || 'No link'];
+  }),
+});
 
 function checkPoints(d: PlacesData, sized: boolean, most: number): string | null {
   if (!d || !isList(d.points) || d.points.length === 0) return `This map needs a list of places, each with its longitude and latitude${sized ? ', a name and a value' : ''}.`;

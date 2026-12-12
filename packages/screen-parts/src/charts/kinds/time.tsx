@@ -305,7 +305,7 @@ export const TIME = {
     legend: (d) => d.items.map((it) => it.name), Draw: Parallel,
   } satisfies KindDef<ParallelData>,
   spiral: { id: 'spiral', name: 'Spiral Plot', needs: 'One series of amounts in time order that are not below zero, and how many of them make one turn (12 for months in a year). At least one full turn. The area of each dot carries its value.', check: (d) => checkSeries(d, { exactly: 1, notNegative: true }) ?? (!Number.isInteger(d.perTurn) || d.perTurn < 3 ? 'A spiral needs to know how many values make one turn: a whole number of 3 or more.' : d.rows.length < d.perTurn ? `A spiral needs at least one full turn: ${d.perTurn} values. It was given ${d.rows.length}.` : d.rows.length > d.perTurn * 6 ? 'A spiral shows at most six turns.' : null), table: seriesTable, Draw: Spiral } satisfies KindDef<SpiralData>,
-  stream: { id: 'stream', name: 'Stream Graph', needs: 'At least three rows in time order, and two to eight series of amounts that are not below zero. The thickness of each band carries its value; there is no scale up the side.', check: (d) => checkSeries(d, { min: 2, minRows: 3, notNegative: true }), table: seriesTable, legend: seriesLegend, Draw: ({ data }) => <Stacked data={data} centre /> } satisfies KindDef<SeriesData>,
+  stream: { id: 'stream', name: 'Stream Graph', needs: 'At least three rows in time order, and two to eight series of amounts that are not below zero. The thickness of each band carries its value; there is no scale up the side.', check: (d) => checkSeries(d, { min: 2, minRows: 3, notNegative: true }) ?? (d.series.every((x) => x.values.every((v) => v === 0)) ? 'Every amount is zero, so there is nothing to draw: a stream shows how amounts change.' : null), table: seriesTable, legend: seriesLegend, Draw: ({ data }) => <Stacked data={data} centre /> } satisfies KindDef<SeriesData>,
   calendar: {
     id: 'calendar', name: 'Calendar', scale: true, needs: 'A value that is not below zero for each of a run of days, each day given once as a date, covering at most a year.',
     check: (d) => {
@@ -347,6 +347,7 @@ export const TIME = {
       const rows = new Set(d.entries.map((e) => e.row)).size;
       return rows > 8 ? `A timetable shows at most 8 rows; it was given ${rows}.` : null;
     },
+    legend: (d) => { const rows = [...new Set(d.entries.map((e) => e.row))]; return rows.length > 1 ? rows : []; },
     table: (d) => ({ head: ['Row', 'What', 'From', 'To'], rows: d.entries.map((e) => [e.row, e.what, formatTime(e.from, d.zone), formatTime(e.to, d.zone)]) }), Draw: Timetable,
   } satisfies KindDef<TimetableData>,
   candlestick: { id: 'candlestick', name: 'Candlestick Chart', needs: 'Up to sixty periods in order, each with a label and its opening, highest, lowest and closing values.', check: checkPrices, table: priceTable, legend: priceLegend, Draw: ({ data }) => <Prices data={data} candles /> } satisfies KindDef<PriceData>,

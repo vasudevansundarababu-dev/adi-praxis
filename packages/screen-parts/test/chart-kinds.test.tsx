@@ -98,8 +98,6 @@ describe('REQ-C14 every new kind: one string in each title, its values reachable
   it.each(ids)('%s: every mark that carries a value can be reached by the Tab key and read in words when tapped or focused', (id) => {
     const s = mount(<Chart spec={spec(id)} />);
     const marks = s.all('[data-value]');
-    const titled = s.all('svg title').length;
-    if (titled === 0) { expect(marks).toEqual([]); return; }
     expect(marks.length).toBeGreaterThan(0);
     for (const m of marks) { expect(m.getAttribute('tabindex')).toBe('0'); expect(m.getAttribute('aria-label') ?? m.getAttribute('data-value')).toBe(m.getAttribute('data-value')); }
     click(marks[0]!);

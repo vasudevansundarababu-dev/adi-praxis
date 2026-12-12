@@ -1,7 +1,7 @@
 /**
  * THE ONE FILE that knows the shared contracts of task C1 (adi-BenchmarkUtil, `contracts/schemas/shared/`):
  * `screen-definition.v1`, `project-wording.v1` and the `field` and `setup_need` of `template.v4`. Aligned to commit
- * 4a68023 of branch automation/c1-shared-contracts (draft pull request adi-BenchmarkUtil#79). It checks what the JSON Schema alone cannot, turns each record into the
+ * 4a68023 of branch automation/c1-shared-contracts, the same contract merged into Studio's build branch at a85bee2. It checks what the JSON Schema alone cannot, turns each record into the
  * renderer's own shape, and refuses, with the reason, anything that does not fit.
  */
 import { Refused } from '../controls/control-for';
@@ -64,6 +64,11 @@ const onlyKnown = (what: string, record: object, allowed: string[], no: (why: st
 export function fromC1Definition(d: C1ScreenDefinition): ScreenDefinition {
   if (!d || d.schema_version !== 'adi.utility.screen-definition.v1') refuse('it is not a screen definition of version 1.');
   onlyKnown('it', d, ['schema_version', 'template', 'screen', 'version', 'default', 'approved', 'tabs', 'fields'], refuse);
+  if (d.template && typeof d.template === 'object') onlyKnown('its template reference', d.template, ['key', 'version'], refuse);
+  if (d.approved && typeof d.approved === 'object') {
+    onlyKnown('its approval', d.approved, ['by', 'at'], refuse);
+    if (d.approved.by && typeof d.approved.by === 'object') onlyKnown('the person who approved it', d.approved.by, ['name', 'email'], refuse);
+  }
   for (const t of Array.isArray(d.tabs) ? d.tabs : []) onlyKnown(`the tab "${t?.id}"`, t ?? {}, ['id', 'label', 'what_to_do', 'group'], refuse);
   for (const f of Array.isArray(d.fields) ? d.fields : []) onlyKnown(`the field "${f?.field}"`, f ?? {}, ['field', 'tab', 'order', 'label', 'help', 'examples'], refuse);
   if (!d.template || !text(d.template.key) || !whole(d.template.version)) refuse('it does not say which template key and version it fits.');
@@ -111,15 +116,23 @@ export function fromC1Wording(w: C1ProjectWording, d: C1ScreenDefinition): Proje
   const no = (why: string): never => { throw new Refused(`The project wording is refused: ${why}`); };
   if (!w || w.schema_version !== 'adi.utility.project-wording.v1') no('it is not a project wording of version 1.');
   onlyKnown('it', w, ['schema_version', 'project', 'definition', 'fields'], no);
+  if (w.project && typeof w.project === 'object') onlyKnown('its project', w.project, ['id'], no);
+  if (w.definition && typeof w.definition === 'object') {
+    onlyKnown('the definition it names', w.definition, ['template', 'screen', 'version'], no);
+    if (w.definition.template && typeof w.definition.template === 'object') onlyKnown('the template reference of the definition it names', w.definition.template, ['key', 'version'], no);
+  }
   for (const f of Array.isArray(w.fields) ? w.fields : []) onlyKnown(`the entry for "${f?.field}"`, f ?? {}, ['field', 'label', 'help', 'help_steps', 'examples', 'placeholder'], no);
   if (!w.project || !text(w.project.id)) no('it does not name its project.');
   const at = w.definition;
   if (!at || at.template?.key !== d.template.key || at.template?.version !== d.template.version || at.screen !== d.screen || at.version !== d.version) no(`it was written for ${at?.template?.key ?? '?'} version ${at?.template?.version ?? '?'}, screen ${at?.screen ?? '?'}, definition version ${at?.version ?? '?'}, not for the definition being drawn.`);
   const placed = new Set(d.fields.map((f) => f.field));
+  /** A field may be called anything the contract allows, even a name every ordinary object already has (constructor): membership is kept in a set, and the renderer reads the wording by own property only. A contract id cannot start with "_", so "__proto__" never arises. */
   const out: ProjectWording = {};
+  const worded = new Set<string>();
   for (const f of w.fields ?? []) {
     if (!placed.has(f.field)) no(`it names "${f.field}", which the definition does not have.`);
-    if (out[f.field]) no(`it gives wording for "${f.field}" twice.`);
+    if (worded.has(f.field)) no(`it gives wording for "${f.field}" twice.`);
+    worded.add(f.field);
     const words = { label: f.label, help: f.help, helpSteps: f.help_steps, examples: f.examples, placeholder: f.placeholder };
     if (Object.values(words).every((v) => v === undefined)) no(`the entry for "${f.field}" changes nothing.`);
     out[f.field] = words;

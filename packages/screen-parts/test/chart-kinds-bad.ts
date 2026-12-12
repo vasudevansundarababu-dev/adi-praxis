@@ -28,4 +28,11 @@ export const BAD: Record<KindId, Array<{ data: unknown; why: RegExp }>> = {
   treemap: [{ data: { name: 'All', children: [{ name: 'A' }] }, why: /needs a value above zero/ }, { data: { name: 'All' }, why: /has no parts/ }, { data: { name: 'All', children: Array.from({ length: 9 }, (_, i) => ({ name: `B${i}`, value: 1 })) }, why: /at most 8, one for each series colour/ }],
   sunburst: [{ data: { name: 'All', children: [{ name: 'A', children: [{ name: 'B', children: [{ name: 'C', children: [{ name: 'D', children: [{ name: 'E', value: 1 }] }] }] }] }] }, why: /at most 4 levels/ }],
   circle_packing: [{ data: { name: 'All', children: [{ value: 3 }] }, why: /has no name/ }],
+  histogram: [{ data: { groups: [{ name: 'A', values: [1, 2, 3] }] }, why: /has 3 values. This chart needs at least 5/ }, { data: { groups: [{ name: 'A', values: [1, 2, 3, 4, 5] }, { name: 'B', values: [1, 2, 3, 4, 5] }] }, why: /exactly 1 group of values; it was given 2/ }, { data: { groups: [{ name: 'A', values: [1, 2, 3, 4, 5] }], bins: 40 }, why: /whole number from 3 to 20/ }],
+  box_whisker: [{ data: { groups: [{ name: 'A', values: [1, 2, 'x', 4, 5] }] }, why: /not a number/ }, { data: { groups: Array.from({ length: 9 }, (_, i) => ({ name: `G${i}`, values: [1, 2, 3, 4, 5] })) }, why: /at most 8 groups/ }],
+  violin: [{ data: { groups: [{ name: 'A', values: [1, 2] }] }, why: /at least 5 to show a spread/ }],
+  density: [{ data: { groups: [{ values: [1, 2, 3, 4, 5] }] }, why: /Every group needs a name/ }],
+  stem_and_leaf: [{ data: { groups: [{ name: 'A', values: [12, 13.5] }] }, why: /not a whole number of zero or more/ }, { data: { groups: [{ name: 'A', values: [3, 900] }] }, why: /more than 30 tens apart/ }],
+  tally: [{ data: { counts: [{ name: 'A', count: 2.5 }] }, why: /must be a whole number of zero or more/ }, { data: { counts: [{ name: 'A', count: 80 }] }, why: /counts up to 50; use a bar chart/ }],
+  bubble: [{ data: { points: [{ name: 'A', x: 1, y: 2, size: 0 }], xLabel: 'X', yLabel: 'Y', sizeLabel: 'S' }, why: /must be above zero to have an area/ }, { data: { points: [{ name: 'A', x: 1, y: 2, size: 3 }] }, why: /Each of the three measures needs a name/ }],
 };

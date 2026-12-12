@@ -14,6 +14,10 @@ const TREE = { name: 'All items', children: [
   { name: 'Group four', value: 14 },
 ] };
 
+/** Made-up measurements with a fixed pattern, so the page is the same every time. */
+const spread = (n: number, middle: number, width: number, seed: number) => Array.from({ length: n }, (_, i) => Math.round(middle + width * Math.sin(i * 12.9898 + seed) * Math.cos(i * 4.1414 + seed * 2)));
+const SPREADS = [{ name: 'Example A', values: spread(40, 30, 14, 1) }, { name: 'Example B', values: spread(40, 42, 9, 2) }, { name: 'Example C', values: spread(40, 36, 18, 3) }];
+
 export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }> } = {
   column: { kind: 'column', title: 'Items handled, by group', data: { rows: GROUPS, series: [{ name: 'Items', values: [42, 58, 35, 71, 49] }] } },
   multi_set_bar: { kind: 'multi_set_bar', title: 'Items handled, by group and example', data: { rows: GROUPS.slice(0, 4), series: three(4) } },
@@ -36,4 +40,11 @@ export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }>
   treemap: { kind: 'treemap', title: 'Items by group and kind', data: TREE },
   sunburst: { kind: 'sunburst', title: 'Items by group and kind, in rings', data: TREE },
   circle_packing: { kind: 'circle_packing', title: 'Items by group and kind, as circles', data: TREE },
+  histogram: { kind: 'histogram', title: 'How long 60 items took', data: { groups: [{ name: 'Minutes', values: spread(60, 30, 16, 5) }], unit: ' min', bins: 8 } },
+  box_whisker: { kind: 'box_whisker', title: 'Time for each item, by example', data: { groups: SPREADS, unit: ' min' } },
+  violin: { kind: 'violin', title: 'Time for each item, by example, with its shape', data: { groups: SPREADS, unit: ' min' } },
+  density: { kind: 'density', title: 'Where the times lie, by example', data: { groups: SPREADS, unit: ' min' } },
+  stem_and_leaf: { kind: 'stem_and_leaf', title: 'Minutes for each of 30 items', data: { groups: [{ name: 'Minutes', values: spread(30, 34, 18, 7).map((v) => Math.abs(v)) }], unit: ' min' } },
+  tally: { kind: 'tally', title: 'Items counted today, by group', data: { counts: [{ name: 'Group one', count: 13 }, { name: 'Group two', count: 7 }, { name: 'Group three', count: 22 }, { name: 'Group four', count: 0 }] } },
+  bubble: { kind: 'bubble', title: 'Time, share finished and number of items, by group', data: { points: GROUPS.map((name, i) => ({ name, x: [12, 18, 25, 31, 22][i]!, y: [82, 64, 71, 55, 90][i]!, size: [120, 45, 80, 20, 60][i]! })), xLabel: 'Minutes for each item', yLabel: 'Share finished', sizeLabel: 'Items handled', yUnit: '%' } },
 };

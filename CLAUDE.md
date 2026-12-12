@@ -47,7 +47,7 @@ Terraform + GitHub Actions for GCP (M8).
 
 ## Product principles (approved by the owner, 12 Dec 2026)
 
-Read `docs/PRINCIPLES.md` before any design or code change. It holds 23 principles, each with a
+Read `docs/PRINCIPLES.md` before any design or code change. It holds 24 principles, each with a
 one-line test, and it is the same in the Studio, Authoring and RL Gym repositories.
 
 - Check every design, change request, skill and code change against every principle before it is
@@ -67,3 +67,6 @@ The ones most often at stake in code:
 - Nothing is written for one template, project, task or person: no use-case names or constants.
 - Automation acts as the person, on the same screens; no service or automation account does a
   person's step.
+- Code check-in: until GCP deployment is enabled, no browser checks run on GitHub. Before a push or
+  pull request, read the workflows on the target branch; if a browser job would start, mark the
+  commit to skip checks or stop and ask.

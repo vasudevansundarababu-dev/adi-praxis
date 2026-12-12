@@ -6,6 +6,8 @@ const one = [{ name: 'A', values: [1, 2, 3] }];
 const two = [...one, { name: 'B', values: [3, 2, 1] }];
 const nine = Array.from({ length: 9 }, (_, i) => ({ name: `S${i}`, values: [1, 2, 3] }));
 
+const TURNS_FLAT = [10, 11, 12, 11, 13].map((value, i) => ({ label: `D${i}`, value }));
+
 export const BAD: Record<KindId, Array<{ data: unknown; why: RegExp }>> = {
   column: [{ data: { rows, series: two }, why: /needs exactly 1 series; it was given 2/ }, { data: { rows, series: [{ name: 'A', values: [1, 2] }] }, why: /has 2 values for 3 rows/ }, { data: { rows, series: [{ name: 'A', values: [1, 'x', 3] }] }, why: /not a number/ }],
   multi_set_bar: [{ data: { rows, series: one }, why: /at least 2 series; it was given 1/ }, { data: { rows, series: nine }, why: /at most 8 series/ }],
@@ -35,4 +37,16 @@ export const BAD: Record<KindId, Array<{ data: unknown; why: RegExp }>> = {
   stem_and_leaf: [{ data: { groups: [{ name: 'A', values: [12, 13.5] }] }, why: /not a whole number of zero or more/ }, { data: { groups: [{ name: 'A', values: [3, 900] }] }, why: /more than 30 tens apart/ }],
   tally: [{ data: { counts: [{ name: 'A', count: 2.5 }] }, why: /must be a whole number of zero or more/ }, { data: { counts: [{ name: 'A', count: 80 }] }, why: /counts up to 50; use a bar chart/ }],
   bubble: [{ data: { points: [{ name: 'A', x: 1, y: 2, size: 0 }], xLabel: 'X', yLabel: 'Y', sizeLabel: 'S' }, why: /must be above zero to have an area/ }, { data: { points: [{ name: 'A', x: 1, y: 2, size: 3 }] }, why: /Each of the three measures needs a name/ }],
+  radar: [{ data: { rows: ['One', 'Two'], series: [{ name: 'A', values: [1, 2] }] }, why: /at least 3 rows/ }, { data: { rows, series: [{ name: 'A', values: [1, -2, 3] }] }, why: /below zero/ }],
+  parallel_coordinates: [{ data: { measures: [{ name: 'M1' }], items: [{ name: 'A', values: [1] }, { name: 'B', values: [2] }] }, why: /two to eight measures; it was given 1/ }, { data: { measures: [{ name: 'M1' }, { name: 'M2' }], items: [{ name: 'A', values: [1] }, { name: 'B', values: [2, 3] }] }, why: /"A" needs one number for each of the 2 measures/ }],
+  spiral: [{ data: { rows, series: one }, why: /how many values make one turn/ }, { data: { rows, series: one, perTurn: 12 }, why: /at least one full turn: 12 values. It was given 3/ }],
+  stream: [{ data: { rows, series: one }, why: /at least 2 series/ }],
+  calendar: [{ data: { days: [{ date: '12/12/2026', value: 1 }] }, why: /is not a date/ }, { data: { days: [{ date: '2026-12-12', value: 1 }, { date: '2026-12-12', value: 2 }] }, why: /12 Dec 2026 is given more than once/ }, { data: { days: [{ date: '2025-01-01', value: 1 }, { date: '2026-12-12', value: 2 }] }, why: /more than a year/ }],
+  timeline: [{ data: { events: [{ date: '2026-12-12', what: 'One thing' }] }, why: /at least two things/ }, { data: { events: [{ date: '2026-12-12', what: 'One' }, { date: '2026-02-30', what: 'Two' }] }, why: /is not a date/ }],
+  gantt: [{ data: { tasks: [{ name: 'A', start: '2026-12-12', end: '2026-12-01' }] }, why: /ends \(01 Dec 2026\) before it starts \(12 Dec 2026\)/ }, { data: { tasks: [{ name: 'A', start: '2026-12-12' }] }, why: /needs a start date and an end date/ }],
+  timetable: [{ data: { entries: [{ row: 'R', what: 'W', from: '09:00', to: '10:00' }] }, why: /always shown with its time zone/ }, { data: { zone: 'UTC', entries: [{ row: 'R', what: 'W', from: '10:00', to: '09:00' }] }, why: /ends \(09:00\) at or before it starts \(10:00\)/ }, { data: { zone: 'UTC', entries: [{ row: 'R', what: 'W', from: '9am', to: '10:00' }] }, why: /each like 09:30/ }],
+  candlestick: [{ data: { periods: [{ label: 'P', open: 5, high: 4, low: 1, close: 3 }] }, why: /does not fit together/ }, { data: { periods: [{ label: 'P', open: 5, high: 6, low: 1 }] }, why: /all numbers/ }],
+  ohlc: [{ data: { periods: [{ label: 'P', open: 5, high: 9, low: 6, close: 7 }] }, why: /does not fit together/ }],
+  kagi: [{ data: { points: TURNS_FLAT }, why: /needs the reversal amount/ }, { data: { points: TURNS_FLAT, reversal: 50 }, why: /never move by the reversal amount \(50\)/ }, { data: { points: TURNS_FLAT.slice(0, 2), reversal: 1 }, why: /at least three values/ }],
+  point_and_figure: [{ data: { points: TURNS_FLAT }, why: /needs the size of one box/ }, { data: { points: TURNS_FLAT, box: 0.01 }, why: /more than 60 boxes/ }, { data: { points: TURNS_FLAT, box: 500 }, why: /never move by a whole box/ }],
 };

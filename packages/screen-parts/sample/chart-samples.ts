@@ -18,6 +18,10 @@ const TREE = { name: 'All items', children: [
 const spread = (n: number, middle: number, width: number, seed: number) => Array.from({ length: n }, (_, i) => Math.round(middle + width * Math.sin(i * 12.9898 + seed) * Math.cos(i * 4.1414 + seed * 2)));
 const SPREADS = [{ name: 'Example A', values: spread(40, 30, 14, 1) }, { name: 'Example B', values: spread(40, 42, 9, 2) }, { name: 'Example C', values: spread(40, 36, 18, 3) }];
 
+const day = (n: number) => new Date(Date.UTC(2026, 8, 1) + n * 86_400_000).toISOString().slice(0, 10);
+const PRICES = Array.from({ length: 16 }, (_, i) => { const open = 50 + Math.round(8 * Math.sin(i / 2.1) + i); const close = open + Math.round(5 * Math.cos(i * 1.3)); return { label: `Week ${i + 1}`, open, close, high: Math.max(open, close) + 2 + (i % 3), low: Math.min(open, close) - 1 - (i % 4) }; });
+const TURNS = [50, 52, 55, 53, 57, 61, 58, 54, 50, 52, 49, 46, 50, 55, 59, 64, 62, 66, 61, 57, 60, 65, 70, 68].map((value, i) => ({ label: `Day ${i + 1}`, value }));
+
 export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }> } = {
   column: { kind: 'column', title: 'Items handled, by group', data: { rows: GROUPS, series: [{ name: 'Items', values: [42, 58, 35, 71, 49] }] } },
   multi_set_bar: { kind: 'multi_set_bar', title: 'Items handled, by group and example', data: { rows: GROUPS.slice(0, 4), series: three(4) } },
@@ -47,4 +51,16 @@ export const CHART_SAMPLES: { [K in KindId]: Extract<CatalogueSpec, { kind: K }>
   stem_and_leaf: { kind: 'stem_and_leaf', title: 'Minutes for each of 30 items', data: { groups: [{ name: 'Minutes', values: spread(30, 34, 18, 7).map((v) => Math.abs(v)) }], unit: ' min' } },
   tally: { kind: 'tally', title: 'Items counted today, by group', data: { counts: [{ name: 'Group one', count: 13 }, { name: 'Group two', count: 7 }, { name: 'Group three', count: 22 }, { name: 'Group four', count: 0 }] } },
   bubble: { kind: 'bubble', title: 'Time, share finished and number of items, by group', data: { points: GROUPS.map((name, i) => ({ name, x: [12, 18, 25, 31, 22][i]!, y: [82, 64, 71, 55, 90][i]!, size: [120, 45, 80, 20, 60][i]! })), xLabel: 'Minutes for each item', yLabel: 'Share finished', sizeLabel: 'Items handled', yUnit: '%' } },
+  radar: { kind: 'radar', title: 'Share correct on five parts, by example', data: { rows: ['Part one', 'Part two', 'Part three', 'Part four', 'Part five'], series: [{ name: 'Example A', values: [82, 64, 91, 55, 73] }, { name: 'Example B', values: [70, 78, 66, 81, 60] }], unit: '%', to: 100 } },
+  parallel_coordinates: { kind: 'parallel_coordinates', title: 'Four measures for each example', data: { measures: [{ name: 'Share finished', unit: '%' }, { name: 'Minutes for each', unit: ' min' }, { name: 'Steps for each' }, { name: 'Items handled' }], items: [{ name: 'Example A', values: [82, 12, 9, 120] }, { name: 'Example B', values: [64, 18, 14, 45] }, { name: 'Example C', values: [91, 25, 7, 80] }] } },
+  spiral: { kind: 'spiral', title: 'Items handled each month over three years', data: { rows: Array.from({ length: 36 }, (_, i) => `${MONTHS[i % 12]} Y${Math.floor(i / 12) + 1}`), series: [{ name: 'Items', values: Array.from({ length: 36 }, (_, i) => Math.round(30 + 18 * Math.sin((i % 12) / 1.9) + i * 0.6)) }], perTurn: 12 } },
+  stream: { kind: 'stream', title: 'Items handled each month, by example, as a stream', data: { rows: MONTHS, series: three(12) } },
+  calendar: { kind: 'calendar', title: 'Items handled each day for thirteen weeks', data: { days: Array.from({ length: 91 }, (_, i) => ({ date: day(i), value: i % 7 > 4 ? 0 : Math.round(12 + 9 * Math.sin(i / 3.3) + (i % 5)) })) } },
+  timeline: { kind: 'timeline', title: 'What happened to one item', data: { events: [{ date: day(0), what: 'Item received' }, { date: day(2), what: 'First check done' }, { date: day(9), what: 'Sent for a second opinion' }, { date: day(15), what: 'Second opinion returned' }, { date: day(16), what: 'Closed' }] } },
+  gantt: { kind: 'gantt', title: 'The plan for one piece of work', data: { tasks: [{ name: 'Gather what is needed', start: day(0), end: day(6), group: 'Prepare' }, { name: 'Agree the approach', start: day(4), end: day(10), group: 'Prepare' }, { name: 'Do the first half', start: day(11), end: day(24), group: 'Do' }, { name: 'Do the second half', start: day(22), end: day(38), group: 'Do' }, { name: 'Check the result', start: day(36), end: day(44), group: 'Check' }, { name: 'Hand over', start: day(45), end: day(47), group: 'Check' }] } },
+  timetable: { kind: 'timetable', title: 'One day in three rooms', data: { zone: 'Asia/Kolkata', entries: [{ row: 'Room one', what: 'Briefing', from: '09:00', to: '10:00' }, { row: 'Room one', what: 'Review', from: '11:00', to: '13:00' }, { row: 'Room two', what: 'Workshop', from: '09:30', to: '12:30' }, { row: 'Room two', what: 'Wrap-up', from: '15:00', to: '16:00' }, { row: 'Room three', what: 'Training', from: '13:00', to: '17:00' }] } },
+  candlestick: { kind: 'candlestick', title: 'A made-up index, week by week', data: { periods: PRICES } },
+  ohlc: { kind: 'ohlc', title: 'A made-up index, week by week, as open, high, low and close', data: { periods: PRICES } },
+  kagi: { kind: 'kagi', title: 'A made-up index, by its turns of 4 or more', data: { points: TURNS, reversal: 4 } },
+  point_and_figure: { kind: 'point_and_figure', title: 'A made-up index, in boxes of 2', data: { points: TURNS, box: 2 } },
 };

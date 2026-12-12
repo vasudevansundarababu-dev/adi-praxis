@@ -27,6 +27,8 @@ export * from './charts/chart-data';
 export * from './charts/chart';
 export { CATALOGUE, KINDS, type CatalogueSpec, type KindId } from './charts/kinds';
 export type { KindDef, ListData, TableData } from './charts/kit';
+export { onMap, regionFor } from './charts/kinds/maps';
+export { WORLD, WORLD_SIZE, type MapRegion } from './charts/maps/world';
 export * from './frame/page-frame';
 export * from './skills/where';
 export * from './skills/skills-icon';

@@ -304,7 +304,7 @@ function Sample() {
         {shown === 'Controls' ? <ControlsSection /> : null}
         {shown === 'Capturing' ? <CapturingSection /> : null}
         {shown === 'Showing' ? <ShowingSection /> : null}
-        {shown === 'Charts' ? <Block title="5.13 Chart" note="Five kinds only. Each has a title, one scale, a legend when there is more than one series, and its table.">{CHARTS.map((c, i) => <Chart key={c.title} spec={c} table={i === 4 ? 'one_click' : 'below'} caption={i === 4 ? 'The table is one click away on this one.' : undefined} />)}</Block> : null}
+        {shown === 'Charts' ? <Block title="5.13 Chart" note="The first five kinds. Each has a title, one scale, a legend when there is more than one series, and its table. The kinds added from the catalogue are under Chart kinds.">{CHARTS.map((c, i) => <Chart key={c.title} spec={c} table={i === 4 ? 'one_click' : 'below'} caption={i === 4 ? 'The table is one click away on this one.' : undefined} />)}</Block> : null}
         {shown === 'Chart kinds' ? (
           <Block title="The chart kinds of the catalogue" note={`${CATALOGUE.filter((c) => c.kinds.length > 0).length} of the catalogue's 60 kinds are drawn by the Chart widget. Each shows what data it needs. The first five are under "Charts".`}>
             {(Object.keys(KINDS) as Array<keyof typeof KINDS>).map((id) => (

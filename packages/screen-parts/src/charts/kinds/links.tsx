@@ -118,7 +118,7 @@ function Ring({ data }: { data: LinksData }) {
 }
 
 function Arcs({ data }: { data: LinksData }) {
-  const [x0, x1, base] = [20, W - 20, 250];
+  const [x0, x1, base] = [56, W - 56, 250];
   const n = data.nodes.length;
   const x = new Map(data.nodes.map((node, i) => [node.id, x0 + ((x1 - x0) * i) / (n - 1)]));
   const top = Math.max(...data.links.map((l) => l.value ?? 1));

@@ -235,7 +235,7 @@ export function Chart({ spec, caption, table = 'below', colourKey }: ChartProps)
           {names.map((n, i) => <li key={`${i}-${n}`} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={cx('size-2.5 rounded-sm', SWATCH[colour(n, i)])} />{n}</li>)}
         </ul>
       ) : null}
-      {spec.kind === 'heat_map' ? (
+      {spec.kind === 'heat_map' || (KINDS as Record<string, { scale?: boolean }>)[spec.kind]?.scale ? (
         <div data-legend="scale" className="flex items-center gap-2 font-sans text-sm text-muted">
           <span>Lower</span>
           {HEAT_SWATCH.map((c) => <span key={c} aria-hidden="true" className={cx('h-2.5 w-6 rounded-sm', c)} />)}

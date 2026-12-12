@@ -298,7 +298,7 @@ export const TIME = {
   spiral: { id: 'spiral', name: 'Spiral Plot', needs: 'One series of amounts in time order that are not below zero, and how many of them make one turn (12 for months in a year). At least one full turn. The area of each dot carries its value.', check: (d) => checkSeries(d, { exactly: 1, notNegative: true }) ?? (!Number.isInteger(d.perTurn) || d.perTurn < 3 ? 'A spiral needs to know how many values make one turn: a whole number of 3 or more.' : d.rows.length < d.perTurn ? `A spiral needs at least one full turn: ${d.perTurn} values. It was given ${d.rows.length}.` : d.rows.length > d.perTurn * 6 ? 'A spiral shows at most six turns.' : null), table: seriesTable, Draw: Spiral } satisfies KindDef<SpiralData>,
   stream: { id: 'stream', name: 'Stream Graph', needs: 'At least three rows in time order, and two to eight series of amounts that are not below zero. The thickness of each band carries its value; there is no scale up the side.', check: (d) => checkSeries(d, { min: 2, minRows: 3, notNegative: true }), table: seriesTable, legend: seriesLegend, Draw: ({ data }) => <Stacked data={data} centre /> } satisfies KindDef<SeriesData>,
   calendar: {
-    id: 'calendar', name: 'Calendar', needs: 'A value that is not below zero for each of a run of days, each day given once as a date, covering at most a year.',
+    id: 'calendar', name: 'Calendar', scale: true, needs: 'A value that is not below zero for each of a run of days, each day given once as a date, covering at most a year.',
     check: (d) => {
       if (!d || !isList(d.days) || d.days.length === 0) return 'This chart needs a list of days, each with its date and a value.';
       const seen = new Set<string>();

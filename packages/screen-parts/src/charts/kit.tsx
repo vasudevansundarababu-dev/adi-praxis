@@ -15,6 +15,8 @@ export interface KindDef<D> {
   table: (data: D) => TableData | ListData;
   /** The names that need a legend: more than one series. */
   legend?: (data: D) => string[];
+  /** Set when shade, lighter to darker, carries the value: the chart then shows the lower-to-higher scale. */
+  scale?: boolean;
   Draw: (props: { data: D }) => ReactElement;
 }
 export interface TableData { head: string[]; rows: string[][] }

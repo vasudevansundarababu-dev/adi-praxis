@@ -48,4 +48,4 @@ The sample page opens at http://127.0.0.1:19110/ on this computer only. It shows
 
 ## Not yet settled
 
-The theme's values wait for the owner's approval. The Skills screen does nothing when the product runs locally; what it does in GCP is not built.
+The theme's values were approved by the owner on 12 Dec 2026; a change to any value needs his word. The Skills screen does nothing when the product runs locally; what it does in GCP is not built.

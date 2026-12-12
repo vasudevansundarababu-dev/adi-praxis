@@ -8,7 +8,7 @@
  *   @source "<path to>/packages/screen-parts";
  * Light is the default. Put class="dark" or data-theme="dark" on <html>, or on any element, for dark.
  *
- * VALUES AWAIT THE OWNER'S APPROVAL (checkpoints/C5-THEME-VALUES-FOR-APPROVAL.md).
+ * Values approved by the owner on 12 Dec 2026 (checkpoints/C5-THEME-VALUES-FOR-APPROVAL.md). A change to any value needs his word.
  */
 @theme inline {
   /* The named colours of section 8a. */

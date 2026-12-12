@@ -1,6 +1,6 @@
 /**
  * The one theme's values as data, for tests and for anything that cannot read CSS (a PDF, a chart export).
- * theme.css is what screens use; a test keeps the two equal. Values await the owner's approval.
+ * theme.css is what screens use; a test keeps the two equal. Values approved by the owner on 12 Dec 2026; a change to any value needs his word.
  */
 export const THEME_NAMES = [
   'page', 'panel', 'ink', 'muted', 'line', 'action',

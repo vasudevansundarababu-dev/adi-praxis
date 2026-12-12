@@ -38,7 +38,7 @@ function ThemeSection({ dark }: { dark: boolean }) {
   const values = dark ? theme.dark : theme.light;
   return (
     <>
-      <Message kind="warning" title="These values wait for the owner's approval">They are read from Authoring's theme as it is today. A changed value is changed in one file.</Message>
+      <Message kind="information" title="These values were approved by the owner on 12 Dec 2026">They are read from Authoring's theme. A change to any value needs his word, and is made in one file.</Message>
       <Block title="The named colours" note={dark ? 'Dark values.' : 'Light values.'}>
         <ul className="m-0 grid list-none grid-cols-2 gap-3 p-0 sm:grid-cols-4 lg:grid-cols-5">
           {THEME_NAMES.map((name) => (

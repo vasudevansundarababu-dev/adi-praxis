@@ -30,5 +30,6 @@ export * from './skills/where';
 export * from './skills/skills-icon';
 export * from './skills/skills-screen';
 export * from './renderer/definition';
+export * from './renderer/c1-adapter';
 export * from './renderer/check';
 export * from './renderer/renderer';

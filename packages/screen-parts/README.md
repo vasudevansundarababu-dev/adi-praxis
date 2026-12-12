@@ -14,7 +14,7 @@ React 19, Tailwind 4, TypeScript. No product is wired to it yet; that is each pr
 | `src/charts/` | The five chart kinds and the table that goes with every chart |
 | `src/frame/` | The page frame |
 | `src/skills/` | The Skills icon, the Skills screen, and the local-or-GCP check |
-| `src/renderer/` | The renderer; `definition.ts` is the one file that says what it reads, to be swapped for the shared contract's schema |
+| `src/renderer/` | The renderer. `definition.ts` is what it reads, in its own words; `c1-adapter.ts` is the one file that reads task C1's shared contracts (screen definition, project wording, template fields and setup needs; aligned to commit 4a68023) and turns them into that |
 | `sample/` | The sample page |
 | `test/` | Unit and render tests (Vitest). No browser is started |
 | `test-output/` | The kept output of the last full test run |

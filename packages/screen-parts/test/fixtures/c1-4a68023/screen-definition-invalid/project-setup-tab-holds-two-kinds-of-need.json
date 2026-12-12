@@ -1,0 +1,98 @@
+{
+  "schema_version": "adi.utility.screen-definition.v1",
+  "template": {
+    "key": "sample-procedure",
+    "version": 1
+  },
+  "screen": "project_setup",
+  "version": 1,
+  "default": true,
+  "tabs": [
+    {
+      "id": "documents",
+      "label": "Documents",
+      "what_to_do": "Upload each document the procedure needs."
+    },
+    {
+      "id": "rules",
+      "label": "Rules",
+      "what_to_do": "Enter the rule behind each rule reference."
+    },
+    {
+      "id": "queues",
+      "label": "Queues",
+      "what_to_do": "Name the queue for each handoff."
+    },
+    {
+      "id": "roles",
+      "label": "Roles",
+      "what_to_do": "Name the role for each review."
+    },
+    {
+      "id": "accepted_documents",
+      "label": "Accepted documents",
+      "what_to_do": "Say what is accepted for each."
+    },
+    {
+      "id": "values",
+      "label": "Values",
+      "what_to_do": "Enter each single value."
+    }
+  ],
+  "fields": [
+    {
+      "field": "procedure_document",
+      "tab": "documents",
+      "order": 1,
+      "label": "Procedure document"
+    },
+    {
+      "field": "limit_rule",
+      "tab": "rules",
+      "order": 1,
+      "label": "Limit rule"
+    },
+    {
+      "field": "decision_rule",
+      "tab": "rules",
+      "order": 2,
+      "label": "Decision rule"
+    },
+    {
+      "field": "handoff_queue",
+      "tab": "queues",
+      "order": 1,
+      "label": "Handoff queue"
+    },
+    {
+      "field": "reviewer_role",
+      "tab": "roles",
+      "order": 1,
+      "label": "Reviewer role"
+    },
+    {
+      "field": "accepted_letter",
+      "tab": "accepted_documents",
+      "order": 1,
+      "label": "Accepted letter"
+    },
+    {
+      "field": "working_time_zone",
+      "tab": "values",
+      "order": 1,
+      "label": "Working time zone"
+    },
+    {
+      "field": "limit_amount",
+      "tab": "rules",
+      "order": 3,
+      "label": "Limit amount"
+    },
+    {
+      "field": "cut_off_time",
+      "tab": "values",
+      "order": 3,
+      "label": "Daily cut-off time"
+    }
+  ]
+}

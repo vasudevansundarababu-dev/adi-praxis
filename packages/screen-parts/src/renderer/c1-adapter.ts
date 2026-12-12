@@ -1,7 +1,7 @@
 /**
  * THE ONE FILE that knows the shared contracts of task C1 (adi-BenchmarkUtil, `contracts/schemas/shared/`):
- * `screen-definition.v1`, `project-wording.v1` and the `field` of `template.v4`. Aligned to commit f575b09 of
- * branch automation/c1-shared-contracts. It checks what the JSON Schema alone cannot, turns each record into the
+ * `screen-definition.v1`, `project-wording.v1` and the `field` and `setup_need` of `template.v4`. Aligned to commit
+ * 4a68023 of branch automation/c1-shared-contracts (draft pull request adi-BenchmarkUtil#79). It checks what the JSON Schema alone cannot, turns each record into the
  * renderer's own shape, and refuses, with the reason, anything that does not fit.
  */
 import { Refused } from '../controls/control-for';
@@ -34,6 +34,15 @@ export interface C1TemplateField {
   parts?: C1TemplateField[];
   refers_to?: { kind: 'step' | 'case_kind' | 'decision' | 'review' | 'setup_need'; need?: string };
 }
+/** C1 `template.v4`, `$defs/setup_need`: the fields of Project Setup. Only what the renderer reads. */
+export interface C1SetupNeed {
+  id: string;
+  kind: 'document' | 'rule' | 'queue' | 'role' | 'accepted_document' | 'value';
+  value_kind?: string;
+  [other: string]: unknown;
+}
+/** The two parts of a template the renderer reads. */
+export interface C1Template { template: { key: string; version: number }; capture?: C1TemplateField[]; setup_needs?: C1SetupNeed[] }
 export type C1Group = (typeof GROUPS)[number];
 
 /** The four tab groups of the SME task screen, in their fixed order, and how a person reads each. */
@@ -45,10 +54,18 @@ const WHEN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const whole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1;
 const refuse = (why: string): never => { throw new Refused(`The screen definition is refused: ${why}`); };
+/** The contracts allow no property they do not name. One that is not named is refused, never dropped: a definition that names a widget or a colour must not draw as if it did not. */
+const onlyKnown = (what: string, record: object, allowed: string[], no: (why: string) => never) => {
+  const extra = Object.keys(record).filter((k) => !allowed.includes(k));
+  if (extra.length) no(`${what} carries "${extra.join('", "')}", which the contract does not have${extra.some((k) => /widget|control|colou?r|font|spacing|style|required|kind/.test(k)) ? '. A definition never says how a screen looks, and a field\'s kind and required mark are the template\'s' : ''}.`);
+};
 
 /** Reads a C1 screen definition. Checks the contract's rules, including those its schema states only in words. */
 export function fromC1Definition(d: C1ScreenDefinition): ScreenDefinition {
   if (!d || d.schema_version !== 'adi.utility.screen-definition.v1') refuse('it is not a screen definition of version 1.');
+  onlyKnown('it', d, ['schema_version', 'template', 'screen', 'version', 'default', 'approved', 'tabs', 'fields'], refuse);
+  for (const t of Array.isArray(d.tabs) ? d.tabs : []) onlyKnown(`the tab "${t?.id}"`, t ?? {}, ['id', 'label', 'what_to_do', 'group'], refuse);
+  for (const f of Array.isArray(d.fields) ? d.fields : []) onlyKnown(`the field "${f?.field}"`, f ?? {}, ['field', 'tab', 'order', 'label', 'help', 'examples'], refuse);
   if (!d.template || !text(d.template.key) || !whole(d.template.version)) refuse('it does not say which template key and version it fits.');
   if (d.screen !== 'sme_task' && d.screen !== 'project_setup') refuse(`"${String(d.screen)}" is not one of the two screens.`);
   if (!whole(d.version)) refuse('its own version must be a whole number from 1.');
@@ -68,9 +85,15 @@ export function fromC1Definition(d: C1ScreenDefinition): ScreenDefinition {
     if (order.some((g, i) => i > 0 && g < order[i - 1]!)) refuse('the tab groups are not in their fixed order: Understand, Author, How it is scored, Check and submit.');
   } else if (d.tabs.some((t) => t.group !== undefined)) refuse('Project Setup has no tab groups.');
   if (!Array.isArray(d.fields)) refuse('it has no list of fields.');
+  const placed = new Set<string>();
+  const orders = new Set<string>();
   for (const f of d.fields) {
     if (!ID.test(f.field ?? '') || !ID.test(f.tab ?? '') || !whole(f.order) || !text(f.label)) refuse('every field needs its id, its tab, its order (from 1) and its label.');
     if (!tabIds.has(f.tab)) refuse(`the field "${f.field}" is on the tab "${f.tab}", which the definition does not have.`);
+    if (placed.has(f.field)) refuse(`the field "${f.field}" is placed more than once.`);
+    placed.add(f.field);
+    if (orders.has(`${f.tab}:${f.order}`)) refuse(`two fields on the tab "${f.tab}" have the same order (${f.order}).`);
+    orders.add(`${f.tab}:${f.order}`);
   }
   return {
     template: { key: d.template.key, version: d.template.version },
@@ -87,6 +110,8 @@ export function fromC1Definition(d: C1ScreenDefinition): ScreenDefinition {
 export function fromC1Wording(w: C1ProjectWording, d: C1ScreenDefinition): ProjectWording {
   const no = (why: string): never => { throw new Refused(`The project wording is refused: ${why}`); };
   if (!w || w.schema_version !== 'adi.utility.project-wording.v1') no('it is not a project wording of version 1.');
+  onlyKnown('it', w, ['schema_version', 'project', 'definition', 'fields'], no);
+  for (const f of Array.isArray(w.fields) ? w.fields : []) onlyKnown(`the entry for "${f?.field}"`, f ?? {}, ['field', 'label', 'help', 'help_steps', 'examples', 'placeholder'], no);
   if (!w.project || !text(w.project.id)) no('it does not name its project.');
   const at = w.definition;
   if (!at || at.template?.key !== d.template.key || at.template?.version !== d.template.version || at.screen !== d.screen || at.version !== d.version) no(`it was written for ${at?.template?.key ?? '?'} version ${at?.template?.version ?? '?'}, screen ${at?.screen ?? '?'}, definition version ${at?.version ?? '?'}, not for the definition being drawn.`);
@@ -110,7 +135,50 @@ export function fromC1Fields(fields: C1TemplateField[]): TemplateField[] {
   return fields.map((f) => ({ id: f.id, kind: f.kind, required: f.required, choices: choicesOf(f.choices), parts: f.parts ? fromC1Fields(f.parts) : undefined }));
 }
 
-/** The three together, as the renderer reads them. */
-export function fromC1(input: { definition: C1ScreenDefinition; fields: C1TemplateField[]; wording?: C1ProjectWording }) {
-  return { definition: fromC1Definition(input.definition), fields: fromC1Fields(input.fields), wording: input.wording ? fromC1Wording(input.wording, input.definition) : undefined };
+/**
+ * Reads a template's setup needs as the fields of Project Setup. Every setup need is required (C1's rule). A value
+ * need takes the kind of its value, and a document need is a document. For a rule, a queue, a role and an accepted
+ * document, neither the contract nor the guidelines say which control is used: the need is refused with that reason
+ * and the point is reported, not decided here.
+ */
+export function fromC1SetupNeeds(needs: C1SetupNeed[]): TemplateField[] {
+  return needs.map((n) => {
+    if (n.kind === 'value') {
+      if (!text(n.value_kind)) throw new Refused(`The setup need "${n.id}" is a value with no kind of value.`);
+      return { id: n.id, kind: n.value_kind, required: true };
+    }
+    if (n.kind === 'document') return { id: n.id, kind: 'document', required: true };
+    throw new Refused(`The setup need "${n.id}" cannot be drawn yet: which control a setup need of the kind "${n.kind}" uses is not settled. It is with the owner.`);
+  });
+}
+
+/** C1's rule for Project Setup: one tab for each kind of setup need. A tab holds one kind, a kind sits on one tab, and no tab is empty. */
+function checkSetupTabs(d: C1ScreenDefinition, needs: C1SetupNeed[]) {
+  const kindOf = new Map(needs.map((n) => [n.id, n.kind]));
+  const tabOfKind = new Map<string, string>();
+  const kindOfTab = new Map<string, string>();
+  for (const f of d.fields) {
+    const kind = kindOf.get(f.field);
+    if (!kind) continue;
+    if ((tabOfKind.get(kind) ?? f.tab) !== f.tab || (kindOfTab.get(f.tab) ?? kind) !== kind) refuse(`Project Setup has one tab for each kind of setup need; the tab "${f.tab}" and the kind "${kind}" do not match one to one.`);
+    tabOfKind.set(kind, f.tab);
+    kindOfTab.set(f.tab, kind);
+  }
+  for (const t of d.tabs) if (!kindOfTab.has(t.id)) refuse(`the Project Setup tab "${t.id}" holds no setup need.`);
+}
+
+/**
+ * The definition, the template's fields for that screen, and the project's wording, as the renderer reads them.
+ * The SME task screen draws the template's capture fields; Project Setup draws its setup needs.
+ */
+export function fromC1(input: { definition: C1ScreenDefinition; template: C1Template; wording?: C1ProjectWording }) {
+  const definition = fromC1Definition(input.definition);
+  const { template } = input;
+  if (template?.template?.key !== input.definition.template.key || template.template.version !== input.definition.template.version) refuse(`it fits ${input.definition.template.key} version ${input.definition.template.version}, and the template given is ${template?.template?.key} version ${template?.template?.version}.`);
+  let fields: TemplateField[];
+  if (input.definition.screen === 'project_setup') {
+    checkSetupTabs(input.definition, template.setup_needs ?? []);
+    fields = fromC1SetupNeeds(template.setup_needs ?? []);
+  } else fields = fromC1Fields(template.capture ?? []);
+  return { definition, fields, wording: input.wording ? fromC1Wording(input.wording, input.definition) : undefined };
 }

@@ -1,0 +1,79 @@
+{
+  "schema_version": "adi.utility.screen-definition.v1",
+  "template": {
+    "key": "sample-procedure",
+    "version": 1
+  },
+  "screen": "sme_task",
+  "version": 2,
+  "default": false,
+  "tabs": [
+    {
+      "id": "about",
+      "label": "About this task",
+      "what_to_do": "Read what the task is.",
+      "group": "understand"
+    },
+    {
+      "id": "rules",
+      "label": "Rules",
+      "what_to_do": "Say which rule each step relies on.",
+      "group": "author"
+    },
+    {
+      "id": "kinds_of_case",
+      "label": "Kinds of case",
+      "what_to_do": "Say how each kind of case is recognised.",
+      "group": "author"
+    },
+    {
+      "id": "notes",
+      "label": "Notes",
+      "what_to_do": "Add anything the reviewer should know.",
+      "group": "author"
+    },
+    {
+      "id": "scoring",
+      "label": "How it is scored",
+      "what_to_do": "Read how each step is tested.",
+      "group": "how_it_is_scored"
+    },
+    {
+      "id": "check",
+      "label": "Check and submit",
+      "what_to_do": "Check and submit.",
+      "group": "check_and_submit"
+    }
+  ],
+  "fields": [
+    {
+      "field": "limit_rule_used",
+      "tab": "rules",
+      "order": 1,
+      "label": "Rule the limit check relies on",
+      "help": "Pick the rule from the project's setup.",
+      "examples": [
+        "The rule that sets the amount above which a second review is needed"
+      ]
+    },
+    {
+      "field": "review_needed_when",
+      "tab": "rules",
+      "order": 2,
+      "label": "When a second review is needed"
+    },
+    {
+      "field": "how_kinds_are_recognised",
+      "tab": "kinds_of_case",
+      "order": 1,
+      "label": "How each kind of case is recognised",
+      "help": "One row for each kind of case."
+    },
+    {
+      "field": "notes",
+      "tab": "notes",
+      "order": 1,
+      "label": "Notes"
+    }
+  ]
+}

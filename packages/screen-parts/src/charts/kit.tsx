@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactElement, type ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { SeriesData } from './chart-data';
 
 /** What every chart kind beyond the first five is made of: what it needs, its check, its table or list, its legend and its drawing. */
@@ -29,17 +29,8 @@ export const HEAT = ['fill-heat-0', 'fill-heat-1', 'fill-heat-2', 'fill-heat-3',
 export const MAX_SERIES = 8;
 export const fillOf = (i: number) => FILL[i % MAX_SERIES]!;
 export const strokeOf = (i: number) => STROKE[i % MAX_SERIES]!;
-/**
- * The colour each place in a chart's legend takes. The Chart widget sets it from the names in the legend and the
- * screen's colour key, so the same name keeps the same colour in every chart. Without a key, a place is its own colour.
- */
-const ColourOfPlace = createContext<(place: number) => number>((place) => place);
-export const ColourOfPlaceProvider = ColourOfPlace.Provider;
-/** The fill and line colour for a place in this chart's legend. Used by every drawing that colours by series. */
-export function useSeries() {
-  const of = useContext(ColourOfPlace);
-  return { fill: (place: number) => fillOf(of(place)), stroke: (place: number) => strokeOf(of(place)) };
-}
+// The colour context is browser-only, so it lives in its own client file; server pages can then load the shared parts.
+export { ColourOfPlaceProvider, useSeries } from './colour-of-place';
 
 export const label = 'fill-ink font-sans text-xs';
 export const tick = 'fill-muted font-sans text-xs';

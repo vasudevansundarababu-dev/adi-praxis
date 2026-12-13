@@ -81,11 +81,32 @@ describe('C1 alignment: Project Setup', () => {
       { id: 'cut_off_time', kind: 'time', required: true },
     ]);
   });
-  it.each(['rule', 'queue', 'role', 'accepted_document'])('a %s need is refused with the reason that its control is not settled', (kind) => {
-    const need = template.setup_needs!.find((n) => n.kind === kind)!;
-    expect(() => fromC1SetupNeeds([need])).toThrow(/is not settled\. It is with the owner/);
+  it('REQ-E03 maps the approved setup kinds to the existing controls', () => {
+    const screen = fromC1({ definition: setup, template });
+    expect(checkScreen(screen.definition, screen.fields)).toEqual([]);
+    const byId = new Map(screen.fields.map((field) => [field.id, field]));
+    for (const need of template.setup_needs!) {
+      const field = byId.get(need.id);
+      if (need.kind === 'rule') expect(field?.parts?.map((part) => part.kind)).toEqual(['document', 'short_text']);
+      if (need.kind === 'queue') expect(field?.parts?.map((part) => part.kind)).toEqual(['short_text', 'short_text', 'reference']);
+      if (need.kind === 'role') expect(field?.kind).toBe('short_text');
+      if (need.kind === 'accepted_document') expect(field?.parts?.map((part) => part.kind)).toEqual(['short_text']);
+    }
   });
-  it('so C1\'s sample Project Setup cannot be drawn yet, and says why', () => {
-    expect(() => fromC1({ definition: setup, template })).toThrow(/cannot be drawn yet/);
+
+  it('REQ-E05 renders the standard document library inside grouped fields', () => {
+    const screen = fromC1({ definition: setup, template });
+    const need = template.setup_needs!.find((n) => n.kind === 'rule')!;
+    const tab = setup.fields.find((field) => field.field === need.id)!.tab;
+    const s = mount(<ScreenRenderer {...screen} entered={{}} onEnter={() => undefined} zone="UTC" state="untouched" onSave={() => undefined} onSubmit={() => undefined} tab={tab} />);
+    expect(s.one(`[data-field="${need.id}.document"] [data-widget="document-library"]`)).toBeTruthy();
+  });
+
+  it('REQ-E05 renders the standard Pick from a list inside grouped fields', () => {
+    const screen = fromC1({ definition: setup, template });
+    const need = template.setup_needs!.find((n) => n.kind === 'queue')!;
+    const tab = setup.fields.find((field) => field.field === need.id)!.tab;
+    const s = mount(<ScreenRenderer {...screen} entered={{}} onEnter={() => undefined} zone="UTC" state="untouched" onSave={() => undefined} onSubmit={() => undefined} tab={tab} />);
+    expect(s.one(`[data-widget="pick-from-list"] [data-field="${need.id}.backup_queue"]`)).toBeTruthy();
   });
 });

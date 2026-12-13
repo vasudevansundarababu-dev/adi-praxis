@@ -39,6 +39,7 @@ export interface C1SetupNeed {
   id: string;
   kind: 'document' | 'rule' | 'queue' | 'role' | 'accepted_document' | 'value';
   value_kind?: string;
+  choices?: string[];
   [other: string]: unknown;
 }
 /** The two parts of a template the renderer reads. */
@@ -149,19 +150,38 @@ export function fromC1Fields(fields: C1TemplateField[]): TemplateField[] {
 }
 
 /**
- * Reads a template's setup needs as the fields of Project Setup. Every setup need is required (C1's rule). A value
- * need takes the kind of its value, and a document need is a document. For a rule, a queue, a role and an accepted
- * document, neither the contract nor the guidelines say which control is used: the need is refused with that reason
- * and the point is reported, not decided here.
+ * Reads setup needs through the standard controls approved for I4 in A-392.
+ * Every setup need is required. The project supplies the documents and queue choices.
  */
 export function fromC1SetupNeeds(needs: C1SetupNeed[]): TemplateField[] {
   return needs.map((n) => {
-    if (n.kind === 'value') {
-      if (!text(n.value_kind)) throw new Refused(`The setup need "${n.id}" is a value with no kind of value.`);
-      return { id: n.id, kind: n.value_kind, required: true };
+    const required = true;
+    switch (n.kind) {
+      case 'value':
+        if (!text(n.value_kind)) throw new Refused(`The setup need "${n.id}" is a value with no kind of value.`);
+        return { id: n.id, kind: n.value_kind, required, ...(n.choices ? { choices: choicesOf(n.choices) } : {}) };
+      case 'document':
+        return { id: n.id, kind: 'document', required };
+      case 'rule':
+        return { id: n.id, kind: 'record', required, parts: [
+          { id: 'document', kind: 'document', required },
+          { id: 'section_or_clause', kind: 'short_text', required },
+        ] };
+      case 'queue':
+        return { id: n.id, kind: 'record', required, parts: [
+          { id: 'queue_name', kind: 'short_text', required },
+          { id: 'acknowledgement_target', kind: 'short_text', required },
+          { id: 'backup_queue', kind: 'reference', required },
+        ] };
+      case 'role':
+        return { id: n.id, kind: 'short_text', required };
+      case 'accepted_document':
+        return { id: n.id, kind: 'list', required, parts: [
+          { id: 'document_type', kind: 'short_text', required },
+        ] };
+      default:
+        throw new Refused(`The setup need "${n.id}" has an unsupported kind "${n.kind}".`);
     }
-    if (n.kind === 'document') return { id: n.id, kind: 'document', required: true };
-    throw new Refused(`The setup need "${n.id}" cannot be drawn yet: which control a setup need of the kind "${n.kind}" uses is not settled. It is with the owner.`);
   });
 }
 

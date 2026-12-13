@@ -150,6 +150,9 @@ interface DrawOne {
   proposed?: boolean;
   onAccept?: () => void;
   offReason?: string;
+  documents?: LibraryDocument[];
+  existing?: Existing[];
+  onUpload?: () => void;
   onProblem?: (problem: string | null) => void;
   zone: string;
 }
@@ -163,6 +166,14 @@ function drawControl(d: DrawOne): ReactNode {
   const many = Array.isArray(value) ? (value as string[]) : [];
   const choices = field.choices ?? [];
   switch (controlFor(field.kind, choices.length)) {
+    case 'document_library':
+      return (
+        <FieldShell key={d.id} {...common} group>
+          <DocumentLibrary title={d.label} titleHidden off={Boolean(d.offReason)} documents={d.documents ?? []} emptyText={`No ${d.label.toLowerCase()} yet. Upload the first one.`} onUploadOpen={() => d.onUpload?.()} />
+        </FieldShell>
+      );
+    case 'pick_from_list':
+      return <PickFromList key={d.id} {...common} items={d.existing ?? []} value={typeof value === 'string' ? value : ''} onChange={d.onChange} />;
     case 'text_box': return <TextBox key={d.id} {...common} value={text} limit={field.limit} onChange={d.onChange} />;
     case 'long_text_box': return <LongTextBox key={d.id} {...common} value={text} limit={field.limit} onChange={d.onChange} />;
     case 'number_box': return <NumberBox key={d.id} {...common} value={text} unit={field.unit} min={field.min} max={field.max} decimals={field.decimals} onProblem={d.onProblem} onChange={d.onChange} />;
@@ -382,6 +393,11 @@ export function ScreenRenderer(p: ScreenRendererProps) {
     blocks.push(<Form key={`form-${blocks.length}`} title={blocks.length ? `${here?.label ?? title}, continued` : here?.label ?? title} state={p.state} savedAt={p.savedAt} savedBy={p.savedBy}>{run}</Form>);
     run = [];
   };
+  const resources = (id: string) => ({
+    documents: own(p.documents, id),
+    existing: own(p.existing, id),
+    onUpload: () => p.onUpload?.(id),
+  });
   for (const placed of placedOn(p.definition, here?.id)) {
     const field = byId.get(placed.fieldId)!;
     const w = worded(placed);
@@ -392,16 +408,7 @@ export function ScreenRenderer(p: ScreenRendererProps) {
     };
     const kind = controlFor(field.kind, field.choices?.length ?? 0);
     if (kind === 'table_with_row_form') { flush(); blocks.push(<ListField key={field.id} {...shared} />); }
-    else if (kind === 'document_library') {
-      flush();
-      blocks.push(
-        <FieldShell key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} group error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason}>
-          <DocumentLibrary title={w.label} titleHidden off={Boolean(shared.offReason)} documents={own(p.documents, field.id) ?? []} emptyText={`No ${w.label.toLowerCase()} yet. Upload the first one.`} onUploadOpen={() => p.onUpload?.(field.id)} />
-        </FieldShell>,
-      );
-    } else if (kind === 'pick_from_list') {
-      run.push(<PickFromList key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason} items={own(p.existing, field.id) ?? []} value={typeof shared.value === 'string' ? shared.value : ''} onChange={shared.onChange} />);
-    } else if (kind === 'grouped_fields') {
+    else if (kind === 'grouped_fields') {
       const record = (typeof shared.value === 'object' && shared.value ? shared.value : {}) as Record<string, unknown>;
       run.push(
         <FieldShell key={field.id} id={field.id} label={w.label} help={w.help} helpSteps={w.helpSteps} required={field.required} group error={shared.error} proposed={shared.proposed} onAccept={shared.onAccept} offReason={shared.offReason} readOnlyText={asWords(field, record)}>
@@ -409,12 +416,16 @@ export function ScreenRenderer(p: ScreenRendererProps) {
             {(field.parts ?? []).map((part) => drawControl({
               field: part, id: `${field.id}.${part.id}`, label: partLabel(placed, part.id), help: own(placed.parts, part.id)?.help, example: own(placed.parts, part.id)?.examples?.[0],
               value: own(record, part.id), onChange: (v) => shared.onChange({ ...record, [part.id]: v }), error: own(errors, `${field.id}.${part.id}`), onProblem: onProblem(`${field.id}.${part.id}`), zone: p.zone,
+              ...resources(`${field.id}.${part.id}`),
             }))}
           </div>
         </FieldShell>,
       );
     } else {
-      run.push(drawControl({ field, id: field.id, label: w.label, help: w.help, helpSteps: w.helpSteps, example: w.example, value: shared.value, onChange: shared.onChange, error: shared.error, proposed: shared.proposed, onAccept: shared.onAccept, offReason: shared.offReason, onProblem: onProblem(field.id), zone: p.zone }));
+      if (kind === 'document_library') flush();
+      const control = drawControl({ ...resources(field.id), field, id: field.id, label: w.label, help: w.help, helpSteps: w.helpSteps, example: w.example, value: shared.value, onChange: shared.onChange, error: shared.error, proposed: shared.proposed, onAccept: shared.onAccept, offReason: shared.offReason, onProblem: onProblem(field.id), zone: p.zone });
+      if (kind === 'document_library') blocks.push(control);
+      else run.push(control);
     }
   }
   flush();

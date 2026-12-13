@@ -54,7 +54,7 @@ function handoff(version: number, studioTenant = tenant) {
   return { ...body, digest: jcsSha256(body) };
 }
 
-async function actor(role: 'ADMIN' | 'PM', actorClient = clientId) {
+async function actor(role: 'ADMIN' | 'PM', actorClient: string = clientId) {
   const user = await db.user.create({ data: {
     clientId: actorClient, name: `Fixture ${role}`, email: `${randomUUID()}@example.test`, roles: [role], passwordHash: 'fixture',
   } });

@@ -1,10 +1,13 @@
+import '@fastify/multipart';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import { appendSetup, assertWording, lockSetup, requireV4Project, setupEntries, setupView, v4Successors, wordingView } from '../benchmark-v3/v4-project-setup';
 import { asJson, publishedScreenPin, readScreen, screens } from '../benchmark-v3/v4-screen-store';
+import { keepSetupDocument, readSetupDocument, SETUP_DOCUMENT_MAX_BYTES, setupDocumentsOf, verifySetupDocument } from '../benchmark-v3/v4-setup-documents';
+import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Db } from '../db';
-import { conflict, notFound } from '../lib/errors';
+import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import { runCommand, type CommandContext } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 
@@ -39,7 +42,32 @@ async function setupContext(ctx: CommandContext, projectId: string, expected: z.
   return { project, pin, view, stamp: { by: ctx.actor.userId, name: user.name, at: new Date().toISOString(), revision: view.revision + 1 } };
 }
 
-export const v4ProjectSetupRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
+type Deps = { db: Db; storage: ObjectStorage; scanner: MalwareScanner; maxPages: number };
+
+export const v4ProjectSetupRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, storage, scanner, maxPages }) => {
+  // G3g: one upload for every document box on Project Setup, for a person and a skill alike. Word, PDF, numbered text
+  // or Markdown; the file and the text read from it are kept, and the sections offered are the document's own.
+  app.post('/projects/:projectId/setup/documents', {
+    config: { ...access, rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['projects'], params },
+  }, async (req, reply) => {
+    const file = await req.file({ limits: { fileSize: SETUP_DOCUMENT_MAX_BYTES + 1, files: 1, fields: 0 } });
+    if (!file) throw badRequest('Choose a document to upload.');
+    const tooLarge = () => new AppError(413, 'FILE_TOO_LARGE', `The file is larger than ${SETUP_DOCUMENT_MAX_BYTES / 1024 / 1024} MB.`);
+    const buf = await file.toBuffer().catch(() => { throw tooLarge(); });
+    if (file.file.truncated || buf.length > SETUP_DOCUMENT_MAX_BYTES) throw tooLarge();
+    const read = await readSetupDocument(buf, file.filename, maxPages);
+    if ((await scanner.scan(buf)) === 'INFECTED') throw new AppError(422, 'FILE_REJECTED', 'This file could not be accepted.');
+    await runCommand(db, req, reply, async (ctx) => {
+      const project = await policyProject(ctx.tx, ctx.actor, req.params.projectId);
+      await requireV4Project(ctx.tx, project);
+      const document = await keepSetupDocument(storage, project.id, file.filename, buf, read);
+      await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup.document_read',
+        after: { format: read.format, sha256: document.source!.sha256, textSha256: document.source!.textSha256, sections: document.sections.length } });
+      return { status: 201, body: { document } };
+    });
+    return reply;
+  });
+
   for (const confirm of [false, true]) {
     app.route({
       method: confirm ? 'POST' : 'PUT',
@@ -51,6 +79,10 @@ export const v4ProjectSetupRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (ap
           const body = req.body;
           if (confirm ? 'entries' in body : !('entries' in body)) throw conflict('Save the draft before confirming.');
           const { project, pin, view, stamp } = await setupContext(ctx, req.params.projectId, body);
+          if ('entries' in body) {
+            const kinds = new Map((view.template.setup_needs ?? []).map((need) => [need.id, need.kind]));
+            for (const doc of setupDocumentsOf(body.entries, kinds)) await verifySetupDocument(storage, project.id, doc);
+          }
           const entries = setupEntries(view.template.setup_needs ?? [], 'entries' in body ? body.entries : {}, view.entries, stamp, confirm);
           if (view.confirmed && (confirm || jcsSha256(entries) === jcsSha256(view.entries))) {
             await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup.unchanged', after: { revision: view.revision } });

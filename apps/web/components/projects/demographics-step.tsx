@@ -1,7 +1,8 @@
 'use client';
 
-import type { DemographicAttributeDto, DemographicFilterInput, FilterOperator, Option } from '@praxis/shared';
+import type { DemographicAttributeDto, DemographicFilterInput, FilterOperator, Option, ProjectDemographic } from '@praxis/shared';
 import { useState } from 'react';
+import { ProjectDemographicsFields } from './project-demographics';
 import { Req, RequiredNote } from '@/components/required';
 
 type Range = { min: number; max: number; unit: string };
@@ -12,10 +13,14 @@ export function DemographicsStep({
   attributes,
   filters,
   onChange,
+  criteria,
+  onCriteriaChange,
 }: {
   attributes: DemographicAttributeDto[];
   filters: DemographicFilterInput[];
   onChange: (f: DemographicFilterInput[]) => void;
+  criteria?: ProjectDemographic[];
+  onCriteriaChange?: (criteria: ProjectDemographic[]) => void;
 }) {
   const byKey = new Map(filters.map((f) => [f.attributeKey, f]));
   const update = (key: string, patch: Partial<DemographicFilterInput>) =>
@@ -26,7 +31,8 @@ export function DemographicsStep({
   return (
     <div className="mt-4 space-y-3">
       <RequiredNote />
-      <p className="text-sm text-fg-muted">Add at least one filter. Required filters must match; preferred ones raise the match score.</p>
+      <p className="text-sm text-fg-muted">Add at least one demographic. Supported taxonomy filters are used in matching.</p>
+      {onCriteriaChange && <ProjectDemographicsFields criteria={criteria ?? []} onChange={onCriteriaChange} />}
       {attributes.map((a) => {
         const f = byKey.get(a.key);
         return (

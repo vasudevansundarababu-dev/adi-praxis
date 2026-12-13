@@ -231,7 +231,7 @@ export interface AssignableData {
   smePlacesUsed: number;
   smePlacesFull: boolean;
   projectSkills: string[];
-  criteria?: { countries: string[] | null; countryRequired: boolean; minYears: number | null; yearsRequired: boolean };
+  criteria?: { countries: string[] | null; countryRequired: boolean; minYears: number | null; yearsRequired: boolean; notAssessed?: { id: string; label: string; requirement: string }[] };
   openTasks: AssignableTask[];
   reviewableTasks: AssignableTask[];
   people: AssignablePerson[];

@@ -1,3 +1,4 @@
+import type { ProjectDemographicsView } from '@praxis/shared';
 import type { DemographicAttributeDto, JobDescriptionDto, ProjectDto, TemplateDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
@@ -36,7 +37,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   if (project.status !== 'DRAFT') {
     const { data: reviewers } = await apiGet<{ items: { userId: string; name: string; email: string }[]; available: { userId: string; name: string; email: string }[] }>(`/projects/${id}/reviewers`);
     const { data: exportState } = await apiGet<ExportState>(`/projects/${id}/export`);
-    return <ProjectSummary project={project} template={own.data} attributes={attributes} jobDescriptions={jobDescriptions} reviewers={(await getCurrentUser())?.roles.includes('ADMIN') ? null : reviewers} exportState={exportState ?? null} />;
+    const { data: demographics } = await apiGet<ProjectDemographicsView>(`/projects/${id}/demographics`);
+    return <ProjectSummary demographics={demographics} project={project} template={own.data} attributes={attributes} jobDescriptions={jobDescriptions} reviewers={(await getCurrentUser())?.roles.includes('ADMIN') ? null : reviewers} exportState={exportState ?? null} />;
   }
   // A draft may reference a template that is no longer offered; keep it selectable so the PM sees why submit fails.
   const templates = t.data?.items ?? [];

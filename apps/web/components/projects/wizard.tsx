@@ -17,6 +17,9 @@ import {
   publicText,
   generateJobDescriptions,
   JD_ROLE_LABELS,
+  ProjectDemographics,
+  ProjectJdText,
+  type ProjectDemographic,
 } from '@praxis/shared';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -24,6 +27,7 @@ import { mutate } from '@/lib/client-api';
 import { Req, RequiredNote } from '@/components/required';
 import { DemographicsStep } from './demographics-step';
 import { FiguresPanel } from './figures-panel';
+import { JdProposal, JdTextFields } from './jd-proposal';
 import { JobDescriptionStep } from './jd-step';
 import { EMPTY_PAY, GeneratedJdPanel, payProblem, type JdPay, type ProjectJds } from './generated-jd';
 
@@ -45,6 +49,7 @@ export interface WizardState {
   tptMinutes: string;
   hoursPerWorkerDay: string;
   demographicFilters: DemographicFilterInput[];
+  projectDemographics?: ProjectDemographic[];
   jobDescriptionId: string | null;
   /** Generated from the template (default for new projects) or picked by hand. */
   jdGenerated: boolean;
@@ -72,6 +77,7 @@ function initialState(project: ProjectDto | null, templates: TemplateDto[]): Wiz
       tptMinutes: project.tptMinutes?.toString() ?? '',
       hoursPerWorkerDay: String(project.hoursPerWorkerDay),
       demographicFilters: project.demographicFilters,
+      projectDemographics: project.projectDemographics ?? [],
       jobDescriptionId: project.jobDescriptionId,
       jdGenerated: project.jdGenerated,
       testOnly: project.testOnly,
@@ -94,6 +100,7 @@ function initialState(project: ProjectDto | null, templates: TemplateDto[]): Wiz
     tptMinutes: t?.defaultTptMinutes?.toString() ?? '',
     hoursPerWorkerDay: '4',
     demographicFilters: [],
+    projectDemographics: [],
     // The API applies the template's default JD (if any) when the draft is created.
     jobDescriptionId: null,
     jdGenerated: true,
@@ -120,7 +127,12 @@ export function ProjectWizard(props: {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; problems?: string[] } | null>(null);
 
+  const [demographicsRevision, setDemographicsRevision] = useState(project?.demographicsRevision ?? 0);
+  const [demographicsDirty, setDemographicsDirty] = useState(false);
+  const [jdText, setJdText] = useState<(ProjectJdText & { proposalId?: string }) | null>(null);
+
   const set = (patch: Partial<WizardState>) => {
+    if (patch.templateId && patch.templateId !== state.templateId) setJdText(null);
     setState((s) => ({ ...s, ...patch }));
     setMessage(null);
   };
@@ -138,6 +150,10 @@ export function ProjectWizard(props: {
       const own = jobDescriptions.find((j) => j.id === state.jobDescriptionId);
       return !own ? ['Choose or write a job description.'] : own.wagePerTask > 0 ? [] : ['The chosen job description has no wage per task. Choose another or write one with a wage.'];
     }
+    if (jdText && !ProjectJdText.safeParse({ title: jdText.title, responsibilities: jdText.responsibilities }).success) {
+      return ['Write a title and responsibilities for the job description.'];
+    }
+    if (!template.skills.length && !jdText && !projectJds?.author) return ['Write a job description or keep an AI proposal.'];
     const label = (r: 'AUTHOR' | 'REVIEWER') => `${JD_ROLE_LABELS[r].toLowerCase()} job description`;
     if (projectJds?.author) {
       return [projectJds.author, projectJds.reviewer]
@@ -198,6 +214,15 @@ export function ProjectWizard(props: {
       tptMinutes: num(state.tptMinutes),
       hoursPerWorkerDay: num(state.hoursPerWorkerDay) ?? 4,
       demographicFilters: state.demographicFilters,
+      ...(!projectId || demographicsDirty ? { projectDemographics: state.projectDemographics ?? [] } : {}),
+      ...(projectId && demographicsDirty ? { expectedDemographicsRevision: demographicsRevision } : {}),
+      ...(state.jdGenerated && jdText ? { projectJd: {
+        ...jdText,
+        ...(Number(jdPay.author.wagePerTask) > 0 ? {
+          wagePerTask: Number(jdPay.author.wagePerTask), wageCurrency: jdPay.author.wageCurrency,
+          locationType: jdPay.author.locationType, location: jdPay.author.location.trim() || null,
+        } : {}),
+      } } : {}),
       jdGenerated: state.jdGenerated,
       ...(state.jdGenerated ? {} : { jobDescriptionId: state.jobDescriptionId }),
     };
@@ -211,18 +236,35 @@ export function ProjectWizard(props: {
       return null;
     }
     if (state.taskMode === 'AUTHORING' && !pin && !state.authoringExperience && (!projectId || !!project?.authoringExperience)) { setMessage({kind:'error',text:'Choose Classic, Chatbot or Both before saving.'}); setStep(1); return null; }
+    const parsed = ProjectDemographics.safeParse(state.projectDemographics ?? []);
+    if (!parsed.success) {
+      setMessage({ kind: 'error', text: 'Complete the label and requirement for every project demographic.' });
+      setStep(3);
+      return null;
+    }
     setPending(true);
     // D-161: whether it is a test project goes only with the create; an edit can't change it.
-    const { templateId, ...fields } = payload();
+    const { templateId, expectedDemographicsRevision, ...fields } = payload();
     const res = projectId
-      ? await mutate<ProjectDto>('PATCH', `/projects/${projectId}`, { ...fields, ...(!currentPin ? { templateId } : {}) })
+      ? await mutate<ProjectDto>('PATCH', `/projects/${projectId}`, { ...fields, expectedDemographicsRevision, ...(!currentPin ? { templateId } : {}) })
       : await mutate<ProjectDto>('POST', '/projects', { ...fields, ...(pin ? { template: pin } : { templateId }), testOnly: state.testOnly });
     setPending(false);
     if (!res.ok) {
       setMessage({ kind: 'error', text: res.error! });
       return null;
     }
-    await applyPay(res.data!.id);
+    setDemographicsRevision(res.data!.demographicsRevision ?? 0);
+    setDemographicsDirty(false);
+    if (state.jdGenerated) {
+      await applyPay(res.data!.id);
+      if (jdText) {
+        const response = await fetch(`/api/v1/projects/${res.data!.id}/job-descriptions`, { cache: 'no-store' }).catch(() => null);
+        if (response?.ok) {
+          setProjectJds(await response.json() as ProjectJds);
+          setJdText(null);
+        }
+      }
+    }
     if (!projectId) {
       setProjectId(res.data!.id);
       if (res.data!.studioV4 && openSetup) {
@@ -450,20 +492,41 @@ export function ProjectWizard(props: {
             </div>
           )}
 
-          {step === 3 && <DemographicsStep attributes={attributes} filters={state.demographicFilters} onChange={(demographicFilters) => set({ demographicFilters })} />}
+          {step === 3 && <DemographicsStep attributes={attributes} filters={state.demographicFilters}
+            onChange={(demographicFilters) => set({ demographicFilters })} criteria={state.projectDemographics}
+            onCriteriaChange={(projectDemographics) => { set({ projectDemographics }); setDemographicsDirty(true); }} />}
 
           {step === 4 && (
             <fieldset className="mt-4 flex flex-wrap gap-4 text-sm">
               <legend className="sr-only">How to set the job description</legend>
               <label className="flex items-center gap-2">
                 <input type="radio" name="jdSource" checked={state.jdGenerated} onChange={() => set({ jdGenerated: true })} />
-                Generate from the template (recommended)
+                {template?.skills.length ? 'Generate from the template (recommended)' : 'Write a project job description'}
               </label>
               <label className="flex items-center gap-2">
                 <input type="radio" name="jdSource" checked={!state.jdGenerated} onChange={() => set({ jdGenerated: false })} />
                 Use or write my own
               </label>
             </fieldset>
+          )}
+          {step === 4 && template && <JdProposal key={template.id} source={() => ({
+            templateId: template.id,
+            startDate: state.startDate || null,
+            endDate: state.endDate || null,
+            taskCount: state.taskMode === 'ANNOTATION' ? num(state.taskCount) : null,
+            distinctTarget: state.taskMode === 'AUTHORING' ? num(state.distinctTarget) : null,
+            maxPerExpert: state.taskMode === 'AUTHORING' ? num(state.maxPerExpert) : null,
+            demographicFilters: state.demographicFilters,
+            projectDemographics: state.projectDemographics ?? [],
+            wagePerTask: num(jdPay.author.wagePerTask) ?? (jd?.wagePerTask || null),
+            wageCurrency: jdPay.author.wagePerTask ? jdPay.author.wageCurrency : jd?.wageCurrency ?? jdPay.author.wageCurrency,
+          })} onKeep={(proposal) => { setJdText(proposal); set({ jdGenerated: true }); }} />}
+          {step === 4 && state.jdGenerated && template && (jdText || (!template.skills.length && !projectJds?.author)) && (
+            <section aria-label="Job description text" className="mt-4 space-y-2 rounded-md border border-line p-4">
+              {jdText?.proposalId && <p className="text-sm">AI draft kept. Save the project to keep this text in the draft.</p>}
+              <JdTextFields value={jdText ?? { title: '', responsibilities: '' }}
+                onChange={(text) => setJdText({ ...text, proposalId: jdText?.proposalId })} />
+            </section>
           )}
           {step === 4 && state.jdGenerated && (
             <GeneratedJdPanel
@@ -479,6 +542,9 @@ export function ProjectWizard(props: {
               pay={jdPay}
               onPayChange={setJdPay}
               showProblems={jdTried}
+              customCriteria={state.projectDemographics}
+              editedText={jdText}
+              showManualText={!!template && !template.skills.length && !projectJds?.author}
             />
           )}
           {step === 4 && !state.jdGenerated && (
@@ -494,7 +560,7 @@ export function ProjectWizard(props: {
           )}
 
           {step === 5 && (
-            <ReviewStep state={state} template={template} jd={jd} reviewerJd={projectJds?.reviewer ?? null} attributes={attributes} />
+            <ReviewStep state={state} template={template} jd={jd} reviewerJd={projectJds?.reviewer ?? null} attributes={attributes} editedJd={state.jdGenerated ? jdText : null} />
           )}
 
           {step === 4 && jdTried && jdStepProblems().length > 0 && (
@@ -610,7 +676,7 @@ function jdSummary(jd: JobDescriptionDto): string {
   return `${jd.title}: ${jd.wagePerTask ? `${jd.wagePerTask} ${jd.wageCurrency} per task` : 'pay not set'}, ${jd.locationType.toLowerCase()}${jd.location ? `, ${jd.location}` : ''}${req ? ` (${req})` : ''}`;
 }
 
-export function ReviewStep({ state, template, jd, reviewerJd, attributes }: { state: WizardState; template?: TemplateDto; jd: JobDescriptionDto | null; reviewerJd: JobDescriptionDto | null; attributes: DemographicAttributeDto[] }) {
+export function ReviewStep({ state, template, jd, reviewerJd, attributes, editedJd }: { state: WizardState; template?: TemplateDto; jd: JobDescriptionDto | null; reviewerJd: JobDescriptionDto | null; attributes: DemographicAttributeDto[]; editedJd?: ProjectJdText | null }) {
   const label = (key: string) => attributes.find((a) => a.key === key)?.label ?? key;
   const rows: [string, React.ReactNode][] = [
     ['Template', template ? `${template.domainName} — ${template.workflowName} (v${template.version})` : '—'],
@@ -621,8 +687,8 @@ export function ReviewStep({ state, template, jd, reviewerJd, attributes }: { st
     ['Dates', state.startDate && state.endDate ? `${state.startDate} to ${state.endDate}` : '—'],
     ['Mode', state.taskMode === 'AUTHORING' ? `Authoring: ${state.distinctTarget || '?'} distinct tasks, max ${state.maxPerExpert || '?'} per expert` : `Annotation: ${state.taskCount || '?'} tasks`],
     ['TPT', state.tptMinutes ? `${state.tptMinutes} minutes` : '—'],
-    ['Demographics', state.demographicFilters.length ? state.demographicFilters.map((f) => `${label(f.attributeKey)} (${f.required ? 'required' : 'preferred'})`).join(', ') : '—'],
-    ['Job description', jd ? jdSummary(jd) : '—'],
+    ['Demographics', [...state.demographicFilters.map((f) => `${label(f.attributeKey)} (${f.required ? 'required' : 'preferred'})`), ...(state.projectDemographics ?? []).map((f) => `${f.label} (${f.required ? 'required' : 'preferred'})`)].join(', ') || '—'],
+    ['Job description', editedJd ? <><strong>{editedJd.title}</strong><p className="mt-1 whitespace-pre-wrap">{editedJd.responsibilities}</p></> : jd ? jdSummary(jd) : '—'],
     ...(state.taskMode === 'AUTHORING' && state.reviewRoute === 'SME_EXPERT_PM' ? ([['Reviewer job description', reviewerJd ? jdSummary(reviewerJd) : 'Created when you save the draft']] as [string, React.ReactNode][]) : []),
   ];
   return (

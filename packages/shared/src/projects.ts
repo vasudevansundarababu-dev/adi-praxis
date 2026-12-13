@@ -84,6 +84,42 @@ export type ReviewRoute = (typeof REVIEW_ROUTES)[number];
 export const ENABLED_REVIEW_ROUTES: readonly ReviewRoute[] = ['SME_PM', 'SME_EXPERT_PM'];
 export const REVIEW_ROUTE_LABELS: Record<ReviewRoute, string> = { SME_PM: 'SME → PM approval', SME_EXPERT_PM: 'SME → Expert review → PM approval' };
 
+export const PROJECT_DEMOGRAPHIC_KINDS = ['short_text', 'long_text', 'number', 'yes_no', 'date'] as const;
+export const ProjectDemographic = z.object({
+  id: z.string().uuid(),
+  label: z.string().trim().min(1).max(100),
+  requirement: z.string().trim().min(1).max(500),
+  required: z.boolean(),
+  kind: z.enum(PROJECT_DEMOGRAPHIC_KINDS),
+}).strict();
+export type ProjectDemographic = z.infer<typeof ProjectDemographic>;
+export const ProjectDemographics = z.array(ProjectDemographic).max(50).refine(
+  (rows) => new Set(rows.map((row) => row.id)).size === rows.length,
+  'Each project demographic must have its own ID',
+);
+export const SaveProjectDemographics = z.object({
+  expectedRevision: z.number().int().nonnegative(),
+  criteria: ProjectDemographics,
+}).strict();
+export const ProjectDemographicsView = z.object({
+  revision: z.number().int().nonnegative(),
+  criteria: ProjectDemographics,
+  editable: z.boolean(),
+});
+export type ProjectDemographicsView = z.infer<typeof ProjectDemographicsView>;
+export const ProjectJdText = JdFields.pick({ title: true, responsibilities: true }).strict();
+export type ProjectJdText = z.infer<typeof ProjectJdText>;
+export const ProjectJdProposal = ProjectJdText.extend({ proposalId: z.string().uuid() });
+export type ProjectJdProposal = z.infer<typeof ProjectJdProposal>;
+export const ProjectJdEntry = ProjectJdText.extend({
+  proposalId: z.string().uuid().optional(),
+  wagePerTask: JdFields.shape.wagePerTask.optional(),
+  wageCurrency: JdFields.shape.wageCurrency.optional(),
+  locationType: JdFields.shape.locationType.optional(),
+  location: JdFields.shape.location,
+}).refine(needsLocation, { path: ['location'], message: 'Location is required for onsite and hybrid roles' });
+export type ProjectJdEntry = z.infer<typeof ProjectJdEntry>;
+
 export const ProjectFields = z.object({
   authoringExperience: z.enum(AUTHORING_EXPERIENCES).optional(),
   reviewRoute: z.enum(REVIEW_ROUTES).optional(),
@@ -100,6 +136,8 @@ export const ProjectFields = z.object({
   tptMinutes: z.number().int().min(1).max(480).nullable().optional(),
   hoursPerWorkerDay: z.number().positive().max(24).optional(),
   demographicFilters: z.array(DemographicFilterInput).max(50).optional(),
+  projectDemographics: ProjectDemographics.optional(),
+  projectJd: ProjectJdEntry.optional(),
   jobDescriptionId: z.string().uuid().nullable().optional(),
   /** True: Praxis generates the JDs from the template and keeps them in step with the project. False: use jobDescriptionId. */
   jdGenerated: z.boolean().optional(),
@@ -154,7 +192,7 @@ export const CreateProjectRequest = z.union([
 ]);
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequest>;
 /** D-161: an edit may resend the project's testOnly value but never change it (409 TEST_PROJECT_FIXED). */
-export const UpdateProjectRequest = ProjectFields.partial().extend({ testOnly: z.boolean().optional() });
+export const UpdateProjectRequest = ProjectFields.partial().extend({ testOnly: z.boolean().optional(), expectedDemographicsRevision: z.number().int().nonnegative().optional() });
 export type UpdateProjectRequest = z.infer<typeof UpdateProjectRequest>;
 
 // ───────────────────────── Computed fields (SPEC FLOW 1) ─────────────────────────
@@ -278,6 +316,7 @@ export interface ProjectForSubmit {
   startDate: string | null;
   endDate: string | null;
   demographicFilters: z.infer<typeof DemographicFilterInput>[];
+  projectDemographics?: ProjectDemographic[];
 }
 
 /** SPEC FLOW 1 validation. Problems block submit; warnings do not. */
@@ -308,7 +347,7 @@ export function submitProblems(p: ProjectForSubmit, ctx: SubmitContext): { probl
   if (!p.startDate || !p.endDate) problems.push('Start date and target end date are required');
   else if (p.endDate <= p.startDate) problems.push('Target end date must be after the start date');
 
-  if (p.demographicFilters.length === 0) problems.push('Add at least one demographic filter');
+  if (p.demographicFilters.length === 0 && !p.projectDemographics?.length) problems.push('Add at least one demographic filter');
   const byKey = new Map(ctx.attributes.map((a) => [a.key, a]));
   const seen = new Set<string>();
   for (const f of p.demographicFilters) {
@@ -381,6 +420,8 @@ export const ProjectDto = z.object({
   endDate: z.string().nullable(),
   requiredWorkers: z.number().int().nullable(),
   demographicFilters: z.array(DemographicFilterInput),
+  projectDemographics: ProjectDemographics.optional(),
+  demographicsRevision: z.number().int().nonnegative().optional(),
   jobDescriptionId: z.string().uuid().nullable(),
   /** SME -> Expert -> PM projects: the generated reviewer JD (null otherwise). */
   reviewerJobDescriptionId: z.string().uuid().nullable().default(null),

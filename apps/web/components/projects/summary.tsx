@@ -1,5 +1,6 @@
-import { CANCELLABLE_STATUSES, educationLabel, type DemographicAttributeDto, type JobDescriptionDto, type ProjectDto, type TemplateDto } from '@praxis/shared';
+import { CANCELLABLE_STATUSES, educationLabel, type DemographicAttributeDto, type JobDescriptionDto, type ProjectDto, type ProjectDemographicsView, type TemplateDto } from '@praxis/shared';
 import Link from 'next/link';
+import { ProjectDemographicsEditor } from './project-demographics';
 import { CancelProjectButton } from './cancel-button';
 import { PauseResumeButton } from './pause-resume';
 import { ProjectStatusBadge } from './project-status';
@@ -14,9 +15,11 @@ export function ProjectSummary({
   jobDescriptions,
   reviewers,
   exportState = null,
+  demographics,
 }: {
   /** Export and validation (owner, 12 Nov 2026); null when not loaded. */
   exportState?: ExportState | null;
+  demographics?: ProjectDemographicsView | null;
   reviewers: { items: { userId: string; name: string; email: string }[]; available: { userId: string; name: string; email: string }[] } | null;
   project: ProjectDto;
   template: TemplateDto | null;
@@ -43,6 +46,7 @@ export function ProjectSummary({
           </div>
         ))}
       </dl>
+      {demographics && <div className="mt-4"><ProjectDemographicsEditor id={p.id} initial={demographics} /></div>}
       <p className="mt-3 text-xs text-fg-muted">
         The job description, demographics and template version were frozen at submit; later edits to them don’t change this project.
         {template && template.status === 'RETIRED' ? ' This template has since been retired.' : ''}

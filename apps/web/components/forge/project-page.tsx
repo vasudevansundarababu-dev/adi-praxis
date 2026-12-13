@@ -1,8 +1,9 @@
+import { ProjectDemographicsEditor } from '@/components/projects/project-demographics';
 import Link from 'next/link';
 import { V4ProjectSetup, type V4SetupView } from '@/components/projects/setup/v4-project-setup';
 import { V4ScreenWording, type WordingView } from '@/components/projects/setup/v4-screen-wording';
 import { Message } from '@praxis/screen-parts';
-import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
+import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectDemographicsView, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
 import { ForgeDashboardTab, type DashboardNumbers } from '@/components/forge/dashboard-tab';
 import { V4People } from '@/components/forge/v4-assignment';
 import { ForgePeopleTab, type WithoutTask } from '@/components/forge/people-tab';
@@ -141,18 +142,20 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
       </section>
     );
   } else {
-    const [dash, exp, a, j, me] = await Promise.all([
+    const [dash, exp, a, j, me, demographics] = await Promise.all([
       apiGet<DashboardNumbers>(`/projects/${id}/dashboard`),
       project.template ? null : apiGet<ExportState>(`/projects/${id}/export`),
       apiGet<{ items: DemographicAttributeDto[] }>('/demographic-attributes'),
       apiGet<{ items: JobDescriptionDto[] }>('/job-descriptions'),
       getCurrentUser(),
+      apiGet<ProjectDemographicsView>(`/projects/${id}/demographics`),
     ]);
     // D-131: an Admin may move a submitted project to a newer version of the same use case.
     const move = !project.template && me?.roles.includes('ADMIN') && project.status !== 'DRAFT' ? (await apiGet<TemplateMoveState>(`/projects/${id}/template-move`)).data : null;
     body = (
       <>
         {move && (move.successor || move.waiting?.length) ? <TemplateMovePanel projectId={id} state={move} /> : null}
+        {demographics.data && <div className="mb-4"><ProjectDemographicsEditor id={id} initial={demographics.data} /></div>}
         <ForgeDashboardTab
           project={project}
           reviewRoute={reviewRoute}

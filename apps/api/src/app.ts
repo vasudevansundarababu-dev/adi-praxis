@@ -20,6 +20,8 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import { installStudioReleasePeer } from './auth/studio-release-peer';
+import { studioV4ReleaseRoutes } from './routes/studio-v4-releases';
 import { randomUUID } from 'node:crypto';
 import './auth/actor';
 import { z } from 'zod';
@@ -359,6 +361,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return reply.status(500).send({ error: 'INTERNAL', message: 'Something went wrong', requestId });
   });
 
+  installStudioReleasePeer(app, deps.config);
   await app.register(cookie);
   await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 + 1, files: 1, fields: 5 } });
   await app.register(cors, {
@@ -432,6 +435,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const searchService = new SearchService(deps.db, deps.embeddings ?? defaultEmbeddings(deps.config));
       const idSearch: IdSearch = async (actor, type, q) => (await searchService.search(actor, type, q, 1)).ids;
       await v1.register(userRoutes, { db: deps.db, search: idSearch });
+      if (deps.config.STUDIO_RELEASE_PEER_SHA256) await v1.register(studioV4ReleaseRoutes, { db: deps.db });
       await v1.register(templateRoutes, { db: deps.db, tutorial: tutorialSettings(deps.config) });
       await v1.register(tutorialVideoRoutes, { db: deps.db, settings: tutorialSettings(deps.config), storage: tutorialStorage });
       await v1.register(projectExportRoutes, { db: deps.db, storage, validator: deps.anvilValidator ?? (deps.config.ANVIL_EXPORT_BASE_URL ? new AnvilGatedValidator(new AnvilExportClient(deps.config.ANVIL_EXPORT_BASE_URL, deps.anvilIdTokenProvider ?? googleIdTokenProvider(anvilAudience(deps.config.ANVIL_EXPORT_BASE_URL, deps.config.ANVIL_OUTBOUND_AUDIENCE)))) : new PraxisPrecheckValidator()) });

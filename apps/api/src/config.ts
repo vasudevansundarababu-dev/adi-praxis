@@ -30,6 +30,8 @@ const Env = z.object({
   OIDC_CLIENT_SECRET: z.string().default(''),
   OIDC_CONSOLE_ORIGIN: z.string().default(''),
   OIDC_PEOPLE: z.string().default('{}'),
+  STUDIO_RELEASE_PEER_SHA256: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]).default(''),
+  STUDIO_RELEASE_PEER_CLIENT_ID: z.union([z.literal(''), z.string().uuid()]).default(''),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
   COOKIE_SECURE: z
     .enum(['true', 'false'])
@@ -297,6 +299,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const c = parsed.data;
+  if (c.STUDIO_RELEASE_PEER_SHA256 || c.STUDIO_RELEASE_PEER_CLIENT_ID) {
+    if (!c.STUDIO_RELEASE_PEER_SHA256 || !c.STUDIO_RELEASE_PEER_CLIENT_ID ||
+        !z.string().uuid().safeParse(c.STUDIO_TENANT_ID).success ||
+        c.APP_ENV !== 'local' || c.CONSOLE_AUTH_MODE !== 'oidc') {
+      throw new Error('The Studio release peer requires isolated build settings and both tenant bindings');
+    }
+  }
   if (c.CONSOLE_AUTH_MODE === 'oidc') {
     const database = new URL(c.DATABASE_URL);
     const redis = new URL(c.REDIS_URL);

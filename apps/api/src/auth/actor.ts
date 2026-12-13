@@ -69,6 +69,7 @@ export type PartnerActor = PartnerUserActor | PartnerClientActor;
  */
 export type AccessPolicy =
   | 'public'
+  | 'studioReleasePeer'
   | 'authenticated'
   | 'candidate'
   | 'partner'
@@ -82,6 +83,7 @@ declare module 'fastify' {
     pilotGrant: DelegatedPilotContext | null;
     candidate: CandidateActor | null;
     apiClient: ApiClientActor | null;
+    studioReleasePeer: { clientId: string; tenantId: string } | null;
     partner: PartnerActor | null;
   }
   interface FastifyContextConfig {

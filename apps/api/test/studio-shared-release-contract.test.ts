@@ -6,6 +6,7 @@ import Ajv2020 from 'ajv/dist/2020';
 import type { AnySchemaObject, ValidateFunction } from 'ajv';
 import { describe, expect, it } from 'vitest';
 import { jcsSha256 } from '../src/anvil/jcs';
+import { handoffFindings, receiptFindings, type Handoff, type Receipt } from '../src/benchmark-v3/v4-release-contract';
 
 /**
  * I3: the release handoff (Studio to Authoring) and the publish receipt (Authoring to Studio), copied from Studio.
@@ -23,6 +24,7 @@ type Expected = {
   cases: Record<string, { refused_by: 'schema' | 'rule'; pointer: string; keyword?: string; rule?: string; reason: string }>;
 };
 
+const digestOf = ({ digest: _digest, ...body }: Json) => jcsSha256(body);
 const sha256 = (content: Buffer) => createHash('sha256').update(content).digest('hex');
 const readJson = <T = Json>(path: string): T => JSON.parse(readFileSync(join(vendor, path), 'utf8')) as T;
 const sample = (contract: Contract, kind: 'valid' | 'invalid', file: string) =>
@@ -48,68 +50,12 @@ function refusals(validate: ValidateFunction, document: unknown): [string, strin
   return (validate.errors ?? []).filter((e) => e.keyword !== 'if').map((e) => [e.instancePath, e.keyword]);
 }
 
-// --- the rules a schema cannot state, as Studio names them -----------------------------------------------------------
-
-const stepMembers = ['name', 'needs_first', 'applies_to', 'mandatory', 'finishing', 'result_kind', 'parts', 'rule_refs'];
-const rulesOf = (template: Json) => ({
-  steps: template.steps.map((step: Json) => Object.fromEntries(stepMembers.filter((m) => m in step).map((m) => [m, step[m]]))),
-  decisions: template.decisions,
-  reviews: template.reviews,
-  safety_gates: template.safety_gates,
-});
-const digestOf = ({ digest: _digest, ...body }: Json) => jcsSha256(body);
-const same = (a: unknown, b: unknown) => jcsSha256(a) === jcsSha256(b);
-
-function isRealTime(text: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})(?![\s\S])/.exec(text);
-  if (!m) return false;
-  const [year, month, day, hour, minute, second] = m.slice(1, 7).map((part) => Number(part ?? 0));
-  const date = new Date(Date.UTC(year!, month! - 1, day!));
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month! - 1 || date.getUTCDate() !== day) return false;
-  if (hour! > 23 || minute! > 59 || second! > 59) return false;
-  if (m[7] === 'Z') return true;
-  const offsetMinutes = Number(m[7]!.slice(4, 6));
-  const offset = (Number(m[7]!.slice(1, 3)) * 60 + offsetMinutes) * (m[7]![0] === '-' ? -1 : 1);
-  return offsetMinutes <= 59 && offset >= -12 * 60 && offset <= 14 * 60;
+const theHandoff = () => sample('release-handoff', 'valid', 'valid.json') as Handoff;
+function ruleFindings(contract: Contract, document: Json) {
+  return contract === 'release-handoff'
+    ? handoffFindings(document as Handoff)
+    : receiptFindings(document as Receipt, theHandoff());
 }
-
-function handoffFindings(handoff: Json): [string, string][] {
-  const findings: [string, string][] = [];
-  if (handoff.digest !== digestOf(handoff)) findings.push(['handoff.digest_is_of_this_payload', '/digest']);
-  const template = handoff.compiled.template;
-  if (!same(handoff.template, { key: template.template.key, version: template.template.version })) {
-    findings.push(['handoff.names_the_compiled_template', '/template']);
-  }
-  if (!same(handoff.compiled.rules, rulesOf(template))) {
-    findings.push(['handoff.rules_are_compiled_from_the_template', '/compiled/rules']);
-  }
-  const ids = new Set<string>();
-  const versions = new Set<string>();
-  handoff.fits.forEach((fit: Json, i: number) => {
-    const version = `${fit.key}\n${fit.version}`;
-    if (ids.has(fit.id) || versions.has(version)) findings.push(['handoff.fit_is_listed_once', `/fits/${i}`]);
-    ids.add(fit.id);
-    versions.add(version);
-  });
-  if (!isRealTime(handoff.released.at)) findings.push(['handoff.released_at_is_a_real_time', '/released/at']);
-  return findings;
-}
-
-function receiptFindings(receipt: Json, handoff: Json): [string, string][] {
-  const findings: [string, string][] = [];
-  if (!same(receipt.release, { id: handoff.release.id, digest: handoff.digest })) {
-    findings.push(['receipt.is_for_this_release', '/release']);
-  }
-  if (!isRealTime(receipt.published.at)) findings.push(['receipt.published_at_is_a_real_time', '/published/at']);
-  return findings;
-}
-
-const theHandoff = () => sample('release-handoff', 'valid', 'valid.json');
-const ruleFindings = (contract: Contract, document: Json) =>
-  contract === 'release-handoff' ? handoffFindings(document) : receiptFindings(document, theHandoff());
-
-/** Rules of the template inside a handoff are Studio's template rules; Authoring's I3 build brings them. */
-const leftToTheBuild = new Set(['release-handoff/template-that-breaks-its-own-rules.json']);
 
 describe('I3 shared form of release and publish, copied from Studio', () => {
   it('REQ-B02 every copied file is the same as Studio lists it, and nothing else is here', () => {
@@ -160,19 +106,9 @@ describe('I3 shared form of release and publish, copied from Studio', () => {
         expect(refusals(validate, document), file).toEqual([[why.pointer, why.keyword]]);
       } else {
         expect(refusals(validate, document), file).toEqual([]);
-        if (leftToTheBuild.has(`${contract}/${file}`)) continue;
         expect(ruleFindings(contract, document), file).toEqual([[why.rule, why.pointer]]);
       }
     }
-  });
-
-  it('REQ-B02 only the template rules inside a handoff are left to the I3 build', () => {
-    const ruleSamples = (Object.keys(contracts) as Contract[]).flatMap((contract) =>
-      Object.entries(expected(contract).cases)
-        .filter(([, why]) => why.refused_by === 'rule' && !why.rule!.startsWith('handoff.') && !why.rule!.startsWith('receipt.'))
-        .map(([file]) => `${contract}/${file}`),
-    );
-    expect(ruleSamples).toEqual([...leftToTheBuild]);
   });
 
   it('REQ-D07 Authoring computes the same digest as Studio wrote into each valid handoff', () => {
@@ -200,9 +136,9 @@ describe('I3 shared form of release and publish, copied from Studio', () => {
 
   it('REQ-D10 a receipt is tied to its release by id and digest, and to nothing else', () => {
     const receipt = sample('publish-receipt', 'valid', 'valid.json');
-    expect(receiptFindings(receipt, theHandoff())).toEqual([]);
+    expect(receiptFindings(receipt as Receipt, theHandoff())).toEqual([]);
     const other = sample('release-handoff', 'valid', 'released-with-no-fit.json');
-    expect(receiptFindings(receipt, other)).toEqual([['receipt.is_for_this_release', '/release']]);
+    expect(receiptFindings(receipt as Receipt, other as Handoff)).toEqual([['receipt.is_for_this_release', '/release']]);
   });
 
   it('REQ-E01 a receipt needs a person; a skill is recorded under that person, never instead', () => {

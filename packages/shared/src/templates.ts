@@ -164,6 +164,7 @@ export const TemplateDto = z.object({
   /** MVP1 step 7: the tutorial video shown on every task of this template (display metadata). */
   tutorial: Tutorial.nullable().optional(),
   publishedAt: z.string().nullable(),
+  publishedBy: z.string().nullable().optional(),
   retiredAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

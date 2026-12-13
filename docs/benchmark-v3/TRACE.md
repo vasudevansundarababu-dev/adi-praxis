@@ -62,3 +62,11 @@ M6-T4 uses the pinned local draft stack approved in A-86. The named human depend
 | REQ-S2 | Values proposal and approval invariants are tested. | Guide gate 6 requires attributable Project Values approval, including the thresholds and escalation matrix. Confirm real policy in-force dates and Review and approve each policy library. |
 | REQ-O4 | M6 CF-1 corrects active candidate titles, the lockup, instructions and validation copy. | M6 browser verification covers active copy. A-90 keeps byte-preserved historical assets accessible only from the archived legacy template detail. |
 | REQ-V3 | Admin truth lookup requires an exact project, bundle, environment, case and truth SHA; scoped review stays blind. | Gym and Studio close FX-M5-1 private review on the ordinary shared engine. Real Guide gate 5 closure remains under Blind review of disputed K1 truth. |
+
+## I3 Authoring intake and Publish
+
+| Requirement | Milestone | Files | Tests | Status |
+|---|---|---|---|---|
+| REQ-D07 | I3, M5-T1 | apps/api/src/benchmark-v3/v4-release-contract.ts, apps/api/src/routes/studio-v4-releases.ts | REQ-D07 Authoring computes the same digest as Studio wrote into each valid handoff; REQ-D07 a handoff carrying forbidden fields is refused | met |
+| REQ-D10 | I3, M5-T1 | apps/api/src/routes/studio-v4-releases.ts, apps/api/src/routes/templates.ts, apps/web/app/(console)/templates/[id]/page.tsx | REQ-E01 REQ-D10 accepts two waiting versions, publishes once as the Admin, and replays the original mapping | met |
+| REQ-E01 | I3, M5-T1 | apps/api/src/auth/studio-release-peer.ts, apps/api/src/routes/studio-v4-releases.ts, apps/api/src/routes/templates.ts, apps/api/prisma/migrations/20261220002100_studio_v4_release/migration.sql | REQ-E01 confines the peer to exactly intake and receipt readback; REQ-E01 REQ-D10 accepts two waiting versions, publishes once as the Admin, and replays the original mapping | met |

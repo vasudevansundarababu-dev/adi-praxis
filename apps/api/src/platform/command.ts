@@ -43,6 +43,17 @@ export async function runCommand<T>(
   return execute(db, req, reply, { actor, actorId: actor.userId, actorType: 'USER', clientId: actor.clientId }, handler);
 }
 
+export async function runStudioReleaseCommand<T>(
+  db: Db, req: FastifyRequest, reply: FastifyReply,
+  handler: (ctx: CommandContext<{ clientId: string; tenantId: string }>) => Promise<CommandResult<T>>,
+): Promise<void> {
+  const actor = req.studioReleasePeer;
+  if (!actor) throw unauthorized();
+  return execute(db, req, reply, {
+    actor, actorId: `service:studio-release:${actor.tenantId}`, actorType: 'SERVICE', clientId: actor.clientId,
+  }, handler);
+}
+
 /** The same guarantees for a partner portal user or a Partner API client (M10; audited as actor type PARTNER). */
 export async function runPartnerCommand<T>(
   db: Db,

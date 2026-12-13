@@ -11,6 +11,7 @@ import { CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE, PARTNER_SESSION_COOKIE, 
 
 /** Pure RBAC decision, shared by the hook and unit tests. */
 export function checkAccess(policy: AccessPolicy, actor: FastifyRequest['actor'], candidate: CandidateActor | null = null, apiClient: ApiClientActor | null = null, partner: PartnerActor | null = null): 'ok' | 401 | 403 {
+  if (policy === 'studioReleasePeer') return 401; // exclusively authenticated by the outer peer hook
   if (policy === 'public') return 'ok';
   if (policy === 'candidate') return candidate ? 'ok' : 401;
   if (policy === 'partner') return partner?.type === 'PARTNER_USER' ? 'ok' : 401;
@@ -92,6 +93,7 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
     }
     for (const method of Array.isArray(route.method) ? route.method : [route.method]) if (method !== 'HEAD') routes.push({ method, url: route.url, access });
     const security: Record<string, string[]>[] = access === 'public' ? []
+      : access === 'studioReleasePeer' ? [{ serviceToken: [] }]
       : access === 'candidate' ? [{ candidateSession: [] }]
       : access === 'partner' ? [{ partnerSession: [] }]
       : typeof access === 'object' && 'partnerScope' in access ? [{ partnerOAuth: [access.partnerScope] }]
@@ -104,6 +106,10 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
 
   app.addHook('onRequest', async (req) => {
     const policy = req.routeOptions.config?.access;
+    if (policy === 'studioReleasePeer') {
+      if (!req.studioReleasePeer) throw unauthorized();
+      return;
+    }
     // Partner audiences (M10) never read internal or candidate credentials, and vice versa.
     if (policy === 'partner') {
       const pt = req.cookies[PARTNER_SESSION_COOKIE];

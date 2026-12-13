@@ -535,6 +535,7 @@ model Template {
 
   domain           Domain                  @relation(fields: [domainId], references: [id])
   studioRelease    StudioTemplateRelease?
+  studioV4Release  StudioV4Release?
   defaultJd        JobDescription?         @relation("TemplateDefaultJd", fields: [defaultJdId], references: [id])
   variantOf        Template?               @relation("TemplateVariant", fields: [variantOfId], references: [id])
   variants         Template[]              @relation("TemplateVariant")
@@ -4637,4 +4638,30 @@ model ProjectStudioDatasetBinding {
   createdAt          DateTime @default(now()) @map("created_at")
 
   @@unique([projectId, templateId])
+}
+
+/// A frozen Studio handoff. Delivery and publication have separate immutable records.
+model StudioV4Release {
+  templateId String @id @db.Uuid @map("template_id")
+  clientId String @db.Uuid @map("client_id")
+  studioTenant String @map("studio_tenant")
+  releaseId String @map("release_id")
+  templateKey String @map("template_key")
+  version Int
+  digest String
+  handoff Json
+  template Template @relation(fields: [templateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  publication StudioV4Publication?
+
+  @@unique([clientId, studioTenant, releaseId])
+  @@unique([clientId, studioTenant, templateKey, version], map: "studio_v4_releases_version_key")
+  @@map("studio_v4_releases")
+}
+
+model StudioV4Publication {
+  templateId String @id @db.Uuid @map("template_id")
+  receipt Json
+  release StudioV4Release @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("studio_v4_publications")
 }

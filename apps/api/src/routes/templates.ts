@@ -1,3 +1,4 @@
+import { isHandoff, isReceipt, type Receipt } from '../benchmark-v3/v4-release-contract';
 import { caseSelectorOf } from '../tasks/task-service';
 import { Prisma, type Domain, type Template } from '@prisma/client';
 import {
@@ -25,7 +26,11 @@ import { loadUploadedProfiles } from '../templates/uploaded-profiles';
 import { tutorialOf } from '../forge/tutorial';
 import { requestTutorialRun, type TutorialSettings } from '../forge/tutorial-video/service';
 
-type TemplateWithDomain = Template & { domain: Domain };
+type TemplateWithDomain = Template & {
+  domain: Domain;
+  studioV4Release?: { publication: { receipt: Prisma.JsonValue } | null } | null;
+};
+const includePublication = { domain: true, studioV4Release: { include: { publication: true } } } as const;
 
 /** A chosen authoring form must be a registered profile of the same workflow (owner, 11 Nov 2026). */
 function assertProfile(workflowName: string, profileId: string | null | undefined) {
@@ -75,6 +80,7 @@ export function toTemplateDto(t: TemplateWithDomain): TemplateDto {
     caseLabel: caseSelectorOf(t.caseSelector)?.field.replace(/_/g, ' ') ?? null,
     tutorial: tutorialOf(t),
     publishedAt: t.publishedAt?.toISOString() ?? null,
+    publishedBy: (t.studioV4Release?.publication?.receipt as Receipt | undefined)?.published.by.name ?? null,
     retiredAt: t.retiredAt?.toISOString() ?? null,
     createdAt: t.createdAt.toISOString(),
     updatedAt: t.updatedAt.toISOString(),
@@ -154,7 +160,7 @@ function fieldData(body: z.infer<typeof UpdateTemplateRequest>): Prisma.Template
 /** Admin template catalog: Domain -> Workflow templates, versioning, publish and retire (SPEC M1). */
 export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: TutorialSettings }> = async (app, { db, tutorial }) => {
   const findTemplate = async (tx: Db | Tx, id: string, clientId: string) =>
-    tx.template.findFirst({ where: { id, clientId }, include: { domain: true } });
+    tx.template.findFirst({ where: { id, clientId }, include: includePublication });
 
   // ── Domains ──
 
@@ -202,7 +208,7 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
           ...(req.query.domainId ? { domainId: req.query.domainId } : {}),
           ...(view === 'offerable' ? { status: 'PUBLISHED', domain: { status: 'ACTIVE' } } : { status: view === 'archived' ? 'ARCHIVED' : { not: 'ARCHIVED' } }),
         },
-        include: { domain: true },
+        include: includePublication,
         orderBy: [{ domain: { name: 'asc' } }, { workflowName: 'asc' }, { version: 'desc' }],
       });
       return { items: (view === 'archived' ? rows : selectView(rows, view)).map(toTemplateDto) };
@@ -231,7 +237,7 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
       if (!t) throw notFound('Template not found');
       const rows = await db.template.findMany({
         where: { lineageId: t.lineageId, clientId: req.actor!.clientId },
-        include: { domain: true },
+        include: includePublication,
         orderBy: { version: 'desc' },
       });
       return { items: rows.map(toTemplateDto) };
@@ -395,6 +401,37 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
         const t = await findTemplate(tx, req.params.id, actor.clientId);
         if (!t) throw notFound('Template not found');
         if (t.status !== 'DRAFT') throw new AppError(409, 'NOT_A_DRAFT', `Only drafts can be published (this one is ${t.status}).`);
+        if (t.studioV4Release) {
+          await lockLineage(tx, t.lineageId);
+          const pin = t.studioV4Release;
+          const handoff = pin.handoff;
+          if (!isHandoff(handoff) || handoff.release.id !== pin.releaseId ||
+              handoff.release.tenant !== pin.studioTenant || handoff.digest !== pin.digest ||
+              handoff.template.key !== pin.templateKey || handoff.template.version !== t.version ||
+              pin.version !== t.version || pin.clientId !== actor.clientId || !actor.name) {
+            throw conflict('The draft does not match its Studio release or the publisher has no recorded name.');
+          }
+          const now = new Date();
+          const receipt: Receipt = {
+            schema_version: 'adi.utility.publish-receipt.v1',
+            release: { id: pin.releaseId, digest: pin.digest },
+            authoring: { template_version_id: t.id },
+            published: { by: { id: actor.userId, name: actor.name }, at: now.toISOString() },
+          };
+          if (!isReceipt(receipt, handoff)) throw conflict('The publication receipt could not be validated.');
+          const { count } = await tx.template.updateMany({
+            where: { id: t.id, clientId: actor.clientId, status: 'DRAFT' },
+            data: { status: 'PUBLISHED', publishedAt: now },
+          });
+          if (count !== 1) throw conflict('This draft was published or retired meanwhile.');
+          await tx.studioV4Publication.create({ data: { templateId: t.id, receipt } });
+          await audit({
+            entityType: 'Template', entityId: t.id, action: 'template.published',
+            before: { status: 'DRAFT' }, after: { status: 'PUBLISHED', version: t.version, receipt },
+          });
+          const after = (await findTemplate(tx, t.id, actor.clientId))!;
+          return { status: 200, body: toTemplateDto(after) };
+        }
         if (t.domain.status !== 'ACTIVE') throw conflict('The domain is retired');
         await loadUploadedProfiles(tx as unknown as Db);
         assertProfile(t.workflowName, t.profileId);

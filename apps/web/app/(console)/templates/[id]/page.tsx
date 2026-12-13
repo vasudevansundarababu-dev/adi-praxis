@@ -141,17 +141,22 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
       {heading}
       {/* keyed on updatedAt so stale action errors clear after a save */}
       <TemplateActions key={t.updatedAt} template={t} hasDraft={versions.some((v) => v.status === 'DRAFT')} forms={forms} />
+      {t.publishedBy && t.publishedAt && (
+        <p className="mt-3 text-sm">
+          Published by {t.publishedBy} on <time dateTime={t.publishedAt}>{new Date(t.publishedAt).toUTCString()}</time>
+        </p>
+      )}
       {versions.length > 1 && (
         <nav aria-label="Version history" className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-fg-muted">Versions:</span>
           {versions.map((v) =>
             v.id === t.id ? (
               <span key={v.id} aria-current="page" className="font-semibold">
-                v{v.version}
+                v{v.version}{v.status === "DRAFT" ? " · Draft" : ""}
               </span>
             ) : (
               <Link key={v.id} href={`/templates/${v.id}`} className="text-link hover:underline">
-                v{v.version}
+                v{v.version}{v.status === "DRAFT" ? " · Draft" : ""}
               </Link>
             ),
           )}

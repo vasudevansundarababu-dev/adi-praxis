@@ -47,7 +47,7 @@
 | REQ-I1 | M1-T8, M2-T10, M4-T5, M5-T4, M5-T5, M5-T8, M5-T11 | SNAPSHOT-BASE/routes.json | Studio REQ-I3 client parity for 13 Authoring routes | partial |
 | REQ-I2 | M1-T6 | apps/api/test/benchmark-v3-contracts.test.ts | REQ-I2 vendored contracts match the exact Studio receipt; REQ-I2 matches Studio’s negative schema pointers and keywords | met |
 | REQ-I3 | M1-T1, M1-T8, M4-T5, M5-T8 | SNAPSHOT-BASE/routes.json | REQ-B4 route capture; Studio REQ-I3 client parity with approved A-2/E-1 exception | partial |
-| REQ-I4 | M1-T3, M2-T6, M5-T2, M5-T3, M5-T5, M5-T11 | apps/api/test/benchmark-v3-archive.test.ts | REQ-B2 archives both parent types once, preserves stored task data, and blocks archive writes | partial |
+| REQ-I4 | M1-T3, M2-T6, M5-T2, M5-T3, M5-T5, M5-T11, G3h | apps/api/test/benchmark-v3-archive.test.ts, apps/api/test/g3h-project-demographics-jd.scratch.ts | REQ-B2 archive behavior; REQ-I4 verifies JD proposal replay and Keep attribution, project demographic revisions, and the assignment lock | partial |
 | REQ-I5 | M3–M6, M5-T11 | apps/api/src/routes/g3-r-fixture-approvals.ts, apps/api/src/routes/benchmark.ts | REQ-I5 serves fixture approvals only in the isolated tenant and never creates an SME sign-off | partial |
 | REQ-S2 | M5-T3, M6 | apps/api/src/routes/project-values.ts | REQ-B3 REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval | partial |
 | REQ-O1 | M1 onward | — | — | not started |

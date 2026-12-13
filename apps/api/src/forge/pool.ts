@@ -1,6 +1,7 @@
 import type { Project } from '@prisma/client';
 import { normEmail, type DemographicFilterInput } from '@praxis/shared';
 import type { Db, Tx } from '../db';
+import { latestDemographics, projectDemographics } from '../projects/demographics';
 
 /**
  * D20 (owner, 16 Nov 2026): the Assign screen also lists people from the platform pool — anyone in this client with a
@@ -20,6 +21,7 @@ export interface PoolCriteria {
   /** Minimum years of domain experience; null when it sets none. */
   minYears: number | null;
   yearsRequired: boolean;
+  notAssessed: { id: string; label: string; requirement: string }[];
 }
 
 export interface CriterionMatch<T> {
@@ -43,6 +45,7 @@ export async function projectCriteria(tx: Db | Tx, p: Pick<Project, 'id' | 'demo
     countryRequired: !!country && country.required !== false,
     minYears: typeof min === 'number' && min > 0 ? min : null,
     yearsRequired: !!years && years.required !== false,
+    notAssessed: projectDemographics(await latestDemographics(tx, p.id)).map(({ id, label, requirement }) => ({ id, label, requirement })),
   };
 }
 

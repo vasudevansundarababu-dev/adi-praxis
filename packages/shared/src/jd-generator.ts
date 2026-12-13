@@ -19,7 +19,7 @@ export const REVIEWER_EXTRA_EXPERIENCE_YEARS = 5;
 export const DEFAULT_EDUCATION_LEVEL = 'ISCED_6';
 
 /** One line of the JD's demographic profile, e.g. "Country / region: United Kingdom, Ireland (required)". */
-export const JdProfileLine = z.object({ key: z.string(), label: z.string(), text: z.string(), required: z.boolean() });
+export const JdProfileLine = z.object({ key: z.string(), label: z.string(), text: z.string(), required: z.boolean(), manualReview: z.literal(true).optional() });
 export type JdProfileLine = z.infer<typeof JdProfileLine>;
 
 export interface GeneratedJd {
@@ -224,7 +224,7 @@ export function requisitionFromJd(jd: {
       ...mandatory.map((s) => `Skill (mandatory): ${s}`),
       ...(jd.educationLevel ? [`Education: ${educationLabel(jd.educationLevel)} or higher`] : []),
     ],
-    notes: (jd.demographicProfile ?? []).map((l) => `${l.label}: ${l.text}${l.required ? ' (required)' : ' (preferred)'}`).join('\n'),
+    notes: (jd.demographicProfile ?? []).filter((line) => !line.manualReview).map((l) => `${l.label}: ${l.text}${l.required ? ' (required)' : ' (preferred)'}`).join('\n'),
     location: jd.location ?? '',
   };
 }

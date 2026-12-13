@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Domain, JobDescriptionSnapshot, Prisma, Project, ProjectDemographicFilter, ProjectStudioBindingEvent, StudioTemplateRelease, Template, User } from '@prisma/client';
 import {
   ENABLED_REVIEW_ROUTES,
@@ -11,6 +12,9 @@ import {
   studioProjectPinFromFields,
   DEFAULT_MAX_TASK_COUNT,
   ProjectDto,
+  ProjectDemographicsView,
+  ProjectJdProposal,
+  SaveProjectDemographics,
   submitProblems,
   jdProblems,
   JobDescriptionDto,
@@ -30,6 +34,10 @@ import { AppError, badRequest, conflict, notFound } from '../lib/errors';
 import { runCommandPrepared, runCommand } from '../platform/command';
 import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/paging';
 import { toJdDto } from './job-descriptions';
+import { canEditProjectDemographics, demographicProfileLines, projectDemographics } from '../projects/demographics';
+import { jdSource, ProjectJdProposalRequest, proposeJd, type ProjectJdWriter } from '../projects/jd-proposal';
+import { lockSetup } from '../benchmark-v3/v4-project-setup';
+import { sha256, stableStringify } from '../lib/crypto';
 import { syncGeneratedJds } from '../projects/generated-jd';
 import { requireUnarchived } from '../benchmark-v3/archive';
 import { validateDelegatedPilotProject } from '../benchmark-v3/delegated-pilot-project';
@@ -47,6 +55,7 @@ type ProjectFull = Project & {
   jdSnapshot: JobDescriptionSnapshot | null;
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
+  demographicRevisions?: { revision: number; criteria: Prisma.JsonValue }[];
   valuesRevisions: ProjectValuesVersion[];
   studioBindingEvents: ProjectStudioBindingEvent[];
 };
@@ -58,6 +67,7 @@ const INCLUDE = {
   owner: true,
   jdSnapshot: true,
   demographicFilters: { orderBy: { createdAt: 'asc' } },
+  demographicRevisions: { take: 1, orderBy: { revision: 'desc' }, select: { criteria: true, revision: true } },
   valuesRevisions: { take: 1, orderBy: { revision: 'desc' }, include: { approval: true } },
   studioBindingEvents: { take: 1, orderBy: { sequence: 'desc' } },
 } as const;
@@ -109,6 +119,8 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     endDate: isoDate(p.endDate),
     requiredWorkers: p.requiredWorkers,
     demographicFilters: p.demographicFilters.map(toFilter),
+    projectDemographics: projectDemographics(p.demographicRevisions?.[0]),
+    demographicsRevision: p.demographicRevisions?.[0]?.revision ?? 0,
     jobDescriptionId: p.jobDescriptionId,
     reviewerJobDescriptionId: p.reviewerJobDescriptionId,
     jdGenerated: p.jdGenerated,
@@ -239,7 +251,7 @@ const ListQuery = PagedQuery.extend({ status: z.enum(['DRAFT', 'READY_FOR_STAFFI
 const ACCESS = ['PM', 'ADMIN'] as const;
 
 /** FLOW 1: project creation (SPEC). */
-export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; studio?: StudioClient | null }> = async (app, { db, search, studio = null }) => {
+export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; studio?: StudioClient | null; jdWriter: ProjectJdWriter }> = async (app, { db, search, studio = null, jdWriter }) => {
   // D24: optional `page` / `pageSize` (10 a page by default) and `q` (the console search); every row without `page`.
   app.get(
     '/projects',
@@ -271,6 +283,59 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
     },
   );
 
+  app.post('/projects/job-description/propose', {
+    config: { access: ACCESS },
+    schema: { tags: ['projects'], body: ProjectJdProposalRequest, response: { 200: ProjectJdProposal } },
+  }, async (req, reply) => {
+    await runCommandPrepared(db, req, reply, async (actor) => {
+      const template = await db.template.findFirst({
+        where: { id: req.body.templateId, clientId: actor.clientId, status: 'PUBLISHED', domain: { status: 'ACTIVE' } },
+      });
+      if (!template) throw notFound('Published template not found');
+      requireUnarchived(template);
+      const source = await jdSource(db, template, req.body);
+      return { templateId: template.id, text: await proposeJd(jdWriter, source) };
+    }, async ({ audit }, proposal) => {
+      const proposalId = randomUUID();
+      await audit({ entityType: 'ProjectJdProposal', entityId: proposalId, action: 'project.jd_proposed', after: {
+        templateId: proposal.templateId, model: jdWriter.model, textHash: sha256(stableStringify(proposal.text)),
+      } });
+      return { status: 200, body: { ...proposal.text, proposalId } };
+    });
+    return reply;
+  });
+
+  app.get('/projects/:id/demographics', {
+    config: { access: ACCESS },
+    schema: { tags: ['projects'], params: IdParams, response: { 200: ProjectDemographicsView } },
+  }, async (req) => {
+    const p = await loadProject(db, req.params.id, req.actor!);
+    const revision = p.demographicRevisions?.[0];
+    return { revision: revision?.revision ?? 0, criteria: projectDemographics(revision), editable: await canEditProjectDemographics(db, p) };
+  });
+
+  app.put('/projects/:id/demographics', {
+    config: { access: ACCESS },
+    schema: { tags: ['projects'], params: IdParams, body: SaveProjectDemographics, response: { 200: ProjectDemographicsView } },
+  }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      await loadProject(tx, req.params.id, actor);
+      await lockSetup(tx, req.params.id);
+      const p = await loadProject(tx, req.params.id, actor);
+      if (!(await canEditProjectDemographics(tx, p))) throw conflict('Project demographics are fixed once tasks are assigned.');
+      const before = p.demographicRevisions?.[0];
+      const previousRevision = before?.revision ?? 0;
+      if (req.body.expectedRevision !== previousRevision) throw conflict('Project demographics changed. Reload the project before saving.');
+      if (p.submittedAt && !p.demographicFilters.length && !req.body.criteria.length) throw badRequest('Keep at least one demographic criterion.');
+      const revision = previousRevision + 1;
+      await tx.projectDemographicsRevision.create({ data: { projectId: p.id, revision, criteria: req.body.criteria, actorId: actor.userId } });
+      if (p.status === 'DRAFT') await syncGeneratedJds(tx, p.id, audit);
+      await audit({ entityType: 'Project', entityId: p.id, action: 'project.demographics_revised', before: { revision: previousRevision }, after: { revision } });
+      return { status: 200, body: { revision, criteria: req.body.criteria, editable: true } };
+    });
+    return reply;
+  });
+
   app.post(
     '/projects',
     { config: { access: ['PM', 'ADMIN'], delegatedPilot: 'POST /projects' }, schema: {
@@ -298,6 +363,9 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         if (task_reservation_sha256 !== target?.task_reservation_sha256) {
           throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Choose the exact task reservation for this pilot target.');
         }
+      }
+      if (pilot && (input.projectDemographics?.length || input.projectJd)) {
+        throw new AppError(403, 'DELEGATED_PILOT_REFUSED', 'Project recruiting inputs require a staff session.');
       }
       const benchmarkOnly = !!pilot && !!pin;
       if (benchmarkOnly && (input.jobDescriptionId || input.jdGenerated || input.startDate || input.endDate ||
@@ -366,6 +434,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
             // New projects generate their JDs from the template unless the PM picks one.
             jdGenerated: input.jdGenerated ?? !input.jobDescriptionId,
             ...(scalarData(input) as Omit<Prisma.ProjectUncheckedCreateInput, 'clientId' | 'ownerId' | 'templateId' | 'templateVersion' | 'name'>),
+            ...(input.projectJd ? { jdGenerated: true } : {}),
             ...(reservedId ? { id: reservedId } : {}),
             ...(provenance ? { delegatedApprovalProvenance: provenance } : {}),
             ...(benchmarkOnly ? {
@@ -395,7 +464,11 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
           }, audit);
         }
         if (input.demographicFilters?.length) await replaceFilters(tx, created, input.demographicFilters);
-        if (!benchmarkOnly) await syncGeneratedJds(tx, created.id, audit);
+        if (input.projectDemographics?.length) {
+          await tx.projectDemographicsRevision.create({ data: { projectId: created.id, revision: 1, criteria: input.projectDemographics, actorId: actor.userId } });
+          await audit({ entityType: 'Project', entityId: created.id, action: 'project.demographics_revised', after: { revision: 1 } });
+        }
+        if (!benchmarkOnly) await syncGeneratedJds(tx, created.id, audit, { entry: input.projectJd, actorId: actor.userId });
         const p = await loadProject(tx, created.id, actor);
         const body = toProjectDto(p);
         await audit({ entityType: 'Project', entityId: p.id, action: 'project.created', after: { status: 'DRAFT', name: p.name, templateId: t.id, templateVersion: t.version, template: body.template, authoringExperience: p.authoringExperience, reviewRoute: p.reviewRoute, testOnly: p.testOnly, ...(provenance ? { approval_provenance: provenance, stage } : {}) } });
@@ -410,6 +483,8 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
     { config: { access: ACCESS }, schema: { tags: ['projects'], params: IdParams, body: UpdateProjectRequest, response: { 200: ProjectDto } } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        await loadProject(tx, req.params.id, actor);
+        await lockSetup(tx, req.params.id);
         const before = await loadProject(tx, req.params.id, actor);
         if (before.status !== 'DRAFT') {
           throw new AppError(409, 'PROJECT_NOT_EDITABLE', 'Only draft projects can be edited; submitted projects keep their snapshot.');
@@ -423,7 +498,17 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         assertReviewRouteEnabled(req.body.reviewRoute);
         if (req.body.reviewRoute && req.body.reviewRoute !== before.reviewRoute && await tx.taskInstance.count({ where: { projectId: before.id } })) throw new AppError(409, 'REVIEW_ROUTE_FROZEN', 'The review route cannot change after tasks are assigned.');
         if (req.body.authoringExperience && req.body.authoringExperience !== before.authoringExperience && await tx.taskInstance.count({where:{projectId:before.id}})) throw new AppError(409,'AUTHORING_CONFIGURATION_FROZEN','Authoring experience cannot change after tasks are assigned.');
+        if (req.body.projectDemographics) {
+          if (!(await canEditProjectDemographics(tx, before))) throw conflict('Project demographics are fixed once tasks are assigned.');
+          const revision = before.demographicRevisions?.[0]?.revision ?? 0;
+          if (req.body.expectedDemographicsRevision !== revision) throw conflict('Project demographics changed. Reload the project before saving.');
+          await tx.projectDemographicsRevision.create({ data: {
+            projectId: before.id, revision: revision + 1, criteria: req.body.projectDemographics, actorId: actor.userId,
+          } });
+          await audit({ entityType: 'Project', entityId: before.id, action: 'project.demographics_revised', before: { revision }, after: { revision: revision + 1 } });
+        }
         const data = scalarData(req.body);
+        if (req.body.projectJd) data.jdGenerated = true;
         if (req.body.templateId !== undefined && req.body.templateId !== before.templateId) {
           if (before.template.studioRelease || before.template.studioV4Release?.publication) throw new AppError(409, 'USE_PROJECT_REBIND', 'Rebind this project from its Setup page to change the Studio release.');
           const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
@@ -441,7 +526,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         const { count } = await tx.project.updateMany({ where: { id: before.id, status: 'DRAFT' }, data: { ...data, updatedAt: new Date() } });
         if (count === 0) throw new AppError(409, 'PROJECT_NOT_EDITABLE', 'This project was submitted or cancelled meanwhile.');
         if (req.body.demographicFilters) await replaceFilters(tx, before, req.body.demographicFilters);
-        await syncGeneratedJds(tx, before.id, audit, { templateChanged: data.templateId !== undefined || (req.body.jdGenerated === true && !before.jdGenerated) });
+        await syncGeneratedJds(tx, before.id, audit, { templateChanged: data.templateId !== undefined || (req.body.jdGenerated === true && !before.jdGenerated), entry: req.body.projectJd, actorId: actor.userId });
 
         const after = await loadProject(tx, before.id, actor);
         const changed = Object.keys(req.body) as (keyof ProjectDto)[];
@@ -474,6 +559,8 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
     { config: { access: ACCESS }, schema: { tags: ['projects'], params: IdParams, response: { 200: ProjectDto } } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
+        await loadProject(tx, req.params.id, actor);
+        await lockSetup(tx, req.params.id);
         const p = await loadProject(tx, req.params.id, actor);
         if (p.studioBindingEvents[0]?.state === 'review_only') {
           throw new AppError(409, 'STUDIO_REVIEW_ONLY', 'The project is restricted to SME review until Studio qualifies the signed bundle.');
@@ -504,12 +591,21 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         }
 
         // Freeze what FLOW 2 and the dataset rely on: the JD, the demographics and the computed figures.
+        const snapshotJd = (row: Parameters<typeof toJdDto>[0]) => {
+          const value = toJdDto(row);
+          return { ...value, demographicProfile: [
+            ...value.demographicProfile.filter((line) => !line.manualReview),
+            ...demographicProfileLines(dto.projectDemographics ?? []),
+          ] };
+        };
         const jdSnapshot = await tx.jobDescriptionSnapshot.create({
-          data: { clientId: actor.clientId, jobDescriptionId: jd!.id, data: toJdDto(jd!) as unknown as Prisma.InputJsonValue },
+          data: { clientId: actor.clientId, jobDescriptionId: jd!.id, data: snapshotJd(jd!) as unknown as Prisma.InputJsonValue },
         });
         const usedKeys = new Set(dto.demographicFilters.map((f) => f.attributeKey));
         const demographicsSnapshot = {
           filters: dto.demographicFilters,
+          projectCriteria: dto.projectDemographics,
+          revision: dto.demographicsRevision,
           attributes: attributes.filter((a) => usedKeys.has(a.key)).map((a) => ({ key: a.key, label: a.label, type: a.type })),
         };
         const figures = computeProjectFigures({ ...input, wagePerTask: Number(jd!.wagePerTask) });
@@ -521,7 +617,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
             status: 'READY_FOR_STAFFING',
             submittedAt: now,
             jdSnapshotId: jdSnapshot.id,
-            reviewerJdSnapshot: reviewerJd ? (toJdDto(reviewerJd) as unknown as Prisma.InputJsonValue) : undefined,
+            reviewerJdSnapshot: reviewerJd ? (snapshotJd(reviewerJd) as unknown as Prisma.InputJsonValue) : undefined,
             demographicsSnapshot: demographicsSnapshot as unknown as Prisma.InputJsonValue,
             requiredWorkers: figures.requiredWorkers,
             figures: figures as unknown as Prisma.InputJsonValue,

@@ -12,6 +12,7 @@ import {
   assignBody, assignButtons, assignOptions, criteriaLine, fullName, personKey, placesFullNote, requiredWorkersProblem,
   tabHref, taskCodes, taskName, taskStatusLabel, type AssignableData, type AssignablePerson, type AssignmentReadiness,
 } from '@/lib/forge-console';
+import { UnassessedCriteria } from './assign-screen';
 import type { WithoutTask } from './people-tab';
 
 export function AssignmentChecks({ projectId, readiness }: { projectId: string; readiness: AssignmentReadiness }) {
@@ -220,6 +221,7 @@ export function V4AssignScreen({ projectId, projectName, data, codes }: {
       <h1 className="font-display text-2xl font-semibold text-ink">Assign people</h1>
       <AssignmentChecks projectId={projectId} readiness={readiness} />
       {assigned && <Message kind="information" title={`Task assigned to ${assigned}.`} />}
+      <UnassessedCriteria criteria={data.criteria} />
       <WorkerPlaces key={data.requiredWorkers} projectId={projectId} data={data} />
       <Table title="Available people" rows={rows} emptyText="Add an SME from Resource assignments or check Sourcing for eligible profiles."
         columns={[

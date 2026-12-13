@@ -284,6 +284,7 @@ export function AssignScreen({
           ? 'As SME, pick an unassigned task to author. As Reviewer, pick an authored task to review (never their own). A person is never both on one project.'
           : "This project's route is Author → PM/Admin, so people can be assigned as SME only, to an unassigned task."}
       </p>
+      <UnassessedCriteria criteria={d.criteria} />
       <Places key={d.requiredWorkers ?? 'none'} projectId={projectId} d={d} />
       <AssignSearch initialQuery={query} />
       <div className="card overflow-x-auto">
@@ -338,4 +339,14 @@ export function AssignScreen({
       {total > 0 && <UrlPager searchParams={searchParams} page={d.page ?? 1} total={total} shown={d.people.length} pageSize={d.pageSize || undefined} noun="people" singular="person" />}
     </div>
   );
+}
+
+export function UnassessedCriteria({ criteria }: { criteria: AssignableData['criteria'] }) {
+  if (!criteria?.notAssessed?.length) return null;
+  return <section aria-label="Criteria for manual review" className="my-2 text-sm">
+    <h2 className="font-medium">Not assessed</h2>
+    <ul className="list-disc pl-5">
+      {criteria.notAssessed.map((row) => <li key={row.id}><strong>{row.label}</strong>. {row.requirement}</li>)}
+    </ul>
+  </section>;
 }

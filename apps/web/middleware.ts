@@ -13,7 +13,9 @@ export async function middleware(request: NextRequest) {
     });
     if (response.ok) return NextResponse.next();
   }
-  return NextResponse.redirect(new URL('/login', request.url));
+  // Next can expose its internal localhost URL in middleware. Keep the browser on the registered origin.
+  const consoleOrigin = process.env.OIDC_CONSOLE_ORIGIN ?? 'http://authoring.localhost:19102';
+  return NextResponse.redirect(new URL('/login', consoleOrigin));
 }
 
 // The public partner sign-in and portal have their own session, independent of the console.

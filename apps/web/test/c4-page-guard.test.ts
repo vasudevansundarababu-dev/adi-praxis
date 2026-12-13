@@ -10,18 +10,20 @@ afterEach(() => {
 it('REQ-B04 redirects signed-out page requests and verifies a session before rendering', async () => {
   vi.stubEnv('CONSOLE_AUTH_MODE', 'oidc');
   const origin = 'http://authoring.localhost:19102';
+  const nextOrigin = 'http://localhost:19102';
+  vi.stubEnv('OIDC_CONSOLE_ORIGIN', origin);
   const verify = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(new Response(null, { status: 200 }));
   vi.stubGlobal('fetch', verify);
 
   for (const path of ['/', '/templates', '/templates/fixture']) {
-    const response = await middleware(new NextRequest(origin + path));
+    const response = await middleware(new NextRequest(nextOrigin + path));
     expect(response.status).toBe(307);
     expect(response.headers.get('location')).toBe(origin + '/login');
   }
   expect(verify).not.toHaveBeenCalled();
 
-  const request = new NextRequest(origin + '/templates', {
+  const request = new NextRequest(nextOrigin + '/templates', {
     headers: { cookie: 'praxis_console_oidc=fixture' },
   });
   const expired = await middleware(request);

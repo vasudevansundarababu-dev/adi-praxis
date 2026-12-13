@@ -11,7 +11,7 @@ import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
 import { projectCriteria } from '../src/forge/pool';
 import { sha256 } from '../src/lib/crypto';
-import type { ProjectJdWriter } from '../src/projects/jd-proposal';
+import { defaultProjectJdWriter, type ProjectJdWriter } from '../src/projects/jd-proposal';
 
 const url = process.env.I3_AUTHORING_SCRATCH_URL;
 const target = url ? new URL(url) : null;
@@ -84,6 +84,12 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); await db.$disconnect(); });
 
 describe('G3h', () => {
+  it('the stand-in writer lists the published step names, not their keys', async () => {
+    const stand = defaultProjectJdWriter({ assistantMode: 'mock', VERTEX_PROJECT_ID: '', VERTEX_LOCATION: '' }, 'none');
+    const text = await stand.write({ procedure: { name: 'Fixture review', steps: [{ name: 'Confirm the scope', establishes: 'scope-confirmed' }] } } as never);
+    expect(text).toMatchObject({ responsibilities: 'Confirm the scope' });
+  });
+
   it('REQ-I4 drafts a V4 JD from the allowlist, replays without a second model call and leaves Discard without a JD', async () => {
     const payload = { templateId, projectDemographics: criteria, distinctTarget: 1, ...terms };
     const key = randomUUID();
@@ -122,6 +128,12 @@ describe('G3h', () => {
       demographicProfile: criteria.map((row) => ({ label: row.label, text: row.requirement, required: row.required, manualReview: true })) });
     const kept = await db.auditEvent.findFirstOrThrow({ where: { entityId: project.jobDescriptionId, action: 'job_description.project_text_kept' } });
     expect(kept).toMatchObject({ actorId: pm.userId, after: { proposalId: projectJd.proposalId, edited: true, model: 'mock-g3h' } });
+    // The template lists no skills: the screen saves the JD with an empty list, and pay must still save.
+    const pay = await send('PATCH', `/api/v1/job-descriptions/${project.jobDescriptionId}`, pm, {
+      title: projectJd.title, responsibilities: projectJd.responsibilities, skills: [], wagePerTask: 40, wageCurrency: 'USD', locationType: 'REMOTE', location: null,
+    });
+    expect(pay.statusCode, pay.body).toBe(200);
+    expect(pay.json()).toMatchObject({ skills: [], wagePerTask: 40, wageCurrency: 'USD' });
     const submitted = await send('POST', `${prefix}/${project.id}/submit`);
     expect(submitted.statusCode, submitted.body).toBe(200);
     expect(submitted.json()).toMatchObject({ demographicsSnapshot: { projectCriteria: criteria, revision: 1 }, jdSnapshot: { responsibilities: projectJd.responsibilities } });

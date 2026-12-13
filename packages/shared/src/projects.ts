@@ -44,7 +44,8 @@ export const CreateJobDescriptionRequest = JdFields.refine(needsLocation, {
   message: 'Location is required for onsite and hybrid roles',
 });
 export type CreateJobDescriptionRequest = z.infer<typeof CreateJobDescriptionRequest>;
-export const UpdateJobDescriptionRequest = JdFields.partial();
+// A template may list no skills, so an edit may save an empty list; the route still keeps the template's mandatory ones.
+export const UpdateJobDescriptionRequest = JdFields.extend({ skills: JdFields.shape.skills.element.array().max(100) }).partial();
 
 export const JobDescriptionDto = JdFields.extend({
   id: z.string().uuid(),

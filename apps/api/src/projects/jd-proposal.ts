@@ -69,7 +69,7 @@ export function defaultProjectJdWriter(config: { assistantMode: string; VERTEX_P
     async write({ procedure }) {
       return {
         title: `${procedure.name.slice(0, 175)} contributor`,
-        responsibilities: procedure.steps.map((step) => step.establishes || step.name).join('\n').slice(0, 5000) || `Contribute to ${procedure.name}.`,
+        responsibilities: procedure.steps.map((step) => step.name || step.establishes).join('\n').slice(0, 5000) || `Contribute to ${procedure.name}.`,
       };
     },
   };

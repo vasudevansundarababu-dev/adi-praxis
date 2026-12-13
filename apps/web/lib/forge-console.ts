@@ -215,7 +215,14 @@ export interface AssignablePerson {
   projectLimit?: number | null;
   reviewableTaskIds: string[];
 }
+export interface AssignmentReadiness {
+  setupReady: boolean;
+  screenReady: boolean;
+  reason: string | null;
+}
+
 export interface AssignableData {
+  readiness?: AssignmentReadiness;
   reviewRoute: ReviewRoute;
   requiredWorkers: number | null;
   /** D19: the project's tasks, and the lowest Required workers the PM may set. */

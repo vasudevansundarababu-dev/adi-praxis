@@ -17,5 +17,9 @@ export function FullLogo() {
 
 /** The header lockup [shield] ADI LABS-FORGE │ AUTHORING on the navy bar. */
 export function NavBrand() {
-  return <BrandLockup mark={<Image src={mark} alt="" width={30} height={30} />} />;
+  return <BrandLockup mark={<ForgeMark />} />;
+}
+
+export function ForgeMark() {
+  return <Image src={mark} alt="" width={30} height={30} />;
 }

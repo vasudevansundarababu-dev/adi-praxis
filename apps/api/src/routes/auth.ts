@@ -78,11 +78,11 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
 
   app.get(
     '/auth/me',
-    { config: { access: 'authenticated', allowTemporaryPassword: true, delegatedPilot: 'GET /auth/me' }, schema: { tags: ['auth'], response: { 200: z.object({ user: InternalUserDto }) } } },
+    { config: { access: 'authenticated', allowTemporaryPassword: true, delegatedPilot: 'GET /auth/me' }, schema: { tags: ['auth'], response: { 200: z.object({ user: InternalUserDto.extend({ workspaceName: z.string() }) }) } } },
     async (req) => {
-      const user = await db.user.findUnique({ where: { id: req.actor!.userId } });
+      const user = await db.user.findUnique({ where: { id: req.actor!.userId }, include: { client: { select: { name: true } } } });
       if (!user) throw unauthorized();
-      const dto = toUserDto(user);
+      const dto = { ...toUserDto(user), workspaceName: user.client.name };
       return { user: oidc ? { ...dto, roles: req.actor!.roles, mustChangePassword: false } : dto };
     },
   );

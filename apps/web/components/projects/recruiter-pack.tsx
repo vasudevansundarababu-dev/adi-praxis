@@ -22,12 +22,12 @@ export function RecruiterPackPreview({ pack }: { pack: RecruiterPackDto }) {
       </p>
 
       <article className="card mt-5 max-w-4xl p-7" aria-label="Recruiter pack preview">
-        <header className="mb-4 flex items-center gap-3 border-b-2 border-brand-navy pb-3">
+        <div className="mb-4 flex items-center gap-3 border-b-2 border-brand-navy pb-3">
           <strong className="font-display">ADI Forge</strong>
           <span className="ml-auto text-xs text-fg-muted">
             Recruiter pack · {pack.projectName} · {pack.date}
           </span>
-        </header>
+        </div>
 
         <h2 className="text-lg font-semibold">1 · The role</h2>
         <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[11rem_1fr]">

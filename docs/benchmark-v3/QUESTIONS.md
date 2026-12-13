@@ -93,7 +93,11 @@ require an explicit scope decision.
 Checked with `rg -n 'PageFrame|screen-parts' apps/web/app apps/web/components`,
 `nl -ba 'apps/web/app/(console)/layout.tsx'`, and
 `nl -ba packages/screen-parts/src/frame/page-frame.tsx`. The draft records the
-question under A-395’s screen-design stop. Implementation and testing are pending.
+question under A-395’s screen-design stop.
+
+**Decision A-396.** The owner approved moving the frame throughout the signed-in
+Authoring console as part of I6. See M5-I6-ASSUMPTIONS.md for the reused routes,
+controls and readiness sources.
 
 **Principles check.** P17 requires the approved shared widgets and guidelines
 §8a governs their frame. P20 is supported by the pinned source. P21 keeps the

@@ -4,6 +4,7 @@ import { DirectAssignRequest, normEmail, RequiredWorkersRequest, SourcedPersonIn
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Actor } from '../auth/actor';
+import { assignmentReadiness, lockSetup } from '../benchmark-v3/v4-project-setup';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
 import type { Db, Tx } from '../db';
 import { buildAssessmentSheet, buildRecruiterPack, buildRecruiterPdf, COLUMN_KEYS, columnValue, isFixedColumn, packFileName, readAssessmentSheet, type SheetRow } from '../forge/recruiter-pack';
@@ -14,7 +15,7 @@ import { forgeSettings } from '../forge/settings';
 import type { Config } from '../config';
 import type { EmailSender } from '../lib/email';
 import { sha256 } from '../lib/crypto';
-import { AppError, badRequest } from '../lib/errors';
+import { AppError, badRequest, conflict } from '../lib/errors';
 import { writeAudit, type AuditInput } from '../platform/audit';
 import { runCommand } from '../platform/command';
 import { ensureSlotTasks } from '../tasks/task-service';
@@ -128,14 +129,17 @@ export const forgeSourcingRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config
     await withTaskRows(req.actor!, String(req.id), (await sourcingProject(db, req.actor!, req.params.id)).id);
     // Read after the task rows, so a raised Required workers shows at once.
     const p = await sourcingProject(db, req.actor!, req.params.id);
-    return { reviewRoute: p.reviewRoute, requiredWorkers: p.requiredWorkers, items: await projectPeople(db, p.id), withoutTask: await sourcedWithoutTask(db, p.id) };
+    const readiness = await assignmentReadiness(db, p);
+    return { reviewRoute: p.reviewRoute, requiredWorkers: p.requiredWorkers, items: await projectPeople(db, p.id), withoutTask: await sourcedWithoutTask(db, p.id), ...(readiness ? { readiness } : {}) };
   });
 
   // D23 + D24: optional `q` (first name, last name, email, matching skills) and `page` / `pageSize`. Without them every
   // person is returned, as before.
   app.get('/projects/:id/assignable', { config: { access: ACCESS }, schema: { tags: ['sourcing'], params: IdParams, querystring: PagedQuery } }, async (req) => {
     await withTaskRows(req.actor!, String(req.id), (await sourcingProject(db, req.actor!, req.params.id)).id);
-    return pageAssignable(await assignable(db, await sourcingProject(db, req.actor!, req.params.id)), req.query);
+    const p = await sourcingProject(db, req.actor!, req.params.id);
+    const [data, readiness] = await Promise.all([assignable(db, p), assignmentReadiness(db, p)]);
+    return { ...pageAssignable(data, req.query), ...(readiness ? { readiness } : {}) };
   });
 
   /** D19: the PM or Admin changes Required workers (SME places) from the Assign screen. Authorised, idempotent, audited. */
@@ -154,11 +158,14 @@ export const forgeSourcingRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config
 
   app.post('/projects/:id/assignments/direct', { config: { access: ACCESS }, schema: { tags: ['sourcing'], params: IdParams, body: DirectAssignRequest } }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      await sourcingProject(tx, actor, req.params.id);
+      await lockSetup(tx, req.params.id);
       const p = await sourcingProject(tx, actor, req.params.id);
-      await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
       const f = await forgeSettings(tx, p.clientId);
       if (!f.newFlow) throw new AppError(409, 'NEW_FLOW_OFF', 'Direct task assignment is not switched on for this platform.');
       if (p.status === 'DRAFT' || p.status === 'COMPLETED' || p.status === 'CANCELLED') throw new AppError(409, 'PROJECT_NOT_OPEN', 'People can be assigned only on new or active projects.');
+      const readiness = await assignmentReadiness(tx, p);
+      if (readiness?.reason) throw conflict(readiness.reason);
       await ensureTaskRows(tx, p.id, p.clientId, audit);
       const fresh = await sourcingProject(tx, actor, p.id);
       // D20: someone from the platform pool gets their record on this project first.
@@ -176,11 +183,14 @@ export const forgeSourcingRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config
     { config: { access: ACCESS }, schema: { tags: ['sourcing'], params: IdParams.extend({ taskId: z.string().uuid() }), body: z.object({ sourcedPersonId: z.string().uuid() }) } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        await sourcingProject(tx, actor, req.params.id);
+        await lockSetup(tx, req.params.id);
         const p = await sourcingProject(tx, actor, req.params.id);
-        await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
         const f = await forgeSettings(tx, p.clientId);
         if (!f.newFlow) throw new AppError(409, 'NEW_FLOW_OFF', 'Direct task assignment is not switched on for this platform.');
         if (p.status === 'DRAFT' || p.status === 'COMPLETED' || p.status === 'CANCELLED') throw new AppError(409, 'PROJECT_NOT_OPEN', 'People can be assigned only on new or active projects.');
+        const readiness = await assignmentReadiness(tx, p);
+        if (readiness?.reason) throw conflict(readiness.reason);
         const t = await changeAuthor(tx, p, { taskId: req.params.taskId, sourcedPersonId: req.body.sourcedPersonId }, actor, audit);
         await setLinkOnAssign(tx, { email, config }, f, req.body.sourcedPersonId, audit);
         return { status: 200, body: { taskId: t.id, status: t.status, revision: t.revision, people: await projectPeople(tx, p.id) } };

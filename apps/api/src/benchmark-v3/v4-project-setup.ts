@@ -5,7 +5,7 @@ import { fromC1SetupNeeds, fromC1Wording, Refused, type C1ProjectWording, type C
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
-import { badRequest, conflict } from '../lib/errors';
+import { AppError, badRequest, conflict } from '../lib/errors';
 import { asJson, publishedScreenPin, readScreen } from './v4-screen-store';
 import type { Screen } from './v4-screens';
 
@@ -111,6 +111,28 @@ export async function setupView(db: Db | Tx, project: ProjectPin, pin: StudioV4R
       || !valueSchema(field, true).safeParse(entries[field.id]?.value).success).map((field) => field.id),
     wording: wording?.wording,
   };
+}
+
+/** Legacy projects keep their own flow. A V4 assignment uses only this project's current publication. */
+export async function assignmentReadiness(db: Db | Tx, project: ProjectPin & { templateVersion: number }) {
+  const pin = await publishedScreenPin(db, project.templateId, project.clientId);
+  if (!pin) return null;
+  const setup = await setupView(db, project, pin).catch((error: unknown) => {
+    if (error instanceof AppError && error.statusCode === 409) return null;
+    throw error;
+  });
+  const screen = await readScreen(db, pin, 'sme_task').catch((error: unknown) => {
+    if (error instanceof AppError && error.statusCode === 409) return null;
+    throw error;
+  });
+  const setupReady = Boolean(setup?.confirmed && !setup.fit.length && pin.version === project.templateVersion);
+  const screenReady = Boolean(screen?.current && !screen.fit.length);
+  const reason = !setupReady
+    ? 'Confirm Project Setup for the current template version before assigning a task.'
+    : !screenReady
+      ? 'Ask an Admin to check the published SME task screen before assigning a task.'
+      : null;
+  return { setupReady, screenReady, reason };
 }
 
 export async function requireV4Project(db: Db | Tx, project: ProjectPin) {

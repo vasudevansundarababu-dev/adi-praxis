@@ -7,9 +7,10 @@ import { usePagedRows } from '@praxis/shared/ui/use-page';
 import { useEffect, useRef, useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { ExportPanel, useExportRuns, type ExportState } from '@/components/projects/export-panel';
+import { Message } from '@praxis/screen-parts';
 import { mutate } from '@/lib/client-api';
 import { selectableRecords, selectAllState, toggleAll, validateBody } from '@/lib/export-selection';
-import { canPickAuthor, fmtDate, fullName, smesOf, taskCode, taskName, tasksSummary, taskStatusLabel, taskStatusTone } from '@/lib/forge-console';
+import { canPickAuthor, fmtDate, fullName, smesOf, taskCode, taskName, tasksSummary, taskStatusLabel, taskStatusTone, tabHref, type AssignmentReadiness } from '@/lib/forge-console';
 
 const TH = 'px-4 py-2.5 text-xs font-semibold text-fg-muted';
 const TD = 'px-4 py-3 align-top';
@@ -73,7 +74,7 @@ const EMPTY_EXPORT: ExportState = { canValidate: false, canExport: false, reason
  * MVP1 Tasks tab: exactly one row per task the project defines; every task name opens the task page. Approved tasks
  * carry a checkbox (owner, 21 Nov 2026): Validate sends the selected ones in one call. Export ignores the selection.
  */
-export function ForgeTasksTab({ projectId, tasks, people, exportState }: { projectId: string; tasks: ForgeTaskRow[]; people: ProjectPersonDto[]; exportState: ExportState | null }) {
+export function ForgeTasksTab({ projectId, tasks, people, exportState, assignmentReadiness }: { projectId: string; tasks: ForgeTaskRow[]; people: ProjectPersonDto[]; exportState: ExportState | null; assignmentReadiness?: AssignmentReadiness }) {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const runs = useExportRuns(projectId, exportState ?? EMPTY_EXPORT);
@@ -91,6 +92,9 @@ export function ForgeTasksTab({ projectId, tasks, people, exportState }: { proje
   const cols = selecting ? 6 : 5;
   return (
     <section aria-label="Tasks">
+      {assignmentReadiness?.reason && <Message kind="warning" title={assignmentReadiness.reason}>
+        <Link href={tabHref(projectId, 'setup')} className="text-action underline">Open Project Setup</Link>
+      </Message>}
       <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
         <span className="text-sm text-fg-muted" data-tasks-summary>
           {tasks.length} {tasks.length === 1 ? 'task' : 'tasks'} set for this project · {tasksSummary(tasks)}
@@ -170,7 +174,7 @@ export function ForgeTasksTab({ projectId, tasks, people, exportState }: { proje
                     {t.canDecide && <span className="ml-2 pill pill-warning">Your decision</span>}
                     {t.waitingFor === 'REVIEWER' && <span className="ml-2 text-xs text-fg-muted">Waiting for the Reviewer</span>}
                   </td>
-                  <td className={TD}>{canPickAuthor(t) ? <AssignSme projectId={projectId} task={t} smes={smes} code={code} /> : (t.author?.name ?? '')}</td>
+                  <td className={TD}>{canPickAuthor(t) && !assignmentReadiness?.reason ? <AssignSme projectId={projectId} task={t} smes={smes} code={code} /> : (t.author?.name ?? '')}</td>
                   <td className={TD}>
                     <span className={`pill ${taskStatusTone(t.status)}`}>{taskStatusLabel(t.status)}</span>
                   </td>

@@ -15,8 +15,8 @@ export async function apiGet<T>(path: string): Promise<{ status: number; data: T
   return { status: res.status, data: res.ok ? ((await res.json()) as T) : null };
 }
 
-export async function getCurrentUser(): Promise<InternalUserDto | null> {
-  const { data } = await apiGet<{ user: InternalUserDto }>('/auth/me');
+export async function getCurrentUser(): Promise<(InternalUserDto & { workspaceName?: string }) | null> {
+  const { data } = await apiGet<{ user: InternalUserDto & { workspaceName?: string } }>('/auth/me');
   return data?.user ?? null;
 }
 

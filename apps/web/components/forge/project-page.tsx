@@ -4,6 +4,7 @@ import { V4ScreenWording, type WordingView } from '@/components/projects/setup/v
 import { Message } from '@praxis/screen-parts';
 import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
 import { ForgeDashboardTab, type DashboardNumbers } from '@/components/forge/dashboard-tab';
+import { V4People } from '@/components/forge/v4-assignment';
 import { ForgePeopleTab, type WithoutTask } from '@/components/forge/people-tab';
 import { ForgeProjectShell } from '@/components/forge/project-shell';
 import { ForgeTasksTab } from '@/components/forge/tasks-tab';
@@ -20,10 +21,10 @@ import { ProjectSetupTab, type SetupData } from '@/components/projects/setup/set
 import type { SearchParams } from '@/components/pager';
 import { apiGet, getCurrentUser } from '@/lib/api';
 import { benchmarkTabCount, type WaitingBatch } from '@/lib/benchmark-waiting';
-import { policiesTabRedirect, smesOf, type ProjectTab, type ReviewRoute } from '@/lib/forge-console';
+import { policiesTabRedirect, smesOf, type AssignmentReadiness, type ProjectTab, type ReviewRoute } from '@/lib/forge-console';
 import { redirect } from 'next/navigation';
 
-type People = { reviewRoute: ReviewRoute; requiredWorkers: number | null; items: ProjectPersonDto[]; withoutTask?: WithoutTask };
+type People = { reviewRoute: ReviewRoute; requiredWorkers: number | null; items: ProjectPersonDto[]; withoutTask?: WithoutTask; readiness?: AssignmentReadiness };
 
 /** The MVP1 project page: header and tabs Dashboard, Resource assignments, Tasks, Policies, Benchmark review, SME needs (`?tab=`). */
 export async function ForgeProjectPage({ project, tab, searchParams = {} }: { project: ProjectDto; tab: ProjectTab; searchParams?: SearchParams }) {
@@ -80,10 +81,14 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     const section = typeof searchParams.section === 'string' ? searchParams.section : undefined;
     body = setup ? <ProjectSetupTab projectId={id} setup={setup} section={section} /> : <p className="card p-4 text-sm text-fg-muted">This project’s template has the fixed S1–S8 form, so it has no setup sections. Its policies are on the Policies tab.</p>;
   } else if (tab === 'people') {
-    body = <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
+    body = project.studioV4
+      ? peopleRes.data?.readiness
+        ? <V4People projectId={id} readiness={peopleRes.data.readiness} people={people} tasks={tasks} withoutTask={peopleRes.data.withoutTask} />
+        : <Message kind="error" title="Resource assignments could not be loaded. Reload this page to try again." />
+      : <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
     const exportState = project.template ? null : (await apiGet<ExportState>(`/projects/${id}/export`)).data;
-    body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} />;
+    body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} assignmentReadiness={peopleRes.data?.readiness} />;
   } else if (tab === 'benchmark') {
     body = <BenchmarkSection projectId={id} studioV3={!!project.template} />;
   } else if (tab === 'legacy-benchmark') {

@@ -42,8 +42,9 @@ describe('ADI Labs Forge │ Authoring branding', () => {
     expect(candidate).not.toContain('ADI LABS');
   });
 
-  it('both apps’ headers and sign-in pages use the lockup; the shield is the mark and favicon', () => {
-    expect(src('apps/web/app/(console)/layout.tsx')).toContain('<NavBrand />');
+  it('both apps use the shared brand and shield', () => {
+    expect(src('apps/web/app/(console)/layout.tsx')).toContain('mark={<ForgeMark />}');
+    expect(src('apps/web/components/console-frame.tsx')).toContain('<PageFrame');
     expect(src('apps/candidate/components/header.tsx')).toContain('<NavBrand />');
     for (const f of ['apps/web/components/brand.tsx', 'apps/candidate/components/brand.tsx']) expect(src(f)).toContain('BrandLockup');
     expect(src('apps/web/app/login/page.tsx')).toContain('Sign in to Authoring');

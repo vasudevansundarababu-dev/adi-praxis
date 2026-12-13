@@ -10,7 +10,7 @@ import type { ExportState } from '@/components/projects/export-panel';
 import { NoAccess } from '@/components/no-access';
 import { ShortHash } from '@/components/hash';
 import { apiGet, newFlowOn } from '@/lib/api';
-import { taskCodes } from '@/lib/forge-console';
+import { taskCodes, type AssignmentReadiness } from '@/lib/forge-console';
 import { TaskChecks, type TaskChecksDto } from '@praxis/shared/ui/task-checks';
 
 type StudioCoverage = { approved: { sha256: string; content: { submitted_version?: number; coverage_rows?: string[]; dataset?: { alias: string; version: number; sha256: string } } } | null };
@@ -35,7 +35,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
   const studio = v.data.studioV3;
   const [list, people, exp, rubric, checks, keys, scripts, coverage, studioCoverage] = await Promise.all([
     apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
-    apiGet<{ items: ProjectPersonDto[] }>(`/projects/${id}/people`),
+    apiGet<{ items: ProjectPersonDto[]; readiness?: AssignmentReadiness }>(`/projects/${id}/people`),
     studio ? null : apiGet<ExportState>(`/projects/${id}/export`),
     // The rubric's internal details (RUBRIC_RECOMMENDATIONS_ENABLED); a 404 when the flag is off shows nothing extra.
     studio ? null : apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
@@ -67,7 +67,7 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
           <Link className="text-sm text-link hover:underline" href={`/projects/${id}?tab=benchmark`}>Spot reviews and RL Gym export receipt</Link>
         </section>
       )}
-      <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp?.data ?? null} rubric={rubric?.data} />
+      <ForgeTaskPage code={code} view={v.data} people={people.data?.items ?? []} exportState={exp?.data ?? null} rubric={rubric?.data} assignmentReadiness={people.data?.readiness} />
     </>
   );
 }

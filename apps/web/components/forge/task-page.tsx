@@ -5,6 +5,8 @@ import { StudioTaskSummary } from './studio-task-summary';
 import { SectionsReadView } from './sections-read-view';
 import { RubricReadOnly } from './rubric-readonly';
 import Link from 'next/link';
+import { Message } from '@praxis/screen-parts';
+import type { AssignmentReadiness } from '@/lib/forge-console';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { ExportState } from '@/components/projects/export-panel';
@@ -864,13 +866,13 @@ function ValidateCard({ projectId, recordId, initial }: { projectId: string; rec
 }
 
 /** MVP1 task page: the authored form read-only, the review trail, and the decision box when it is the viewer's turn. */
-export function ForgeTaskPage({ code, view, people, exportState, rubric = null }: { code: string; view: ForgeTaskView; people: ProjectPersonDto[]; exportState: ExportState | null; rubric?: RubricView | null }) {
+export function ForgeTaskPage({ code, view, people, exportState, rubric = null, assignmentReadiness }: { code: string; view: ForgeTaskView; people: ProjectPersonDto[]; exportState: ExportState | null; rubric?: RubricView | null; assignmentReadiness?: AssignmentReadiness }) {
   const projectId = view.project.id;
   const last = view.reviews.at(-1) ?? null;
   const decided = ['ACCEPTED', 'REWORK', 'REJECTED'].includes(view.status);
   const trail = reviewTrail(view);
   const recordId = exportState?.tasks.find((t) => t.taskId === view.taskId)?.recordId ?? null;
-  const canPickReviewer = view.reviewRoute === 'SME_EXPERT_PM' && !view.reviewer && !!view.author && REVIEWABLE.includes(view.status);
+  const canPickReviewer = !assignmentReadiness?.reason && view.reviewRoute === 'SME_EXPERT_PM' && !view.reviewer && !!view.author && REVIEWABLE.includes(view.status);
   const showReview = ['SUBMITTED', 'ACCEPTED', 'REWORK', 'REJECTED'].includes(view.status) || canPickReviewer;
   const meta = view.author ? `Authored by ${view.author.name} · ${fmtWhen(view.date)}` : 'No author assigned';
   return (
@@ -893,7 +895,9 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null }
         {decided && last?.rejectReason ? ` Reason: ${REJECT_REASONS.find((r) => r.value === last.rejectReason)?.label ?? last.rejectReason}.` : ''}
       </p>
 
-      <ChangeAuthor projectId={projectId} view={view} people={people} />
+      {assignmentReadiness?.reason ? <Message kind="warning" title={assignmentReadiness.reason}>
+        <Link href={tabHref(projectId, 'setup')} className="text-action underline">Open Project Setup</Link>
+      </Message> : <ChangeAuthor projectId={projectId} view={view} people={people} />}
 
       {view.studioV3 ? <StudioTaskSummary task={view} /> : view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} ctx={view.template.agentContext} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
 

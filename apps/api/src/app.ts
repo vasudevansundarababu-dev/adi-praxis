@@ -525,7 +525,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(policyLibraryRoutes, {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });
-      await v1.register(v4ProjectSetupRoutes, { db: deps.db });
+      await v1.register(v4ProjectSetupRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, maxPages: deps.config.policy.maxPages });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(taskTruthRoutes, { db: deps.db, truth: studioTruth });

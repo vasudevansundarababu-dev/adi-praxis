@@ -5,13 +5,14 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, FileUpload, fromC1, Message, ScreenRenderer, SidePanel, type C1ProjectWording, type Entered, type LibraryDocument } from '@praxis/screen-parts';
 import type { ScreenView } from '@/components/templates/v4-screens';
-import { mutate } from '@/lib/client-api';
+import { mutate, upload as uploadFile } from '@/lib/client-api';
 
 type SetupStamp = { name: string; at: string; revision?: number };
 type SetupEntry = SetupStamp & { value: unknown; parts?: Record<string, SetupStamp> };
 type Confirmation = { by: string; at: string; templateVersion: number };
-type Section = { number: string; text: string };
-type SetupDocument = { name: string; sections: Section[] };
+type Section = { number?: string; heading?: string; text: string };
+/** G3g: the file as uploaded and the text read from it are kept by the API; the screen carries their record back on Save. */
+type SetupDocument = { name: string; sections: Section[]; source?: Record<string, unknown> };
 type DocumentField = { field: string; part?: string };
 export type V4SetupView = ScreenView & {
   model: 'v4';
@@ -25,18 +26,11 @@ export type V4SetupView = ScreenView & {
   wording?: C1ProjectWording;
 };
 
-function numberedSections(content: string): Section[] {
-  const sections: Section[] = [];
-  for (const line of content.split(/\r?\n/)) {
-    const match = /^(?:#{1,6}\s+)?(\d+(?:\.\d+)*)(?:[.)](?:\s+|$)|\s+|$)(.*)$/.exec(line.trim());
-    if (match) sections.push({ number: match[1]!, text: match[2]! });
-    else if (sections.length) sections.at(-1)!.text += `\n${line}`;
-    else if (line.trim() && !/^#\s+/.test(line)) throw new Error('Start the document with a numbered section.');
-  }
-  if (!sections.length || sections.some(({ text }) => !text.trim()) || new Set(sections.map(({ number }) => number)).size !== sections.length) {
-    throw new Error('Use unique numbered sections with text in each section.');
-  }
-  return sections.map(({ number, text }) => ({ number, text: text.trim() }));
+/** How the sections the document offers read: its own numbers and headings, never numbering it did not have. */
+export function sectionNames(sections: Section[]): string {
+  const named = sections.flatMap(({ number, heading }) => number ?? heading ? [[number, heading].filter(Boolean).join(' ')] : []);
+  if (!named.length) return 'This document has no numbered sections or headings. In the rule box, type the words of the clause you mean.';
+  return `Sections you can name in the rule box: ${named.slice(0, 12).join('; ')}${named.length > 12 ? `; and ${named.length - 12} more` : ''}.`;
 }
 
 export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) {
@@ -51,6 +45,8 @@ export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) 
   const [upload, setUpload] = useState<DocumentField | null>(null);
   const [target, setTarget] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [read, setRead] = useState<string | null>(null);
   const definition = view.current?.definition;
   const needs = view.template.setup_needs ?? [];
   const queues = needs.flatMap(({ id, kind }) => {
@@ -83,16 +79,20 @@ export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) 
   }
 
   async function choose(file: File) {
-    if (!upload) return;
+    if (!upload || reading) return;
     const { field, part } = upload;
     setUploadError(null);
-    try {
-      const doc = { name: file.name, sections: numberedSections(await file.text()) };
-      change(field, part ? { ...(entered[field] as object | undefined), [part]: doc } : doc);
-      setUpload(null);
-    } catch (problem) {
-      setUploadError(problem instanceof Error ? problem.message : 'The document could not be read.');
-    }
+    setRead(null);
+    setReading(true);
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const response = await uploadFile<{ document: SetupDocument }>(`${endpoint}/documents`, form);
+    setReading(false);
+    if (!response.ok || !response.data) { setUploadError(response.error ?? 'The document could not be read.'); return; }
+    const doc = response.data.document;
+    change(field, part ? { ...(entered[field] as object | undefined), [part]: doc } : doc);
+    setRead(`${doc.name}: ${sectionNames(doc.sections)}`);
+    setUpload(null);
   }
 
   function changes() {
@@ -157,7 +157,7 @@ export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) 
       entered={entered} onEnter={change} existing={existing} documents={documents}
       onUpload={(path) => {
         const [field, part] = path.split('.');
-        if (field) { setUploadError(null); setUpload({ field, part }); }
+        if (field) { setUploadError(null); setRead(null); setUpload({ field, part }); }
       }}
       offReasons={pending ? Object.fromEntries(needs.map(({ id }) => [id, 'Saving Project Setup.'])) : undefined}
       zone="UTC" state={changed.length ? 'unsaved' : revision ? 'saved' : 'untouched'}
@@ -167,10 +167,13 @@ export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) 
       <Message kind="information" title="There is nothing to set up for this template." />
       <Button look="main" disabled={Boolean(confirmDisabled)} onClick={confirm}>Confirm setup</Button>
     </>}
+    {read && <Message kind="information" title="Document read">{read}</Message>}
     {upload && <SidePanel title="Upload a document" onClose={() => setUpload(null)}>
-      <FileUpload id="project-setup-document" label="Numbered document" kinds={[{ name: 'Text', endings: ['.txt'] }, { name: 'Markdown', endings: ['.md'] }]}
-        maxBytes={500_000} value={null} onChoose={choose} onRemove={() => undefined}
-        help="Start each section with its number, such as 1. or 1.2." error={uploadError ?? undefined} />
+      <FileUpload id="project-setup-document" label="Document"
+        kinds={[{ name: 'Word', endings: ['.docx'] }, { name: 'PDF', endings: ['.pdf'] }, { name: 'Text', endings: ['.txt'] }, { name: 'Markdown', endings: ['.md'] }]}
+        maxBytes={10 * 1024 * 1024} value={null} onChoose={choose} onRemove={() => undefined}
+        help={reading ? 'Reading the document.' : 'Word, PDF, text or Markdown. The sections are the document’s own numbers and headings. Text and Markdown start each section with its number, such as 1. or 1.2. A scanned PDF cannot be read.'}
+        error={uploadError ?? undefined} />
     </SidePanel>}
   </section>;
 }

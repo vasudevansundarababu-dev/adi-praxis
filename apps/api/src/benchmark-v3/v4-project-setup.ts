@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { badRequest, conflict } from '../lib/errors';
+import { sectionNamed } from './v4-setup-documents';
 import { asJson, publishedScreenPin, readScreen } from './v4-screen-store';
 import type { Screen } from './v4-screens';
 
@@ -14,11 +15,20 @@ type Stamp = { by: string; name: string; at: string; revision?: number };
 type Entry = Stamp & { declaration: string; value: unknown; parts?: Record<string, Stamp> };
 
 const text = z.string().trim().min(1).max(500_000);
-const section = z.object({ number: z.string().regex(/^\d+(\.\d+)*$/), text }).strict();
+// G3g: a Word or PDF section is named by the document's own number or heading; text before the first one has neither.
+const section = z.object({ number: z.string().regex(/^\d+(\.\d+)*$/).optional(), heading: z.string().trim().min(1).max(300).optional(), text }).strict();
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+/** G3g: the file as uploaded and the text read from it, each kept with its SHA-256. */
+const source = z.object({
+  format: z.enum(['txt', 'md', 'docx', 'pdf']), mediaType: z.string().max(200), sizeBytes: z.number().int().positive(),
+  sha256: hash, storageKey: z.string().max(400), textSha256: hash, textStorageKey: z.string().max(400), uploadedAt: z.string().datetime(),
+}).strict();
+const unique = (names: (string | undefined)[]) => { const given = names.filter(Boolean).map((n) => n!.toLowerCase()); return new Set(given).size === given.length; };
 const document = z.object({
   name: z.string().trim().min(1).max(300),
   sections: z.array(section).min(1).max(1000),
-}).strict().refine((doc) => new Set(doc.sections.map((item) => item.number)).size === doc.sections.length);
+  source: source.optional(),
+}).strict().refine((doc) => unique(doc.sections.map((item) => item.number)) && unique(doc.sections.map((item) => item.heading)));
 const date = z.string().date();
 const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const zone = z.string().refine((name) => {
@@ -77,8 +87,8 @@ export function setupEntries(needs: C1SetupNeed[], values: Record<string, unknow
       if (!valueSchema(field, true).safeParse(value).success) throw badRequest(`Complete "${field.id}" before confirming setup.`);
       if (byId.get(field.id)?.kind === 'rule') {
         const rule = value as { document: z.infer<typeof document>; section_or_clause: string };
-        if (!rule.document.sections.some(({ number }) => number === rule.section_or_clause)) {
-          throw badRequest(`Enter a section number from the rule document for "${field.id}".`);
+        if (!sectionNamed(rule.document, rule.section_or_clause)) {
+          throw badRequest(`Enter a section number or heading from the rule document for "${field.id}", or, where it has neither, the clause's own words.`);
         }
       }
       if (byId.get(field.id)?.kind === 'queue') {

@@ -149,6 +149,23 @@ describe('G3g reading a setup document (no database)', () => {
     expect(await refusal(readSetupDocument(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), 'picture.png', 50))).toMatchObject({ status: 415, code: 'UNSUPPORTED_FILE' });
   });
 
+  it('reads Markdown not numbered from its first line by its own headings and numbers', async () => {
+    const md = '# Federal customer policy\nThis policy applies to every account.\n\n## Required documents\nA government photo identification is required.\n\n## Exceptions\nA second person approves any exception.';
+    const read = await readSetupDocument(Buffer.from(md), 'federal-policy.md', 50);
+    expect(read.format).toBe('md');
+    expect(read.sections.map(({ heading }) => heading)).toEqual(['Federal customer policy', 'Required documents', 'Exceptions']);
+    expect(read.sections[1]!.text).toContain('A government photo identification is required.');
+  });
+
+  it('does not take a number inside a section, out of the document order, as a new section', () => {
+    const text = '1. Scope\nAccounts for minors.\n2. Custodian\nThe custodian acts until the minor turns\n21 (standard gift/transfer), after which the property passes.\nThe gift is irrevocable.\n3. Signatures\nThe custodian signs.\n4. Records\nKept seven years.';
+    const sections = documentSections(text);
+    expect(sections.map(({ number }) => number)).toEqual(['1', '2', '3', '4']);
+    expect(sections[1]!.text).toContain('21 (standard gift/transfer)');
+    expect(sections[1]!.text).toContain('The gift is irrevocable.');
+    expect(documentSections('1 Scope\nText.\n1.1 Detail\nMore.\n2 Next\nText.\n2.3 Sub\nText.').map(({ number }) => number)).toEqual(['1', '1.1', '2', '2.3']);
+  });
+
   it('names a section by its number or heading, or by its words where the document has neither', () => {
     const plain = documentSections('A sample policy with no numbers or headings.\nEvery request above the sample limit is reviewed by a second person.');
     expect(plain).toHaveLength(1);

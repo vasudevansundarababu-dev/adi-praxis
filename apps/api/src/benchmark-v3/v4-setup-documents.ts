@@ -59,12 +59,21 @@ export function documentSections(text: string): SetupSection[] {
   const numbers = new Set<string>();
   const headings = new Set<string>();
   const lead: string[] = [];
+  // A number opens a section only in the document's own order: a top-level number is the next one (or the first),
+  // and a sub-number belongs to the current or next top-level section. So "21 (standard gift)" inside section 2 is text.
+  let top: number | undefined;
+  const inOrder = (num: string) => {
+    const first = Number(num.split('.')[0]);
+    const ok = num.includes('.') ? top === undefined || first === top || first === top + 1 : top === undefined || first === top + 1;
+    if (ok) top = first;
+    return ok;
+  };
   for (const raw of text.split('\n')) {
     const line = raw.trim();
     const heading = /^#{1,6}\s+(.*)$/.exec(line)?.[1]?.trim();
     const content = heading ?? line;
     const numbered = NUMBERED.exec(content);
-    if (numbered && SHORT_NUMBER.test(numbered[1]!) && !numbers.has(numbered[1]!)) {
+    if (numbered && SHORT_NUMBER.test(numbered[1]!) && !numbers.has(numbered[1]!) && inOrder(numbered[1]!)) {
       numbers.add(numbered[1]!);
       sections.push({ number: numbered[1]!, text: numbered[2]!.trim() });
     } else if (heading && !headings.has(heading.toLowerCase())) {
@@ -115,8 +124,19 @@ export async function readSetupDocument(buf: Buffer, fileName: string, maxPages:
   // Text and Markdown are read exactly as I5 read them in the browser; Word keeps its headings.
   const text = read.format === 'docx' ? await wordTextWithHeadings(buf) : read.format === 'pdf' ? read.text : buf.toString('utf8').replace(/^\uFEFF/, '');
   if (text.replace(/\s+/g, '').length < MIN_TEXT_CHARS) throw noText();
-  const sections = read.format === 'txt' || read.format === 'md' ? numberedSections(text) : documentSections(text);
+  // Markdown not numbered from its first line is read like Word: its own "#" headings and numbers are the sections.
+  const sections = read.format === 'txt' ? numberedSections(text)
+    : read.format === 'md' ? markdownSections(text) : documentSections(text);
   return { format: read.format, mediaType: read.mediaType, text, sections };
+}
+
+function markdownSections(text: string): SetupSection[] {
+  try {
+    return numberedSections(text);
+  } catch (e) {
+    if (e instanceof AppError && e.code === 'NOT_NUMBERED') return documentSections(text);
+    throw e;
+  }
 }
 
 const noText = () => new AppError(422, 'NO_TEXT_FOUND', 'This file has almost no text to read. A scanned or picture-only PDF cannot be read: upload the document as Word or as a PDF with text.');

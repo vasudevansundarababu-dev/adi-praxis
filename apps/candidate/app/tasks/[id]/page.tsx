@@ -29,7 +29,10 @@ export default async function TaskRoute({ params }: { params: Promise<{ id: stri
     newFlow = !!forge?.newFlow && forge.authorTasks.some((t) => t.taskId === id);
     if (newFlow && !forge!.termsAccepted) redirect('/welcome');
   }
-  if (data.studioV4) return <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6"><V4TaskScreen task={data} /></main>;
+  if (data.studioV4) {
+    const draft = await api<{ run: V4TaskView['draftRun'] }>(`/me/tasks/${id}/v4/drafts/latest`);
+    return <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6"><V4TaskScreen task={{ ...data, draftRun: draft.data?.run ?? null }} /></main>;
+  }
   if (data.studioV3) {
     return (
       <main className="mx-auto max-w-5xl px-4 pt-6 pb-36">

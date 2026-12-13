@@ -52,6 +52,8 @@ import { anvilRoutes } from './routes/anvil';
 import { datasetRoutes } from './routes/dataset';
 import { draftingRoutes } from './routes/drafting';
 import { documentDraftRoutes, type Background } from './routes/document-draft';
+import { v4TaskAuthoringRoutes } from './routes/v4-task-authoring';
+import { defaultV4TaskAuthor, type V4TaskAuthor } from './benchmark-v3/v4-task-authoring';
 import { MockDocumentAuthor, VertexDocumentAuthor, type DocumentAuthor } from './tasks/document-draft/author';
 import { partnerApiRoutes } from './routes/partner-api';
 import { partnerPortalRoutes } from './routes/partner-portal';
@@ -215,6 +217,8 @@ export interface AppDeps {
   fieldCoach?: FieldCoachModel | null;
   /** E-027 §7 "Author with AI from my document": the model on Vertex when configured, otherwise the mock. */
   documentAuthor?: DocumentAuthor;
+  /** I7: Author from a document on a Studio V4 task (the in-app model; the mock in tests). */
+  v4TaskAuthor?: V4TaskAuthor;
   /** How its fit check and proposal run after the request (tests await them). */
   documentDraftBackground?: Background;
 }
@@ -517,6 +521,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(conversationRoutes, { db: deps.db, selectionGate, dailyModelCallCap: deps.config.AUTHORING_DAILY_CALL_CAP, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
+      await v1.register(v4TaskAuthoringRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.v4TaskAuthor ?? defaultV4TaskAuthor(deps.config, policyAiModel(deps.config)), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       await v1.register(policyLibraryRoutes, {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });

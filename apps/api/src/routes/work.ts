@@ -2,6 +2,7 @@ import { projectScreen } from '../benchmark-v3/v4-project-setup';
 import { asJson, publishedScreenPin, screenTemplate } from '../benchmark-v3/v4-screen-store';
 import { entryProblems, taskScreenEntries } from '../benchmark-v3/v4-screen-entries';
 import { isHandoff } from '../benchmark-v3/v4-release-contract';
+import { submitV4Task, v4TaskExtras } from './v4-task-authoring';
 import { checkStudioDraft, readStudioCoverage } from '../benchmark-v3/studio-draft-check';
 import { persistedDelegatedTaskDraft } from '../benchmark-v3/delegated-task-draft';
 import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
@@ -219,6 +220,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
         entries: t.quarantinedAt ? {} : taskScreenEntries(t.drafting),
         savedAt: t.lastSavedAt?.toISOString() ?? null,
         readOnly: Boolean(t.quarantinedAt) || t.project.status === 'PAUSED' || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
+        ...(await v4TaskExtras(db, t, pin, req.candidate!.smeUserId)),
       };
     }
     if (isStudioTemplateV3(t.project.template)) {
@@ -509,7 +511,8 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     // The embedding (a model call) is computed before the transaction; the revision check keeps it consistent.
     const pre = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     if (await publishedScreenPin(db, pre.project.templateId, pre.clientId)) {
-      throw new AppError(409, 'READ_ONLY', 'Submission is not available for this task yet.');
+      await submitV4Task(db, req, reply, selectionGate);
+      return reply;
     }
     if (isStudioTemplateV3(pre.project.template)) {
       await runCandidateCommandPrepared(

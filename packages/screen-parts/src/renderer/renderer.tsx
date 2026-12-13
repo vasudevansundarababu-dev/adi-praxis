@@ -55,6 +55,8 @@ export interface ScreenRendererProps {
   /** The tab shown. The renderer keeps its own when this is left out. */
   tab?: string;
   onTab?: (tab: string) => void;
+  /** Read-only material shown at the top of a tab, by tab id, before its fields (reference before the fields it explains). */
+  reference?: Record<string, ReactNode>;
 }
 
 const SCREEN_WORDS = { sme_task: 'Task', project_setup: 'Project setup' } as const;
@@ -436,8 +438,9 @@ export function ScreenRenderer(p: ScreenRendererProps) {
       <ErrorSummary errors={errorList} onGoTo={(e) => { if (e.tab) setTab(e.tab); setGoTo(e.fieldId); }} />
       {bar('top')}
       <Tabs label={title} tabs={tabs} current={here?.id ?? ''} onSelect={setTab} line={here?.line ?? ''}>
+        {here && p.reference?.[here.id] ? <div data-reference={here.id} className="flex min-w-0 flex-col gap-4">{p.reference[here.id]}</div> : null}
         {blocks}
-        {blocks.length === 0 ? <p className="font-sans text-base text-muted">Nothing to enter on this tab.</p> : null}
+        {blocks.length === 0 && !(here && p.reference?.[here.id]) ? <p className="font-sans text-base text-muted">Nothing to enter on this tab.</p> : null}
       </Tabs>
       {bar('bottom')}
     </div>

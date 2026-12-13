@@ -1,0 +1,170 @@
+import type { StudioV4Release } from '@prisma/client';
+import { jcsSha256 } from '../anvil/jcs';
+import type { Actor } from '../auth/actor';
+import type { ObjectStorage } from '../candidate/storage';
+import type { Db, Tx } from '../db';
+import { AppError, badRequest, conflict, notFound } from '../lib/errors';
+import type { AuditInput } from '../platform/audit';
+import { contentHash } from '../tasks/stage-review';
+import { EXPERT_TASK_TYPES } from '../tasks/task-service';
+import { setupView } from './v4-project-setup';
+import { publishedScreenPin, readScreen } from './v4-screen-store';
+import { procedureItems } from './v4-task-authoring';
+
+/**
+ * I8 (owner, 13 Dec 2026): the Admin or the project's PM approves or returns a submitted Studio V4 task, and exports
+ * the project for the RL Gym once its setup is confirmed for the current template version and its tasks are approved
+ * (F7.2). No use-case name is written here (F7.1) and there is no coverage sign-off (F7.3). The decision is the
+ * person's, recorded under their name, on the exact submitted version.
+ */
+export const V4_EXPORT_SCHEMA = 'adi.forge.project-export.v4';
+type Audit = (i: AuditInput) => Promise<void>;
+type Row = Record<string, unknown>;
+const record = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** The published V4 release a project is on, or null for any other project. */
+export async function v4ReleaseOf(db: Db | Tx, project: { templateId: string; clientId: string }) {
+  return publishedScreenPin(db, project.templateId, project.clientId);
+}
+
+type V4Task = {
+  id: string; clientId: string; projectId: string; status: string; revision: number;
+  submissions: { id: string; version: number; output: unknown; checks: unknown; submittedAt: Date }[];
+  reviews: { id: string; decision: string; submissionVersion: number; contentHash: string | null; reviewerId: string; createdAt: Date }[];
+};
+
+/** The latest submission of a V4 task, when it is one I7 wrote. */
+function v4Submission(t: Pick<V4Task, 'submissions'>) {
+  const latest = t.submissions.at(-1);
+  return latest && record(latest.output) && latest.output.kind === 'studio_v4_task' ? latest : null;
+}
+
+/** The approval that holds: the latest decision is Accept, on the latest submitted version, for its exact content. */
+export function heldApproval(t: Pick<V4Task, 'status' | 'submissions' | 'reviews'>) {
+  const latest = v4Submission(t);
+  const last = t.reviews.at(-1);
+  if (t.status !== 'ACCEPTED' || !latest || !last || last.decision !== 'ACCEPT') return null;
+  return last.submissionVersion === latest.version && last.contentHash === contentHash(latest.output) ? { review: last, submission: latest } : null;
+}
+
+/** What the review page shows for a V4 task: every group as submitted, the check, the sign-off and the signed sheet. */
+export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task) {
+  const latest = v4Submission(t);
+  const screen = await readScreen(db, pin, 'sme_task');
+  const definition = screen.current?.definition ?? null;
+  const out = (latest?.output ?? {}) as Row;
+  const values = record(out.procedure) ? (out.procedure as Record<string, string>) : {};
+  const template = record(pin.handoff) && record(pin.handoff.compiled) ? (pin.handoff.compiled as Row).template as Row : {};
+  const items = procedureItems(template ?? {}).map((item) => ({ id: item.id, label: item.label, value: values[item.id] ?? '' }));
+  const checks = record(latest?.checks) && Array.isArray(latest.checks.problems) ? latest.checks.problems as string[] : null;
+  return {
+    template: { key: pin.templateKey, version: pin.version },
+    version: latest?.version ?? null,
+    submittedAt: latest?.submittedAt.toISOString() ?? null,
+    sha256: latest ? jcsSha256(latest.output) : null,
+    screen: definition ? {
+      tabs: definition.tabs.map(({ id, label }) => ({ id, label })),
+      fields: definition.fields.map(({ field, tab, label }) => ({ field, tab, label, value: record(out.screenEntries) ? out.screenEntries[field] ?? null : null })),
+    } : null,
+    procedure: items,
+    check: checks ? { problems: checks } : null,
+    signOff: record(out.signOff) ? out.signOff : null,
+    signedSheet: record(out.signedSheet) ? out.signedSheet : null,
+    submittedOnBehalf: out.submittedOnBehalf === true,
+    approved: Boolean(heldApproval(t)),
+  };
+}
+
+const DECISIONS = { APPROVE: 'ACCEPT', REWORK: 'REWORK' } as const;
+
+/**
+ * Approve, or Return with a reason, on the exact submitted version. The caller has already refused the task's own
+ * SME (by email) and anyone who declared a conflict, and limited a PM to projects they own.
+ */
+export async function v4Decide(tx: Tx, actorId: string, t: V4Task, body: { decision: string; expectedVersion: number; expectedRevision: number; comments: { section: string; text: string }[]; notes?: string }, audit: Audit) {
+  if (t.status !== 'SUBMITTED') throw new AppError(409, 'NOT_AWAITING_REVIEW', 'This task is not waiting for a decision.');
+  if (body.decision !== 'APPROVE' && body.decision !== 'REWORK') throw badRequest('Approve the task, or Return it to the SME with your reason.');
+  const latest = v4Submission(t);
+  if (!latest) throw conflict('This task has no submitted version to decide on.');
+  if (t.revision !== body.expectedRevision || latest.version !== body.expectedVersion) {
+    throw new AppError(409, 'STALE_REVISION', 'The task or its submitted version changed. Reload before deciding.');
+  }
+  const reason = [...body.comments.map((c) => c.text.trim()), body.notes?.trim() ?? ''].filter(Boolean);
+  if (body.decision === 'REWORK' && !reason.length) throw badRequest('Say why the task is returned.');
+  const decision = DECISIONS[body.decision];
+  const hash = contentHash(latest.output);
+  const review = await tx.taskReview.create({ data: {
+    clientId: t.clientId, taskInstanceId: t.id, reviewerId: actorId, decision, submissionVersion: latest.version,
+    contentHash: hash, checklist: {}, comments: body.comments, notes: body.notes ?? null,
+  } });
+  const status = decision === 'ACCEPT' ? 'ACCEPTED' : 'REWORK';
+  await tx.taskInstance.update({ where: { id: t.id }, data: { status, reviewerId: actorId, reviewNotes: body.notes ?? null, revision: { increment: 1 } } });
+  await audit({
+    entityType: 'TaskInstance', entityId: t.id, action: decision === 'ACCEPT' ? 'task.accepted' : 'task.rework_requested',
+    before: { status: 'SUBMITTED' },
+    after: { status, via: 'tasks_tab', studioV4: true, reviewId: review.id, version: latest.version, submissionId: latest.id, contentHash: hash },
+  });
+  return { status };
+}
+
+/** The signed judgement sheet of the task's submitted version, for the reviewer, checked against its recorded hash. */
+export async function v4SignedSheet(db: Db | Tx, storage: ObjectStorage, t: V4Task & { drafting: unknown }) {
+  const sheet = record(v4Submission(t)?.output) ? (v4Submission(t)!.output as Row).signedSheet as Row | null : null;
+  const kept = record(t.drafting) && record(t.drafting.signedSheet) ? t.drafting.signedSheet as Row : null;
+  if (!sheet || !kept || kept.sha256 !== sheet.sha256 || typeof kept.storageKey !== 'string') throw notFound('This submission has no signed sheet.');
+  const bytes = await storage.get(kept.storageKey);
+  const { createHash } = await import('node:crypto');
+  if (createHash('sha256').update(bytes).digest('hex') !== sheet.sha256) throw new AppError(409, 'SHEET_INTEGRITY', 'The stored sheet does not match its recorded hash.');
+  return { bytes, contentType: String(sheet.contentType ?? 'application/octet-stream'), fileName: String(sheet.fileName ?? 'signed-sheet') };
+}
+
+const TASK_INCLUDE = {
+  submissions: { orderBy: { version: 'asc' as const } },
+  reviews: { orderBy: { createdAt: 'asc' as const } },
+  assignedTo: { include: { smeUser: { select: { displayName: true, contactEmail: true } } } },
+};
+
+/**
+ * Whether the project can be exported, and why not: the setup is confirmed for the current template version (F7.2) and
+ * every task of the project is approved on its latest submitted version. Nothing else is asked.
+ */
+export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id: string; clientId: string; templateId: string; status: string }) {
+  const pin = await v4ReleaseOf(db, project);
+  if (!pin) throw conflict('This project is not on a published Studio template.');
+  const setup = await setupView(db, project, pin);
+  const tasks = await db.taskInstance.findMany({ where: { projectId: project.id, clientId: project.clientId, taskType: EXPERT_TASK_TYPES }, include: TASK_INCLUDE, orderBy: { createdAt: 'asc' } });
+  const rows = tasks.map((t) => ({ t, held: heldApproval(t) }));
+  const reasons: string[] = [];
+  if (['DRAFT', 'ARCHIVED', 'CANCELLED'].includes(project.status)) reasons.push('The project is not active.');
+  if (!setup.confirmed) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  if (!tasks.length) reasons.push('The project has no tasks.');
+  const waiting = rows.filter(({ held }) => !held).length;
+  if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
+  return { pin, setup, rows, reasons };
+}
+
+/** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
+export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string }, workspace: string) {
+  const { pin, setup, rows } = ready;
+  const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
+  if (!publication) throw conflict('The template has no publication receipt.');
+  const entries = Object.fromEntries(Object.entries(setup.entries).map(([id, entry]) => [id, {
+    value: entry.value, by: entry.by, name: entry.name, at: entry.at, ...(entry.parts ? { parts: entry.parts } : {}),
+  }]));
+  return {
+    schema_version: V4_EXPORT_SCHEMA,
+    project_id: project.id,
+    template: { template_id: pin.templateId, key: pin.templateKey, version: pin.version, release_id: pin.releaseId, release_digest: pin.digest },
+    publication: { receipt_sha256: jcsSha256(publication.receipt) },
+    setup: { revision: setup.revision, declaration_sha256: setup.declaration,
+      confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion } : null, entries_sha256: jcsSha256(entries), entries },
+    tasks: rows.map(({ t, held }) => ({
+      task_id: t.id,
+      submission_version: held!.submission.version,
+      submission_sha256: jcsSha256(held!.submission.output),
+      submission: held!.submission.output,
+      approval: { review_id: held!.review.id, by: held!.review.reviewerId, at: held!.review.createdAt.toISOString() },
+    })),
+    workspace,
+  };
+}

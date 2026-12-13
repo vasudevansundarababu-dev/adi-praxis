@@ -1,0 +1,61 @@
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Button, Message, RecordView } from '@praxis/screen-parts';
+import { mutate } from '@/lib/client-api';
+
+/** I8: a Studio V4 project's export for the RL Gym: what is ready, what is missing, and each export made. */
+export type V4ExportState = {
+  canExport: boolean;
+  reasons: string[];
+  template: { key: string; version: number };
+  setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null };
+  workspace: string;
+  tasks: { taskId: string; status: string; approved: boolean; version: number | null }[];
+  exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null }[];
+};
+
+export function V4Export({ projectId, state }: { projectId: string; state: V4ExportState }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const approved = state.tasks.filter((t) => t.approved).length;
+  async function exportNow() {
+    setPending(true);
+    setError(null);
+    const res = await mutate<{ export_sha256: string; tasks: number; unchanged: boolean }>('POST', `/projects/${projectId}/v4-exports`, {});
+    setPending(false);
+    if (!res.ok || !res.data) return setError(res.error);
+    setDone(res.data.unchanged ? 'Nothing changed since the last export: it is the same export.' : `Exported ${res.data.tasks} task${res.data.tasks === 1 ? '' : 's'}.`);
+    router.refresh();
+  }
+  return (
+    <section className="flex min-w-0 flex-col gap-4" data-v4-export>
+      <RecordView title="Export to the RL Gym" sections={[{
+        heading: 'What the export carries',
+        items: [
+          { label: 'Template version', value: String(state.template.version) },
+          { label: 'Project Setup', value: state.setup.confirmed ? `Confirmed for version ${state.setup.confirmed.templateVersion} by ${state.setup.confirmed.by}` : 'Not confirmed' },
+          { label: 'Approved tasks', value: `${approved} of ${state.tasks.length}` },
+          { label: 'RL Gym workspace', value: state.workspace || 'Not set' },
+        ],
+      }]} />
+      {state.reasons.length > 0 && <Message kind="warning" title="Not ready to export">{state.reasons.join(' ')}</Message>}
+      {error && <Message kind="error" title={error} />}
+      {done && <Message kind="information" title={done} />}
+      <div><Button look="main" disabled={pending || !state.canExport} onClick={() => void exportNow()}>Export</Button></div>
+      {state.exports.length > 0 && <RecordView title="Exports" sections={state.exports.map((e) => ({
+        heading: `Export ${e.number}`,
+        items: [
+          { label: 'When', value: new Date(e.at).toLocaleString() },
+          { label: 'By', value: e.by ?? '' },
+          { label: 'Tasks', value: String(e.tasks) },
+          { label: 'SHA-256', value: <span className="font-mono text-xs [overflow-wrap:anywhere]">{e.sha256}</span> },
+          { label: 'RL Gym', value: e.received ? `Received: ${e.received}` : 'Not received yet' },
+        ],
+      }))} />}
+    </section>
+  );
+}

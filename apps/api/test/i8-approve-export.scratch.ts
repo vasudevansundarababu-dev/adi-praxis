@@ -1,0 +1,252 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { jcsSha256 } from '../src/anvil/jcs';
+import { createCandidateSession, createInternalSession, CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE } from '../src/auth/sessions';
+import { procedureItems } from '../src/benchmark-v3/v4-task-authoring';
+import { MemoryStorage } from '../src/candidate/storage';
+import { loadConfig } from '../src/config';
+import { createDb } from '../src/db';
+import { withForge } from '../src/forge/settings';
+import { sha256 } from '../src/lib/crypto';
+
+/**
+ * I8 approve and export, on a disposable scratch database on 55442 only. The template is the neutral release fixture
+ * (no use case, template or bank name); the SME's submission goes through I7's own routes.
+ */
+const fixture = JSON.parse(readFileSync(new URL('../../../contracts/studio-shared/fixtures/shared/release-handoff/valid/valid.json', import.meta.url), 'utf8'));
+const clientId = randomUUID();
+const tenant = randomUUID();
+const credential = 'studio-v4-release-' + 'c'.repeat(64);
+const issuer = 'http://127.0.0.1:8280/realms/adi-v3-build';
+const origin = 'http://authoring.localhost:19102';
+const env = {
+  NODE_ENV: 'test', APP_ENV: 'local', CONSOLE_AUTH_MODE: 'oidc',
+  DATABASE_URL: 'postgresql://fixture@127.0.0.1:55442/praxis_authoring_v3_build',
+  REDIS_URL: 'redis://127.0.0.1:56389', API_PORT: '19142', OIDC_ISSUER: issuer,
+  OIDC_CLIENT_ID: 'authoring-build', OIDC_CLIENT_SECRET: 'fixture', OIDC_CONSOLE_ORIGIN: origin,
+  STUDIO_RELEASE_PEER_SHA256: sha256(credential), STUDIO_RELEASE_PEER_CLIENT_ID: clientId, STUDIO_TENANT_ID: tenant,
+};
+const target = new URL(process.env.I3_AUTHORING_SCRATCH_URL ?? 'postgresql://fixture@127.0.0.1:55442/missing');
+if (!process.env.I3_AUTHORING_SCRATCH_URL || target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.port !== '55442' ||
+    !/^\/i3_authoring_[a-f0-9]+$/.test(target.pathname) || target.search || target.hash) {
+  throw new Error('Use a disposable scratch database on port 55442.');
+}
+const config = loadConfig(env);
+const db = createDb(target.toString());
+const key = () => ({ 'idempotency-key': randomUUID() });
+let app: FastifyInstance;
+let templateId: string;
+const SME_EMAIL = 'fixture.sme@example.test';
+
+async function consoleUser(roles: ('ADMIN' | 'PM')[], name: string, email = `${randomUUID()}@example.test`) {
+  const user = await db.user.create({ data: { clientId, name, email, roles, passwordHash: 'fixture' } });
+  const { token } = await createInternalSession(db, { clientId, userId: user.id, ttlHours: 1, oidc: { issuer, clientId: 'authoring-build', sid: randomUUID() } });
+  return { user, headers: { cookie: `${CONSOLE_OIDC_COOKIE}=${token}`, origin } };
+}
+let admin: Awaited<ReturnType<typeof consoleUser>>;
+let pm: Awaited<ReturnType<typeof consoleUser>>;
+let otherPm: Awaited<ReturnType<typeof consoleUser>>;
+let smeAsAdmin: Awaited<ReturnType<typeof consoleUser>>;
+
+beforeAll(async () => {
+  await db.client.create({ data: { id: clientId, name: 'I8 fixture', settings: withForge({}, { newFlow: true, candidateSignIn: 'OFFLINE' }) } });
+  admin = await consoleUser(['ADMIN'], 'Fixture Admin');
+  pm = await consoleUser(['PM'], 'Fixture PM');
+  otherPm = await consoleUser(['PM'], 'Other PM');
+  smeAsAdmin = await consoleUser(['ADMIN'], 'Fixture SME console', SME_EMAIL);
+  app = await buildApp({ config, db, logger: false, pingRedis: async () => true, storage: new MemoryStorage(), selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
+  await app.ready();
+  const { digest: _d, ...body } = structuredClone(fixture);
+  body.release.id = randomUUID();
+  body.release.tenant = tenant;
+  body.template.key = 'i8-neutral-fixture';
+  body.compiled.template.template.key = 'i8-neutral-fixture';
+  body.compiled.template.setup_needs = body.compiled.template.setup_needs.filter((n: { id: string }) => n.id === 'reviewer_role');
+  const intake = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/v4-releases', headers: { authorization: `Bearer ${credential}`, ...key() }, payload: { ...body, digest: jcsSha256(body) } });
+  expect(intake.statusCode, intake.body).toBe(201);
+  templateId = intake.json().template_version_id;
+  expect((await app.inject({ method: 'POST', url: `/api/v1/templates/${templateId}/publish`, headers: { ...admin.headers, ...key() } })).statusCode).toBe(200);
+});
+afterAll(async () => { await app?.close(); await db.$disconnect(); });
+
+/** A project owned by the PM, with one SME task submitted through I7's routes (Offline: sign-off and signed sheet). */
+async function submittedTask(project?: { id: string }) {
+  const p = project ?? await db.project.create({ data: { clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: `Fixture ${randomUUID().slice(0, 8)}`, status: 'IN_PROGRESS' } });
+  const sme = await db.smeUser.findFirst({ where: { clientId, contactEmail: SME_EMAIL } })
+    ?? await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', contactEmail: SME_EMAIL, identityStatus: 'VERIFIED' } });
+  const candidate = await db.candidate.findFirst({ where: { smeUserId: sme.id } }) ?? await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
+  if (!await db.projectAssignment.findFirst({ where: { projectId: p.id, candidateId: candidate.id } })) {
+    await db.projectAssignment.create({ data: { clientId, projectId: p.id, candidateId: candidate.id } });
+  }
+  const { token } = await createCandidateSession(db, { clientId, smeUserId: sme.id, ttlHours: 1 });
+  const cookie = `${CANDIDATE_SESSION_COOKIE}=${token}`;
+  const task = await db.taskInstance.create({ data: { clientId, projectId: p.id, taskType: 'AUTHORING', assignedToId: candidate.id, status: 'ASSIGNED' } });
+  const base = `/api/v1/me/tasks/${task.id}`;
+  const send = (method: 'POST' | 'PUT', url: string, payload: unknown) => app.inject({ method, url: `${base}${url}`, headers: { cookie, ...key() }, payload: payload as object });
+  const sheet = async () => {
+    const boundary = `----i8${randomUUID()}`;
+    const payload = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="verifiedBy"\r\n\r\nFixture Verifier\r\n--${boundary}\r\nContent-Disposition: form-data; name="verification"\r\n\r\nChecked.\r\n`),
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), SHEET, Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    return app.inject({ method: 'POST', url: `${base}/v4/signed-sheet`, headers: { cookie, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
+  };
+  const submit = async () => {
+    const v = (await app.inject({ method: 'GET', url: base, headers: { cookie } })).json();
+    const procedure = Object.fromEntries(procedureItems(fixture.compiled.template).map((i) => [i.id, `Our rule for ${i.subject}.`]));
+    const output = {
+      limit_rule_used: 'The project limit rule.', review_needed_when: 'always', notes: 'Fixture note.',
+      how_kinds_are_recognised: [{ case_kind: 'standard request', recognised_by: 'It comes from the main queue.' }, { case_kind: 'request on behalf of another', recognised_by: 'It names a second party.' }],
+    };
+    const saved = await send('PUT', '/v4', { expectedRevision: v.revision, output, procedure });
+    expect(saved.statusCode, saved.body).toBe(200);
+    let revision = saved.json().revision;
+    if (!saved.json().signOff) {
+      const signed = await send('POST', '/v4/sign-off', { expectedRevision: revision, confirm: true });
+      expect(signed.statusCode, signed.body).toBe(200);
+      revision = signed.json().revision;
+    }
+    if (!v.signedSheet) {
+      const attached = await sheet();
+      expect(attached.statusCode, attached.body).toBe(201);
+      revision = attached.json().revision;
+    }
+    const done = await send('POST', '/submit', { expectedRevision: revision, syntheticDeclaration: true });
+    expect(done.statusCode, done.body).toBe(200);
+  };
+  await submit();
+  return { project: p, task, submit };
+}
+const SHEET = Buffer.from('%PDF-1.4 fixture signed sheet');
+
+const url = (p: { id: string }, path: string) => `/api/v1/projects/${p.id}${path}`;
+const view = (p: { id: string }, taskId: string, who = pm) => app.inject({ method: 'GET', url: url(p, `/forge-tasks/${taskId}`), headers: who.headers });
+const decide = (p: { id: string }, taskId: string, who: typeof pm, body: object) => app.inject({ method: 'POST', url: url(p, `/tasks/${taskId}/decision`), headers: { ...who.headers, ...key() }, payload: body });
+const exportState = (p: { id: string }, who = pm) => app.inject({ method: 'GET', url: url(p, '/v4-export'), headers: who.headers });
+const exportNow = (p: { id: string }, who = pm) => app.inject({ method: 'POST', url: url(p, '/v4-exports'), headers: { ...who.headers, ...key() }, payload: {} });
+
+async function confirmSetup(p: { id: string }) {
+  const setup = (await app.inject({ method: 'GET', url: url(p, '/setup'), headers: pm.headers })).json();
+  const expected = { expectedRevision: setup.revision, declaration: setup.declaration, templateId: setup.templateId };
+  const saved = await app.inject({ method: 'PUT', url: url(p, '/setup/draft'), headers: { ...pm.headers, ...key() }, payload: { ...expected, entries: { reviewer_role: 'Review officer' } } });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const next = (await app.inject({ method: 'GET', url: url(p, '/setup'), headers: pm.headers })).json();
+  const confirmed = await app.inject({ method: 'POST', url: url(p, '/setup/confirm'), headers: { ...pm.headers, ...key() }, payload: { expectedRevision: next.revision, declaration: next.declaration, templateId: next.templateId } });
+  expect(confirmed.statusCode, confirmed.body).toBe(200);
+}
+
+describe('I8 approve or return a submitted V4 task', () => {
+  it('shows the task as submitted, refuses its own SME and other projects, returns with a reason, and approves', async () => {
+    const { project, task, submit } = await submittedTask();
+    const shown = await view(project, task.id);
+    expect(shown.statusCode, shown.body).toBe(200);
+    const v = shown.json();
+    expect(v).toMatchObject({ status: 'SUBMITTED', canDecide: true, canSendBack: false, checklistRequired: false, output: null });
+    expect(v.v4).toMatchObject({ version: 1, check: { problems: [] }, submittedOnBehalf: true, signOff: { confirms: 'procedure', onBehalf: true }, signedSheet: { verification: { by: 'Fixture Verifier' } } });
+    expect(v.v4.screen.tabs.length).toBeGreaterThan(0);
+    expect(v.v4.procedure.every((i: { value: string }) => i.value.startsWith('Our rule'))).toBe(true);
+    const sheet = await app.inject({ method: 'GET', url: url(project, `/tasks/${task.id}/v4/signed-sheet`), headers: pm.headers });
+    expect(sheet.statusCode).toBe(200);
+    expect(sheet.rawPayload.equals(SHEET)).toBe(true);
+
+    const body = { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] };
+    // The task's own SME, by email, cannot decide; nor can a PM who does not own the project.
+    expect((await view(project, task.id, smeAsAdmin)).json()).toMatchObject({ canDecide: false, waitingFor: 'PM' });
+    expect((await decide(project, task.id, smeAsAdmin, body)).statusCode).toBe(403);
+    expect((await decide(project, task.id, otherPm, body)).statusCode).toBe(404);
+    expect((await decide(project, task.id, pm, { ...body, decision: 'REWORK' })).statusCode).toBe(400);
+    expect((await decide(project, task.id, pm, { ...body, decision: 'REJECT', rejectReason: 'OTHER', comments: [{ section: 'S1', text: 'No.' }] })).statusCode).toBe(400);
+    expect((await decide(project, task.id, pm, { ...body, expectedVersion: 2 })).statusCode).toBe(409);
+
+    const returned = await decide(project, task.id, pm, { ...body, decision: 'REWORK', comments: [{ section: 'S1', text: 'Name the limit rule your bank uses.' }] });
+    expect(returned.statusCode, returned.body).toBe(200);
+    expect(await db.taskInstance.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ status: 'REWORK', reviewerId: pm.user.id });
+    expect(await db.auditEvent.count({ where: { entityId: task.id, action: 'task.rework_requested', actorId: pm.user.id } })).toBe(1);
+
+    await submit();
+    const again = (await view(project, task.id, admin)).json();
+    expect(again).toMatchObject({ status: 'SUBMITTED', canDecide: true, expectedVersion: 2 });
+    const approved = await decide(project, task.id, admin, { ...body, expectedVersion: 2, expectedRevision: again.expectedRevision });
+    expect(approved.statusCode, approved.body).toBe(200);
+    const review = await db.taskReview.findFirstOrThrow({ where: { taskInstanceId: task.id }, orderBy: { createdAt: 'desc' } });
+    expect(review).toMatchObject({ decision: 'ACCEPT', reviewerId: admin.user.id, submissionVersion: 2 });
+    expect((await view(project, task.id, admin)).json()).toMatchObject({ status: 'ACCEPTED', canDecide: false, v4: { approved: true } });
+    expect((await decide(project, task.id, admin, { ...body, expectedVersion: 2, expectedRevision: again.expectedRevision + 1 })).statusCode).toBe(409);
+  });
+
+  it('the owning PM approves too', async () => {
+    const { project, task } = await submittedTask();
+    const v = (await view(project, task.id)).json();
+    const r = await decide(project, task.id, pm, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] });
+    expect(r.statusCode, r.body).toBe(200);
+    expect(await db.auditEvent.count({ where: { entityId: task.id, action: 'task.accepted', actorId: pm.user.id } })).toBe(1);
+  });
+});
+
+describe('I8 export to the RL Gym', () => {
+  it('needs confirmed setup on the current version and every task approved; carries the setup and no coverage or use-case name', async () => {
+    const { project, task } = await submittedTask();
+    const second = await submittedTask(project);
+    const state = (await exportState(project)).json();
+    expect(state.canExport).toBe(false);
+    expect(state.reasons.join(' ')).toMatch(/Confirm Project Setup for template version 1/);
+    expect(state.reasons.join(' ')).toMatch(/2 of 2 tasks are not approved/);
+    expect((await exportNow(project)).statusCode).toBe(409);
+    for (const t of [task, second.task]) {
+      const v = (await view(project, t.id, admin)).json();
+      expect((await decide(project, t.id, admin, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] })).statusCode).toBe(200);
+    }
+    const noSetup = await exportNow(project);
+    expect(noSetup.statusCode).toBe(409);
+    expect(noSetup.json().message).toMatch(/Confirm Project Setup/);
+    await confirmSetup(project);
+    expect((await exportNow(project, otherPm)).statusCode).toBe(404);
+    const exported = await exportNow(project);
+    expect(exported.statusCode, exported.body).toBe(201);
+    const row = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exported.json().export_sha256 } } });
+    expect(jcsSha256(row.body)).toBe(row.sha256);
+    const body = row.body as Record<string, any>;
+    expect(body).toMatchObject({ schema_version: 'adi.forge.project-export.v4', project_id: project.id, template: { template_id: templateId, version: 1, key: 'i8-neutral-fixture' } });
+    expect(body.setup).toMatchObject({ confirmed: { template_version: 1 }, entries: { reviewer_role: { value: 'Review officer' } } });
+    expect(body.setup.entries_sha256).toBe(jcsSha256(body.setup.entries));
+    expect(body.tasks).toHaveLength(2);
+    expect(body.tasks[0]).toMatchObject({ submission_version: 1, submission: { kind: 'studio_v4_task' }, approval: { by: admin.user.id } });
+    expect(body.tasks[0].submission_sha256).toBe(jcsSha256(body.tasks[0].submission));
+    const text = JSON.stringify(body);
+    expect(text).not.toMatch(/coverage/i);
+    expect(text).not.toMatch(/aml-uc|kyc-k\d/i);
+    expect(text).not.toMatch(/policy_library|sme_signoffs/);
+    // The same export again is the same record; it is listed with its number and who exported it.
+    const repeat = await exportNow(project);
+    expect(repeat.statusCode).toBe(200);
+    expect(repeat.json()).toMatchObject({ export_sha256: row.sha256, unchanged: true });
+    const listed = (await exportState(project)).json();
+    expect(listed).toMatchObject({ canExport: true, reasons: [], exports: [{ number: 1, sha256: row.sha256, by: 'Fixture PM', tasks: 2, received: null }] });
+    expect(await db.auditEvent.count({ where: { entityId: row.id, action: 'project.v4_exported', actorId: pm.user.id } })).toBe(1);
+  });
+
+  it('is refused again once the setup changes after it was confirmed', async () => {
+    const { project, task } = await submittedTask();
+    const v = (await view(project, task.id, admin)).json();
+    await decide(project, task.id, admin, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] });
+    await confirmSetup(project);
+    expect((await exportState(project)).json().canExport).toBe(true);
+    const setup = (await app.inject({ method: 'GET', url: url(project, '/setup'), headers: pm.headers })).json();
+    const changed = await app.inject({ method: 'PUT', url: url(project, '/setup/draft'), headers: { ...pm.headers, ...key() }, payload: { expectedRevision: setup.revision, declaration: setup.declaration, templateId: setup.templateId, entries: { reviewer_role: 'Senior review officer' } } });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect((await exportNow(project)).statusCode).toBe(409);
+  });
+});
+
+describe('I8 no second approval for one use case (F7.1)', () => {
+  it('the review code names no use case', () => {
+    const review = readFileSync(new URL('../src/forge/review.ts', import.meta.url), 'utf8');
+    expect(review).not.toMatch(/aml-uc1|Uc1/);
+    for (const file of ['../src/benchmark-v3/v4-review-export.ts', '../src/routes/v4-export.ts']) {
+      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/aml-uc|kyc-k\d|uc1/i);
+    }
+  });
+});

@@ -2,7 +2,7 @@
 
 | REQ id | milestone-task | files (path) | tests (test id) | status |
 |---|---|---|---|---|
-| REQ-B04 | C4 step 2 | apps/api/src/auth/console-oidc.ts; apps/api/src/auth/sessions.ts | REQ-B04 PKCE and verified logout fixtures | partial |
+| REQ-B04 | C4 step 2 | apps/api/src/auth/console-oidc.ts; apps/api/src/auth/sessions.ts; apps/api/src/routes/auth.ts; apps/web/middleware.ts; apps/web/app/login/page.tsx | REQ-B04 PKCE, browser logout, back-channel delivery and page guard fixtures | partial |
 | REQ-B05 | C4 step 2 | apps/api/src/auth/sessions.ts; apps/api/src/auth/rbac.ts | REQ-B05 maps Authoring Admin and PM | partial |
 | REQ-A05 | C4 step 2 | apps/api/src/platform/command.ts; apps/api/src/platform/audit.ts | REQ-A05 records the signed-in PM and separate SME audience | partial |
 | REQ-A08 | C4 step 2 | apps/api/src/config.ts | REQ-A08 refuses inherited pilot endpoints | partial |

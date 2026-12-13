@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { CompactEncrypt, compactDecrypt, createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 import type { Config } from '../config';
 import type { Db, Tx } from '../db';
@@ -10,6 +10,23 @@ import { CONSOLE_OIDC_COOKIE, consoleRoles, createInternalSession } from './sess
 
 const ROOT = '/api/v1/auth/oidc';
 const LOGIN_COOKIE = 'praxis_console_oidc_login';
+export const LOGOUT_HINT_COOKIE = 'praxis_console_logout_hint';
+export const LOGOUT_PATH = '/api/v1/auth/logout';
+
+function logoutHintKey(secret: string, session: string) {
+  return createHmac('sha256', secret).update('praxis-logout-hint:').update(session).digest();
+}
+
+export async function readLogoutHint(secret: string, session: string, sealed: string) {
+  try {
+    const { plaintext } = await compactDecrypt(sealed, logoutHintKey(secret, session), {
+      keyManagementAlgorithms: ['dir'], contentEncryptionAlgorithms: ['A256GCM'],
+    });
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    return undefined;
+  }
+}
 const LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
 const tokenId = z.string().min(1).max(255);
@@ -101,6 +118,7 @@ export const consoleOidcRoutes: FastifyPluginAsync<{ db: Db; config: Config }> =
     reply.clearCookie(LOGIN_COOKIE, { ...cookie, path: ROOT });
 
     let claims: z.infer<typeof signInClaims>;
+    let idToken: string;
     try {
       const response = await fetch(provider + 'token', {
         method: 'POST',
@@ -119,6 +137,7 @@ export const consoleOidcRoutes: FastifyPluginAsync<{ db: Db; config: Config }> =
       }
       claims = signInClaims.parse(payload);
       if (claims.nonce !== attempt.nonce) throw unauthorized();
+      idToken = token;
     } catch {
       throw unauthorized();
     }
@@ -140,7 +159,13 @@ export const consoleOidcRoutes: FastifyPluginAsync<{ db: Db; config: Config }> =
       await tx.user.update({ where: { id: userId }, data: { lastLoginAt: new Date() } });
       return local;
     });
-    return reply.setCookie(CONSOLE_OIDC_COOKIE, local.token, { ...cookie, expires: local.expiresAt }).redirect(origin);
+    const hint = await new CompactEncrypt(new TextEncoder().encode(idToken))
+      .setProtectedHeader({ alg: 'dir', enc: 'A256GCM' })
+      .encrypt(logoutHintKey(config.OIDC_CLIENT_SECRET, local.token));
+    return reply
+      .setCookie(CONSOLE_OIDC_COOKIE, local.token, { ...cookie, expires: local.expiresAt })
+      .setCookie(LOGOUT_HINT_COOKIE, hint, { ...cookie, path: LOGOUT_PATH, expires: local.expiresAt })
+      .redirect(origin);
   });
 
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 16 * 1024 }, (_req, body, done) => done(null, body));

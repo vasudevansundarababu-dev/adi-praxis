@@ -1,6 +1,7 @@
 import { roleLabel, type ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { apiGet, getCurrentUser } from '@/lib/api';
 import type { DashboardNumbers } from '@/components/forge/dashboard-tab';
 import { benchmarkReviewTile, type WaitingBatch } from '@/lib/benchmark-waiting';
@@ -11,7 +12,8 @@ type Tile = { label: string; count?: number; hint: string; href: string };
 
 /** Console home: what is waiting for this person, by role, with a link straight to it. */
 export default async function HomePage() {
-  const user = (await getCurrentUser())!;
+  const user = await getCurrentUser();
+  if (!user) redirect('/login');
   const has = (r: string) => user.roles.includes(r as never);
   const count = async (path: string) => (await apiGet<{ items: unknown[] }>(path)).data?.items.length;
   const tiles: Tile[] = [];

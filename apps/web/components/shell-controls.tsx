@@ -1,6 +1,5 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 export function ThemeToggle() {
@@ -22,16 +21,20 @@ export function ThemeToggle() {
 }
 
 export function SignOutButton() {
-  const router = useRouter();
   async function signOut() {
-    const response = await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined);
-    if (response?.status === 200) {
-      const { redirect } = await response.json() as { redirect: string };
-      window.location.assign(redirect);
-      return;
+    try {
+      const response = await fetch('/api/v1/auth/logout', { method: 'POST' });
+      if (response.status === 200) {
+        const { redirect } = await response.json() as { redirect: string };
+        window.location.assign(redirect);
+      } else if (response.status === 204 || response.status === 401) {
+        window.location.replace('/login');
+      } else {
+        throw new Error('Sign-out request failed');
+      }
+    } catch {
+      window.alert('Authoring could not sign out. Try again.');
     }
-    router.replace('/login');
-    router.refresh();
   }
   return (
     <button type="button" onClick={signOut} className="rounded-lg border border-white/30 px-3 py-1 text-sm text-white hover:bg-white/10">

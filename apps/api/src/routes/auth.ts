@@ -1,6 +1,7 @@
 import { ChangePasswordRequest, InternalUserDto, LoginRequest } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { LOGOUT_HINT_COOKIE, LOGOUT_PATH, readLogoutHint } from '../auth/console-oidc';
 import { getDummyHash, hashPassword, verifyPassword } from '../auth/password';
 import { CONSOLE_OIDC_COOKIE, createInternalSession, revokeSession, SESSION_COOKIE } from '../auth/sessions';
 import type { Config } from '../config';
@@ -58,7 +59,17 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
         url.search = new URLSearchParams({
           client_id: config.OIDC_CLIENT_ID, post_logout_redirect_uri: config.OIDC_CONSOLE_ORIGIN + '/login',
         }).toString();
-        return reply.clearCookie(CONSOLE_OIDC_COOKIE, cookieOptions).send({ redirect: url.href });
+        const sealedHint = req.cookies[LOGOUT_HINT_COOKIE];
+        const session = req.cookies[CONSOLE_OIDC_COOKIE];
+        if (sealedHint && session) {
+          const hint = await readLogoutHint(config.OIDC_CLIENT_SECRET, session, sealedHint);
+          if (hint) url.searchParams.set('id_token_hint', hint);
+        }
+        return reply
+          .header('Cache-Control', 'no-store')
+          .clearCookie(CONSOLE_OIDC_COOKIE, cookieOptions)
+          .clearCookie(LOGOUT_HINT_COOKIE, { ...cookieOptions, path: LOGOUT_PATH })
+          .send({ redirect: url.href });
       }
       reply.clearCookie(SESSION_COOKIE, cookieOptions);
       return reply.status(204).send(null);

@@ -1,13 +1,14 @@
 import cookie from '@fastify/cookie';
 import Fastify from 'fastify';
-import { serializerCompiler } from 'fastify-type-provider-zod';
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { consoleOidcRoutes } from '../src/auth/console-oidc';
+import { consoleOidcRoutes, LOGOUT_HINT_COOKIE, LOGOUT_PATH } from '../src/auth/console-oidc';
 import { checkAccess, rbacPlugin } from '../src/auth/rbac';
 import { CONSOLE_OIDC_COOKIE, consoleRoles, resolveInternalSession } from '../src/auth/sessions';
 import { loadConfig } from '../src/config';
 import type { Db } from '../src/db';
+import { authRoutes } from '../src/routes/auth';
 import { runCandidateCommand, runCommand, type CommandContext } from '../src/platform/command';
 
 const issuer = 'http://127.0.0.1:8280/realms/adi-v3-build';
@@ -81,6 +82,7 @@ function store() {
 async function appFor(db: Db) {
   const app = Fastify();
   app.setSerializerCompiler(serializerCompiler);
+  app.setValidatorCompiler(validatorCompiler);
   app.setErrorHandler((err, _req, reply) => {
     const failure = err as { statusCode?: number };
     return reply.code(failure.statusCode ?? 500).send();
@@ -88,6 +90,7 @@ async function appFor(db: Db) {
   await app.register(cookie);
   await app.register(rbacPlugin, { db, consoleOidc: { ...sessionKey, origin } });
   await app.register(consoleOidcRoutes, { db, config: loadConfig(env), prefix: '/api/v1' });
+  await app.register(authRoutes, { db, config: loadConfig(env), prefix: '/api/v1' });
   return app;
 }
 
@@ -147,6 +150,23 @@ describe('C4 Authoring', () => {
       }) });
       expect((await app.inject({ url: callback + url.searchParams.get('state'), cookies })).statusCode).toBe(401);
       expect(exchange).toHaveBeenCalledTimes(1);
+
+      const session = accepted.cookies.find((c) => c.name === CONSOLE_OIDC_COOKIE)!;
+      const hint = accepted.cookies.find((c) => c.name === LOGOUT_HINT_COOKIE)!;
+      expect(hint).toMatchObject({ path: LOGOUT_PATH, httpOnly: true });
+      expect(hint.value).not.toContain(token);
+      const signOut = await app.inject({
+        method: 'POST', url: LOGOUT_PATH, headers: { origin },
+        cookies: { [session.name]: session.value, [hint.name]: hint.value },
+      });
+      expect(signOut.statusCode).toBe(200);
+      expect(tx.session.updateMany).toHaveBeenCalledWith({
+        where: { id: 'app-session', revokedAt: null }, data: { revokedAt: expect.any(Date) },
+      });
+      const endSession = new URL(signOut.json().redirect);
+      expect(endSession.href.split('?')[0]).toBe(issuer + '/protocol/openid-connect/logout');
+      expect(endSession.searchParams.get('post_logout_redirect_uri')).toBe(origin + '/login');
+      expect(endSession.searchParams.get('id_token_hint')).toBe(token);
     } finally {
       await app.close();
     }

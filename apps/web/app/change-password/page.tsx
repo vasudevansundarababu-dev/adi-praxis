@@ -11,6 +11,7 @@ export const metadata: Metadata = { title: 'Change password' };
 
 /** Console users change their password here; anyone with a temporary password is sent here until they do. */
 export default async function ChangePasswordPage() {
+  if (process.env.CONSOLE_AUTH_MODE === 'oidc') redirect('/');
   const user = await getCurrentUser();
   if (!user) redirect('/login');
   return (

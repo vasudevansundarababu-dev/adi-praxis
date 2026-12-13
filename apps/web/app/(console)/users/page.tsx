@@ -17,17 +17,19 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
     getCurrentUser(),
   ]);
   if (status === 403 || !data || !me) notFound();
+  const oidc = process.env.CONSOLE_AUTH_MODE === 'oidc';
   const h = await headers();
   const signInAt = `${h.get('x-forwarded-proto') ?? 'https'}://${h.get('host')}/login`;
   return (
     <div>
       <h1 className="text-2xl font-semibold">Users</h1>
       <p className="mt-1 max-w-3xl text-sm text-fg-muted">
-        People who use the console. Add someone with their roles and pass on the temporary password through your password manager; they choose their own password when they first
-        sign in. A reset signs the person out everywhere.
+        {oidc
+          ? 'Manage Authoring Admins and PMs who sign in through Keycloak.'
+          : 'People who use the console. Add someone with their roles and pass on the temporary password through your password manager. They choose their own password when they first sign in. A reset signs the person out everywhere.'}
       </p>
       <div className="mt-6">
-        <UserAdmin users={data.items} meId={me.id} signInAt={signInAt} paging={{ page: data.page ?? 1, total: data.total ?? data.items.length, searchParams: sp, query: q }} />
+        <UserAdmin oidc={oidc} users={data.items} meId={me.id} signInAt={signInAt} paging={{ page: data.page ?? 1, total: data.total ?? data.items.length, searchParams: sp, query: q }} />
       </div>
     </div>
   );

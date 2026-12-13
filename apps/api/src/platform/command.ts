@@ -189,11 +189,15 @@ async function execute<A, T, P = undefined>(
   try {
     const result = await db.$transaction(async (tx) => {
       let audits = 0;
+      const identity = req.actor?.consoleOidc && actorType === 'USER'
+        ? { actorName: req.actor.name, actorRole: req.actor.roles.includes('ADMIN') ? 'authoring_admin' : 'pm' }
+        : actorType === 'CANDIDATE' ? { actorName: req.candidate?.name, actorRole: 'sme' } : {};
       const auditCtx = {
         clientId,
         actorType,
         actorId: actorType === 'CANDIDATE' ? actorId.slice('candidate:'.length) : actorType === 'SERVICE' ? actorId.slice('service:'.length) : actorId,
         requestId: String(req.id),
+        ...identity,
       } as const;
       const ctx: CommandContext<A> = {
         tx,

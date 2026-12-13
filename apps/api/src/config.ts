@@ -20,6 +20,12 @@ const Env = z.object({
     .string()
     .default('')
     .transform((s) => s.split(',').map((o) => o.trim()).filter(Boolean)),
+  CONSOLE_AUTH_MODE: z.enum(['password', 'oidc']).default('password'),
+  OIDC_ISSUER: z.string().default(''),
+  OIDC_CLIENT_ID: z.string().default(''),
+  OIDC_CLIENT_SECRET: z.string().default(''),
+  OIDC_CONSOLE_ORIGIN: z.string().default(''),
+  OIDC_PEOPLE: z.string().default('{}'),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
   COOKIE_SECURE: z
     .enum(['true', 'false'])
@@ -287,6 +293,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const c = parsed.data;
+  if (c.CONSOLE_AUTH_MODE === 'oidc') {
+    const database = new URL(c.DATABASE_URL);
+    const redis = new URL(c.REDIS_URL);
+    if (
+      c.OIDC_ISSUER !== 'http://127.0.0.1:8280/realms/adi-v3-build' ||
+      c.OIDC_CLIENT_ID !== 'authoring-build' ||
+      !c.OIDC_CLIENT_SECRET ||
+      c.OIDC_CONSOLE_ORIGIN !== 'http://authoring.localhost:19102' ||
+      c.API_PORT !== 19142 ||
+      database.hostname !== '127.0.0.1' ||
+      database.port !== '55442' ||
+      database.pathname !== '/praxis_authoring_v3_build' ||
+      redis.hostname !== '127.0.0.1' ||
+      redis.port !== '56389' ||
+      c.DELEGATED_PILOT_ACTOR_ENABLED === 'true' ||
+      c.DELEGATED_PILOT_ACTOR_GRANT ||
+      c.PILOT_UC1_OWNER_PASSWORD_SCOPE
+    ) {
+      throw new Error('Authoring OIDC requires isolated build settings and all pilot grants disabled');
+    }
+  }
   const candidateAuthMode = c.GOOGLE_OAUTH_CLIENT_ID ? 'google' : 'mock';
   const identityMode = c.STRIPE_SECRET_KEY && c.STRIPE_IDENTITY_WEBHOOK_SECRET ? 'stripe' : 'mock';
   const assistantMode = c.VERTEX_PROJECT_ID ? 'vertex' : 'mock';

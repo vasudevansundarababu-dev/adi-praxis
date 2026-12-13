@@ -3,9 +3,9 @@ import { CreateUserRequest, InternalUserDto, UpdateUserRolesRequest, UpdateUserS
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { generateTemporaryPassword, hashPassword } from '../auth/password';
-import { revokeAllUserSessions } from '../auth/sessions';
+import { consoleRoles, revokeAllUserSessions } from '../auth/sessions';
 import type { Db } from '../db';
-import { conflict, notFound } from '../lib/errors';
+import { badRequest, conflict, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { PageInfoFields, PagedQuery, pageArgs, type IdSearch } from '../lib/paging';
 
@@ -52,16 +52,19 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }> = 
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
         const existing = await tx.user.findUnique({ where: { email: req.body.email } });
         if (existing) throw conflict('A user with this email already exists');
-        // No password given: Praxis generates a temporary one, shown to the Admin once.
-        const temporaryPassword = req.body.password ? undefined : generateTemporaryPassword();
+        if (actor.consoleOidc && (req.body.password || consoleRoles(req.body.roles).length !== req.body.roles.length)) {
+          throw badRequest('Keycloak users can be Authoring Admins or PMs. Set passwords in Keycloak.');
+        }
+        // The marker has no password representation. Keycloak authenticates these accounts.
+        const temporaryPassword = actor.consoleOidc || req.body.password ? undefined : generateTemporaryPassword();
         const user = await tx.user.create({
           data: {
             clientId: actor.clientId,
             email: req.body.email,
             name: req.body.name,
             roles: req.body.roles,
-            passwordHash: await hashPassword(req.body.password ?? temporaryPassword!),
-            mustChangePassword: req.body.requirePasswordChange,
+            passwordHash: actor.consoleOidc ? '!' : await hashPassword(req.body.password ?? temporaryPassword!),
+            mustChangePassword: !actor.consoleOidc && req.body.requirePasswordChange,
           },
         });
         const after = toUserDto(user);
@@ -85,6 +88,9 @@ export const userRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch }> = 
         const before = await tx.user.findFirst({ where: { id: req.params.id, clientId: actor.clientId } });
         if (!before) throw notFound('User not found');
         const roles = [...new Set(req.body.roles)];
+        if (actor.consoleOidc && consoleRoles(roles).length !== roles.length) {
+          throw badRequest('Keycloak users can be Authoring Admins or PMs.');
+        }
         // Never leave the client without an Admin: you cannot remove your own Admin role (another Admin can).
         if (before.id === actor.userId && before.roles.includes('ADMIN') && !roles.includes('ADMIN')) {
           throw conflict('You cannot remove your own Admin role. Ask another Admin.');

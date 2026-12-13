@@ -1,15 +1,22 @@
-import type { Db } from '../db';
+import type { Db, Tx } from '../db';
 import { newToken, sha256 } from '../lib/crypto';
 import type { CandidateActor, InternalActor, PartnerClientActor, PartnerUserActor } from './actor';
 
+export const CONSOLE_OIDC_COOKIE = 'praxis_console_oidc';
 export const SESSION_COOKIE = 'praxis_session';
 export const CANDIDATE_SESSION_COOKIE = 'praxis_candidate';
 export const PARTNER_SESSION_COOKIE = 'praxis_partner';
 
+export const consoleRoles = <R extends string>(roles: R[]): R[] =>
+  roles.filter((role) => role === 'ADMIN' || role === 'PM');
+
 /** Creates a server-side session; only the SHA-256 of the token is stored. Returns the raw token for the cookie. */
 export async function createInternalSession(
-  db: Db,
-  args: { userId: string; clientId: string; ttlHours: number; ip?: string; userAgent?: string },
+  db: Tx,
+  args: {
+    userId: string; clientId: string; ttlHours: number; ip?: string; userAgent?: string;
+    oidc?: { issuer: string; clientId: string; sid: string };
+  },
 ) {
   const token = newToken();
   const expiresAt = new Date(Date.now() + args.ttlHours * 3600_000);
@@ -20,6 +27,9 @@ export async function createInternalSession(
       clientId: args.clientId,
       tokenHash: sha256(token),
       expiresAt,
+      oidcIssuer: args.oidc?.issuer,
+      oidcClientId: args.oidc?.clientId,
+      oidcSid: args.oidc?.sid,
       ip: args.ip,
       userAgent: args.userAgent?.slice(0, 500),
     },
@@ -28,7 +38,7 @@ export async function createInternalSession(
 }
 
 /** Resolves a raw session token to an actor, or null if missing, expired, revoked or the user is disabled. */
-export async function resolveInternalSession(db: Db, token: string): Promise<InternalActor | null> {
+export async function resolveInternalSession(db: Db, token: string, oidc?: { issuer: string; clientId: string }): Promise<InternalActor | null> {
   const session = await db.session.findUnique({
     where: { tokenHash: sha256(token) },
     include: { user: true },
@@ -36,6 +46,7 @@ export async function resolveInternalSession(db: Db, token: string): Promise<Int
   if (
     !session ||
     session.audience !== 'INTERNAL' ||
+    (oidc ? session.oidcIssuer !== oidc.issuer || session.oidcClientId !== oidc.clientId || !session.oidcSid : !!session.oidcIssuer) ||
     session.revokedAt ||
     session.expiresAt <= new Date() ||
     !session.user ||
@@ -43,14 +54,17 @@ export async function resolveInternalSession(db: Db, token: string): Promise<Int
   ) {
     return null;
   }
+  const roles = oidc ? consoleRoles(session.user.roles) : session.user.roles;
+  if (oidc && !roles.length) return null;
   return {
     type: 'USER',
     userId: session.user.id,
     name: session.user.name,
     clientId: session.user.clientId,
-    roles: session.user.roles,
+    roles,
     sessionId: session.id,
-    mustChangePassword: session.user.mustChangePassword,
+    ...(oidc ? { consoleOidc: true } : {}),
+    mustChangePassword: !oidc && session.user.mustChangePassword,
   };
 }
 
@@ -95,7 +109,7 @@ export async function resolveCandidateSession(db: Db, token: string): Promise<Ca
   ) {
     return null;
   }
-  return { type: 'CANDIDATE', smeUserId: session.smeUser.id, clientId: session.smeUser.clientId, sessionId: session.id };
+  return { type: 'CANDIDATE', smeUserId: session.smeUser.id, clientId: session.smeUser.clientId, sessionId: session.id, name: session.smeUser.displayName };
 }
 
 // ───────────────────────── M10 partners ─────────────────────────

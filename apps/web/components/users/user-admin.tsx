@@ -11,10 +11,10 @@ import { TemporaryPassword } from './temporary-password';
 type Issued = { email: string; password: string };
 const TD = 'px-4 py-2 align-top';
 
-function RoleBoxes({ value, onChange, idPrefix }: { value: InternalRole[]; onChange: (r: InternalRole[]) => void; idPrefix: string }) {
+function RoleBoxes({ value, onChange, idPrefix, options }: { value: InternalRole[]; onChange: (r: InternalRole[]) => void; idPrefix: string; options: readonly InternalRole[] }) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1">
-      {INTERNAL_ROLES.map((r) => (
+      {options.map((r) => (
         <label key={r} htmlFor={`${idPrefix}-${r}`} className="inline-flex items-center gap-1.5">
           <input id={`${idPrefix}-${r}`} type="checkbox" checked={value.includes(r)} onChange={(e) => onChange(e.target.checked ? [...value, r] : value.filter((x) => x !== r))} />
           {roleLabel(r)}
@@ -30,14 +30,17 @@ export function UserAdmin({
   meId,
   signInAt,
   paging,
+  oidc = false,
 }: {
   users: InternalUserDto[];
   meId: string;
   signInAt: string;
+  oidc?: boolean;
   /** D24: the page of users the API returned, the filtered total and the URL's search. */
   paging?: { page: number; total: number; searchParams: SearchParams; query: string };
 }) {
   const a = useAction();
+  const availableRoles: readonly InternalRole[] = oidc ? INTERNAL_ROLES.filter((role) => role === 'ADMIN' || role === 'PM') : INTERNAL_ROLES;
   const [issued, setIssued] = useState<Issued | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -49,8 +52,8 @@ export function UserAdmin({
   async function create(e: React.FormEvent) {
     e.preventDefault();
     const res = await a.run<{ email: string; temporaryPassword?: string }>('POST', '/users', { email, name, roles });
-    if (res.ok && res.data?.temporaryPassword) {
-      setIssued({ email: res.data.email, password: res.data.temporaryPassword });
+    if (res.ok) {
+      if (res.data?.temporaryPassword) setIssued({ email: res.data.email, password: res.data.temporaryPassword });
       setName('');
       setEmail('');
       setRoles(['ADMIN']);
@@ -97,7 +100,7 @@ export function UserAdmin({
                   <td className={TD}>
                     {editing === u.id ? (
                       <div className="space-y-2">
-                        <RoleBoxes value={editRoles} onChange={setEditRoles} idPrefix={`roles-${u.id}`} />
+                        <RoleBoxes options={availableRoles} value={editRoles} onChange={setEditRoles} idPrefix={`roles-${u.id}`} />
                         <div className="flex gap-2">
                           <button
                             type="button"
@@ -116,12 +119,12 @@ export function UserAdmin({
                         </div>
                       </div>
                     ) : (
-                      u.roles.map(roleLabel).join(', ')
+                      u.roles.filter((role) => availableRoles.includes(role)).map(roleLabel).join(', ')
                     )}
                   </td>
                   <td className={TD}>
                     {u.status === 'ACTIVE' ? 'Active' : 'Disabled'}
-                    {u.mustChangePassword && <span className="pill pill-warning ml-2 whitespace-nowrap text-xs">Temporary password</span>}
+                    {!oidc && u.mustChangePassword && <span className="pill pill-warning ml-2 whitespace-nowrap text-xs">Temporary password</span>}
                   </td>
                   <td className={TD}>{u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'}</td>
                   <td className={`${TD} whitespace-nowrap`}>
@@ -132,13 +135,13 @@ export function UserAdmin({
                           className="text-link underline"
                           onClick={() => {
                             setEditing(u.id);
-                            setEditRoles(u.roles);
+                            setEditRoles(u.roles.filter((role) => availableRoles.includes(role)));
                           }}
                         >
                           Edit roles
                         </button>
                       )}
-                      {!me &&
+                      {!oidc && !me &&
                         (confirmReset === u.id ? (
                           <span className="inline-flex items-center gap-2">
                             <span className="text-fg-muted">Sign them out and issue a new password?</span>
@@ -181,7 +184,7 @@ export function UserAdmin({
         <h2 id="add-user-h" className="font-semibold">
           Add a user
         </h2>
-        <p className="mt-1 text-sm text-fg-muted">ADI Forge creates a temporary password and shows it to you once. The person chooses their own password when they first sign in.</p>
+        <p className="mt-1 text-sm text-fg-muted">{oidc ? "Link the new user to their Keycloak account before they sign in." : "ADI Forge creates a temporary password and shows it to you once. The person chooses their own password when they first sign in."}</p>
         <form onSubmit={create} className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
           <RequiredNote className="sm:col-span-2" />
           <label className="block">
@@ -197,7 +200,7 @@ export function UserAdmin({
               Roles<Req />
             </legend>
             <div className="mt-1">
-              <RoleBoxes value={roles} onChange={setRoles} idPrefix="new-user-role" />
+              <RoleBoxes options={availableRoles} value={roles} onChange={setRoles} idPrefix="new-user-role" />
             </div>
           </fieldset>
           <div className="sm:col-span-2">

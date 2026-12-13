@@ -6,6 +6,7 @@ export interface InternalActor {
   type: 'USER';
   userId: string;
   name?: string;
+  consoleOidc?: true;
   clientId: string;
   roles: InternalRole[];
   sessionId: string;
@@ -27,6 +28,7 @@ export interface ApiClientActor {
 export interface CandidateActor {
   type: 'CANDIDATE';
   smeUserId: string;
+  name?: string | null;
   clientId: string;
   sessionId: string;
 }

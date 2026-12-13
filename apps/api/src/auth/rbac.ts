@@ -7,7 +7,7 @@ import { ErrorDto } from '@praxis/shared';
 import type { AccessPolicy, ApiClientActor, CandidateActor, PartnerActor } from './actor';
 import { delegatedPilotGrant, isDelegatedPilotAccount, type DelegatedPilotAccess } from './delegated-pilot';
 import { JWT_BEARER, type ServiceIdentityVerifier } from '../anvil/service-identity';
-import { CANDIDATE_SESSION_COOKIE, PARTNER_SESSION_COOKIE, resolveCandidateSession, resolveInternalSession, resolvePartnerSession, resolvePartnerToken, SESSION_COOKIE } from './sessions';
+import { CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE, PARTNER_SESSION_COOKIE, resolveCandidateSession, resolveInternalSession, resolvePartnerSession, resolvePartnerToken, SESSION_COOKIE } from './sessions';
 
 /** Pure RBAC decision, shared by the hook and unit tests. */
 export function checkAccess(policy: AccessPolicy, actor: FastifyRequest['actor'], candidate: CandidateActor | null = null, apiClient: ApiClientActor | null = null, partner: PartnerActor | null = null): 'ok' | 401 | 403 {
@@ -75,7 +75,7 @@ export const routeAccessList = (app: FastifyInstance): RouteAccess[] => ROUTE_AC
  * Resolves the session on every request and enforces each route's declared access policy.
  * A route without `config.access` fails at registration, so no endpoint can ship without RBAC.
  */
-export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null; pilot?: DelegatedPilotAccess }) => {
+export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null; pilot?: DelegatedPilotAccess; consoleOidc?: { issuer: string; clientId: string; origin: string } }) => {
   app.decorateRequest('actor', null);
   app.decorateRequest('pilotGrant', null);
   app.decorateRequest('candidate', null);
@@ -118,8 +118,17 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
       req.candidate = ct ? await resolveCandidateSession(opts.db, ct) : null;
     }
     if (!partnerPolicy && policy !== 'candidate') {
-      const token = req.cookies[SESSION_COOKIE];
-      req.actor = token ? await resolveInternalSession(opts.db, token) : null;
+      const oidc = opts.consoleOidc;
+      const token = req.cookies[oidc ? CONSOLE_OIDC_COOKIE : SESSION_COOKIE];
+      req.actor = token ? await resolveInternalSession(opts.db, token, oidc) : null;
+      if (oidc && req.actor && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== oidc.origin) {
+        throw forbidden();
+      }
+      if (oidc && req.method === 'POST' && [
+        '/api/v1/auth/change-password', '/api/v1/users/:id/password-reset',
+      ].includes(req.routeOptions.url ?? '')) {
+        throw new AppError(404, 'NOT_FOUND', 'Console passwords are managed in Keycloak');
+      }
     }
 
     if (policy && typeof policy === 'object' && 'apiClient' in policy && !req.actor) {

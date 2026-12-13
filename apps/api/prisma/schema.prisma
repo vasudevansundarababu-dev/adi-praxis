@@ -399,6 +399,9 @@ model Session {
   revokedAt     DateTime?       @map("revoked_at")
   ip            String?
   userAgent     String?         @map("user_agent")
+  oidcIssuer    String?         @map("oidc_issuer")
+  oidcClientId  String?         @map("oidc_client_id")
+  oidcSid       String?         @map("oidc_sid")
   createdAt     DateTime        @default(now()) @map("created_at")
   updatedAt     DateTime        @updatedAt @map("updated_at")
 
@@ -408,6 +411,36 @@ model Session {
 
   @@index([userId])
   @@index([smeUserId])
+  @@index([oidcIssuer, oidcClientId, oidcSid])
+}
+
+/// One short-lived, browser-bound login attempt.
+model OidcLoginAttempt {
+  browserHash String   @id
+  state       String
+  nonce       String
+  verifier    String
+  expiresAt   DateTime
+}
+
+/// Write the session tombstone before revoking its Authoring sessions.
+model OidcRealmSession {
+  issuer    String
+  clientId  String
+  sid       String
+  subject   String?
+  revokedAt DateTime?
+
+  @@id([issuer, clientId, sid])
+}
+
+model OidcLogoutReceipt {
+  issuer   String
+  clientId String
+  jti      String
+  bodyHash String
+
+  @@id([issuer, clientId, jti])
 }
 
 /// Service-to-service callers: client API push (task inputs) and RL Gym.
@@ -1296,6 +1329,10 @@ model AuditEvent {
   before     Json?
   after      Json?
   requestId  String?   @map("request_id")
+  actorName  String?   @map("actor_name")
+  actorRole  String?   @map("actor_role")
+  skillName  String?   @map("skill_name")
+  skillInvocationRef String? @map("skill_invocation_ref")
   createdAt  DateTime  @default(now()) @map("created_at")
 
   @@index([entityType, entityId])

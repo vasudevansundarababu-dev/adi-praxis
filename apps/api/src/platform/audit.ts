@@ -14,6 +14,8 @@ export interface AuditContext {
   actorType: 'USER' | 'CANDIDATE' | 'SYSTEM' | 'SERVICE' | 'PARTNER';
   actorId: string | null;
   requestId?: string;
+  actorName?: string | null;
+  actorRole?: string;
 }
 
 const toJson = (v: unknown) => (v === undefined ? undefined : (v as Prisma.InputJsonValue));
@@ -26,6 +28,9 @@ export async function writeAudit(tx: Tx, ctx: AuditContext, input: AuditInput) {
       actorType: ctx.actorType,
       actorId: ctx.actorId,
       requestId: ctx.requestId,
+      actorName: ctx.actorName,
+      actorRole: ctx.actorRole,
+      ...(ctx.actorRole ? { skillName: null, skillInvocationRef: null } : {}),
       entityType: input.entityType,
       entityId: input.entityId,
       action: input.action,

@@ -24,7 +24,12 @@ export function ThemeToggle() {
 export function SignOutButton() {
   const router = useRouter();
   async function signOut() {
-    await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined);
+    const response = await fetch('/api/v1/auth/logout', { method: 'POST' }).catch(() => undefined);
+    if (response?.status === 200) {
+      const { redirect } = await response.json() as { redirect: string };
+      window.location.assign(redirect);
+      return;
+    }
     router.replace('/login');
     router.refresh();
   }

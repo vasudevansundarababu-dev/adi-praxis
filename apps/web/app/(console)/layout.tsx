@@ -12,6 +12,7 @@ import { navGroupsFor } from '@/lib/nav';
 export default async function ConsoleLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
+  const oidc = process.env.CONSOLE_AUTH_MODE === 'oidc';
   // A temporary password from an Admin must be replaced first (the API refuses everything else until then).
   if (user.mustChangePassword) redirect('/change-password');
   // MVP1: with the new flow on, the menu is Home, Projects, Sourcing, Admin and Tutorials. Only PMs and Admins can read it.
@@ -38,9 +39,9 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
             </span>
             {inbox && <InboxBell items={inbox.data?.items ?? []} unavailable={!inbox.data} />}
             <ThemeToggle />
-            <Link href="/change-password" className="hidden text-white/80 hover:text-white hover:underline sm:inline">
+            {!oidc && <Link href="/change-password" className="hidden text-white/80 hover:text-white hover:underline sm:inline">
               Change password
-            </Link>
+            </Link>}
             <SignOutButton />
           </div>
         </div>

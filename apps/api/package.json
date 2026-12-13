@@ -38,6 +38,7 @@
     "fastify-type-provider-zod": "4.0.2",
     "google-auth-library": "9.15.1",
     "ioredis": "5.11.1",
+    "jose": "6.2.12",
     "mammoth": "1.13.0",
     "nodemailer": "7.0.13",
     "pdf-lib": "1.17.1",

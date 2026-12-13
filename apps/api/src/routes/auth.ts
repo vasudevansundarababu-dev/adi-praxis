@@ -2,7 +2,7 @@ import { ChangePasswordRequest, InternalUserDto, LoginRequest } from '@praxis/sh
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { getDummyHash, hashPassword, verifyPassword } from '../auth/password';
-import { createInternalSession, revokeSession, SESSION_COOKIE } from '../auth/sessions';
+import { CONSOLE_OIDC_COOKIE, createInternalSession, revokeSession, SESSION_COOKIE } from '../auth/sessions';
 import type { Config } from '../config';
 import type { Db } from '../db';
 import { AppError, badRequest, unauthorized } from '../lib/errors';
@@ -11,6 +11,7 @@ import { toUserDto } from './users';
 
 /** Internal-user email + password sign-in with a server-side session cookie. */
 export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = async (app, { db, config }) => {
+  const oidc = config.CONSOLE_AUTH_MODE === 'oidc';
   const cookieOptions = {
     path: '/',
     httpOnly: true,
@@ -28,6 +29,7 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
       schema: { tags: ['auth'], body: LoginRequest, response: { 200: z.object({ user: InternalUserDto }) } },
     },
     async (req, reply) => {
+      if (oidc) throw new AppError(404, 'NOT_FOUND', 'Use Keycloak to sign in to Authoring');
       const user = await db.user.findUnique({ where: { email: req.body.email } });
       const ok = await verifyPassword(user?.passwordHash ?? (await getDummyHash()), req.body.password);
       if (!user || !ok) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
@@ -48,9 +50,16 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
 
   app.post(
     '/auth/logout',
-    { config: { access: 'authenticated', allowTemporaryPassword: true }, schema: { tags: ['auth'], response: { 204: z.null() } } },
+    { config: { access: 'authenticated', allowTemporaryPassword: true }, schema: { tags: ['auth'], response: { 200: z.object({ redirect: z.string() }), 204: z.null() } } },
     async (req, reply) => {
       await revokeSession(db, req.actor!.sessionId);
+      if (oidc) {
+        const url = new URL(config.OIDC_ISSUER + '/protocol/openid-connect/logout');
+        url.search = new URLSearchParams({
+          client_id: config.OIDC_CLIENT_ID, post_logout_redirect_uri: config.OIDC_CONSOLE_ORIGIN + '/login',
+        }).toString();
+        return reply.clearCookie(CONSOLE_OIDC_COOKIE, cookieOptions).send({ redirect: url.href });
+      }
       reply.clearCookie(SESSION_COOKIE, cookieOptions);
       return reply.status(204).send(null);
     },
@@ -62,7 +71,8 @@ export const authRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config }> = asy
     async (req) => {
       const user = await db.user.findUnique({ where: { id: req.actor!.userId } });
       if (!user) throw unauthorized();
-      return { user: toUserDto(user) };
+      const dto = toUserDto(user);
+      return { user: oidc ? { ...dto, roles: req.actor!.roles, mustChangePassword: false } : dto };
     },
   );
 

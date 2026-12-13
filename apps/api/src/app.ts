@@ -23,6 +23,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import './auth/actor';
 import { z } from 'zod';
+import { consoleOidcRoutes } from './auth/console-oidc';
 import { rbacPlugin } from './auth/rbac';
 import { pilotGrantConfig } from './auth/delegated-pilot';
 import { anvilAudience, googleIdTokenProvider, GoogleServiceIdentityVerifier, type ServiceIdentityVerifier } from './anvil/service-identity';
@@ -295,6 +296,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const selectionGate = deps.selectionGate ?? dbSelectionGate;
   const app = Fastify({
     logger: deps.logger ?? false,
+    // The callback query holds a one-time authorization code and state.
+    disableRequestLogging: deps.config.CONSOLE_AUTH_MODE === 'oidc',
     genReqId: (req) => {
       const incoming = req.headers['x-request-id'];
       return typeof incoming === 'string' && /^[\w-]{1,100}$/.test(incoming) ? incoming : randomUUID();
@@ -400,6 +403,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const pilotGrant = pilotGrantConfig(deps.config.DELEGATED_PILOT_ACTOR_GRANT);
   await app.register(rbacPlugin, {
     db: deps.db, anvilIdentity,
+    consoleOidc: deps.config.CONSOLE_AUTH_MODE === 'oidc' ? {
+      issuer: deps.config.OIDC_ISSUER,
+      clientId: deps.config.OIDC_CLIENT_ID,
+      origin: deps.config.OIDC_CONSOLE_ORIGIN,
+    } : undefined,
     anvilPilotStop: deps.config.ANVIL_CREDENTIAL_NOT_AFTER ? new Date(deps.config.ANVIL_CREDENTIAL_NOT_AFTER) : null,
     pilot: {
       config: pilotGrant,
@@ -418,6 +426,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       v1.get('/openapi.json', { config: { access: 'public' }, schema: { hide: true } }, async () => app.swagger());
       await v1.register(publicHelpRoutes);
       await v1.register(authRoutes, { db: deps.db, config: deps.config });
+      if (deps.config.CONSOLE_AUTH_MODE === 'oidc') {
+        await v1.register(consoleOidcRoutes, { db: deps.db, config: deps.config });
+      }
       const searchService = new SearchService(deps.db, deps.embeddings ?? defaultEmbeddings(deps.config));
       const idSearch: IdSearch = async (actor, type, q) => (await searchService.search(actor, type, q, 1)).ids;
       await v1.register(userRoutes, { db: deps.db, search: idSearch });

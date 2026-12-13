@@ -243,6 +243,18 @@ describe('G3g Project Setup upload route (scratch database)', () => {
     expect((await command(id, 'confirm', expected(await setup(id)))).statusCode).toBe(200);
   });
 
+  it('saves and confirms a Markdown policy read by its headings, as it was read at upload', async () => {
+    const id = await project();
+    const md = '# Federal customer policy\nThis policy applies to every account.\n\n## Required documents\nA government photo identification is required.\n\n## Exceptions\nA second person approves any exception.';
+    const sent = await upload(id, 'federal-policy.md', Buffer.from(md));
+    expect(sent.statusCode, sent.body).toBe(201);
+    const { document } = sent.json();
+    expect(document.sections.map(({ heading }: { heading?: string }) => heading)).toEqual(['Federal customer policy', 'Required documents', 'Exceptions']);
+    const saved = await command(id, 'draft', { ...expected(await setup(id)), entries: { procedure_document: document, limit_rule: { document, section_or_clause: 'Required documents' }, reviewer_role: 'Review officer' } });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await command(id, 'confirm', expected(await setup(id)))).statusCode).toBe(200);
+  });
+
   it('refuses a document whose sections or files do not match what was kept, and keeps nothing on a refused upload', async () => {
     const id = await project();
     const { document } = (await upload(id, 'procedure.pdf', pdf(PDF_LINES))).json();

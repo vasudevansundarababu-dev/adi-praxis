@@ -125,9 +125,13 @@ export async function readSetupDocument(buf: Buffer, fileName: string, maxPages:
   const text = read.format === 'docx' ? await wordTextWithHeadings(buf) : read.format === 'pdf' ? read.text : buf.toString('utf8').replace(/^\uFEFF/, '');
   if (text.replace(/\s+/g, '').length < MIN_TEXT_CHARS) throw noText();
   // Markdown not numbered from its first line is read like Word: its own "#" headings and numbers are the sections.
-  const sections = read.format === 'txt' ? numberedSections(text)
-    : read.format === 'md' ? markdownSections(text) : documentSections(text);
+  const sections = sectionsOf(read.format, text);
   return { format: read.format, mediaType: read.mediaType, text, sections };
+}
+
+/** The one reading of a document's sections, used at upload and again at save, so the two always agree. */
+function sectionsOf(format: string, text: string): SetupSection[] {
+  return format === 'txt' ? numberedSections(text) : format === 'md' ? markdownSections(text) : documentSections(text);
 }
 
 function markdownSections(text: string): SetupSection[] {
@@ -170,7 +174,7 @@ export async function verifySetupDocument(storage: ObjectStorage, projectId: str
   const [original, text] = await Promise.all([storage.get(s.storageKey), storage.get(s.textStorageKey)]).catch(() => { throw refuse(); });
   if (sha256(original) !== s.sha256 || original.length !== s.sizeBytes || sha256(text) !== s.textSha256) throw refuse();
   const words = text.toString('utf8');
-  const again = s.format === 'txt' || s.format === 'md' ? numberedSections(words) : documentSections(words);
+  const again = sectionsOf(s.format, words);
   if (JSON.stringify(again) !== JSON.stringify(doc.sections)) throw refuse();
 }
 

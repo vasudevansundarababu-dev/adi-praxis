@@ -19,9 +19,10 @@ export interface Notification {
   /** Where it links: what it is about. */
   href: string;
   /** When it happened, as an ISO moment, used to put the newest first. */
-  at: string;
+  at?: string;
   /** When it happened, as the person reads it. */
-  when: string;
+  when?: string;
+  detail?: string;
 }
 export interface PageHead {
   /** A back link where there is a parent page. */
@@ -43,17 +44,21 @@ export interface PageFrameProps {
   /** The product's main areas: the same items in the same order on every page. */
   menu: MenuItem[];
   notifications: Notification[];
+  notificationsUnavailable?: boolean;
+  /** Product controls such as the theme switch. */
+  barActions?: ReactNode;
   /** Given in Studio, the RL Gym and Authoring: where the Skills icon leads. Left out in the SME app. */
   skills?: { href: string; onOpen?: () => void; current?: boolean };
   signOut: { href?: string; onSignOut?: () => void };
   /** The family's mark, drawn by the product from its own brand files. Without it the family's name is shown in words. */
   mark?: ReactNode;
-  head: PageHead;
+  /** Omit when the routed content already supplies its own page heading. */
+  head?: PageHead;
   children: ReactNode;
 }
 
 /** Newest first. */
-export const newestFirst = (list: Notification[]) => [...list].sort((a, b) => b.at.localeCompare(a.at));
+export const newestFirst = (list: Notification[]) => [...list].sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
 
 const barButton = cx('inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg border border-bar-line px-2 font-sans text-sm text-on-bar', focusRing);
 const Bell = () => (
@@ -95,7 +100,7 @@ export function PageFrame(p: PageFrameProps) {
             {p.menu.map((m) => menuLink(m, false))}
           </nav>
           <div className="flex items-center gap-2">
-            <button type="button" data-frame-part="notifications" aria-expanded={bellOpen} aria-controls="frame-notifications" aria-label={list.length === 1 ? 'Notifications, 1 new' : `Notifications, ${list.length} new`} className={barButton} onClick={() => { setBellOpen((o) => !o); setMenuOpen(false); }}>
+            <button type="button" data-frame-part="notifications" aria-expanded={bellOpen} aria-controls="frame-notifications" aria-label={p.notificationsUnavailable ? 'Notifications could not be loaded' : list.length === 1 ? 'Notifications, 1 new' : `Notifications, ${list.length} new`} className={barButton} onClick={() => { setBellOpen((o) => !o); setMenuOpen(false); }}>
               <Bell />
               <span data-notification-count className="font-mono text-xs tabular-nums">{list.length}</span>
             </button>
@@ -107,6 +112,7 @@ export function PageFrame(p: PageFrameProps) {
             <button type="button" data-frame-part="menu-button" data-phone-form="menu-folds-into-one-button" aria-expanded={menuOpen} aria-controls="frame-phone-menu" aria-label="Menu" className={cx(barButton, 'md:hidden')} onClick={() => { setMenuOpen((o) => !o); setBellOpen(false); }}>
               <MenuMark />
             </button>
+            {p.barActions}
             {p.signOut.href
               ? <a data-frame-part="sign-out" href={p.signOut.href} className={cx(barButton, 'border-transparent')} onClick={p.signOut.onSignOut}>Sign out</a>
               : <button type="button" data-frame-part="sign-out" className={cx(barButton, 'border-transparent')} onClick={p.signOut.onSignOut}>Sign out</button>}
@@ -122,12 +128,13 @@ export function PageFrame(p: PageFrameProps) {
         {bellOpen ? (
           <section id="frame-notifications" aria-label="Notifications" className="absolute inset-x-2 top-full z-40 mt-1 flex flex-col gap-1 rounded-xl border border-line bg-panel p-3 text-ink shadow-panel sm:inset-x-auto sm:right-6 sm:w-96">
             <h2 className="font-display text-base font-semibold">Notifications</h2>
-            {list.length === 0 ? <p className="font-sans text-sm text-muted">Nothing new.</p> : (
+            {p.notificationsUnavailable ? <p className="font-sans text-sm text-muted">Notifications could not be loaded. Reload the page to try again.</p> : list.length === 0 ? <p className="font-sans text-sm text-muted">Nothing new.</p> : (
               <ul className="m-0 flex list-none flex-col p-0">
                 {list.map((n) => (
                   <li key={n.id} className="border-b border-line py-2 last:border-b-0">
                     <a href={n.href} className={cx(linkLook, 'block text-base sm:text-sm')}>{n.text}</a>
-                    <span className="font-sans text-xs text-muted">{n.when}</span>
+                    {n.detail ? <span className="block font-sans text-xs text-muted">{n.detail}</span> : null}
+                    {n.when ? <span className="font-sans text-xs text-muted">{n.when}</span> : null}
                   </li>
                 ))}
               </ul>
@@ -136,7 +143,7 @@ export function PageFrame(p: PageFrameProps) {
         ) : null}
       </header>
       <main className="mx-auto flex w-full max-w-6xl min-w-0 flex-1 flex-col gap-4 px-4 py-6 sm:px-6">
-        <div data-frame-part="page-head" className="flex flex-col gap-2">
+        {p.head ? <div data-frame-part="page-head" className="flex flex-col gap-2">
           {p.head.back ? <div><a href={p.head.back.href} className={linkLook}><span aria-hidden="true">← </span>{p.head.back.label}</a></div> : null}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 flex-col gap-1">
@@ -148,7 +155,7 @@ export function PageFrame(p: PageFrameProps) {
             </div>
             {p.head.actions ? <div className="flex flex-wrap items-center gap-3">{p.head.actions}</div> : null}
           </div>
-        </div>
+        </div> : null}
         <div data-frame-part="content" className="flex min-w-0 flex-col gap-4">{p.children}</div>
       </main>
     </div>

@@ -2,6 +2,8 @@ import type { ForgeTaskRow, ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Message } from '@praxis/screen-parts';
+import { V4AssignScreen } from '@/components/forge/v4-assignment';
 import { AssignScreen } from '@/components/forge/assign-screen';
 import { NoAccess } from '@/components/no-access';
 import { apiGet, newFlowOn } from '@/lib/api';
@@ -29,8 +31,12 @@ export default async function AssignPage({ params, searchParams }: { params: Pro
         </Link>
       </div>
     );
-  const [a, t] = await Promise.all([apiGet<AssignableData>(`/projects/${id}/assignable${query}`), apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`)]);
+  const [a, t] = await Promise.all([apiGet<AssignableData>(`/projects/${id}/assignable${project.studioV4 ? '' : query}`), apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`)]);
   if (a.status === 403) return <NoAccess need="PMs and Admins" />;
   if (!a.data) return <p className="card p-4 text-sm text-error">The people for this project could not be loaded. Try again.</p>;
+  if (project.studioV4) {
+    if (!a.data.readiness) return <Message kind="error" title="Assignment readiness could not be checked. Reload this page to try again." />;
+    return <V4AssignScreen projectId={id} projectName={project.name} data={{ ...a.data, readiness: a.data.readiness }} codes={Object.fromEntries(taskCodes(t.data?.items ?? []))} />;
+  }
   return <AssignScreen projectId={id} projectName={project.name} data={a.data} codes={Object.fromEntries(taskCodes(t.data?.items ?? []))} query={q} searchParams={sp} />;
 }

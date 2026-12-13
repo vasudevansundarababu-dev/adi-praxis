@@ -9,6 +9,8 @@ import { createCandidateSession, createInternalSession, CANDIDATE_SESSION_COOKIE
 import { routeAccessList } from '../src/auth/rbac';
 import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
+import { withForge } from '../src/forge/settings';
+import { MemoryEmailSender } from '../src/lib/email';
 import { sha256 } from '../src/lib/crypto';
 
 const fixture = JSON.parse(readFileSync(new URL(
@@ -54,7 +56,7 @@ function handoff(version: number, studioTenant = tenant) {
   return { ...body, digest: jcsSha256(body) };
 }
 
-async function actor(role: 'ADMIN' | 'PM', actorClient: string = clientId) {
+async function actor(role: 'ADMIN' | 'PM' | 'REVIEWER', actorClient: string = clientId) {
   const user = await db.user.create({ data: {
     clientId: actorClient, name: `Fixture ${role}`, email: `${randomUUID()}@example.test`, roles: [role], passwordHash: 'fixture',
   } });
@@ -71,7 +73,7 @@ beforeAll(async () => {
   admin = authority.headers;
   adminId = authority.user.id;
   pm = (await actor('PM')).headers;
-  app = await buildApp({ config, db, logger: false, pingRedis: async () => true, selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
+  app = await buildApp({ config, db, logger: false, email: new MemoryEmailSender(), pingRedis: async () => true, selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
   await app.ready();
 });
 
@@ -263,6 +265,71 @@ describe('I4 stored screens', () => {
     expect(confirmation.json().confirmed).toMatchObject({ by: 'Fixture PM', templateVersion: 1 });
   });
 
+  it.each(['ADMIN', 'PM'] as const)('REQ-E13 adds a person and assigns a ready task as %s under their name', async (role) => {
+    await db.client.update({ where: { id: clientId }, data: { settings: withForge({}, { newFlow: true, candidateSignIn: 'OFFLINE' }) } });
+    const { user, headers } = await actor(role);
+    const session = await app.inject({ method: 'GET', url: '/api/v1/auth/me', headers });
+    expect(session.json().user).toMatchObject({ name: user.name, workspaceName: 'I3 fixture', roles: [role] });
+    const otherPm = (await actor('PM')).headers;
+    const reviewer = (await actor('REVIEWER')).headers;
+    const family = `assignment-fixture-${role.toLowerCase()}`;
+    const templateId = await waiting(release(1, family, true));
+    const nextTemplateId = await waiting(release(2, family, true));
+    await publish(templateId);
+    const made = await makeProject(templateId, headers);
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json().id as string;
+    await publish(nextTemplateId);
+    await db.project.update({ where: { id }, data: { status: 'READY_FOR_STAFFING' } });
+    const task = await db.taskInstance.create({ data: { clientId, projectId: id, taskType: 'AUTHORING', status: 'CREATED' } });
+    const profile = { projectId: id, firstName: 'Fixture', lastName: 'Expert', email: `${randomUUID()}@example.test`, role: 'SME' };
+    const add = (from = headers, once = key()) => app.inject({ method: 'POST', url: '/api/v1/sourcing/people', headers: { ...from, ...once }, payload: profile });
+    expect((await add(reviewer)).statusCode).toBe(401); // C4 excludes Reviewer from console sessions.
+    expect((await add(otherPm)).statusCode).toBe(404);
+    const addKey = key();
+    const added = await add(headers, addKey);
+    expect(added.statusCode, added.body).toBe(201);
+    expect((await add(headers, addKey)).json()).toEqual(added.json());
+    const personId = added.json().id as string;
+    expect(added.json()).toMatchObject({ submittedBy: user.name, projectId: id, role: 'SME' });
+    const assign = (from = headers, once = key()) => app.inject({
+      method: 'POST', url: `${projectUrl(id)}/assignments/direct`, headers: { ...from, ...once },
+      payload: { sourcedPersonId: personId, taskId: task.id },
+    });
+    const readiness = async () => {
+      const response = await app.inject({ method: 'GET', url: `${projectUrl(id)}/assignable`, headers });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().readiness;
+    };
+    expect((await assign(reviewer)).statusCode).toBe(401);
+    expect((await assign(otherPm)).statusCode).toBe(404);
+    expect(await readiness()).toMatchObject({ setupReady: false, screenReady: true });
+    const blocked = await assign();
+    expect(blocked.statusCode, blocked.body).toBe(409);
+    expect(blocked.json().message).toMatch(/Confirm Project Setup/);
+    const initialConfirmation = await setupCommand(id, 'confirm', expected(await getSetup(id, headers)), headers);
+    expect(initialConfirmation.statusCode, initialConfirmation.body).toBe(200);
+    expect(await readiness()).toEqual({ setupReady: true, screenReady: true, reason: null });
+    const move = await setupCommand(id, 'template-version', { ...expected(await getSetup(id, headers)), toTemplateId: nextTemplateId }, headers);
+    expect(move.statusCode, move.body).toBe(200);
+    expect(await readiness()).toMatchObject({ setupReady: false, screenReady: true });
+    expect((await assign()).statusCode).toBe(409);
+    expect(await db.taskInstance.findUnique({ where: { id: task.id } })).toMatchObject({ status: 'CREATED', assignedToId: null });
+    const confirmation = await setupCommand(id, 'confirm', expected(await getSetup(id, headers)), headers);
+    expect(confirmation.statusCode, confirmation.body).toBe(200);
+    const assignKey = key();
+    const assigned = await assign(headers, assignKey);
+    expect(assigned.statusCode, assigned.body).toBe(200);
+    expect(assigned.json()).toMatchObject({ taskId: task.id, status: 'ASSIGNED', sourcedPersonId: personId });
+    expect((await assign(headers, assignKey)).json()).toEqual(assigned.json());
+    expect(await db.sourcedPerson.findUnique({ where: { id: personId } })).toMatchObject({ submittedById: user.id, assignedById: user.id });
+    for (const [entityId, action] of [[personId, 'sourcing.person_added'], [task.id, 'task.issued']]) {
+      expect(await db.auditEvent.findMany({ where: { entityId, action } })).toMatchObject([
+        { actorId: user.id, actorName: user.name, actorRole: role === 'ADMIN' ? 'authoring_admin' : 'pm' },
+      ]);
+    }
+  });
+
   it('REQ-E10 REQ-E11 REQ-E12 saves only permitted wording and delivers it only to the matching SME project', async () => {
     const templateId = await waiting(release(1, 'project-wording-fixture'));
     await publish(templateId);
@@ -382,6 +449,32 @@ describe('I4 stored screens', () => {
     for (let attempt = 0; attempt < 2; attempt++) await db.$transaction((tx) => storeDefaultScreens(tx, pin));
     expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(2);
     expect((await db.studioV4Publication.findUniqueOrThrow({ where: { templateId: id } })).receipt).toEqual(receipt);
+  });
+
+  it('REQ-E13 waits for a usable published SME screen even when Project Setup is confirmed', async () => {
+    const id = await waiting(release(1, 'assignment-screen-fixture', true));
+    const pin = await db.studioV4Release.findUniqueOrThrow({ where: { templateId: id } });
+    await db.$transaction([
+      db.template.update({ where: { id }, data: { status: 'PUBLISHED' } }),
+      db.studioV4Publication.create({ data: { templateId: id, receipt: {
+        schema_version: 'adi.utility.publish-receipt.v1',
+        release: { id: pin.releaseId, digest: pin.digest }, authoring: { template_version_id: id },
+        published: { by: { id: adminId, name: 'Fixture ADMIN' }, at: new Date().toISOString() },
+      } } }),
+    ]);
+    const result = await makeProject(id);
+    expect(result.statusCode, result.body).toBe(201);
+    const projectId = result.json().id as string;
+    const confirmation = await setupCommand(projectId, 'confirm', expected(await getSetup(projectId)));
+    expect(confirmation.statusCode, confirmation.body).toBe(200);
+    const readReadiness = async () => {
+      const response = await app.inject({ method: 'GET', url: `${projectUrl(projectId)}/assignable`, headers: admin });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().readiness;
+    };
+    expect(await readReadiness()).toMatchObject({ setupReady: true, screenReady: false, reason: expect.stringMatching(/published SME task screen/) });
+    await db.$transaction((tx) => storeDefaultScreens(tx, pin));
+    expect(await readReadiness()).toEqual({ setupReady: true, screenReady: true, reason: null });
   });
 
   it('REQ-E05 REQ-E07 reads the same stored revision in both products and preserves entries after a move', async () => {

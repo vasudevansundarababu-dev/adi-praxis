@@ -15,6 +15,7 @@
 | REQ-E10 | M5-T11 I5 | apps/web/components/projects/setup/v4-screen-wording.tsx, apps/candidate/components/work/v4-task-screen.tsx | REQ-E10 saves permitted wording and renders it in the assigned SME screen | met |
 | REQ-E11 | M5-T11 I5 | apps/api/src/benchmark-v3/v4-project-setup.ts | REQ-E11 refuses field, kind, required mark, tab, order, procedure and scoring edits | met |
 | REQ-E12 | M5-T11 I5 | apps/api/src/routes/work.ts, apps/api/src/routes/v4-project-setup.ts | REQ-E12 wording readback is distinct for two projects on one template | met |
+| REQ-E13 | M5-T12 I6 | apps/api/src/routes/forge-sourcing.ts; apps/api/src/benchmark-v3/v4-project-setup.ts; apps/web/components/forge/v4-assignment.tsx | REQ-E13 adds and assigns as Admin and PM with an attributed audit; REQ-E13 checks the published SME screen; REQ-E13 common people and assignment widgets | met |
 | REQ-E16 | I8 | apps/api/src/benchmark-v3/project-export.ts | I8 export gate awaits the confirmed-library reader decision | not started |
 | REQ-F02 | M5-T10 I4 | apps/candidate/components/work/v4-task-screen.tsx | REQ-F02 renders the four ordered groups for empty and populated SME captures | met |
 | REQ-F05 | M5-T10 I4 | apps/candidate/components/work/v4-task-screen.tsx | REQ-F05 local fixture checks current tab and focused field; model-backed help belongs to I7 | partial |

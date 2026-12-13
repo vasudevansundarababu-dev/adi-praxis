@@ -2,10 +2,11 @@
   "studioCommit": "9e2e94a8ba8b61914b784a33d9cf5084b202531e",
   "studioManifest": "contracts/shared-SHA256SUMS",
   "studioManifestSha256": "be694c1f34aba06516c93c02bf9a4a8b19f81c6f093bb61d49e52c30065cba39",
-  "manifestSha256": "c6445397cc99f00132e577905285e10ba99f5fafefc35b5ab57064943997af43",
+  "manifestSha256": "6b42aaa3c422a118d6ade311c2643600d8ce56b92b19042fba9e40f10c405b93",
   "copied": [
     "release-handoff.v1",
     "publish-receipt.v1",
-    "screen-definition.v1"
+    "screen-definition.v1",
+    "project-wording.v1"
   ]
 }

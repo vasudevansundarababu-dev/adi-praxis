@@ -34,3 +34,19 @@ it('REQ-F05 REQ-F13 mounts the contextual help and the fixed mobile action bar i
   expect(html).toContain('data-help-fab');
   expect(html).toContain('data-phone-form="fixed-at-bottom"');
 });
+
+it('REQ-E10 renders project wording in the assigned SME screen', () => {
+  const task = fixture([{ id: 'notes', required: false, kind: 'short_text' }]);
+  const definition = task.screen.current!.definition;
+  definition.fields[0]!.tab = 'understand';
+  task.screen.wording = {
+    schema_version: 'adi.utility.project-wording.v1', project: { id: 'fixture-project' },
+    definition: { template: definition.template, screen: definition.screen, version: definition.version },
+    fields: [{ field: 'notes', label: 'Bank notes', help: 'Use the bank procedure.', help_steps: ['Read the reference.'], examples: ['Example note'], placeholder: 'Enter notes here' }],
+  };
+  const html = renderToStaticMarkup(<V4TaskScreen task={task} />);
+  expect(html).toContain('Bank notes');
+  expect(html).toContain('Use the bank procedure.');
+  expect(html).toContain('Read the reference.');
+  expect(html).toContain('placeholder="Enter notes here"');
+});

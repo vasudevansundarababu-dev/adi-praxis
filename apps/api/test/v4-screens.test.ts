@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { compatibleEntries, setupEntries } from '../src/benchmark-v3/v4-project-setup';
+
 import type { C1Template } from '@praxis/screen-parts/definition';
 import { carryScreen, defaultScreen, reviewDraft, screenFit } from '../src/benchmark-v3/v4-screens';
 import { entryProblems, taskScreenEntries } from '../src/benchmark-v3/v4-screen-entries';
@@ -89,4 +91,39 @@ describe('I4 definition and entry rules', () => {
     expect(screenFit(moved, template)).toEqual([]);
     expect(taskScreenEntries(JSON.parse(JSON.stringify({ screenEntries: saved })))).toEqual(saved);
   });
+});
+
+it('REQ-E07 REQ-E09 retains compatible fields for a corrected declaration at the same template version', () => {
+  const stamp = { by: 'fixture-user', name: 'Fixture Person', at: '2026-12-13T00:00:00.000Z' };
+  const needs = setup.setup_needs!;
+  const initial = setupEntries(needs, { reviewer_role: 'First reviewer', choices: 'One' }, {}, stamp, false);
+  const corrected = needs.map((need) => need.id === 'choices' ? { ...need, choices: ['One', 'Three'] } : need);
+  expect(compatibleEntries(corrected, initial)).toEqual({ reviewer_role: initial.reviewer_role });
+  expect(setupEntries(corrected, { choices: 'Three' }, initial, stamp, false).choices?.value).toBe('Three');
+});
+
+it('REQ-E07 REQ-E09 validates compound setup values and keeps the actor on unchanged parts', () => {
+  const needs: NonNullable<C1Template['setup_needs']> = [
+    { id: 'first_queue', kind: 'queue' },
+    { id: 'second_queue', kind: 'queue' },
+    { id: 'duration', kind: 'value', value_kind: 'number' },
+    { id: 'deadline', kind: 'value', value_kind: 'date_time' },
+    { id: 'reviewed', kind: 'value', value_kind: 'yes_no' },
+  ];
+  const first = { by: 'first', name: 'First editor', at: '2026-12-13T00:00:00.000Z' };
+  const second = { by: 'second', name: 'Second editor', at: '2026-12-13T01:00:00.000Z' };
+  const firstQueue = { queue_name: 'Primary', acknowledgement_target: '10 minutes', backup_queue: 'second_queue' };
+  const entries = setupEntries(needs, {
+    first_queue: firstQueue,
+    second_queue: { queue_name: 'Backup', acknowledgement_target: '20 minutes', backup_queue: 'first_queue' },
+    duration: 1.25, deadline: { date: '2026-12-13', time: '', zone: 'UTC' }, reviewed: false,
+  }, {}, first, false);
+  expect(() => setupEntries(needs, {}, entries, second, true)).toThrow(/Complete "deadline"/);
+  expect(() => setupEntries(needs, { first_queue: { ...firstQueue, backup_queue: 'outside_project' } }, entries, second, true)).toThrow(/project queue/);
+  const updated = setupEntries(needs, {
+    first_queue: { ...firstQueue, acknowledgement_target: '5 minutes' },
+    deadline: { date: '2026-12-13', time: '10:00', zone: 'UTC' },
+  }, entries, second, true);
+  expect(updated.first_queue?.parts).toEqual({ queue_name: first, acknowledgement_target: second, backup_queue: first });
+  expect(updated.reviewed?.value).toBe(false);
 });

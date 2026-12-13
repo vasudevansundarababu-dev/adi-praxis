@@ -20,3 +20,12 @@ rg --files 'apps/web/app/(console)' | rg '/(templates/\[id\]/generate|projects/\
 ```
 
 The commands return no matches. Tests retain removed route names only to assert 404. The upstream build plan is outside the writable worktree, so the A-39 OPEN-6 resolution is recorded here and in the milestone report.
+
+## I5 V4 project navigation
+
+- V4 projects route the old Policies entry points to Project Setup and omit the
+  Policies tab. The legacy setup paths and separate library publish command
+  refuse V4 projects. The corresponding paths still serve the earlier project
+  types.
+- Verify the version guards with
+  `rg -n 'studioV4|legacyProject|Confirm the library from Project Setup' 'apps/web/app/(console)/projects' apps/web/components/forge/project-{page,shell}.tsx apps/api/src/routes/{project-setup,policy-library}.ts`.

@@ -685,6 +685,8 @@ model Project {
   createdAt                DateTime             @default(now()) @map("created_at")
   updatedAt                DateTime             @updatedAt @map("updated_at")
 
+  v4SetupRevisions       V4ProjectSetupRevision[]
+  v4WordingRevisions     V4ProjectWordingRevision[]
   client                 Client                     @relation(fields: [clientId], references: [id])
   owner                  User                       @relation("ProjectOwner", fields: [ownerId], references: [id])
   template               Template                   @relation(fields: [templateId], references: [id])
@@ -4665,6 +4667,7 @@ model StudioV4Publication {
 
   screenRevisions StudioV4ScreenRevision[]
   screenDrafts StudioV4ScreenDraft[]
+  setupRevisions V4ProjectSetupRevision[]
 
   @@map("studio_v4_publications")
 }
@@ -4692,4 +4695,35 @@ model StudioV4ScreenDraft {
 
   @@id([templateId, screen, revision])
   @@map("studio_v4_screen_drafts")
+}
+
+
+model V4ProjectSetupRevision {
+  projectId String @db.Uuid @map("project_id")
+  revision Int
+  templateId String @db.Uuid @map("template_id")
+  declarationSha256 String @map("declaration_sha256")
+  entries Json
+  confirmed Boolean
+  actorId String @db.Uuid @map("actor_id")
+  actorName String @map("actor_name")
+  createdAt DateTime @default(now()) @map("created_at")
+  project Project @relation(fields: [projectId], references: [id], onUpdate: NoAction)
+  publication StudioV4Publication @relation(fields: [templateId], references: [templateId], onUpdate: NoAction)
+
+  @@id([projectId, revision])
+  @@map("v4_project_setup_revisions")
+}
+
+model V4ProjectWordingRevision {
+  projectId String @db.Uuid @map("project_id")
+  screen String
+  revision Int
+  wording Json
+  actorId String @db.Uuid @map("actor_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  project Project @relation(fields: [projectId], references: [id], onUpdate: NoAction)
+
+  @@id([projectId, screen, revision])
+  @@map("v4_project_wording_revisions")
 }

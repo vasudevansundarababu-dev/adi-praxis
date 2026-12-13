@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { V4ScreenFrame, type ScreenView } from '../components/templates/v4-screens';
+import { V4ProjectSetup } from '../components/projects/setup/v4-project-setup';
+
 
 const template = { key: 'fixture', version: 1 };
 const setup: ScreenView = {
@@ -34,4 +36,19 @@ it('REQ-E03 REQ-E05 renders the same standard message when there are zero setup 
   expect(preview).toContain('There is nothing to set up for this template.');
   expect(preview).toContain('data-widget="message"');
   expect(preview).not.toContain('data-renderer');
+});
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+it('REQ-E09 renders Confirm setup for populated and empty Project Setup definitions', () => {
+  const common = {
+    model: 'v4' as const, templateId: 'fixture', declaration: 'fixture', revision: 0, entries: {},
+    successors: [], confirmed: null, needsSetup: [],
+  };
+  const full = renderToStaticMarkup(<V4ProjectSetup id="project" view={{ ...setup, ...common }} />);
+  expect(full).toContain('Confirm setup');
+  expect(full).toContain('data-widget="pick-from-list"');
+  const empty = renderToStaticMarkup(<V4ProjectSetup id="project" view={{ ...setup, ...common, current: null }} />);
+  expect(empty).toContain('There is nothing to set up for this template.');
+  expect(empty).toContain('Confirm setup');
 });

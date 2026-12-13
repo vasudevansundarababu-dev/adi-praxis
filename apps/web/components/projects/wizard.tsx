@@ -204,7 +204,7 @@ export function ProjectWizard(props: {
   }
 
   /** Creates the draft on first save, then updates it. Returns the project id, or null on failure. */
-  async function save(): Promise<string | null> {
+  async function save(openSetup = true): Promise<string | null> {
     if (!state.templateId || !state.name.trim()) {
       setMessage({ kind: 'error', text: 'Choose a template and give the project a name before saving.' });
       setStep(state.templateId ? 1 : 0);
@@ -225,6 +225,10 @@ export function ProjectWizard(props: {
     await applyPay(res.data!.id);
     if (!projectId) {
       setProjectId(res.data!.id);
+      if (res.data!.studioV4 && openSetup) {
+        router.push(`/projects/${res.data!.id}?tab=setup`);
+        return res.data!.id;
+      }
       // Keep the wizard open on the draft's own URL.
       window.history.replaceState(null, '', `/projects/${res.data!.id}`);
     }
@@ -233,7 +237,7 @@ export function ProjectWizard(props: {
   }
 
   async function submit() {
-    const id = await save();
+    const id = await save(false);
     if (!id) return;
     setPending(true);
     const res = await fetch(`/api/v1/projects/${id}/submit`, {
@@ -520,7 +524,7 @@ export function ProjectWizard(props: {
                 Back
               </button>
             )}
-            <button type="button" disabled={pending} onClick={save} className="btn btn-secondary disabled:opacity-60">
+            <button type="button" disabled={pending} onClick={() => void save()} className="btn btn-secondary disabled:opacity-60">
               Save as draft
             </button>
             {step < STEPS.length - 1 ? (

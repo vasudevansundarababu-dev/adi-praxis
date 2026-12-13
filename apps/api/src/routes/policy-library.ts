@@ -1,3 +1,4 @@
+import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import { createHash } from 'node:crypto';
 import { jurisdictionProblem } from '@praxis/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -85,6 +86,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
   app.post('/projects/:projectId/policy/library-exports', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams, body: z.object({}).strict() } }, async (req, reply) => {
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
+      if (await publishedScreenPin(tx, p.templateId, p.clientId)) throw new AppError(409, 'CONFLICT', 'Confirm the library from Project Setup.');
       // One export at a time per project, so two requests can't take the same revision.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + p.id}))`;
       const built = await buildPolicyLibrary(tx, actor.clientId, p.id, { loadText });

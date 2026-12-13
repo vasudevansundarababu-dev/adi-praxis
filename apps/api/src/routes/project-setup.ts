@@ -1,4 +1,5 @@
-import { publishedScreenPin, readScreen } from '../benchmark-v3/v4-screen-store';
+import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
+import { setupView, v4Successors } from '../benchmark-v3/v4-project-setup';
 import { anvilReadiness } from './anvil-templates';
 import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
@@ -83,19 +84,28 @@ const designImportsOf = (tx: Db | Tx, clientId: string, projectId: string) => tx
 const RegulationTextMeta = z.object({ documentId: z.string().uuid().optional(), title: z.string().trim().min(1).max(300) });
 const RegulationTextBody = RegulationTextMeta.extend({ text: z.string().min(1).max(500_000), format: z.enum(['txt', 'md']).default('md') }).strict();
 
+/** The pre-V4 setup paths continue serving their original project types. */
+async function legacyProject(db: Db | Tx, actor: Actor, id: string) {
+  const project = await policyProject(db, actor, id);
+  if (await publishedScreenPin(db, project.templateId, project.clientId)) {
+    throw conflict('Use Project Setup for this template.');
+  }
+  return project;
+}
+
 export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner; studio?: StudioClient | null }> = async (app, { db, config, storage, scanner, studio = null }) => {
   const maxPages = config.policy.maxPages;
 
   app.get('/projects/:projectId/setup', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const pin = await publishedScreenPin(db, p.templateId, p.clientId);
-    if (pin) return { model: 'v4', ...await readScreen(db, pin, 'project_setup') };
+    if (pin) return { ...await setupView(db, p, pin), templateId: pin.templateId, successors: await v4Successors(db, pin) };
     return setupState(db, req.actor!.clientId, p);
   });
 
   // ───────── Move to the newer version (E-021 §3.5, by section key and kind; PM or Admin) ─────────
   app.get('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const pin = await db.studioTemplateRelease.findUnique({ where: { templateId: p.templateId } });
     if (pin) {
       const targets = await db.studioTemplateRelease.findMany({
@@ -115,7 +125,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   });
 
   app.get('/projects/:projectId/setup/review-bindings', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const project = await policyProject(db, req.actor!, req.params.projectId);
+    const project = await legacyProject(db, req.actor!, req.params.projectId);
     const changes = await db.projectStudioBindingEvent.findMany({ where: { clientId: project.clientId, projectId: project.id }, orderBy: { sequence: 'asc' } });
     return { items: changes.map((change) => ({ ...bindingView(change), approved_sme_ids: change.smeUserIds })) };
   });
@@ -123,14 +133,14 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   app.post('/projects/:projectId/setup/move', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: MoveRequest } }, async (req, reply) => {
     await runCommandPrepared<Awaited<ReturnType<typeof verifyStudioRelease>> | null, unknown>(db, req, reply, async (actor) => {
       if (!('review_only' in req.body)) return null;
-      await policyProject(db, actor, req.params.projectId);
+      await legacyProject(db, actor, req.params.projectId);
       if (!isAdmin(actor)) throw new AppError(403, 'FORBIDDEN', 'Only Admins can approve a review-only SME scope.');
       const { template_version_id, bundle_sha256, metric_protocol_ref } = req.body.review_only;
       return verifyStudioRelease(studio, { template_version_id, bundle_sha256, metric_protocol_ref }, true);
     }, async ({ tx, actor, audit }, identity) => {
-      const before = await policyProject(tx, actor, req.params.projectId);
+      const before = await legacyProject(tx, actor, req.params.projectId);
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${before.id}::uuid FOR UPDATE`;
-      const p = await policyProject(tx, actor, before.id);
+      const p = await legacyProject(tx, actor, before.id);
       const current = await tx.studioTemplateRelease.findUnique({ where: { templateId: p.templateId } });
       if ('toTemplateId' in req.body) {
         if (current) throw new AppError(409, 'USE_PROJECT_REBIND', 'A Studio rebind needs the template key, version, bundle hash and a reason.');
@@ -187,7 +197,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
 
   // ───────── Bank profiles (kind "profile") ─────────
   app.get('/projects/:projectId/setup/profiles', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const { section } = await formWith(db, p, 'profile');
     const [rows, approvals, imports] = await Promise.all([
       db.projectProfile.findMany({ where: { projectId: p.id }, orderBy: [{ profileKey: 'asc' }, { version: 'desc' }] }),
@@ -216,7 +226,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams, body: z.object({ profileKey: KeyParam, body: z.unknown() }).strict() } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         await formWith(tx, p, 'profile');
         const problems = profileBodyProblems(req.body.body);
         if (problems.length) throw new AppError(422, 'PROFILE_INVALID', `The profile has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
@@ -232,7 +242,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ profileKey: KeyParam, version: z.coerce.number().int().positive() }) } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         await formWith(tx, p, 'profile');
         const row = await tx.projectProfile.findFirst({ where: { projectId: p.id, profileKey: req.params.profileKey, version: req.params.version } });
         if (!row) throw notFound('Profile version not found');
@@ -258,7 +268,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   };
 
   app.get('/projects/:projectId/setup/sections/:sectionKey', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ sectionKey: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) }) } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const { form, section, template } = await contentSection(db, p, req.params.sectionKey);
     const [rows, approvals, datasets, imports] = await Promise.all([
       db.projectSectionContent.findMany({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind }, orderBy: { version: 'desc' } }),
@@ -285,7 +295,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ sectionKey: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) }), body: z.object({ content: z.unknown() }).strict() } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
         const problems = [...sectionContentProblems(form, section, req.body.content, { environmentFamily: environmentFamilyOf(template.anvilSpec) }), ...(section.kind === 'regulations' ? await regulationTextProblems(tx, p.id, req.body.content) : [])];
         if (problems.length) throw new AppError(422, 'SECTION_INVALID', `${section.title} has problems: ${problems.slice(0, 5).join('; ')}`, { problems });
@@ -301,7 +311,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ sectionKey: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), version: z.coerce.number().int().positive() }) } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         const { form, section, template } = await contentSection(tx, p, req.params.sectionKey);
         const row = await tx.projectSectionContent.findFirst({ where: { projectId: p.id, sectionKey: section.key, kind: section.kind, version: req.params.version } });
         if (!row) throw notFound('Section version not found');
@@ -333,13 +343,13 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       const fileSha256 = jcsSha256(req.body.file);
       const head = { designRun: setup.designRun, bank: setup.bank, banks: read.banks, fileSha256 };
       if (req.query.dryRun === '1') {
-        const p = await policyProject(db, req.actor!, req.params.projectId);
+        const p = await legacyProject(db, req.actor!, req.params.projectId);
         return reply.send({ ...head, parts: publicParts(await planDesignImport(db, { clientId: req.actor!.clientId, project: p, setup })) });
       }
       const chosen = [...new Set(req.body.parts ?? [])];
       if (!chosen.length) throw badRequest('Tick at least one part to import.');
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         // One import at a time per project, so two imports never add the same rule or row twice.
         await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
         const parts = await planDesignImport(tx, { clientId: actor.clientId, project: p, setup });
@@ -351,14 +361,14 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   );
 
   app.get('/projects/:projectId/setup/design-imports', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const rows = await designImportsOf(db, req.actor!.clientId, p.id);
     return { items: rows.map((r) => ({ id: r.id, designRun: r.designRun, bank: r.bank, fileSha256: r.fileSha256, createdAt: r.createdAt.toISOString(), summary: r.summary })) };
   });
 
   // ───────── SOP library (kind "sop": policy documents with libraryKind "sop") ─────────
   app.get('/projects/:projectId/setup/sops', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const { section } = await formWith(db, p, 'sop');
     const [docs, approvals, latestRev, imports, allIds] = await Promise.all([
       db.policyDocument.findMany({ where: { projectId: p.id, libraryKind: 'sop', archivedAt: null }, orderBy: { sopId: 'asc' }, include: { versions: { orderBy: { version: 'desc' } } } }),
@@ -417,7 +427,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     if (!meta.success) throw badRequest(`Check the regulation’s details: ${meta.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     const read = await readPolicyDocument(buf, file.filename, maxPages);
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
+      const p = await legacyProject(tx, actor, req.params.projectId);
       return addRegulationText(tx, actor, audit, p, meta.data, file.filename, buf, 'UPLOAD', read);
     });
     return reply;
@@ -430,7 +440,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     const fileName = `regulation.${b.format}`;
     const read = await readPolicyDocument(buf, fileName, maxPages);
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
+      const p = await legacyProject(tx, actor, req.params.projectId);
       return addRegulationText(tx, actor, audit, p, { documentId: b.documentId, title: b.title }, fileName, buf, 'MANUAL_TEXT', read);
     });
     return reply;
@@ -438,7 +448,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
 
   /** D-173: the project's confirmed regulations (for a bank rule's "implements regulation"); none without the section. */
   app.get('/projects/:projectId/setup/regulations', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
-    const p = await policyProject(db, req.actor!, req.params.projectId);
+    const p = await legacyProject(db, req.actor!, req.params.projectId);
     const pf = await projectFormV2(db, p);
     const regulations = pf ? await confirmedRegulations(db, req.actor!.clientId, p.id, pf.form) : [];
     return { regulations: regulations.map((g) => ({ regulationId: g.regulationId, title: g.title, jurisdiction: g.jurisdiction, version: g.version })) };
@@ -467,7 +477,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     if (!meta.success) throw badRequest(`Check the SOP details: ${meta.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
     const read = await readPolicyDocument(buf, file.filename, maxPages);
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
+      const p = await legacyProject(tx, actor, req.params.projectId);
       return addSop(tx, actor, audit, p, meta.data, file.filename, buf, 'UPLOAD', read);
     });
     return reply;
@@ -480,7 +490,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     const fileName = `${b.sopId}.${b.format}`;
     const read = await readPolicyDocument(buf, fileName, maxPages);
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
+      const p = await legacyProject(tx, actor, req.params.projectId);
       return addSop(tx, actor, audit, p, b, fileName, buf, 'MANUAL_TEXT', read);
     });
     return reply;
@@ -501,7 +511,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
       const buf = await file.toBuffer();
       if (file.file.truncated || buf.length > MAX_POLICY_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.');
       const fields = Object.fromEntries(Object.entries(file.fields).map(([k, v]) => [k, (v as { value?: string } | undefined)?.value || undefined]));
-      const project = await policyProject(db, req.actor!, req.params.projectId);
+      const project = await legacyProject(db, req.actor!, req.params.projectId);
       const sha256 = createHash('sha256').update(buf).digest('hex');
       const read = await readPolicyDocument(buf, file.filename, maxPages);
       const headings = splitSops(read.text);
@@ -554,7 +564,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
         }),
       );
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         // One file at a time per project, so two adds never create the same SOP twice.
         await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${p.id}::uuid FOR UPDATE`;
         const added = [];
@@ -571,7 +581,7 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
     { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams.extend({ documentId: z.string().uuid(), versionId: z.string().uuid() }) } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
+        const p = await legacyProject(tx, actor, req.params.projectId);
         await formWith(tx, p, 'sop');
         const doc = await tx.policyDocument.findFirst({ where: { id: req.params.documentId, projectId: p.id, libraryKind: 'sop', archivedAt: null } });
         if (!doc) throw notFound('SOP not found');

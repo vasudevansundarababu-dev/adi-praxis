@@ -1,7 +1,7 @@
 import { POLICY_TAB_HELP, policyHelpSections, type PolicyTabKey, type ProjectDto } from '@praxis/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Documents, Extraction, PolicyWorkspace, Publish, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import { AddRuleByHand } from '@/components/policy/add-rule';
 import { latestVersions } from '@/components/policy/add-rule-logic';
@@ -28,6 +28,7 @@ export default async function ProjectPolicyPage({ params, searchParams }: { para
   const initialFact = typeof sp.fact === 'string' ? sp.fact : '';
   const { data: project } = await apiGet<ProjectDto>(`/projects/${id}`);
   if (!project) notFound();
+  if (project.studioV4) redirect(`/projects/${id}?tab=setup`);
   const [docs, extraction, rules, preview, user, queue, catalog, exportsList, enrichment, factList] = await Promise.all([
     apiGet<DocumentsData>(`/projects/${id}/policy/documents`),
     apiGet<ExtractionData>(`/projects/${id}/policy/extraction`),

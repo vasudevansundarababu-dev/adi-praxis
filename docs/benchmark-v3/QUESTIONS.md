@@ -37,3 +37,39 @@ The existing check emits six matches on one line of
 identical to the pinned I3 base, as verified by
 `git diff --exit-code aa48cb23 -- apps/api/src/benchmark-v3/task-reservation-contract.ts`.
 The new I4 core files emitted no matches. The draft remains open for review.
+
+## Q-I5-SETUP-DECLARATION-CORRECTION · A-394
+
+What authorized Studio operation delivers a corrected setup-need declaration to the
+existing Authoring publication, and which published definition changes when it arrives?
+S11 requires the same procedure version. The pinned release receiver rejects a
+different digest for an existing release or template version, and the database
+keeps the handoff and publication append-only. Checked with
+`rg -n 'same|already|templateKey|version|digest' apps/api/src/routes/studio-v4-releases.ts`
+and `apps/api/prisma/migrations/20261220002100_studio_v4_release/migration.sql`.
+I5 tests the carry-over comparison for that correction. Intake of a correction
+still needs the cross-product decision.
+
+## Q-I5-CONFIRMED-LIBRARY-READER · A-394
+
+Which confirmed snapshot and citation shape should the I8 exporter and the Gym
+consume? Current Authoring V3 export pins a published library revision and SHA.
+The Gym has a separate scorer-registry read and content checks for the pinned
+revision. The I5 confirmation records numbered sections and the exact rule
+references. This question is report-only in I5.
+
+## Q-I5-BACKUP-QUEUES · A-394
+
+A-392 says to pick the backup from the project's queues. C1 lets a template
+declare a single queue need. Where does the PM add a backup queue in that case?
+I5 exposes the approved picker over other queue names entered on the same project.
+All eight F1 inputs have zero queue needs. This decision is needed before a
+template with a single queue requirement can confirm setup.
+
+## Q-I5-VERSION-MOVE-WITH-TASKS · A-394
+
+Should previously assigned tasks stay pinned or go through a new review if the
+project changes template version? The SME screen currently resolves the
+project's active template in `apps/api/src/routes/work.ts`. I5 permits the
+move before task history exists and preserves projects with previously assigned
+tasks at their existing version.

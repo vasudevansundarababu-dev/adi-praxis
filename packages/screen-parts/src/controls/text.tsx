@@ -23,7 +23,7 @@ export function TextBox(p: TextProps) {
         className={cx(controlBox, widthClass(p.width))}
         value={p.value}
         maxLength={p.limit}
-        placeholder={p.example}
+        placeholder={p.placeholder ?? p.example}
         required={p.required}
         disabled={Boolean(p.offReason)}
         aria-invalid={p.error ? true : undefined}
@@ -46,7 +46,7 @@ export function LongTextBox(p: TextProps) {
         className={cx(controlBox, 'field-sizing-content max-h-64 min-h-24 w-full overflow-y-auto')}
         value={p.value}
         maxLength={p.limit}
-        placeholder={p.example}
+        placeholder={p.placeholder ?? p.example}
         required={p.required}
         disabled={Boolean(p.offReason)}
         aria-invalid={p.error ? true : undefined}
@@ -114,7 +114,7 @@ export function NumberBox(p: NumberProps) {
           data-control="number_box"
           className={cx(controlBox, 'font-mono tabular-nums', widthClass(p.width, 'short'))}
           value={p.value}
-          placeholder={p.example}
+          placeholder={p.placeholder ?? p.example}
           required={p.required}
           disabled={Boolean(p.offReason)}
           aria-invalid={error ? true : undefined}

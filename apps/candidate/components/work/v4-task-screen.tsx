@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import {
   FloatingHelp, fromC1, Message, ScreenRenderer, useFieldInFocus,
-  type C1ScreenDefinition, type C1Template, type Entered, type FormState,
+  type C1ProjectWording, type C1ScreenDefinition, type C1Template, type Entered, type FormState,
 } from '@praxis/screen-parts';
 import { call } from '@/lib/client';
 
@@ -20,6 +20,7 @@ export type V4TaskView = {
     template: C1Template;
     current: { definition: C1ScreenDefinition } | null;
     fit: string[];
+    wording?: C1ProjectWording;
   };
 };
 
@@ -36,6 +37,8 @@ export function V4TaskScreen({ task }: { task: V4TaskView }) {
   const field = useFieldInFocus();
   const currentTab = definition?.tabs.find((item) => item.id === tab);
   const placement = definition?.fields.find((item) => item.tab === tab && item.field === field.fieldId?.split('.')[0]);
+
+  const words = task.screen.wording?.fields.find((item) => item.field === placement?.field);
 
   async function save() {
     if (saving || task.readOnly || state !== 'unsaved') return;
@@ -64,7 +67,7 @@ export function V4TaskScreen({ task }: { task: V4TaskView }) {
       <h1 className="text-2xl font-semibold">{task.projectName}</h1>
       {error && <Message kind="error" title={error} />}
       <ScreenRenderer
-        {...fromC1({ definition, template: task.screen.template })}
+        {...fromC1({ definition, template: task.screen.template, wording: task.screen.wording })}
         entered={entered}
         onEnter={(id, value) => { if (!saving && !task.readOnly) { setEntered((entries) => ({ ...entries, [id]: value })); setState('unsaved'); } }}
         offReasons={task.readOnly || saving ? Object.fromEntries(definition.fields.map(({ field }) => [field, task.readOnly ? 'This task is read-only.' : 'Saving the draft.'])) : undefined}
@@ -75,7 +78,8 @@ export function V4TaskScreen({ task }: { task: V4TaskView }) {
       />
       <FloatingHelp context={{ screen: 'Task', tab: currentTab?.label, ...(placement ? field : {}) }}>
         <p>{currentTab?.what_to_do}</p>
-        {placement?.help && <p>{placement.help}</p>}
+        {(words?.help ?? placement?.help) && <p>{words?.help ?? placement?.help}</p>}
+        {words?.help_steps && <ol>{words.help_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>}
       </FloatingHelp>
     </section>
   );

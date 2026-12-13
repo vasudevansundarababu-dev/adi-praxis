@@ -29,6 +29,7 @@ export const PROJECT_TABS = [
   { key: 'dashboard', label: 'Dashboard' },
   // E-021: shown only for a project whose template form declares sections by kind (its setup sections and readiness).
   { key: 'setup', label: 'Setup' },
+  { key: 'wording', label: 'Screen wording' },
   { key: 'people', label: 'Resource assignments' },
   { key: 'tasks', label: 'Tasks' },
   { key: 'policies', label: 'Policies' },

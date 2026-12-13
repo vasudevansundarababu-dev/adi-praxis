@@ -18,6 +18,7 @@ export interface FieldProps {
   onProblem?: (problem: string | null) => void;
   /** An example only. Never the label. */
   example?: string;
+  placeholder?: string;
   required?: boolean;
   error?: string;
   /** When given, the control is greyed and this reason is shown beside it. */

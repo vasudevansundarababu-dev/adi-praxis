@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:adi-labs:utility:project-wording:v1",
+  "title": "Project wording: one project's own words for a screen",
+  "description": "A separate record on the project, beside the screen definition. For a field: its label, help text and help steps, examples and placeholder text. Nothing else. It affects that project only. It can never change which fields exist, a field's kind or required mark, tabs or their order, steps or scoring.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project",
+    "definition",
+    "fields"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "adi.utility.project-wording.v1"
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "definition": {
+      "description": "The screen definition this wording applies to: its template version, its screen and its own version. The wording may name only fields that definition has.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template",
+        "screen",
+        "version"
+      ],
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/template_ref"
+        },
+        "screen": {
+          "enum": [
+            "sme_task",
+            "project_setup"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "help": {
+            "type": "string",
+            "minLength": 1
+          },
+          "help_steps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "placeholder": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "minProperties": 2
+      }
+    }
+  },
+  "$defs": {
+    "template_ref": {
+      "description": "A template version, by key and version only. No fingerprint of any kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "version"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

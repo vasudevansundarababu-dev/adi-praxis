@@ -1,4 +1,5 @@
-import { asJson, publishedScreenPin, readScreen, screenTemplate } from '../benchmark-v3/v4-screen-store';
+import { projectScreen } from '../benchmark-v3/v4-project-setup';
+import { asJson, publishedScreenPin, screenTemplate } from '../benchmark-v3/v4-screen-store';
 import { entryProblems, taskScreenEntries } from '../benchmark-v3/v4-screen-entries';
 import { isHandoff } from '../benchmark-v3/v4-release-contract';
 import { checkStudioDraft, readStudioCoverage } from '../benchmark-v3/studio-draft-check';
@@ -212,7 +213,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     const pin = await publishedScreenPin(db, t.project.templateId, t.clientId);
     if (pin) {
-      const screen = await readScreen(db, pin, 'sme_task');
+      const screen = await projectScreen(db, pin, t.projectId, 'sme_task');
       return {
         ...taskSummary(t), studioV4: true, projectName: t.project.name, screen,
         entries: t.quarantinedAt ? {} : taskScreenEntries(t.drafting),

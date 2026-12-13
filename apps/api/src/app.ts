@@ -84,6 +84,7 @@ import { fieldCoachRoutes } from './routes/field-coach';
 import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coach';
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
 import { policyLibraryRoutes } from './routes/policy-library';
+import { v4ProjectSetupRoutes } from './routes/v4-project-setup';
 import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
 import { delegatedPilotDraftRoutes } from './routes/delegated-pilot-drafts';
@@ -519,6 +520,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(policyLibraryRoutes, {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });
+      await v1.register(v4ProjectSetupRoutes, { db: deps.db });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(taskTruthRoutes, { db: deps.db, truth: studioTruth });

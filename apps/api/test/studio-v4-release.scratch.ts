@@ -172,6 +172,128 @@ describe('I4 stored screens', () => {
   const approve = (id: string, payload: { expectedVersion: number; expectedDraft: number | null }, headers = admin, idem = key()) =>
     app.inject({ method: 'POST', url: `${url(id)}/approve`, headers: { ...headers, ...idem }, payload });
 
+  const projectUrl = (projectId: string) => `/api/v1/projects/${projectId}`;
+  const makeProject = async (templateId: string, headers = admin) => app.inject({
+    method: 'POST', url: '/api/v1/projects', headers: { ...headers, ...key() },
+    payload: { templateId, name: `Fixture ${randomUUID()}`, authoringExperience: 'CLASSIC', jdGenerated: false },
+  });
+  const getSetup = async (projectId: string, headers = admin) => {
+    const result = await app.inject({ method: 'GET', url: `${projectUrl(projectId)}/setup`, headers });
+    expect(result.statusCode, result.body).toBe(200);
+    return result.json();
+  };
+  const expected = ({ revision: expectedRevision, declaration, templateId }: { revision: number; declaration: string; templateId: string }) =>
+    ({ expectedRevision, declaration, templateId });
+  const setupCommand = (projectId: string, action: 'draft' | 'confirm' | 'template-version', payload: object, headers = admin, idem: Record<string, string> = key()) =>
+    app.inject({ method: action === 'draft' ? 'PUT' : 'POST', url: `${projectUrl(projectId)}/setup/${action}`, headers: { ...headers, ...idem }, payload });
+  const selectNeeds = (version: number, family: string, ids: string[], extra: object[] = []) => {
+    const { digest: _digest, ...body } = release(version, family);
+    body.compiled.template.setup_needs = [
+      ...body.compiled.template.setup_needs.filter((need: { id: string }) => ids.includes(need.id)), ...extra,
+    ];
+    return { ...body, digest: jcsSha256(body) };
+  };
+
+  it('REQ-E08 offers published versions to the Admin and PM and renders different setup tabs', async () => {
+    const first = await waiting(selectNeeds(1, 'setup-tabs-first', ['procedure_document']));
+    const second = await waiting(selectNeeds(1, 'setup-tabs-second', ['accepted_letter', 'reviewer_role']));
+    expect((await makeProject(first)).statusCode).toBe(400);
+    await publish(first);
+    await publish(second);
+    for (const [headers, templateId, tabs] of [[admin, first, ['document']], [pm, second, ['role', 'accepted_document']]] as const) {
+      const list = await app.inject({ method: 'GET', url: '/api/v1/templates?view=offerable', headers });
+      expect(list.json().items).toEqual(expect.arrayContaining([expect.objectContaining({ id: templateId })]));
+      const project = await makeProject(templateId, headers);
+      expect(project.statusCode, project.body).toBe(201);
+      expect(project.json()).toMatchObject({ templateId, studioV4: true });
+      const setup = await getSetup(project.json().id, headers);
+      expect(setup.current.definition.tabs.map(({ id }: { id: string }) => id)).toEqual(tabs);
+    }
+  });
+
+  it('REQ-E07 REQ-E09 saves attributed values, confirms a complete library and carries compatible fields to a newer version', async () => {
+    const family = 'setup-carry';
+    const v1 = await waiting(selectNeeds(1, family, ['procedure_document', 'limit_rule', 'reviewer_role']));
+    await publish(v1);
+    const project = await makeProject(v1);
+    expect(project.statusCode, project.body).toBe(201);
+    const id = project.json().id;
+    const initial = await getSetup(id);
+    expect((await setupCommand(id, 'confirm', expected(initial))).statusCode).toBe(400);
+    const doc = { name: 'Procedure.md', sections: [{ number: '1.2', text: 'Fixture procedure.' }] };
+    const entries = { procedure_document: doc, limit_rule: { document: doc, section_or_clause: '1.2' }, reviewer_role: 'Review officer' };
+    const attempt = { ...expected(initial), entries };
+    const idem = key();
+    expect((await setupCommand(id, 'draft', attempt, admin, {})).statusCode).toBe(400);
+    expect((await setupCommand(id, 'draft', attempt, pm)).statusCode).toBe(404);
+    const saved = await setupCommand(id, 'draft', attempt, admin, idem);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await setupCommand(id, 'draft', attempt, admin, idem)).json()).toEqual(saved.json());
+    expect((await setupCommand(id, 'draft', { ...attempt, entries: {} }, admin, idem)).statusCode).toBe(422);
+    expect((await setupCommand(id, 'draft', attempt)).statusCode).toBe(409);
+    const draft = await getSetup(id);
+    expect(draft.entries.procedure_document).toMatchObject({ value: doc, by: adminId, name: 'Fixture ADMIN' });
+    const confirmation = await setupCommand(id, 'confirm', expected(draft));
+    expect(confirmation.statusCode, confirmation.body).toBe(200);
+    const confirmed = await getSetup(id);
+    expect(confirmed.confirmed).toMatchObject({ by: 'Fixture ADMIN', templateVersion: 1, at: expect.any(String) });
+    expect((await setupCommand(id, 'confirm', expected(confirmed))).json().revision).toBe(confirmed.revision);
+    const changedRole = { ...fixture.compiled.template.setup_needs.find((need: { id: string }) => need.id === 'reviewer_role'), kind: 'value', value_kind: 'short_text' };
+    const v2 = await waiting(selectNeeds(2, family, ['procedure_document', 'limit_rule', 'limit_amount'], [changedRole]));
+    await publish(v2);
+    const move = await setupCommand(id, 'template-version', { ...expected(confirmed), toTemplateId: v2 });
+    expect(move.statusCode, move.body).toBe(200);
+    const next = await getSetup(id);
+    expect(next).toMatchObject({ confirmed: null, templateId: v2, needsSetup: ['limit_amount', 'reviewer_role'] });
+    expect(next.entries).toEqual({ procedure_document: confirmed.entries.procedure_document, limit_rule: confirmed.entries.limit_rule });
+    expect(await db.v4ProjectSetupRevision.count({ where: { projectId: id, confirmed: true, templateId: v1 } })).toBe(1);
+    await expect(db.v4ProjectSetupRevision.deleteMany({ where: { projectId: id } })).rejects.toThrow(/append-only/);
+  });
+
+  it('REQ-E09 confirms zero needs under the owning PM', async () => {
+    const templateId = await waiting(release(1, 'empty-confirm-fixture', true));
+    await publish(templateId);
+    const project = await makeProject(templateId, pm);
+    expect(project.statusCode, project.body).toBe(201);
+    const id = project.json().id;
+    const empty = await getSetup(id, pm);
+    expect(empty.current).toBeNull();
+    const confirmation = await setupCommand(id, 'confirm', expected(empty), pm);
+    expect(confirmation.statusCode, confirmation.body).toBe(200);
+    expect(confirmation.json().confirmed).toMatchObject({ by: 'Fixture PM', templateVersion: 1 });
+  });
+
+  it('REQ-E10 REQ-E11 REQ-E12 saves only permitted wording and delivers it only to the matching SME project', async () => {
+    const templateId = await waiting(release(1, 'project-wording-fixture'));
+    await publish(templateId);
+    const first = (await makeProject(templateId)).json().id as string;
+    const other = (await makeProject(templateId)).json().id as string;
+    const url = `${projectUrl(first)}/screen-wording/sme_task`;
+    const initial = (await app.inject({ method: 'GET', url, headers: admin })).json();
+    const wording = { ...initial.wording, fields: [{ field: 'notes', label: 'Bank notes', help: 'Read the reference.', help_steps: ['Read', 'Record'], examples: ['Example'], placeholder: 'Enter a note' }] };
+    const put = (words: object, expectedRevision = 0) => app.inject({ method: 'PUT', url, headers: { ...admin, ...key() }, payload: { wording: words, expectedRevision } });
+    for (const extra of [{ tabs: [] }, { steps: [] }, { scoring: {} }]) {
+      expect((await put({ ...wording, ...extra })).statusCode).toBe(400);
+    }
+    for (const extra of [{ kind: 'number' }, { required: false }, { order: 3 }, { tab: 'understand' }, { field: 'extra_field' }]) {
+      expect((await put({ ...wording, fields: [{ ...wording.fields[0], ...extra }] })).statusCode).toBe(400);
+    }
+    expect((await put({ ...wording, project: { id: other } })).statusCode).toBe(400);
+    const saved = await put(wording);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await put(wording)).statusCode).toBe(409);
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', identityStatus: 'VERIFIED' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
+    const { token } = await createCandidateSession(db, { clientId, smeUserId: sme.id, ttlHours: 1 });
+    for (const projectId of [first, other]) {
+      await db.projectAssignment.create({ data: { clientId, projectId, candidateId: candidate.id } });
+      const task = await db.taskInstance.create({ data: { clientId, projectId, taskType: 'AUTHORING', assignedToId: candidate.id, status: 'ASSIGNED' } });
+      const result = await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${task.id}`, headers: { cookie: `${CANDIDATE_SESSION_COOKIE}=${token}` } });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json().screen.wording.fields).toEqual(projectId === first ? wording.fields : []);
+    }
+  });
+
   it('REQ-E02 REQ-E03 stores independently versioned defaults inside Publish', async () => {
     const id = await waiting(release(1, 'default-screen-fixture'));
     expect((await read(id)).statusCode).toBe(404);

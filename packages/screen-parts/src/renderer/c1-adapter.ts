@@ -159,7 +159,7 @@ export function fromC1SetupNeeds(needs: C1SetupNeed[]): TemplateField[] {
     switch (n.kind) {
       case 'value':
         if (!text(n.value_kind)) throw new Refused(`The setup need "${n.id}" is a value with no kind of value.`);
-        return { id: n.id, kind: n.value_kind, required, ...(n.choices ? { choices: choicesOf(n.choices) } : {}) };
+        return { id: n.id, kind: n.value_kind, required, ...(n.value_kind === 'number' ? { decimals: true } : {}), ...(n.choices ? { choices: choicesOf(n.choices) } : {}) };
       case 'document':
         return { id: n.id, kind: 'document', required };
       case 'rule':

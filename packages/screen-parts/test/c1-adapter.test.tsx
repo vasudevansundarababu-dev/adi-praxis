@@ -77,7 +77,7 @@ describe('C1 alignment: Project Setup', () => {
     expect(fromC1SetupNeeds(needs)).toEqual([
       { id: 'procedure_document', kind: 'document', required: true },
       { id: 'working_time_zone', kind: 'short_text', required: true },
-      { id: 'limit_amount', kind: 'number', required: true },
+      { id: 'limit_amount', kind: 'number', required: true, decimals: true },
       { id: 'cut_off_time', kind: 'time', required: true },
     ]);
   });

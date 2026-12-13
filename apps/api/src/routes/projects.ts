@@ -425,7 +425,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
         if (req.body.authoringExperience && req.body.authoringExperience !== before.authoringExperience && await tx.taskInstance.count({where:{projectId:before.id}})) throw new AppError(409,'AUTHORING_CONFIGURATION_FROZEN','Authoring experience cannot change after tasks are assigned.');
         const data = scalarData(req.body);
         if (req.body.templateId !== undefined && req.body.templateId !== before.templateId) {
-          if (before.template.studioRelease) throw new AppError(409, 'USE_PROJECT_REBIND', 'Rebind this project from its Setup page to change the Studio release.');
+          if (before.template.studioRelease || before.template.studioV4Release?.publication) throw new AppError(409, 'USE_PROJECT_REBIND', 'Rebind this project from its Setup page to change the Studio release.');
           const t = await offerableTemplate(tx, req.body.templateId, actor.clientId);
           data.templateId = t.id;
           data.templateVersion = t.version;

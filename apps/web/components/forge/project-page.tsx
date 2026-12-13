@@ -1,4 +1,6 @@
-import { V4ScreenFrame, type ScreenView } from '@/components/templates/v4-screens';
+import Link from 'next/link';
+import { V4ProjectSetup, type V4SetupView } from '@/components/projects/setup/v4-project-setup';
+import { V4ScreenWording, type WordingView } from '@/components/projects/setup/v4-screen-wording';
 import { Message } from '@praxis/screen-parts';
 import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
 import { ForgeDashboardTab, type DashboardNumbers } from '@/components/forge/dashboard-tab';
@@ -31,7 +33,7 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     apiGet<{ reviewRoute: ReviewRoute; items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: { version: number; ruleCount: number }[] }>(`/projects/${id}/policy/rule-sets`),
     apiGet<{ items: WaitingBatch[] }>('/run-reviews/waiting'),
-    apiGet<SetupData | { model: 'v1' } | (ScreenView & { model: 'v4' })>(`/projects/${id}/setup`),
+    apiGet<SetupData | { model: 'v1' } | V4SetupView>(`/projects/${id}/setup`),
   ]);
   // E-021: a template whose form declares sections by kind gives the project a Setup tab (sections and readiness).
   const setup = setupRes.data?.model === 'v2' ? (setupRes.data as SetupData) : null;
@@ -44,9 +46,21 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
   const failed = !peopleRes.data || !tasksRes.data;
 
   let body: React.ReactNode;
-  if (tab === 'setup' && project.studioV4) {
+  if (project.studioV4 && tab === 'policies') redirect(`/projects/${id}?tab=setup`);
+  if (tab === 'wording' && project.studioV4) {
+    const screen = searchParams.screen === 'project_setup' ? 'project_setup' : 'sme_task';
+    const wording = await apiGet<WordingView>(`/projects/${id}/screen-wording/${screen}`);
+    body = <section className="grid gap-4">
+      <h2 className="text-lg font-semibold">Screen wording</h2>
+      <nav aria-label="Screens" className="flex gap-3">
+        <Link className="btn btn-secondary" aria-current={screen === 'sme_task' ? 'page' : undefined} href={`/projects/${id}?tab=wording`}>SME task</Link>
+        <Link className="btn btn-secondary" aria-current={screen === 'project_setup' ? 'page' : undefined} href={`/projects/${id}?tab=wording&screen=project_setup`}>Project Setup</Link>
+      </nav>
+      {wording.data ? <V4ScreenWording key={screen} id={id} view={wording.data} /> : <Message kind="error" title="Screen wording could not be loaded." />}
+    </section>;
+  } else if (tab === 'setup' && project.studioV4) {
     body = setupRes.data?.model === 'v4'
-      ? <V4ScreenFrame view={setupRes.data} readOnly />
+      ? <V4ProjectSetup key={setupRes.data.templateId} id={id} view={setupRes.data} />
       : <Message kind="error" title="Project Setup could not be loaded. Reload this page to try again." />;
   } else if (tab === 'setup' && project.template) {
     const [values, requirements, policy, moves, me] = await Promise.all([

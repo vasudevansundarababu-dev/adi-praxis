@@ -144,6 +144,7 @@ interface DrawOne {
   help?: string;
   helpSteps?: string[];
   example?: string;
+  placeholder?: string;
   value: unknown;
   onChange: (value: unknown) => void;
   error?: string;
@@ -160,7 +161,7 @@ interface DrawOne {
 /** One single-valued field, drawn by the control its kind decides. */
 function drawControl(d: DrawOne): ReactNode {
   const { field } = d;
-  const common = { id: d.id, label: d.label, help: d.help, helpSteps: d.helpSteps, example: d.example, required: field.required, error: d.error, proposed: d.proposed, onAccept: d.onAccept, offReason: d.offReason };
+  const common = { id: d.id, label: d.label, help: d.help, helpSteps: d.helpSteps, example: d.example, placeholder: d.placeholder, required: field.required, error: d.error, proposed: d.proposed, onAccept: d.onAccept, offReason: d.offReason };
   const value = valueOf(field, d.value);
   const text = typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value);
   const many = Array.isArray(value) ? (value as string[]) : [];
@@ -365,7 +366,7 @@ export function ScreenRenderer(p: ScreenRendererProps) {
   const title = p.definition.title ?? SCREEN_WORDS[p.definition.screen];
   const worded = (placed: PlacedField) => {
     const w = own(p.wording, placed.fieldId);
-    return { label: w?.label ?? placed.label, help: w?.help ?? placed.help, helpSteps: w?.helpSteps ?? placed.helpSteps, example: w?.placeholder ?? w?.examples?.[0] ?? placed.examples?.[0] };
+    return { label: w?.label ?? placed.label, help: w?.help ?? placed.help, helpSteps: w?.helpSteps ?? placed.helpSteps, example: w?.examples?.[0] ?? placed.examples?.[0], placeholder: w?.placeholder };
   };
   const ordered = [...p.definition.fields].sort((a, b) => p.definition.tabs.findIndex((t) => t.id === a.tab) - p.definition.tabs.findIndex((t) => t.id === b.tab) || a.order - b.order);
   const errorList: FieldError[] = ordered.flatMap((f) => errorsOf(f.fieldId, errors).map((key) => {
@@ -415,7 +416,7 @@ export function ScreenRenderer(p: ScreenRendererProps) {
           <div className="flex flex-col gap-4 border-l-2 border-line pl-4">
             {(field.parts ?? []).map((part) => drawControl({
               field: part, id: `${field.id}.${part.id}`, label: partLabel(placed, part.id), help: own(placed.parts, part.id)?.help, example: own(placed.parts, part.id)?.examples?.[0],
-              value: own(record, part.id), onChange: (v) => shared.onChange({ ...record, [part.id]: v }), error: own(errors, `${field.id}.${part.id}`), onProblem: onProblem(`${field.id}.${part.id}`), zone: p.zone,
+              value: own(record, part.id), onChange: (v) => shared.onChange({ ...record, [part.id]: v }), error: own(errors, `${field.id}.${part.id}`), onProblem: onProblem(`${field.id}.${part.id}`), zone: p.zone, offReason: shared.offReason,
               ...resources(`${field.id}.${part.id}`),
             }))}
           </div>
@@ -423,7 +424,7 @@ export function ScreenRenderer(p: ScreenRendererProps) {
       );
     } else {
       if (kind === 'document_library') flush();
-      const control = drawControl({ ...resources(field.id), field, id: field.id, label: w.label, help: w.help, helpSteps: w.helpSteps, example: w.example, value: shared.value, onChange: shared.onChange, error: shared.error, proposed: shared.proposed, onAccept: shared.onAccept, offReason: shared.offReason, onProblem: onProblem(field.id), zone: p.zone });
+      const control = drawControl({ ...resources(field.id), field, id: field.id, label: w.label, help: w.help, helpSteps: w.helpSteps, example: w.example, placeholder: w.placeholder, value: shared.value, onChange: shared.onChange, error: shared.error, proposed: shared.proposed, onAccept: shared.onAccept, offReason: shared.offReason, onProblem: onProblem(field.id), zone: p.zone });
       if (kind === 'document_library') blocks.push(control);
       else run.push(control);
     }

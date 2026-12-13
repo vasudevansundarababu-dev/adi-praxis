@@ -45,7 +45,8 @@ export function ForgeProjectShell({
       </div>
       {p.description && <p className="mt-1.5 max-w-3xl text-fg-muted">{p.description}</p>}
       <nav aria-label="Project" className="mt-7 mb-6 flex gap-1 overflow-x-auto border-b border-hairline">
-        {PROJECT_TABS.filter((t) => t.key !== 'setup' || counts.setup !== undefined).map((t) => {
+        {PROJECT_TABS.filter((t) => (t.key !== 'setup' || counts.setup !== undefined)
+          && (t.key !== 'wording' || p.studioV4) && (t.key !== 'policies' || !p.studioV4)).map((t) => {
           const on = t.key === tab;
           return (
             <Link

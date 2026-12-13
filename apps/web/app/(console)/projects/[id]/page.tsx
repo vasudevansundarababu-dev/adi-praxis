@@ -20,7 +20,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   // MVP1 (owner, 15 Nov): with the new flow on, a submitted project opens on the four-tab page.
   const sp = await searchParams;
   const studio = project.template && (project.status !== 'DRAFT' || project.benchmark_binding?.state === 'review_only' || sp.tab === 'setup');
-  if (studio || (project.status !== 'DRAFT' && (await newFlowOn()))) {
+  if ((project.studioV4 && (project.status !== 'DRAFT' || sp.tab === 'setup')) || studio || (project.status !== 'DRAFT' && (await newFlowOn()))) {
     return <ForgeProjectPage project={project} tab={projectTab(sp.tab)} searchParams={sp} />;
   }
 

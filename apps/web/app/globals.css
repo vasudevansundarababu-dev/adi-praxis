@@ -1,3 +1,9 @@
 @import "tailwindcss";
+@import "@praxis/screen-parts/theme/theme.css";
 @import "@praxis/shared/theme/theme.css";
 @source "../../../packages/shared";
+@source "../../../packages/screen-parts/src";
+
+.template-screen {
+  --praxis-border: var(--sp-line);
+}

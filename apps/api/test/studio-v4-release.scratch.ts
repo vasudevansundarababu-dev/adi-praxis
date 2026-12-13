@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { storeDefaultScreens } from '../src/benchmark-v3/v4-screen-store';
 import { buildApp } from '../src/app';
 import { jcsSha256 } from '../src/anvil/jcs';
-import { createInternalSession, CONSOLE_OIDC_COOKIE } from '../src/auth/sessions';
+import { createCandidateSession, createInternalSession, CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE } from '../src/auth/sessions';
 import { routeAccessList } from '../src/auth/rbac';
 import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
@@ -53,12 +54,12 @@ function handoff(version: number, studioTenant = tenant) {
   return { ...body, digest: jcsSha256(body) };
 }
 
-async function actor(role: 'ADMIN' | 'PM') {
+async function actor(role: 'ADMIN' | 'PM', actorClient = clientId) {
   const user = await db.user.create({ data: {
-    clientId, name: `Fixture ${role}`, email: `${randomUUID()}@example.test`, roles: [role], passwordHash: 'fixture',
+    clientId: actorClient, name: `Fixture ${role}`, email: `${randomUUID()}@example.test`, roles: [role], passwordHash: 'fixture',
   } });
   const { token } = await createInternalSession(db, {
-    clientId, userId: user.id, ttlHours: 1,
+    clientId: actorClient, userId: user.id, ttlHours: 1,
     oidc: { issuer, clientId: consoleClient, sid: randomUUID() },
   });
   return { user, headers: { cookie: `${CONSOLE_OIDC_COOKIE}=${token}`, origin } };
@@ -70,7 +71,7 @@ beforeAll(async () => {
   admin = authority.headers;
   adminId = authority.user.id;
   pm = (await actor('PM')).headers;
-  app = await buildApp({ config, db, logger: false, pingRedis: async () => true });
+  app = await buildApp({ config, db, logger: false, pingRedis: async () => true, selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
   await app.ready();
 });
 
@@ -144,5 +145,181 @@ describe('I3 Studio build peer and Authoring publication', () => {
     expect((await deliver(first)).json()).toEqual({ template_version_id: id });
     expect((await deliver(first, key())).json()).toEqual({ template_version_id: id });
     expect((await read()).json()).toEqual(signed);
+  });
+});
+
+describe('I4 stored screens', () => {
+  function release(version: number, templateKey: string, zeroNeeds = false) {
+    const { digest: _digest, ...body } = handoff(version);
+    body.template.key = templateKey;
+    body.compiled.template.template.key = templateKey;
+    if (zeroNeeds) body.compiled.template.setup_needs = [];
+    return { ...body, digest: jcsSha256(body) };
+  }
+
+  async function waiting(payload: ReturnType<typeof release>) {
+    const response = await app.inject({ method: 'POST', url: intake, headers: { ...peer, ...key() }, payload });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json().template_version_id as string;
+  }
+
+  const publish = async (id: string) => {
+    const response = await app.inject({ method: 'POST', url: `/api/v1/templates/${id}/publish`, headers: { ...admin, ...key() } });
+    expect(response.statusCode, response.body).toBe(200);
+  };
+  const url = (id: string, screen = 'sme_task') => `/api/v1/templates/${id}/screens/${screen}`;
+  const read = (id: string, screen?: string, headers = admin) => app.inject({ method: 'GET', url: url(id, screen), headers });
+  const approve = (id: string, payload: { expectedVersion: number; expectedDraft: number | null }, headers = admin, idem = key()) =>
+    app.inject({ method: 'POST', url: `${url(id)}/approve`, headers: { ...headers, ...idem }, payload });
+
+  it('REQ-E02 REQ-E03 stores independently versioned defaults inside Publish', async () => {
+    const id = await waiting(release(1, 'default-screen-fixture'));
+    expect((await read(id)).statusCode).toBe(404);
+    await publish(id);
+    for (const screen of ['sme_task', 'project_setup']) {
+      const response = await read(id, screen);
+      expect(response.statusCode, response.body).toBe(200);
+      const result = response.json();
+      expect(result.fit).toEqual([]);
+      expect(result.current.definition).toMatchObject({ screen, version: 1, default: true });
+      expect(result.current.definition.approved).toBeUndefined();
+    }
+    expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(2);
+    const otherClient = await db.client.create({ data: { name: 'Other fixture client' } });
+    const other = (await actor('ADMIN', otherClient.id)).headers;
+    expect((await read(id, undefined, other)).statusCode).toBe(404);
+    expect((await approve(id, { expectedVersion: 1, expectedDraft: null }, other)).statusCode).toBe(404);
+    const response = await approve(id, { expectedVersion: 1, expectedDraft: null });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().definition).toMatchObject({
+      version: 2, approved: { by: { name: 'Fixture ADMIN', email: expect.stringMatching(/@example\.test$/) } },
+    });
+    expect((await read(id, 'project_setup')).json().current.definition.version).toBe(1);
+    await expect(db.studioV4ScreenRevision.deleteMany({ where: { templateId: id } })).rejects.toThrow(/append-only/);
+    expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(3);
+  });
+
+  it('REQ-E03 REQ-E05 leaves zero setup needs without a stored Project Setup definition', async () => {
+    const id = await waiting(release(1, 'empty-setup-fixture', true));
+    await publish(id);
+    const response = await read(id, 'project_setup');
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ current: null, draft: null, fit: [] });
+    expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(1);
+    const project = await db.project.create({ data: { clientId, ownerId: adminId, templateId: id, templateVersion: 1, name: 'Empty setup fixture' } });
+    const setup = await app.inject({ method: 'GET', url: `/api/v1/projects/${project.id}/setup`, headers: admin });
+    expect(setup.statusCode, setup.body).toBe(200);
+    expect(setup.json()).toMatchObject({ model: 'v4', current: null, fit: [] });
+  });
+
+  it('REQ-E04 saves and approves the exact preview with actor, replay and revision guards', async () => {
+    const id = await waiting(release(1, 'approval-screen-fixture'));
+    await publish(id);
+    expect((await read(id, undefined, pm)).statusCode).toBe(403);
+    const preview = (await read(id)).json().current.definition;
+    const payload = { expectedVersion: 1, expectedDraft: null };
+    expect((await approve(id, payload, pm)).statusCode).toBe(403);
+    expect((await approve(id, payload, { ...admin, ...peer } as typeof admin)).statusCode).toBe(403);
+    const changedTabs = preview.tabs.map((tab: { id: string; label: string }) =>
+      tab.id === 'author' ? { ...tab, label: 'Enter details' } : tab);
+    const draft = await app.inject({
+      method: 'PUT', url: `${url(id)}/draft`, headers: { ...admin, ...key() },
+      payload: { ...payload, fields: preview.fields, tabs: changedTabs },
+    });
+    expect(draft.statusCode, draft.body).toBe(200);
+    expect((await approve(id, payload)).statusCode).toBe(409);
+    const exact = { ...payload, expectedDraft: draft.json().revision as number };
+    const idem = key();
+    const accepted = await approve(id, exact, admin, idem);
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.json().definition).toMatchObject({ tabs: changedTabs, default: false, version: 2 });
+    const replay = await approve(id, exact, admin, idem);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(accepted.json());
+    expect((await approve(id, payload, admin, idem)).statusCode).toBe(422);
+    const active = { expectedVersion: 2, expectedDraft: null };
+    const concurrent = await Promise.all([approve(id, active), approve(id, active)]);
+    expect(concurrent.map((result) => result.statusCode).sort()).toEqual([200, 409]);
+    expect(await db.auditEvent.count({ where: { entityId: id, action: 'template.screen_approved', actorId: adminId } })).toBe(2);
+  });
+
+  it('REQ-E03 backfills published templates idempotently without issuing a second receipt', async () => {
+    const payload = release(1, 'backfill-screen-fixture');
+    const id = await waiting(payload);
+    const pin = await db.studioV4Release.findUniqueOrThrow({ where: { templateId: id } });
+    const receipt = {
+      schema_version: 'adi.utility.publish-receipt.v1',
+      release: { id: pin.releaseId, digest: pin.digest }, authoring: { template_version_id: id },
+      published: { by: { id: adminId, name: 'Fixture ADMIN' }, at: new Date().toISOString() },
+    };
+    await db.$transaction([
+      db.template.update({ where: { id }, data: { status: 'PUBLISHED' } }),
+      db.studioV4Publication.create({ data: { templateId: id, receipt } }),
+    ]);
+    expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(0);
+    for (let attempt = 0; attempt < 2; attempt++) await db.$transaction((tx) => storeDefaultScreens(tx, pin));
+    expect(await db.studioV4ScreenRevision.count({ where: { templateId: id } })).toBe(2);
+    expect((await db.studioV4Publication.findUniqueOrThrow({ where: { templateId: id } })).receipt).toEqual(receipt);
+  });
+
+  it('REQ-E05 REQ-E07 reads the same stored revision in both products and preserves entries after a move', async () => {
+    const id = await waiting(release(1, 'product-screen-fixture'));
+    await publish(id);
+    const project = await db.project.create({ data: { clientId, ownerId: adminId, templateId: id, templateVersion: 1, name: 'Fixture project', status: 'IN_PROGRESS' } });
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', identityStatus: 'VERIFIED' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
+    await db.projectAssignment.create({ data: { clientId, projectId: project.id, candidateId: candidate.id } });
+    const { token } = await createCandidateSession(db, { clientId, smeUserId: sme.id, ttlHours: 1 });
+    const headers = { cookie: `${CANDIDATE_SESSION_COOKIE}=${token}` };
+    const task = await db.taskInstance.create({
+      data: { clientId, projectId: project.id, taskType: 'AUTHORING', assignedToId: candidate.id, status: 'ASSIGNED' },
+    });
+    const taskUrl = `/api/v1/me/tasks/${task.id}`;
+    const taskView = () => app.inject({ method: 'GET', url: taskUrl, headers });
+    const setupView = await app.inject({ method: 'GET', url: `/api/v1/projects/${project.id}/setup`, headers: admin });
+    expect(setupView.statusCode, setupView.body).toBe(200);
+    expect(setupView.json().current).toEqual((await read(id, 'project_setup')).json().current);
+    const initial = (await taskView()).json();
+    const definition = (await read(id)).json().current.definition;
+    expect(initial.screen.current.definition).toEqual(definition);
+
+    const output = { notes: 'A saved fixture note.' };
+    const save = (expectedRevision: number, values = output) => app.inject({
+      method: 'PUT', url: taskUrl, headers: { ...headers, ...key() }, payload: { expectedRevision, output: values },
+    });
+    const saved = await save(initial.revision);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect((await save(initial.revision)).statusCode).toBe(409);
+    expect((await save(saved.json().revision, { ...output, ghost: true } as typeof output)).statusCode).toBe(422);
+    const moved = definition.fields.map((field: { field: string }) =>
+      field.field === 'notes' ? { ...field, tab: 'understand', order: 1 } : field);
+    const draft = await app.inject({
+      method: 'PUT', url: `${url(id)}/draft`, headers: { ...admin, ...key() },
+      payload: { expectedVersion: 1, expectedDraft: null, fields: moved, tabs: definition.tabs },
+    });
+    expect(draft.statusCode, draft.body).toBe(200);
+    const approved = await approve(id, { expectedVersion: 1, expectedDraft: draft.json().revision });
+    expect(approved.statusCode, approved.body).toBe(200);
+    const final = (await taskView()).json();
+    expect(final.screen.current.definition).toEqual(approved.json().definition);
+    expect(final.entries).toEqual(output);
+    expect(final.revision).toBe(saved.json().revision);
+  });
+
+  it('REQ-E06 carries the earlier approval without a new stamp on an unchanged publication', async () => {
+    const family = 'carry-screen-fixture';
+    const prior = await waiting(release(1, family));
+    await publish(prior);
+    const approval = await approve(prior, { expectedVersion: 1, expectedDraft: null });
+    expect(approval.statusCode, approval.body).toBe(200);
+
+    const next = await waiting(release(2, family));
+    await publish(next);
+    const result = (await read(next)).json().current;
+    expect(result.definition).toMatchObject({ template: { version: 2 }, version: 1, default: true });
+    expect(result.definition.approved).toBeUndefined();
+    expect(result.inherited).toEqual({ templateVersion: 1, screenVersion: 2, approval: approval.json().definition.approved });
+    expect(result.review.every((field: { changed: boolean }) => !field.changed)).toBe(true);
+    expect((await read(prior)).json().current.definition).toEqual(approval.json().definition);
   });
 });

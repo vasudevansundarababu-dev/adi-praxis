@@ -141,6 +141,7 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
       {heading}
       {/* keyed on updatedAt so stale action errors clear after a save */}
       <TemplateActions key={t.updatedAt} template={t} hasDraft={versions.some((v) => v.status === 'DRAFT')} forms={forms} />
+      {t.publishedBy && t.status === 'PUBLISHED' && <Link href={`/templates/${id}/screens`} className="btn btn-secondary mt-3">Screens</Link>}
       {t.publishedBy && t.publishedAt && (
         <p className="mt-3 text-sm">
           Published by {t.publishedBy} on <time dateTime={t.publishedAt}>{new Date(t.publishedAt).toUTCString()}</time>

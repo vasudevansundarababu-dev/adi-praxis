@@ -3,6 +3,7 @@ import { pageTitle } from '@/lib/brand';
 import { notFound, redirect } from 'next/navigation';
 import { TaskPage } from '@/components/work/task-page';
 import { StudioTaskEditor, type StudioTaskView } from '@/components/work/studio-task-editor';
+import { V4TaskScreen, type V4TaskView } from '@/components/work/v4-task-screen';
 import { TaskAids } from '@/components/forge/task-aids';
 import { PolicyProposals } from '@/components/work/policy-proposals';
 import { BenchmarkFields } from '@/components/work/benchmark-fields';
@@ -18,7 +19,7 @@ export const metadata: Metadata = { title: { absolute: pageTitle('Task') } };
 export default async function TaskRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!(await getMe())) redirect(`/sign-in?returnTo=${encodeURIComponent(`/tasks/${id}`)}`);
-  const { data } = await api<(TaskView & { studioV3?: false }) | StudioTaskView>(`/me/tasks/${id}`);
+  const { data } = await api<(TaskView & { studioV3?: false; studioV4?: false }) | (StudioTaskView & { studioV4?: false }) | V4TaskView>(`/me/tasks/${id}`);
   if (!data) notFound();
   // MVP1 flow: the contributor terms come before any work (the API's gate answers step 'terms').
   let newFlow = false;
@@ -28,6 +29,7 @@ export default async function TaskRoute({ params }: { params: Promise<{ id: stri
     newFlow = !!forge?.newFlow && forge.authorTasks.some((t) => t.taskId === id);
     if (newFlow && !forge!.termsAccepted) redirect('/welcome');
   }
+  if (data.studioV4) return <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6"><V4TaskScreen task={data} /></main>;
   if (data.studioV3) {
     return (
       <main className="mx-auto max-w-5xl px-4 pt-6 pb-36">

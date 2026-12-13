@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./definition": "./src/definition.ts",
     "./theme": "./theme/tokens.ts",
     "./theme/theme.css": "./theme/theme.css",
     "./assets/*": "./assets/*"

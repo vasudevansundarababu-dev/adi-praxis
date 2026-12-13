@@ -7,7 +7,7 @@ const dev = process.env.NODE_ENV !== 'production';
 const config: NextConfig = {
   // Lets a verification build run beside `next dev` without clobbering its .next folder.
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
-  transpilePackages: ['@praxis/shared'],
+  transpilePackages: ['@praxis/shared', '@praxis/screen-parts'],
   // Do not advertise the framework; send security headers on every page (hardening, 27 Sep 2026).
   poweredByHeader: false,
   async headers() {

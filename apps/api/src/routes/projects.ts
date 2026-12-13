@@ -43,7 +43,7 @@ import type { StudioClient } from '../anvil/studio-client';
 import { anvilReadiness } from './anvil-templates';
 
 type ProjectFull = Project & {
-  template: Template & { domain: Domain; studioRelease: StudioTemplateRelease | null };
+  template: Template & { domain: Domain; studioRelease: StudioTemplateRelease | null; studioV4Release?: { publication: { templateId: string } | null } | null };
   jdSnapshot: JobDescriptionSnapshot | null;
   owner: User;
   demographicFilters: ProjectDemographicFilter[];
@@ -54,7 +54,7 @@ type ProjectFull = Project & {
 const DELEGATED_PROJECT_CREATE_SCOPE = 'authoring.project.create';
 
 const INCLUDE = {
-  template: { include: { domain: true, studioRelease: true } },
+  template: { include: { domain: true, studioRelease: true, studioV4Release: { select: { publication: { select: { templateId: true } } } } } },
   owner: true,
   jdSnapshot: true,
   demographicFilters: { orderBy: { createdAt: 'asc' } },
@@ -85,6 +85,7 @@ export function toProjectDto(p: ProjectFull): ProjectDto {
     ...(provenance ? { approval_provenance: provenance } : {}),
     templateId: p.templateId,
     templateVersion: p.templateVersion,
+    ...(p.template.studioV4Release?.publication ? { studioV4: true as const } : {}),
     ...(p.template.studioRelease ? {
       template: releaseProjectPin(p.template.studioRelease),
       benchmark_binding: p.studioBindingEvents[0] ? bindingView(p.studioBindingEvents[0]) : {

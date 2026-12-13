@@ -4663,5 +4663,33 @@ model StudioV4Publication {
   receipt Json
   release StudioV4Release @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
 
+  screenRevisions StudioV4ScreenRevision[]
+  screenDrafts StudioV4ScreenDraft[]
+
   @@map("studio_v4_publications")
+}
+
+model StudioV4ScreenRevision {
+  templateId String @db.Uuid @map("template_id")
+  screen String
+  version Int
+  content Json
+  drafts StudioV4ScreenDraft[]
+  publication StudioV4Publication @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([templateId, screen, version])
+  @@map("studio_v4_screen_revisions")
+}
+
+model StudioV4ScreenDraft {
+  templateId String @db.Uuid @map("template_id")
+  screen String
+  revision Int
+  baseVersion Int @map("base_version")
+  definition Json
+  base StudioV4ScreenRevision @relation(fields: [templateId, screen, baseVersion], references: [templateId, screen, version], onDelete: NoAction, onUpdate: NoAction)
+  publication StudioV4Publication @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([templateId, screen, revision])
+  @@map("studio_v4_screen_drafts")
 }

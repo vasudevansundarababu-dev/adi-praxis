@@ -9,8 +9,10 @@ FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/api/package.json apps/api/
 COPY packages/shared/package.json packages/shared/
+COPY packages/screen-parts/package.json packages/screen-parts/
 RUN pnpm install --frozen-lockfile --filter @praxis/api...
 COPY packages/shared packages/shared
+COPY packages/screen-parts packages/screen-parts
 COPY apps/api apps/api
 RUN pnpm --filter @praxis/api deploy --legacy --prod /out \
   && cd /out && npx prisma generate
@@ -20,6 +22,7 @@ COPY docs/Taskflow.xlsx /out/data/Taskflow.xlsx
 FROM base AS runtime
 ENV NODE_ENV=production API_PORT=8080 TASKFLOW_PATH=/app/data/Taskflow.xlsx
 WORKDIR /app
+COPY --chown=node:node contracts/studio-shared /contracts/studio-shared
 COPY --from=build --chown=node:node /out ./
 USER node
 EXPOSE 8080

@@ -1,3 +1,6 @@
+import { asJson, publishedScreenPin, readScreen, screenTemplate } from '../benchmark-v3/v4-screen-store';
+import { entryProblems, taskScreenEntries } from '../benchmark-v3/v4-screen-entries';
+import { isHandoff } from '../benchmark-v3/v4-release-contract';
 import { checkStudioDraft, readStudioCoverage } from '../benchmark-v3/studio-draft-check';
 import { persistedDelegatedTaskDraft } from '../benchmark-v3/delegated-task-draft';
 import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
@@ -20,7 +23,7 @@ import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { studioTaskScope } from '../benchmark-v3/task-scope';
 import { StudioTaskPatch, StudioTaskSubmission, StudioCommonProposal, studioAuthoringView, type StudioTaskAuthoring } from '../benchmark-v3/task-draft';
 import { jcsSha256 } from '../anvil/jcs';
-import { AppError, notFound } from '../lib/errors';
+import { AppError, conflict, notFound } from '../lib/errors';
 import { runCandidateCommand, runCandidateCommandPrepared } from '../platform/command';
 import type { SelectionGate } from '../staffing/selection-gate';
 import type { EmbeddingProvider } from '../tasks/embeddings';
@@ -207,6 +210,16 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
 
   app.get('/me/tasks/:id', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
     const t = await ownTask(db, req.params.id, req.candidate!.smeUserId);
+    const pin = await publishedScreenPin(db, t.project.templateId, t.clientId);
+    if (pin) {
+      const screen = await readScreen(db, pin, 'sme_task');
+      return {
+        ...taskSummary(t), studioV4: true, projectName: t.project.name, screen,
+        entries: t.quarantinedAt ? {} : taskScreenEntries(t.drafting),
+        savedAt: t.lastSavedAt?.toISOString() ?? null,
+        readOnly: Boolean(t.quarantinedAt) || t.project.status === 'PAUSED' || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status),
+      };
+    }
     if (isStudioTemplateV3(t.project.template)) {
       const scope = await studioContext(db, t, req.candidate!);
       const [rawView, coverage] = await Promise.all([studioAuthoring?.view(scope.pin.bundleSha256), coverageOf(scope.pin.bundleSha256)]);
@@ -349,6 +362,34 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const t = await ownTask(tx, req.params.id, actor.smeUserId);
+      const pin = await publishedScreenPin(tx, t.project.templateId, t.clientId);
+      if (pin) {
+        const ctx = await workContext(tx, selectionGate, actor.smeUserId, t.projectId);
+        if (!ctx.ok) outstanding(ctx);
+        if (t.quarantinedAt || !['ASSIGNED', 'IN_PROGRESS', 'REWORK'].includes(t.status)) {
+          throw new AppError(409, 'READ_ONLY', 'This task is read-only now.');
+        }
+        if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused.');
+        if (!isHandoff(pin.handoff)) throw conflict('The published Studio template could not be verified.');
+        const problems = entryProblems(screenTemplate(pin.handoff).capture ?? [], req.body.output);
+        if (problems.length) throw new AppError(422, 'SCREEN_ENTRIES_INVALID', 'The draft contains invalid fields.', { problems });
+        if (conversationInputProblems(JSON.stringify(req.body.output)).length) {
+          throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts before saving.');
+        }
+        const now = new Date();
+        const { count } = await tx.taskInstance.updateMany({
+          where: { id: t.id, revision: req.body.expectedRevision },
+          data: {
+            drafting: asJson({ ...(t.drafting as object | null), screenEntries: req.body.output }),
+            status: 'IN_PROGRESS', startedAt: t.startedAt ?? now, lastSavedAt: now,
+            activeSeconds: { increment: req.body.activeSecondsDelta }, revision: { increment: 1 },
+          },
+        });
+        if (!count) throw new AppError(409, 'STALE_REVISION', 'This task changed in another window. Reload to continue.', { revision: t.revision });
+        if (t.slotId && t.status === 'ASSIGNED') await tx.coverageSlot.update({ where: { id: t.slotId }, data: { status: 'IN_PROGRESS' } });
+        await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.saved', after: { revision: t.revision + 1, activeSecondsDelta: req.body.activeSecondsDelta } });
+        return { status: 200, body: { revision: t.revision + 1, savedAt: now.toISOString() } };
+      }
       if (isStudioTemplateV3(t.project.template)) {
         const scope = await studioContext(tx, t, actor);
         assertStudioEditable(t, scope.readOnly, actor);
@@ -466,6 +507,9 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
   app.post('/me/tasks/:id/submit', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams, body: SubmitTaskRequest } }, async (req, reply) => {
     // The embedding (a model call) is computed before the transaction; the revision check keeps it consistent.
     const pre = await ownTask(db, req.params.id, req.candidate!.smeUserId);
+    if (await publishedScreenPin(db, pre.project.templateId, pre.clientId)) {
+      throw new AppError(409, 'READ_ONLY', 'Submission is not available for this task yet.');
+    }
     if (isStudioTemplateV3(pre.project.template)) {
       await runCandidateCommandPrepared(
         db,

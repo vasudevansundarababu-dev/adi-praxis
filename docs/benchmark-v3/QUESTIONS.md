@@ -1,3 +1,39 @@
 # Authoring Benchmark v3 questions
 
 The initial questions are recorded in M1-ASSUMPTIONS.md. The Coordinator maintains the shared questions and answers. Record Authoring-specific evidence here.
+
+
+## Q-I4-C1-EMPTY-SETUP · A-392
+
+**Decision needed.** Approve a C1 follow-up to permit exactly one ungrouped informational tab when the published template declares zero setup needs. Keep the existing one-populated-tab-per-kind rule when needs exist. A-392 decision 2 calls for the informational tab. C1's JSON Schema requires at least one tab and its semantic rule rejects every empty setup tab. The Authoring C5 adapter applies the same semantic rule. CODEX-RULES §3.2 requires I4 to stop when the shared contract needs a change.
+
+**Evidence.** Studio `4a68023`, `contracts/schemas/shared/screen-definition.v1.schema.json:87` and `contracts/shared_rules.py:242–257`. Authoring `aa48cb23`, `packages/screen-parts/src/renderer/c1-adapter.ts:169–183`. The database-free probe called the pinned Studio rule and got `screen.setup_tabs_are_one_per_kind_of_need` at `/tabs/0`. Command and output are in Checkpoint 10 §4.
+
+## Q-I4-C5-SETUP-COMPOSITION · A-392
+
+**Decision needed.** Authorize a shared renderer change so the existing document library and project-queue picker can render inside grouped fields, preserving their existing widgets and appearance. Decision 5 keeps the shared parts as approved, and the implementation brief specifies extending the adapter mapping. At this pin the adapter can project the child kinds, but the shared renderer cannot draw those children. P17 requires the shared parts for both preview and product.
+
+**Evidence.** In Authoring `aa48cb23`, run `rg -n 'document_library|pick_from_list|grouped_fields|drawControl|default: return null' packages/screen-parts/src/renderer/renderer.tsx`. The library and picker render at the top level at lines 395–403. Grouped fields call the scalar `drawControl` at 404–412. Its switch at 165–193 returns null for both child controls.
+
+## Q-I4-CONFIRM-EMPTY-SETUP · A-392
+
+**Decision needed.** Confirm whether the zero-needs **Confirm setup** action is delivered by I5, or explicitly bring that narrow state change into I4. Decision 2 says it works for an empty setup. The I4 brief, line 27, assigns Confirm setup to I5. The existing V2 section confirmation requires a declared section and a saved version, so it cannot confirm a zero-needs V4 project.
+
+**Evidence.** In Authoring `aa48cb23`, run `rg -n 'confirm' apps/api/src/routes/project-setup.ts`. The two existing operations are profile-version confirmation at line 228 and section-version confirmation at line 297. The latter requires a section and saved content at lines 300–304.
+
+
+### A-393 decisions
+
+1. A publication with zero setup needs has no Project Setup definition. Screens and Project Setup both use the standard information message.
+2. The standard document library and picker can render inside grouped fields. The shared parts suite exercises both.
+3. I5 owns Confirm setup, including the zero-needs case.
+
+## Q-I4-CORE-BASELINE · A-393
+
+Does the coordinator want a separate task to move the six family keys out of the
+core task-reservation contract? CODEX-RULES §3.5 requires the domain-word check.
+The existing check emits six matches on one line of
+`apps/api/src/benchmark-v3/task-reservation-contract.ts:6`. That source is
+identical to the pinned I3 base, as verified by
+`git diff --exit-code aa48cb23 -- apps/api/src/benchmark-v3/task-reservation-contract.ts`.
+The new I4 core files emitted no matches. The draft remains open for review.

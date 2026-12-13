@@ -353,6 +353,7 @@ export const ProjectDto = z.object({
   templateId: z.string().uuid(),
   templateVersion: z.number().int(),
   template: StudioProjectPin.optional(),
+  studioV4: z.literal(true).optional(),
   benchmark_binding: z.object({
     state: z.enum(['review_only', 'qualified']),
     bundle_sha256: StudioProjectHash,

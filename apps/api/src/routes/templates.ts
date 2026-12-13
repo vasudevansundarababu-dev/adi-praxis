@@ -1,3 +1,6 @@
+import { asJson, readScreenPreview, screens, storeDefaultScreens } from '../benchmark-v3/v4-screen-store';
+import { screenFit, type ScreenRevision } from '../benchmark-v3/v4-screens';
+import { jcsSha256 } from '../anvil/jcs';
 import { isHandoff, isReceipt, type Receipt } from '../benchmark-v3/v4-release-contract';
 import { caseSelectorOf } from '../tasks/task-service';
 import { Prisma, type Domain, type Template } from '@prisma/client';
@@ -393,6 +396,107 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
     },
   );
 
+  const ScreenParams = IdParams.extend({ screen: z.enum(screens) });
+  const PreviewVersion = z.object({
+    expectedVersion: z.number().int().positive(),
+    expectedDraft: z.number().int().positive().nullable(),
+  }).strict();
+  const screenAccess = { access: ADMIN };
+  const screenPin = async (tx: Db | Tx, id: string, clientId: string) => {
+    const template = await findTemplate(tx, id, clientId);
+    const pin = template?.studioV4Release?.publication ? template.studioV4Release : null;
+    if (!template || !pin) throw notFound('Published Studio template not found');
+    return { ...pin, lineageId: template.lineageId };
+  };
+  const assertPreview = (
+    preview: Awaited<ReturnType<typeof readScreenPreview>>,
+    expected: z.infer<typeof PreviewVersion>,
+  ) => {
+    if (!preview.current) throw notFound('This template has no setup needs');
+    if (preview.current.definition.version !== expected.expectedVersion ||
+        (preview.draft?.revision ?? null) !== expected.expectedDraft) {
+      throw conflict('The screen preview changed. Reload it before continuing.');
+    }
+    return preview.current;
+  };
+
+  app.get('/templates/:id/screens/:screen', {
+    config: screenAccess, schema: { tags: ['templates'], params: ScreenParams },
+  }, async (req) => {
+    const pin = await screenPin(db, req.params.id, req.actor!.clientId);
+    return readScreenPreview(db, pin, req.params.screen);
+  });
+
+  app.put('/templates/:id/screens/:screen/draft', {
+    config: screenAccess,
+    schema: {
+      tags: ['templates'], params: ScreenParams,
+      body: PreviewVersion.extend({ tabs: z.array(z.unknown()).min(1), fields: z.array(z.unknown()) }),
+    },
+  }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const pin = await screenPin(tx, req.params.id, actor.clientId);
+      await lockLineage(tx, pin.lineageId);
+      const preview = await readScreenPreview(tx, pin, req.params.screen);
+      const active = assertPreview(preview, req.body);
+      const { approved: _approved, ...base } = active.definition;
+      const definition = { ...base, default: true, tabs: req.body.tabs, fields: req.body.fields };
+      const fit = screenFit(definition, preview.template);
+      if (fit.length) throw new AppError(422, 'SCREEN_DOES_NOT_FIT', 'The layout does not fit this template.', { fit });
+      const last = await tx.studioV4ScreenDraft.findFirst({
+        where: { templateId: pin.templateId, screen: req.params.screen }, orderBy: { revision: 'desc' },
+      });
+      const revision = (last?.revision ?? 0) + 1;
+      const baseVersion = active.definition.version;
+      await tx.studioV4ScreenDraft.create({
+        data: { templateId: pin.templateId, screen: req.params.screen, revision, baseVersion, definition: asJson(definition) },
+      });
+      await audit({ entityType: 'Template', entityId: pin.templateId, action: 'template.screen_draft_saved', after: { screen: req.params.screen, baseVersion, revision } });
+      return { status: 200, body: { revision, definition } };
+    });
+    return reply;
+  });
+
+  app.post('/templates/:id/screens/:screen/approve', {
+    config: screenAccess, schema: { tags: ['templates'], params: ScreenParams, body: PreviewVersion },
+  }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const pin = await screenPin(tx, req.params.id, actor.clientId);
+      await lockLineage(tx, pin.lineageId);
+      const preview = await readScreenPreview(tx, pin, req.params.screen);
+      const active = assertPreview(preview, req.body);
+      const approver = await tx.user.findFirst({
+        where: { id: actor.userId, clientId: actor.clientId }, select: { name: true, email: true },
+      });
+      if (!approver?.name || !approver.email) throw conflict('The approver has no recorded name or email.');
+      const selected = preview.draft?.definition ?? active.definition;
+      const edit = jcsSha256({ tabs: selected.tabs, fields: selected.fields }) !==
+        jcsSha256({ tabs: active.definition.tabs, fields: active.definition.fields });
+      const definition = {
+        ...selected,
+        version: active.definition.version + 1,
+        default: active.definition.default && !edit,
+        approved: { by: approver, at: new Date().toISOString() },
+      };
+      const fit = screenFit(definition, preview.template);
+      if (fit.length) throw new AppError(422, 'SCREEN_DOES_NOT_FIT', 'The layout does not fit this template.', { fit });
+      const content: ScreenRevision = {
+        definition,
+        review: definition.fields.map(({ field }) => ({ field, changed: false })),
+      };
+      await tx.studioV4ScreenRevision.create({
+        data: { templateId: pin.templateId, screen: req.params.screen, version: definition.version, content: asJson(content) },
+      });
+      await audit({
+        entityType: 'Template', entityId: pin.templateId, action: 'template.screen_approved',
+        before: { screen: req.params.screen, version: active.definition.version, draft: req.body.expectedDraft },
+        after: { screen: req.params.screen, version: definition.version, approval: definition.approved },
+      });
+      return { status: 200, body: content };
+    });
+    return reply;
+  });
+
   app.post(
     '/templates/:id/publish',
     { config: { access: ADMIN }, schema: { tags: ['templates'], params: IdParams, response: { 200: TemplateDto } } },
@@ -425,6 +529,7 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
           });
           if (count !== 1) throw conflict('This draft was published or retired meanwhile.');
           await tx.studioV4Publication.create({ data: { templateId: t.id, receipt } });
+          await storeDefaultScreens(tx, pin);
           await audit({
             entityType: 'Template', entityId: t.id, action: 'template.published',
             before: { status: 'DRAFT' }, after: { status: 'PUBLISHED', version: t.version, receipt },

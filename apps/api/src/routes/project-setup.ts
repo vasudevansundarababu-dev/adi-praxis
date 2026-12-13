@@ -1,3 +1,4 @@
+import { publishedScreenPin, readScreen } from '../benchmark-v3/v4-screen-store';
 import { anvilReadiness } from './anvil-templates';
 import '@fastify/multipart';
 import type { FastifyRequest } from 'fastify';
@@ -87,6 +88,8 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
 
   app.get('/projects/:projectId/setup', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
+    const pin = await publishedScreenPin(db, p.templateId, p.clientId);
+    if (pin) return { model: 'v4', ...await readScreen(db, pin, 'project_setup') };
     return setupState(db, req.actor!.clientId, p);
   });
 

@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@praxis/screen-parts": "workspace:*",
     "@praxis/shared": "workspace:*",
     "next": "15.5.26",
     "server-only": "0.0.1",

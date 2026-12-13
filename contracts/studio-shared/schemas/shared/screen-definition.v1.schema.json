@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:adi-labs:utility:screen-definition:v1",
+  "title": "Screen definition: where each field sits and what it is called",
+  "description": "Written in Authoring by the Authoring Admin; read by the Authoring console and the SME app. It never holds: the choice of widget (the field's kind decides it); a field the template does not have; a field's kind or required mark; colours, fonts or spacing; steps; anything about scoring. It has its own version; changing it never makes a new template version. What a person enters is stored against the field's id, never against its position.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "template",
+    "screen",
+    "version",
+    "default",
+    "tabs",
+    "fields"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "adi.utility.screen-definition.v1"
+    },
+    "template": {
+      "$ref": "#/$defs/template_ref"
+    },
+    "screen": {
+      "enum": [
+        "sme_task",
+        "project_setup"
+      ],
+      "description": "The SME task screen or Project Setup."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "default": {
+      "type": "boolean",
+      "description": "Whether it is the default built by fixed rules."
+    },
+    "approved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "at"
+      ],
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/person"
+        },
+        "at": {
+          "$ref": "#/$defs/when"
+        }
+      },
+      "description": "Who approved it and when."
+    },
+    "tabs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "what_to_do"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "what_to_do": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The one line under the tabs saying what to do here."
+          },
+          "group": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The tab group it sits in: on the SME task screen only, one of the four standard groups. Project Setup has no groups; its tabs are one per kind of setup need."
+          }
+        }
+      },
+      "minItems": 1,
+      "description": "The tabs, in order. Each carries its label, its one line and its group."
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "tab",
+          "order",
+          "label"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])",
+            "description": "The field's id in the template: a capture field on the SME task screen, a setup need on Project Setup."
+          },
+          "tab": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])",
+            "description": "The id of the tab it is on."
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "help": {
+            "type": "string",
+            "minLength": 1
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "default": {
+            "const": false
+          }
+        },
+        "required": [
+          "default"
+        ]
+      },
+      "then": {
+        "required": [
+          "approved"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "screen": {
+            "const": "sme_task"
+          }
+        },
+        "required": [
+          "screen"
+        ]
+      },
+      "then": {
+        "properties": {
+          "tabs": {
+            "items": {
+              "required": [
+                "group"
+              ],
+              "properties": {
+                "group": {
+                  "enum": [
+                    "understand",
+                    "author",
+                    "how_it_is_scored",
+                    "check_and_submit"
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "group": {
+                      "const": "understand"
+                    }
+                  },
+                  "required": [
+                    "group"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "group": {
+                      "const": "author"
+                    }
+                  },
+                  "required": [
+                    "group"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "group": {
+                      "const": "how_it_is_scored"
+                    }
+                  },
+                  "required": [
+                    "group"
+                  ]
+                }
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "group": {
+                      "const": "check_and_submit"
+                    }
+                  },
+                  "required": [
+                    "group"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "tabs": {
+            "items": {
+              "not": {
+                "required": [
+                  "group"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "person": {
+      "description": "A person, never a service or automation account.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "email"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "when": {
+      "description": "A date and time, always with its zone.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])"
+    },
+    "template_ref": {
+      "description": "A template version, by key and version only. No fingerprint of any kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "version"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

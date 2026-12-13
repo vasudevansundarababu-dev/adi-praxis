@@ -3,7 +3,16 @@
 | REQ id | milestone-task | files (path) | tests (test id) | status |
 |---|---|---|---|---|
 | REQ-C11 | G3a, D-61 | packages/screen-parts/src/widgets/tabs.tsx | REQ-C11 D-61 wraps the tab row and its groups on wide screens; REQ-C11 D-61 hides progress when every tab is read-only | met |
-| REQ-F13 | G3a, D-61 (Tabs) | packages/screen-parts/src/widgets/tabs.tsx | REQ-F13 on a phone the tabs are one row that scrolls sideways with the same marks, and the strip stays on top | met |
+| REQ-F13 | G3a, D-61; I4 | packages/screen-parts/src/widgets/tabs.tsx, apps/candidate/components/work/v4-task-screen.tsx | REQ-F13 phone tabs and fixed bar; local I4 browser fixture opens cards, row form and the help sheet | partial |
+| REQ-E02 | M5-T10 I4 | apps/api/src/benchmark-v3/v4-screen-store.ts, apps/api/prisma/migrations/20261220002200_studio_v4_screens/migration.sql | REQ-E02 stores independently versioned defaults inside Publish and checks tenant and history | met |
+| REQ-E03 | M5-T10 I4 | apps/api/src/routes/templates.ts, apps/api/src/benchmark-v3/v4-screens.ts | REQ-E03 deterministic defaults and idempotent backfill in the scratch suite; eight local F1 design files | met |
+| REQ-E04 | M5-T10 I4 | apps/api/src/routes/templates.ts, apps/web/app/(console)/templates/[id]/screens/page.tsx | REQ-E04 saves and approves the exact preview with actor, replay and revision guards | met |
+| REQ-E05 | M5-T10 I4 | apps/api/src/routes/work.ts, apps/api/src/routes/project-setup.ts, apps/web/components/templates/v4-screens.tsx | REQ-E05 reads the same stored revision in both products; Project Setup parity render and zero-needs render | met |
+| REQ-E06 | M5-T10 I4 | apps/api/src/benchmark-v3/v4-screens.ts | REQ-E06 flags declaration and draft changes and inherits an unchanged approval; published F1 walkthrough pending | partial |
+| REQ-E07 | M5-T10 I4 | apps/api/src/routes/work.ts, apps/api/src/benchmark-v3/v4-screen-entries.ts | REQ-E07 task entry survives a field move; Project Setup capture belongs to I5 | partial |
+| REQ-F02 | M5-T10 I4 | apps/candidate/components/work/v4-task-screen.tsx | REQ-F02 renders the four ordered groups for empty and populated SME captures | met |
+| REQ-F05 | M5-T10 I4 | apps/candidate/components/work/v4-task-screen.tsx | REQ-F05 local fixture checks current tab and focused field; model-backed help belongs to I7 | partial |
+| REQ-F12 | M5-T10 I4 | apps/candidate/components/work/v4-task-screen.tsx | REQ-F12 local 360 px check on the V4 frame; wider SME rollout pending | partial |
 | REQ-B04 | C4 step 2 | apps/api/src/auth/console-oidc.ts; apps/api/src/auth/sessions.ts; apps/api/src/routes/auth.ts; apps/web/middleware.ts; apps/web/app/login/page.tsx | REQ-B04 PKCE, browser logout, back-channel delivery and page guard fixtures | partial |
 | REQ-B05 | C4 step 2 | apps/api/src/auth/sessions.ts; apps/api/src/auth/rbac.ts | REQ-B05 maps Authoring Admin and PM | partial |
 | REQ-A05 | C4 step 2 | apps/api/src/platform/command.ts; apps/api/src/platform/audit.ts | REQ-A05 records the signed-in PM and separate SME audience | partial |

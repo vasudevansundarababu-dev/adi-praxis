@@ -1,3 +1,5 @@
+import { V4ScreenFrame, type ScreenView } from '@/components/templates/v4-screens';
+import { Message } from '@praxis/screen-parts';
 import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
 import { ForgeDashboardTab, type DashboardNumbers } from '@/components/forge/dashboard-tab';
 import { ForgePeopleTab, type WithoutTask } from '@/components/forge/people-tab';
@@ -29,7 +31,7 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     apiGet<{ reviewRoute: ReviewRoute; items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: { version: number; ruleCount: number }[] }>(`/projects/${id}/policy/rule-sets`),
     apiGet<{ items: WaitingBatch[] }>('/run-reviews/waiting'),
-    apiGet<SetupData | { model: 'v1' }>(`/projects/${id}/setup`),
+    apiGet<SetupData | { model: 'v1' } | (ScreenView & { model: 'v4' })>(`/projects/${id}/setup`),
   ]);
   // E-021: a template whose form declares sections by kind gives the project a Setup tab (sections and readiness).
   const setup = setupRes.data?.model === 'v2' ? (setupRes.data as SetupData) : null;
@@ -38,11 +40,15 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
   const reviewRoute: ReviewRoute = peopleRes.data?.reviewRoute ?? tasksRes.data?.reviewRoute ?? project.reviewRoute ?? 'SME_PM';
   const requiredWorkers = peopleRes.data?.requiredWorkers ?? project.requiredWorkers ?? null;
   const ruleSet = setsRes.data?.items[0] ?? null;
-  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(project.template ? { setup: project.values?.state ?? 'missing' } : setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
+  const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(project.studioV4 ? { setup: '' } : project.template ? { setup: project.values?.state ?? 'missing' } : setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
   const failed = !peopleRes.data || !tasksRes.data;
 
   let body: React.ReactNode;
-  if (tab === 'setup' && project.template) {
+  if (tab === 'setup' && project.studioV4) {
+    body = setupRes.data?.model === 'v4'
+      ? <V4ScreenFrame view={setupRes.data} readOnly />
+      : <Message kind="error" title="Project Setup could not be loaded. Reload this page to try again." />;
+  } else if (tab === 'setup' && project.template) {
     const [values, requirements, policy, moves, me] = await Promise.all([
       apiGet<SavedValues>(`/projects/${id}/setup/values`),
       apiGet<{ bundle_sha256: string; requirements: ReviewedRequirements }>(`/projects/${id}/setup/value-requirements`),

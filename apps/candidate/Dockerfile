@@ -6,8 +6,10 @@ WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/candidate/package.json apps/candidate/
 COPY packages/shared/package.json packages/shared/
+COPY packages/screen-parts/package.json packages/screen-parts/
 RUN pnpm install --frozen-lockfile --filter @praxis/candidate...
 COPY packages/shared packages/shared
+COPY packages/screen-parts packages/screen-parts
 COPY apps/candidate apps/candidate
 # Default /api/v1 upstream, available as a runtime override. Behind the load balancer (M8) /api is routed
 # before it reaches Next, so the default is only used by the demo environment.

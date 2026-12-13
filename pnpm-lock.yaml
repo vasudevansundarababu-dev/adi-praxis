@@ -50,6 +50,9 @@ importers:
       '@node-rs/argon2':
         specifier: 2.2.1
         version: 2.2.1
+      '@praxis/screen-parts':
+        specifier: workspace:*
+        version: link:../../packages/screen-parts
       '@praxis/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -129,6 +132,9 @@ importers:
 
   apps/candidate:
     dependencies:
+      '@praxis/screen-parts':
+        specifier: workspace:*
+        version: link:../../packages/screen-parts
       '@praxis/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -169,6 +175,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@praxis/screen-parts':
+        specifier: workspace:*
+        version: link:../../packages/screen-parts
       '@praxis/shared':
         specifier: workspace:*
         version: link:../../packages/shared

@@ -63,17 +63,19 @@ export function Tabs({ label, tabs, current, onSelect, line, children }: TabsPro
   }
   return (
     <div data-widget="tabs" className="flex w-full min-w-0 flex-col gap-3">
-      <div data-what-is-left className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-4 py-2 font-sans text-base text-ink sm:static sm:text-sm">
-        <span><span className="font-semibold">What is left: </span>{left.done} of {left.of} tabs complete</span>
-        {left.next ? (
-          <button type="button" className={cx(linkLook, 'min-h-11 sm:min-h-0')} onClick={() => onSelect(left.next!.id)}>Go to {left.next.label}{left.next.mark === 'errors' ? ` (${markText(left.next).toLowerCase()})` : ''}</button>
-        ) : <span className="text-muted">Nothing is missing.</span>}
-      </div>
-      <div role="tablist" aria-label={label} data-phone-form="one-row-scrolls" onKeyDown={onKey} className="flex w-full items-end gap-4 overflow-x-auto rounded-lg border border-line bg-panel p-1.5">
+      {left.of > 0 ? (
+        <div data-what-is-left className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-panel px-4 py-2 font-sans text-base text-ink sm:static sm:text-sm">
+          <span><span className="font-semibold">What is left: </span>{left.done} of {left.of} tabs complete</span>
+          {left.next ? (
+            <button type="button" className={cx(linkLook, 'min-h-11 sm:min-h-0')} onClick={() => onSelect(left.next!.id)}>Go to {left.next.label}{left.next.mark === 'errors' ? ` (${markText(left.next).toLowerCase()})` : ''}</button>
+          ) : <span className="text-muted">Nothing is missing.</span>}
+        </div>
+      ) : null}
+      <div role="tablist" aria-label={label} data-phone-form="one-row-scrolls" onKeyDown={onKey} className="flex w-full items-end gap-4 overflow-x-auto rounded-lg border border-line bg-panel p-1.5 lg:flex-wrap lg:overflow-visible">
         {groups.map((g, gi) => (
-          <div key={`${g.name ?? ''}-${gi}`} className="flex shrink-0 flex-col gap-1">
+          <div key={`${g.name ?? ''}-${gi}`} className="flex shrink-0 flex-col gap-1 lg:max-w-full">
             {g.name ? <span className={cx(smallLabel, 'px-2')}>{g.name}</span> : null}
-            <div className="flex gap-1">
+            <div className="flex gap-1 lg:flex-wrap">
               {g.tabs.map((t) => (
                 <button
                   key={t.id}

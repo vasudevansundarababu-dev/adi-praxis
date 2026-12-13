@@ -293,6 +293,19 @@ describe('REQ-C11 5.14 Tabs: each marked complete, has errors or untouched', () 
     expect(select).toHaveBeenCalledWith('b');
     expect(whatIsLeft(TABS.map((t) => ({ ...t, mark: 'complete' as const }))).next).toBeNull();
   });
+  it('REQ-C11 D-61 wraps the tab row and its groups on wide screens', () => {
+    const s = mount(widget('a'));
+    const list = s.one('[role="tablist"]');
+    expect(list.classList.contains('lg:flex-wrap')).toBe(true);
+    expect(list.classList.contains('lg:overflow-visible')).toBe(true);
+    expect(s.one('[data-tab="a"]').parentElement?.classList.contains('lg:flex-wrap')).toBe(true);
+  });
+  it('REQ-C11 D-61 hides progress when every tab is read-only', () => {
+    const tabs = TABS.map((t) => ({ ...t, mark: 'read_only' as const }));
+    const s = mount(<Tabs label="Task" tabs={tabs} current="a" onSelect={nothing} line="Read this tab.">Body</Tabs>);
+    expect(s.all('[data-what-is-left]')).toHaveLength(0);
+    expect(s.all('[role="tab"]')).toHaveLength(3);
+  });
   it('works from the keyboard: arrows, Home and End move between tabs', () => {
     const select = vi.fn();
     const s = mount(widget('a', select));
@@ -309,7 +322,7 @@ describe('REQ-C11 5.14 Tabs: each marked complete, has errors or untouched', () 
     const list = s.one('[role="tablist"]');
     expect(list.getAttribute('data-phone-form')).toBe('one-row-scrolls');
     expect(list.className).toContain('overflow-x-auto');
-    expect(list.className).not.toContain('flex-wrap');
+    expect(list.classList.contains('flex-wrap')).toBe(false);
     expect(s.one('[data-what-is-left]').className).toMatch(/sticky top-0/);
     for (const t of s.all('[role="tab"]')) expect(t.className).toContain('min-h-11');
   });

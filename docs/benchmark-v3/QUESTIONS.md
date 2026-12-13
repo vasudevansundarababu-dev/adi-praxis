@@ -102,3 +102,21 @@ controls and readiness sources.
 **Principles check.** P17 requires the approved shared widgets and guidelines
 §8a governs their frame. P20 is supported by the pinned source. P21 keeps the
 console-wide screen design decision with the owner.
+
+## Q-G3h-JD-SOURCE-AUTHORITY · A-397
+
+**Owner decision.** Which Project Setup material may the configured in-app model receive for a JD that feeds public recruitment? Proposed control: accept only a recruitment-safe excerpt explicitly selected by the owning PM or Admin, omit documents when no such excerpt exists, and require the person to review the proposed wording before Keep. Alternatively, specify the classes of saved documents or sections already approved for model processing and recruitment use.
+
+**Source evidence.** The Project Setup document record holds section text and storage metadata with no recruitment clearance field (`apps/api/src/benchmark-v3/v4-project-setup.ts:17–31`). Its upload and save verify file safety and integrity (`apps/api/src/routes/v4-project-setup.ts:50–85`). The I7 client passes document text to the configured Vertex model (`apps/api/src/benchmark-v3/v4-task-authoring.ts:167–191`). The JD snapshot supplies the recruitment brief's summary (`apps/api/src/routes/opportunities.ts:35–69`; `docs/SPEC.md:160`). Keep controls the JD write, which occurs after the document would have been sent. P1 keeps bank material project-scoped, P21 requires authorization for the data-use control, and P22 authorizes the existing in-app model configuration.
+
+**Verification.** Read the source at `4875516c` using `nl -ba` and `rg -n`. No prompt, database or product run was made.
+
+## Q-G3h-MATCH-CRITERIA-AUTHORITY · A-397
+
+**Owner decision.** May project-defined criteria affect automatic eligibility only when bound to an existing allowed candidate fact, with other project criteria shown as unassessed for human review? If those other criteria must affect eligibility, specify the approved facts and how candidates can confirm them. The brief requires matching and project-defined questions, and leaves accepted applications empty.
+
+**Source evidence.** `docs/SPEC.md:159,194–207` describes the allowed criteria and the effect of required filters. `docs/FLOW2-SME.md:149–157,350–356` limits what can be collected and used for eligibility and requires a requirements version and recheck when eligibility changes. The candidate schema has built-in fields and an Admin taxonomy attribute map (`apps/api/prisma/schema.prisma:741–765`). The current pool matcher checks fixed candidate fields and treats unknowns as unknown (`apps/api/src/forge/pool.ts:11–14,34–47,143–150`). A new project label does not identify an approved fact or establish a candidate's answer. P12 and P13 retain the existing people and assignment flow and human authority.
+
+## Principles check
+
+P1 and P2 keep project criteria and bank documents on the project. P12 and P13 preserve person-attributed actions and existing approval steps. P16 and P17 call for project-neutral rules and standard controls. P20 distinguishes source review from executed verification. P21 leaves the two security controls with the owner. P22 reuses the existing app model configuration. P24 keeps browser verification local.

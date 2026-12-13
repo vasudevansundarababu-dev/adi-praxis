@@ -12,6 +12,7 @@ import { BenchmarkBatchList } from '@/components/forge/benchmark-review';
 import { SmeNeedsTab } from '@/components/forge/sme-needs';
 import { ExportPanel as LegacyExportPanel, type ExportState as LegacyExportState } from '@/components/projects/legacy-export-panel';
 import { BenchmarkSection } from '@/components/projects/benchmark-section';
+import { V4Export, type V4ExportState } from '@/components/projects/v4-export';
 import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, type QualityRun } from '@/components/projects/clause-panels';
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
 import type { ExportState } from '@/components/projects/export-panel';
@@ -90,7 +91,10 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     const exportState = project.template ? null : (await apiGet<ExportState>(`/projects/${id}/export`)).data;
     body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} assignmentReadiness={peopleRes.data?.readiness} />;
   } else if (tab === 'benchmark') {
-    body = <BenchmarkSection projectId={id} studioV3={!!project.template} />;
+    if (project.studioV4) {
+      const v4 = await apiGet<V4ExportState>(`/projects/${id}/v4-export`);
+      body = v4.data ? <V4Export projectId={id} state={v4.data} /> : <Message kind="error" title="The export could not be loaded." />;
+    } else body = <BenchmarkSection projectId={id} studioV3={!!project.template} />;
   } else if (tab === 'legacy-benchmark') {
     const [reviews, legacyExport] = await Promise.all([
       apiGet<{ items: BatchSummaryDto[]; connected: boolean }>(`/projects/${id}/benchmark-reviews`),

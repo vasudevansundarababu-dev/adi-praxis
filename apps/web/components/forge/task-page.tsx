@@ -2,6 +2,7 @@
 
 import { getFieldValue, isArrayType, itemFieldsOf, PROFILE_SECTIONS, scoreKeysFor, type ForgeComment, type ItemField, type ProjectPersonDto, type RubricView, type SectionKey, type TemplateProfile, type ValidationRunDto, publicText, ISSUE_OWNER_LABEL } from '@praxis/shared';
 import { StudioTaskSummary } from './studio-task-summary';
+import { V4DecisionBox, V4TaskReview, type V4ReviewView } from './v4-task-review';
 import { SectionsReadView } from './sections-read-view';
 import { RubricReadOnly } from './rubric-readonly';
 import Link from 'next/link';
@@ -50,6 +51,8 @@ export interface ForgeTaskView {
   outputVersion: number | null;
   versions: { version: number; submittedAt: string; sha256?: string }[];
   studioV3?: boolean;
+  /** I8: a task on a published Studio V4 template, read as submitted. */
+  v4?: V4ReviewView;
   studioReceipt?: { receipt_sha256: string } | null;
   policySnapshot?: { version: number; digest: string } | null;
   coverageTags: { tags: Record<string, string>; edgeCase: string | null } | null;
@@ -899,7 +902,7 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null, 
         <Link href={tabHref(projectId, 'setup')} className="text-action underline">Open Project Setup</Link>
       </Message> : <ChangeAuthor projectId={projectId} view={view} people={people} />}
 
-      {view.studioV3 ? <StudioTaskSummary task={view} /> : view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} ctx={view.template.agentContext} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
+      {view.v4 ? <V4TaskReview projectId={projectId} taskId={view.taskId} view={view.v4} /> : view.studioV3 ? <StudioTaskSummary task={view} /> : view.template.sectionsForm ? <SectionsReadView form={view.template.sectionsForm} output={view.status === 'CREATED' ? null : view.output} ctx={view.template.agentContext} /> : <AuthoredForm profile={view.template.profile} output={view.status === 'CREATED' ? null : view.output} rubric={rubric} />}
 
       {view.status === 'ACCEPTED' && recordId && <ValidateCard projectId={projectId} recordId={recordId} initial={exportState?.runs ?? []} />}
 
@@ -955,7 +958,9 @@ export function ForgeTaskPage({ code, view, people, exportState, rubric = null, 
       )}
 
       {view.procedure && <ProcedureCard procedure={view.procedure} />}
-      {view.canDecide && <DecisionBox projectId={projectId} view={view} />}
+      {view.canDecide && (view.v4
+        ? view.expectedVersion !== null && <V4DecisionBox projectId={projectId} taskId={view.taskId} expectedVersion={view.expectedVersion} expectedRevision={view.expectedRevision} />
+        : <DecisionBox projectId={projectId} view={view} />)}
       {view.canCorrect && <CorrectBox projectId={projectId} view={view} />}
       {view.canSendBack && <SendBackBox projectId={projectId} view={view} />}
       {!view.canDecide && view.waitingFor === 'REVIEWER' && (

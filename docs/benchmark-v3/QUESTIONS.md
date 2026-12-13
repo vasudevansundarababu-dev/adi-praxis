@@ -73,3 +73,28 @@ project changes template version? The SME screen currently resolves the
 project's active template in `apps/api/src/routes/work.ts`. I5 permits the
 move before task history exists and preserves projects with previously assigned
 tasks at their existing version.
+
+## Q-I6-AUTHORING-PAGE-FRAME · A-395
+
+Should I6 use the common widgets inside the existing Authoring console frame,
+with the console-wide frame migration scheduled separately, or should I6 expand
+to migrate the whole signed-in console to the approved `PageFrame`?
+
+I6 calls for the standard page frame. Guidelines §8a and REQ-C02 require the
+same frame across the product. At `d4d92740`,
+`apps/web/app/(console)/layout.tsx:12,24–52` wraps every signed-in page and
+renders the existing brand, menu, inbox and sign-out. The approved
+`packages/screen-parts/src/frame/page-frame.tsx:38–52,66–112` renders those
+areas itself, plus Skills. Putting the full component inside I6 would give
+those pages two headers. Replacing the parent layout changes the screen
+design across the console. Reusing the existing frame for this increment would
+require an explicit scope decision.
+
+Checked with `rg -n 'PageFrame|screen-parts' apps/web/app apps/web/components`,
+`nl -ba 'apps/web/app/(console)/layout.tsx'`, and
+`nl -ba packages/screen-parts/src/frame/page-frame.tsx`. The draft records the
+question under A-395’s screen-design stop. Implementation and testing are pending.
+
+**Principles check.** P17 requires the approved shared widgets and guidelines
+§8a governs their frame. P20 is supported by the pinned source. P21 keeps the
+console-wide screen design decision with the owner.

@@ -271,7 +271,9 @@ export function ProjectWizard(props: {
         router.push(`/projects/${res.data!.id}?tab=setup`);
         return res.data!.id;
       }
-      // Keep the wizard open on the draft's own URL.
+    }
+    // Save as draft keeps the wizard open. Submit navigates after the server accepts it.
+    if (openSetup && window.location.pathname === '/projects/new') {
       window.history.replaceState(null, '', `/projects/${res.data!.id}`);
     }
     setMessage({ kind: 'ok', text: 'Draft saved.' });

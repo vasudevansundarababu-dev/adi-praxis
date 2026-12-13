@@ -85,6 +85,11 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
   const currentTab = definition?.tabs.find((item) => item.id === tab);
   const placement = definition?.fields.find((item) => item.tab === tab && item.field === field.fieldId?.split('.')[0]);
   const words = task.screen.wording?.fields.find((item) => item.field === placement?.field);
+  // The procedure boxes sit outside the screen definition: the help knows them too (REQ-F05).
+  const procedureItem = task.procedure?.items.find((item) => `procedure.${item.id}` === field.fieldId);
+  const helpField = placement ? field : procedureItem ? { fieldId: field.fieldId, fieldLabel: procedureItem.label } : {};
+  // The project's own wording comes first, where the project adjusted it (I5).
+  const fieldHelp = words?.help ?? placement?.help ?? procedureItem?.help;
   const smeName = task.sme?.name ?? task.sme?.email ?? 'the SME';
 
   function edited() { setState('unsaved'); setProblems(null); }
@@ -126,7 +131,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
 
   async function ask(question: string, context: HelpContext) {
     // The help is the in-app Support Bot: it is given the page, the tab and the field, and only answers (REQ-F05, F06).
-    const r = await call<{ answer: string }>('POST', '/me/support/ask', helpRequest(task, question, context, placement?.help));
+    const r = await call<{ answer: string }>('POST', '/me/support/ask', helpRequest(task, question, context, fieldHelp));
     return r.data?.answer ?? r.error ?? 'The help could not answer just now.';
   }
 
@@ -143,6 +148,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
       <>
         <AuthorFromDocument
           taskId={task.id} readOnly={readOnly} initial={task.draftRun ?? null}
+          labels={Object.fromEntries(definition.fields.map((f) => [f.field, task.screen.wording?.fields.find((w) => w.field === f.field)?.label ?? f.label]))}
           onKeep={(kept) => {
             setEntered((all) => ({ ...all, ...kept.fields }));
             setProcedure((all) => ({ ...all, ...kept.procedure }));
@@ -197,9 +203,9 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
         submitOffReason={submitOffReason}
         reference={reference}
       />
-      <FloatingHelp context={{ screen: 'Task', tab: currentTab?.label, ...(placement ? field : {}) }} onAsk={ask}>
+      <FloatingHelp context={{ screen: 'Task', tab: currentTab?.label, ...helpField }} onAsk={ask}>
         <p>{currentTab?.what_to_do}</p>
-        {(words?.help ?? placement?.help) && <p>{words?.help ?? placement?.help}</p>}
+        {fieldHelp && <p>{fieldHelp}</p>}
         {words?.help_steps && <ol>{words.help_steps.map((step, i) => <li key={i}>{step}</li>)}</ol>}
       </FloatingHelp>
     </section>

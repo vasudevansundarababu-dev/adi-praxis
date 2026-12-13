@@ -85,7 +85,7 @@ const MAX = 20 * 1024 * 1024;
  * Exclude, nothing by default). The kept values go into the person's own draft, unsaved: the AI never saves, submits or
  * signs. The person can ignore it and fill the form by hand.
  */
-export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initial: DraftRun | null; onKeep: (kept: { fields: Record<string, unknown>; procedure: Record<string, string> }) => void }) {
+export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initial: DraftRun | null; labels?: Record<string, string>; onKeep: (kept: { fields: Record<string, unknown>; procedure: Record<string, string> }) => void }) {
   const [file, setFile] = useState<ChosenFile | null>(null);
   const [declared, setDeclared] = useState(false);
   const [run, setRun] = useState<DraftRun | null>(p.initial);
@@ -155,7 +155,7 @@ export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initi
             const j = judgements[item.itemId] ?? { choice: '', reason: '' };
             return (
               <JudgementControl
-                key={item.itemId} id={item.itemId} what={item.label} proposed value={<p className="whitespace-pre-wrap">{asText(item.value)}</p>}
+                key={item.itemId} id={item.itemId} what={p.labels?.[item.itemId] ?? item.label} proposed value={<p className="whitespace-pre-wrap">{asText(item.value)}</p>}
                 source={`${item.source.ref}${item.source.quote ? `: “${item.source.quote}”` : ''}`}
                 judgement={j} onJudge={(next) => setJudgements((all) => ({ ...all, [item.itemId]: { ...j, ...next } }))}
                 replacementGiven={Boolean(j.value?.trim())}
@@ -229,7 +229,7 @@ export function CheckAndSubmit(p: {
         <h2 className="font-display text-lg font-semibold">2. Sign off the procedure</h2>
         <p className="font-sans text-base sm:text-sm">You confirm the rule each step relies on at your bank, how each kind of case is recognised, and where a person reviews.</p>
         {p.signOff
-          ? <p><StatusPill look="good">Signed off by {p.signOff.name ?? 'the SME'}{p.signOff.onBehalf ? ', entered on their behalf' : ''}, {new Date(p.signOff.at).toLocaleString()}</StatusPill></p>
+          ? <p data-signed-off><StatusPill look="good">Signed off</StatusPill>{' '}by {p.signOff.name ?? 'the SME'}{p.signOff.onBehalf ? ', entered on their behalf' : ''}, {new Date(p.signOff.at).toLocaleString()}</p>
           : (
             <>
               <YesNo id="sign-off-confirm" label={`${p.offline ? `${p.smeName} confirms` : 'I confirm'} the procedure as saved.`} value={confirm} onChange={setConfirm} offReason={off} />

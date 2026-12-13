@@ -161,6 +161,8 @@ describe('I7 task screen at 360 px (REQ-F12, REQ-F13)', () => {
     expect([...text.matchAll(/(?<![\w:-])(?:w|min-w)-(?:9[6-9]|[1-9]\d{2,}|xl|[2-7]xl|screen)\b/g)].map((m) => m[0])).toEqual([]);
     expect(text).not.toMatch(/\b(?:group-)?hover:|onMouseEnter|onMouseOver/);
     expect(text).not.toMatch(/overflow-x-visible|whitespace-nowrap/);
+    // A status pill never wraps: it holds a word or two, never a sentence (found at 360 px in the browser check).
+    for (const m of text.matchAll(/<StatusPill[^>]*>([^<]*)<\/StatusPill>/g)) expect(m[1]!.length, m[0]).toBeLessThanOrEqual(20);
   });
 
   it('each group renders with Save and Submit fixed at the bottom, help as a sheet, and tables in their phone form', () => {

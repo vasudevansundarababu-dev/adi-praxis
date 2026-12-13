@@ -2,6 +2,11 @@ import { z } from 'zod';
 
 const flag = z.enum(['true', 'false', '1', '0', '']).default('false').transform((v) => v === 'true' || v === '1');
 
+const pilotGrantSettings = {
+  DELEGATED_PILOT_ACTOR_GRANT: z.string().default(''),
+  PILOT_UC1_OWNER_PASSWORD_SCOPE: z.string().default(''),
+};
+
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   /**
@@ -11,8 +16,7 @@ const Env = z.object({
    */
   APP_ENV: z.enum(['local', 'staging', 'production', 'demo']).optional(),
   DELEGATED_PILOT_ACTOR_ENABLED: z.enum(['true', 'false']).default('false'),
-  DELEGATED_PILOT_ACTOR_GRANT: z.string().default(''),
-  PILOT_UC1_OWNER_PASSWORD_SCOPE: z.string().default(''),
+  ...pilotGrantSettings,
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().default(4000),
@@ -308,8 +312,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       redis.hostname !== '127.0.0.1' ||
       redis.port !== '56389' ||
       c.DELEGATED_PILOT_ACTOR_ENABLED === 'true' ||
-      c.DELEGATED_PILOT_ACTOR_GRANT ||
-      c.PILOT_UC1_OWNER_PASSWORD_SCOPE
+      Object.keys(pilotGrantSettings).some((name) =>
+        c[name as keyof typeof pilotGrantSettings] !== ''
+      )
     ) {
       throw new Error('Authoring OIDC requires isolated build settings and all pilot grants disabled');
     }

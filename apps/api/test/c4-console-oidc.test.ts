@@ -115,6 +115,8 @@ describe('C4 Authoring', () => {
       { DATABASE_URL: env.DATABASE_URL.replace('55442', '5442') },
       { REDIS_URL: env.REDIS_URL.replace('56389', '6379') },
       { DELEGATED_PILOT_ACTOR_ENABLED: 'true' },
+      { DELEGATED_PILOT_ACTOR_GRANT: 'fixture' },
+      { PILOT_UC1_OWNER_PASSWORD_SCOPE: 'false' },
       { OIDC_CLIENT_SECRET: '' },
     ]) expect(() => loadConfig({ ...env, ...mismatch })).toThrow(/isolated build settings/);
   });

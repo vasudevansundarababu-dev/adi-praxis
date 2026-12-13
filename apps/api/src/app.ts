@@ -87,6 +87,7 @@ import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coa
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
 import { policyLibraryRoutes } from './routes/policy-library';
 import { v4ProjectSetupRoutes } from './routes/v4-project-setup';
+import { v4ExportRoutes } from './routes/v4-export';
 import { projectSetupRoutes } from './routes/project-setup';
 import { projectValueRoutes } from './routes/project-values';
 import { delegatedPilotDraftRoutes } from './routes/delegated-pilot-drafts';
@@ -462,6 +463,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         await v1.register(benchmarkRoutes, { db: deps.db, pilotGrant, v3ReviewClient: deps.v3RunReviewClient, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
+        await v1.register(v4ExportRoutes, { db: deps.db, storage, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null });
         await v1.register(contentRoutes, { db: deps.db });
         await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio });
         await v1.register(edgeOutcomeRoutes, { db: deps.db, studio, truth: studioTruth });

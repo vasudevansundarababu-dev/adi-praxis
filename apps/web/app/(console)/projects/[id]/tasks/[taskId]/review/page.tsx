@@ -33,18 +33,20 @@ export default async function ForgeTaskReviewPage({ params }: { params: Promise<
   if (v.status === 403) return <NoAccess need="PMs and Admins" />;
   if (!v.data) notFound();
   const studio = v.data.studioV3;
+  // I8: a Studio V4 task reads only what V4 has; the older panels do not apply.
+  const legacyOff = studio || Boolean(v.data.v4);
   const [list, people, exp, rubric, checks, keys, scripts, coverage, studioCoverage] = await Promise.all([
     apiGet<{ items: ForgeTaskRow[] }>(`/projects/${id}/forge-tasks`),
     apiGet<{ items: ProjectPersonDto[]; readiness?: AssignmentReadiness }>(`/projects/${id}/people`),
-    studio ? null : apiGet<ExportState>(`/projects/${id}/export`),
+    legacyOff ? null : apiGet<ExportState>(`/projects/${id}/export`),
     // The rubric's internal details (RUBRIC_RECOMMENDATIONS_ENABLED); a 404 when the flag is off shows nothing extra.
-    studio ? null : apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
-    studio ? null : apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
+    legacyOff ? null : apiGet<RubricView>(`/projects/${id}/forge-tasks/${taskId}/rubric`),
+    legacyOff ? null : apiGet<TaskChecksDto>(`/tasks/${taskId}/benchmark-checks`),
     // D-194: a job task's case keys (grader-only; the summary, and the Admin's upload).
-    studio ? null : apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
+    legacyOff ? null : apiGet<CaseKeysState>(`/projects/${id}/tasks/${taskId}/case-keys`),
     // D-198: the case scripts of a task whose dataset has the time layer (the clock and scripted outcomes; a PM may override one case).
-    studio ? null : apiGet<CaseScriptsState>(`/projects/${id}/tasks/${taskId}/case-scripts`),
-    studio ? null : apiGet<BenchmarkCoverageState>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`),
+    legacyOff ? null : apiGet<CaseScriptsState>(`/projects/${id}/tasks/${taskId}/case-scripts`),
+    legacyOff ? null : apiGet<BenchmarkCoverageState>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`),
     studio ? apiGet<StudioCoverage>(`/projects/${id}/tasks/${taskId}/benchmark-coverage`) : null,
   ]);
   const code = taskCodes(list.data?.items ?? []).get(taskId) ?? 'Task';

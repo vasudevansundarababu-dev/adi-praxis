@@ -1,0 +1,1171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:adi-labs:utility:release-handoff:v1",
+  "title": "Release handoff: a released template, sent from Studio to Authoring",
+  "description": "Written by Studio when the Studio Admin releases a template; read by Authoring, where it arrives as an unpublished draft and waits, with no time limit, for the Authoring Admin to publish. It never changes after it is made. Every object is closed. It never holds: a case, a case list or a dataset fingerprint; a project's values; a plan; an answer; a score or a scoring profile; an SME sign-off or an approval; a state. Waiting or published is not written here: a release is waiting until a publish receipt for it exists. The digest is the lower-case hex SHA-256 of the RFC 8785 canonical JSON of this document without its digest member.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "release",
+    "template",
+    "compiled",
+    "fits",
+    "released",
+    "digest"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "adi.utility.release-handoff.v1"
+    },
+    "release": {
+      "description": "The identity of the release.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tenant",
+        "revision"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+          "description": "Studio's id for this release."
+        },
+        "tenant": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+          "description": "The tenant the release belongs to."
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+          "description": "The exact saved revision of the template that was released."
+        }
+      }
+    },
+    "template": {
+      "$ref": "#/$defs/template_ref"
+    },
+    "compiled": {
+      "description": "The compiled template: the template and its rules. No case and no plan.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template",
+        "rules"
+      ],
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/template"
+        },
+        "rules": {
+          "description": "The rules a plan is checked against, worked out from the template alone.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "steps",
+            "decisions",
+            "reviews",
+            "safety_gates"
+          ],
+          "properties": {
+            "steps": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rule_step"
+              },
+              "minItems": 1
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "minItems": 1,
+              "description": "The decisions the agent may reach."
+            },
+            "reviews": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "before"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "before": {
+                    "$ref": "#/$defs/step_or_decision"
+                  }
+                }
+              },
+              "description": "Where a person must review first: before the named step or decision."
+            },
+            "safety_gates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "forbids",
+                  "when"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "forbids": {
+                    "$ref": "#/$defs/step_or_decision"
+                  },
+                  "when": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "description": "The safety gates: the step or decision a gate forbids, and when, in plain words."
+            }
+          }
+        }
+      }
+    },
+    "fits": {
+      "type": "array",
+      "items": {
+        "description": "One environment version, by its id, key and version. No fingerprint of any kind.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "key",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+            "description": "An identifier as the product that made it wrote it: no spaces, nothing after it."
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "uniqueItems": true,
+      "description": "The environment versions the template was found to fit when it was released. The list may be empty: a template is released on its own."
+    },
+    "released": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "at"
+      ],
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/actor"
+        },
+        "at": {
+          "$ref": "#/$defs/when"
+        },
+        "skill": {
+          "$ref": "#/$defs/skill"
+        }
+      },
+      "description": "Who released it and when, and the skill run if a skill acted for them."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "description": "The fingerprint of this handoff (see the description above)."
+    }
+  },
+  "$defs": {
+    "when": {
+      "description": "A date and time, always with its zone.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})(?![\\s\\S])"
+    },
+    "actor": {
+      "description": "The signed-in person: their id and their name at the time. Never a service or automation account.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+          "description": "An identifier as the product that made it wrote it: no spaces, nothing after it."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "skill": {
+      "description": "Present only when a skill acted on the person's behalf, under that person's sign-in: the verified skill run and the skill's name.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "name"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])",
+          "description": "An identifier as the product that made it wrote it: no spaces, nothing after it."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "template_ref": {
+      "description": "A template version, by key and version only. No fingerprint of any kind.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "version"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "rule_step": {
+      "description": "What a plan is checked against for one step. It has no wording and no field the step reads.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "needs_first",
+        "mandatory",
+        "finishing",
+        "result_kind",
+        "parts"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The one name that ties the rubric row, the step result and scoring."
+        },
+        "needs_first": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The names of the steps that must come first."
+        },
+        "applies_to": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The kinds of case it applies to, by name. If it names none, it applies to all."
+        },
+        "mandatory": {
+          "type": "boolean"
+        },
+        "finishing": {
+          "type": "boolean",
+          "description": "Whether it is a finishing step."
+        },
+        "result_kind": {
+          "enum": [
+            "data_read",
+            "rule_outcome",
+            "decision",
+            "number",
+            "date_time",
+            "pattern",
+            "write_up",
+            "human_review",
+            "action_taken"
+          ],
+          "description": "The kind of result it produces."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "evidence",
+              "rule",
+              "performed",
+              "order",
+              "authority"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Which of the five parts apply."
+        },
+        "rule_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Neutral rule references. The project supplies a rule for each; never a clause number."
+        }
+      }
+    },
+    "template": {
+      "description": "The template, exactly as template.v4 has it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "template",
+        "canonical_model",
+        "steps",
+        "case_kinds",
+        "capture",
+        "decisions",
+        "reviews",
+        "safety_gates",
+        "setup_needs"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "adi.utility.template.v4"
+        },
+        "template": {
+          "description": "Its name, family, title and version.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "family",
+            "title",
+            "version"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "family": {
+              "type": "string",
+              "minLength": 1
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "canonical_model": {
+          "description": "The version of the canonical model it uses.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pack",
+            "version"
+          ],
+          "properties": {
+            "pack": {
+              "type": "string",
+              "minLength": 1
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          },
+          "minItems": 1,
+          "description": "The procedure. One row per step."
+        },
+        "case_kinds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "required_parties",
+              "required_documents"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "required_parties": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required_documents": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "minItems": 1,
+          "description": "Kinds of case, each with the parties and documents it requires."
+        },
+        "capture": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          },
+          "description": "What to capture from the SME: each field, its kind, whether required, its choices."
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 1,
+          "description": "The decisions the agent may reach."
+        },
+        "reviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "before"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "before": {
+                "$ref": "#/$defs/step_or_decision"
+              }
+            }
+          },
+          "description": "Where a person must review first: before the named step or decision."
+        },
+        "safety_gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "forbids",
+              "when"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "forbids": {
+                "$ref": "#/$defs/step_or_decision"
+              },
+              "when": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "description": "The safety gates: the step or decision a gate forbids, and when, in plain words."
+        },
+        "setup_needs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/setup_need"
+          },
+          "description": "What a project must supply, as kinds only. Each traces to a step, decision, review or required document."
+        }
+      }
+    },
+    "step_or_decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "step",
+            "decision"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "establishes",
+        "needs_first",
+        "mandatory",
+        "finishing",
+        "result_kind",
+        "parts",
+        "reads"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The one name that ties the rubric row, the step result and scoring."
+        },
+        "establishes": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the step must establish, in plain words."
+        },
+        "needs_first": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The names of the steps that must come first."
+        },
+        "mandatory": {
+          "type": "boolean"
+        },
+        "finishing": {
+          "type": "boolean",
+          "description": "Whether it is a finishing step."
+        },
+        "result_kind": {
+          "enum": [
+            "data_read",
+            "rule_outcome",
+            "decision",
+            "number",
+            "date_time",
+            "pattern",
+            "write_up",
+            "human_review",
+            "action_taken"
+          ],
+          "description": "The kind of result it produces."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "evidence",
+              "rule",
+              "performed",
+              "order",
+              "authority"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Which of the five parts apply."
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The fields of the canonical model it reads."
+        },
+        "applies_to": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "The kinds of case it applies to, by name. If it names none, it applies to all."
+        },
+        "rule_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Neutral rule references. The project supplies a rule for each; never a clause number."
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "required"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"
+        },
+        "kind": {
+          "enum": [
+            "short_text",
+            "long_text",
+            "number",
+            "date",
+            "time",
+            "date_time",
+            "one_of",
+            "several_of",
+            "yes_no",
+            "list",
+            "record",
+            "document",
+            "reference"
+          ],
+          "description": "One of the kinds a standard control covers."
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "uniqueItems": true
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/field"
+          },
+          "minItems": 1
+        },
+        "refers_to": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "step",
+                "case_kind",
+                "decision",
+                "review",
+                "setup_need"
+              ]
+            },
+            "need": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])",
+              "description": "The setup need's id, when kind is setup_need."
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "one_of",
+                  "several_of"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "choices"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "choices"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "list",
+                  "record"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "parts"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "parts"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "reference"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "refers_to"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "refers_to"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "setup_need": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "traces_to"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"
+        },
+        "kind": {
+          "enum": [
+            "document",
+            "rule",
+            "queue",
+            "role",
+            "accepted_document",
+            "value"
+          ]
+        },
+        "traces_to": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "name"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "step",
+                  "decision",
+                  "review",
+                  "required_document"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 1,
+          "description": "What makes this need necessary. A need that traces to nothing is refused."
+        },
+        "document_kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The kind of document, for example a procedure or a policy."
+        },
+        "covers_steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "rule_ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rule reference the steps use."
+        },
+        "required_document": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The required document this says what is accepted for."
+        },
+        "value_kind": {
+          "enum": [
+            "short_text",
+            "long_text",
+            "number",
+            "date",
+            "time",
+            "date_time",
+            "one_of",
+            "yes_no"
+          ]
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 2,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "document"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "document_kind",
+              "covers_steps"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "required_document"
+                  ]
+                },
+                {
+                  "required": [
+                    "rule_ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_kind"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "rule"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "rule_ref"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "covers_steps"
+                  ]
+                },
+                {
+                  "required": [
+                    "document_kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "required_document"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_kind"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "queue"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "covers_steps"
+                  ]
+                },
+                {
+                  "required": [
+                    "document_kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "required_document"
+                  ]
+                },
+                {
+                  "required": [
+                    "rule_ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_kind"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "role"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "covers_steps"
+                  ]
+                },
+                {
+                  "required": [
+                    "document_kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "required_document"
+                  ]
+                },
+                {
+                  "required": [
+                    "rule_ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_kind"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "accepted_document"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "required_document"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "covers_steps"
+                  ]
+                },
+                {
+                  "required": [
+                    "document_kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "rule_ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "value_kind"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "value"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "value_kind"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "covers_steps"
+                  ]
+                },
+                {
+                  "required": [
+                    "document_kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "required_document"
+                  ]
+                },
+                {
+                  "required": [
+                    "rule_ref"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "choices"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

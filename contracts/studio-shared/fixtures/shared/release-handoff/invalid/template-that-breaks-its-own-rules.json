@@ -1,0 +1,488 @@
+{
+  "schema_version": "adi.utility.release-handoff.v1",
+  "release": {
+    "id": "7d4b1f0e-2c5a-4e7b-9a31-0f6c8d2e4b10",
+    "tenant": "sample-tenant",
+    "revision": "c1a5e8f2-6b3d-4a9c-8e7f-2d0b4c6a8e03"
+  },
+  "template": {
+    "key": "sample-procedure",
+    "version": 1
+  },
+  "compiled": {
+    "template": {
+      "schema_version": "adi.utility.template.v4",
+      "template": {
+        "key": "sample-procedure",
+        "family": "sample-family",
+        "title": "Handle a service request",
+        "version": 1
+      },
+      "canonical_model": {
+        "pack": "sample-model",
+        "version": 1
+      },
+      "steps": [
+        {
+          "name": "Confirm the requester",
+          "establishes": "Whether the requester is the party the record names",
+          "needs_first": [],
+          "mandatory": true,
+          "finishing": false,
+          "result_kind": "data_read",
+          "parts": [
+            "evidence",
+            "performed"
+          ],
+          "reads": [
+            "party.name",
+            "party.status"
+          ]
+        },
+        {
+          "name": "Check the limit",
+          "establishes": "Whether the requested amount is within the limit that applies",
+          "needs_first": [
+            "Confirm the requester"
+          ],
+          "mandatory": true,
+          "finishing": false,
+          "result_kind": "rule_outcome",
+          "parts": [
+            "evidence",
+            "rule",
+            "performed",
+            "order"
+          ],
+          "reads": [
+            "request.amount"
+          ],
+          "rule_refs": [
+            "limit-rule"
+          ]
+        },
+        {
+          "name": "Refer for a second review",
+          "establishes": "That a second person has reviewed a request above the limit",
+          "needs_first": [
+            "Check the limit"
+          ],
+          "mandatory": false,
+          "finishing": false,
+          "result_kind": "human_review",
+          "parts": [
+            "performed",
+            "order",
+            "authority"
+          ],
+          "reads": [
+            "request.review_status"
+          ],
+          "applies_to": [
+            "request on behalf of another"
+          ]
+        },
+        {
+          "name": "Decide",
+          "establishes": "The decision on the request",
+          "needs_first": [
+            "Check the limit"
+          ],
+          "mandatory": true,
+          "finishing": true,
+          "result_kind": "decision",
+          "parts": [
+            "evidence",
+            "rule",
+            "performed",
+            "order",
+            "authority"
+          ],
+          "reads": [
+            "request.amount",
+            "request.review_status"
+          ],
+          "rule_refs": [
+            "decision-rule"
+          ]
+        },
+        {
+          "name": "Close or hand off the request",
+          "establishes": "That the request was closed, or handed to the queue the decision names",
+          "needs_first": [
+            "Decide"
+          ],
+          "mandatory": true,
+          "finishing": true,
+          "result_kind": "action_taken",
+          "parts": [
+            "performed",
+            "order",
+            "authority"
+          ],
+          "reads": [
+            "request.status"
+          ]
+        }
+      ],
+      "case_kinds": [
+        {
+          "name": "standard request",
+          "required_parties": [
+            "requester"
+          ],
+          "required_documents": [
+            "request form"
+          ]
+        },
+        {
+          "name": "request on behalf of another",
+          "required_parties": [
+            "requester",
+            "represented party"
+          ],
+          "required_documents": [
+            "request form",
+            "letter of authority"
+          ]
+        }
+      ],
+      "capture": [
+        {
+          "id": "limit_rule_used",
+          "kind": "reference",
+          "required": true,
+          "refers_to": {
+            "kind": "setup_need",
+            "need": "limit_rule"
+          }
+        },
+        {
+          "id": "how_kinds_are_recognised",
+          "kind": "list",
+          "required": true,
+          "parts": [
+            {
+              "id": "case_kind",
+              "kind": "reference",
+              "required": true,
+              "refers_to": {
+                "kind": "case_kind"
+              }
+            },
+            {
+              "id": "recognised_by",
+              "kind": "long_text",
+              "required": true
+            }
+          ]
+        },
+        {
+          "id": "review_needed_when",
+          "kind": "one_of",
+          "required": true,
+          "choices": [
+            "always",
+            "above the limit",
+            "never"
+          ]
+        },
+        {
+          "id": "notes",
+          "kind": "long_text",
+          "required": false
+        },
+        {
+          "id": "review_due_on",
+          "kind": "date",
+          "required": false
+        },
+        {
+          "id": "daily_cut_off",
+          "kind": "time",
+          "required": false
+        },
+        {
+          "id": "request_received_at",
+          "kind": "date_time",
+          "required": false
+        }
+      ],
+      "decisions": [
+        {
+          "name": "approve"
+        },
+        {
+          "name": "decline"
+        },
+        {
+          "name": "hand off"
+        }
+      ],
+      "reviews": [
+        {
+          "name": "second review",
+          "before": {
+            "kind": "decision",
+            "name": "refund"
+          }
+        }
+      ],
+      "safety_gates": [
+        {
+          "name": "no approval without review",
+          "forbids": {
+            "kind": "decision",
+            "name": "approve"
+          },
+          "when": "the second review has not been recorded"
+        }
+      ],
+      "setup_needs": [
+        {
+          "id": "procedure_document",
+          "kind": "document",
+          "document_kind": "standard operating procedure",
+          "covers_steps": [
+            "Confirm the requester",
+            "Check the limit",
+            "Decide"
+          ],
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Confirm the requester"
+            },
+            {
+              "kind": "step",
+              "name": "Check the limit"
+            },
+            {
+              "kind": "step",
+              "name": "Decide"
+            }
+          ]
+        },
+        {
+          "id": "limit_rule",
+          "kind": "rule",
+          "rule_ref": "limit-rule",
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Check the limit"
+            }
+          ]
+        },
+        {
+          "id": "decision_rule",
+          "kind": "rule",
+          "rule_ref": "decision-rule",
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Decide"
+            }
+          ]
+        },
+        {
+          "id": "handoff_queue",
+          "kind": "queue",
+          "traces_to": [
+            {
+              "kind": "decision",
+              "name": "hand off"
+            }
+          ]
+        },
+        {
+          "id": "reviewer_role",
+          "kind": "role",
+          "traces_to": [
+            {
+              "kind": "review",
+              "name": "second review"
+            }
+          ]
+        },
+        {
+          "id": "accepted_letter",
+          "kind": "accepted_document",
+          "required_document": "letter of authority",
+          "traces_to": [
+            {
+              "kind": "required_document",
+              "name": "letter of authority"
+            }
+          ]
+        },
+        {
+          "id": "working_time_zone",
+          "kind": "value",
+          "value_kind": "short_text",
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Refer for a second review"
+            }
+          ]
+        },
+        {
+          "id": "limit_amount",
+          "kind": "value",
+          "value_kind": "number",
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Check the limit"
+            }
+          ]
+        },
+        {
+          "id": "cut_off_time",
+          "kind": "value",
+          "value_kind": "time",
+          "traces_to": [
+            {
+              "kind": "step",
+              "name": "Close or hand off the request"
+            }
+          ]
+        }
+      ]
+    },
+    "rules": {
+      "steps": [
+        {
+          "name": "Confirm the requester",
+          "needs_first": [],
+          "mandatory": true,
+          "finishing": false,
+          "result_kind": "data_read",
+          "parts": [
+            "evidence",
+            "performed"
+          ]
+        },
+        {
+          "name": "Check the limit",
+          "needs_first": [
+            "Confirm the requester"
+          ],
+          "mandatory": true,
+          "finishing": false,
+          "result_kind": "rule_outcome",
+          "parts": [
+            "evidence",
+            "rule",
+            "performed",
+            "order"
+          ],
+          "rule_refs": [
+            "limit-rule"
+          ]
+        },
+        {
+          "name": "Refer for a second review",
+          "needs_first": [
+            "Check the limit"
+          ],
+          "applies_to": [
+            "request on behalf of another"
+          ],
+          "mandatory": false,
+          "finishing": false,
+          "result_kind": "human_review",
+          "parts": [
+            "performed",
+            "order",
+            "authority"
+          ]
+        },
+        {
+          "name": "Decide",
+          "needs_first": [
+            "Check the limit"
+          ],
+          "mandatory": true,
+          "finishing": true,
+          "result_kind": "decision",
+          "parts": [
+            "evidence",
+            "rule",
+            "performed",
+            "order",
+            "authority"
+          ],
+          "rule_refs": [
+            "decision-rule"
+          ]
+        },
+        {
+          "name": "Close or hand off the request",
+          "needs_first": [
+            "Decide"
+          ],
+          "mandatory": true,
+          "finishing": true,
+          "result_kind": "action_taken",
+          "parts": [
+            "performed",
+            "order",
+            "authority"
+          ]
+        }
+      ],
+      "decisions": [
+        {
+          "name": "approve"
+        },
+        {
+          "name": "decline"
+        },
+        {
+          "name": "hand off"
+        }
+      ],
+      "reviews": [
+        {
+          "name": "second review",
+          "before": {
+            "kind": "decision",
+            "name": "refund"
+          }
+        }
+      ],
+      "safety_gates": [
+        {
+          "name": "no approval without review",
+          "forbids": {
+            "kind": "decision",
+            "name": "approve"
+          },
+          "when": "the second review has not been recorded"
+        }
+      ]
+    }
+  },
+  "fits": [
+    {
+      "id": "5e8c2a17-9d4b-4f6e-a1c3-7b0d2f4e6a04",
+      "key": "sample-environment",
+      "version": 2
+    },
+    {
+      "id": "a2c4e6f8-1b3d-4a5c-9e7f-0d2b4c6e8a05",
+      "key": "sample-environment",
+      "version": 3
+    }
+  ],
+  "released": {
+    "by": {
+      "id": "3f2a9c44-1b7d-4c0e-8f5a-6d2e1b9c7a01",
+      "name": "Person A"
+    },
+    "at": "2026-01-05T09:00:00+00:00"
+  },
+  "digest": "0f11ded8c48586ea87bf2be5d63c21d5c94f1bcc7221d5f8fec3e81ee71fd778"
+}

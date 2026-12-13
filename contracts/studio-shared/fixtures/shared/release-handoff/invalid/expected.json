@@ -1,0 +1,166 @@
+{
+  "note": "Each file must be refused. Schema: schemas/shared/release-handoff.v1.schema.json. refused_by says whether the schema refuses it (pointer and keyword of the one error) or a rule in contracts/shared_rules.py does (the rule's name and pointer); the rule samples pass the schema.",
+  "schema": "release-handoff.v1",
+  "cases": {
+    "carries-a-case-list.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A release carries no case and no case list.",
+      "mentions": "cases"
+    },
+    "carries-a-dataset-fingerprint.json": {
+      "refused_by": "schema",
+      "pointer": "/fits/0",
+      "keyword": "additionalProperties",
+      "reason": "A release carries no data fingerprint; a fit is an environment version only.",
+      "mentions": "dataset_sha256"
+    },
+    "carries-project-values.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A project's values belong to the project, not to a release.",
+      "mentions": "project_values"
+    },
+    "carries-a-plan.json": {
+      "refused_by": "schema",
+      "pointer": "/compiled",
+      "keyword": "additionalProperties",
+      "reason": "Studio makes no plan; a release carries none.",
+      "mentions": "plans"
+    },
+    "carries-an-expected-answer.json": {
+      "refused_by": "schema",
+      "pointer": "/compiled/rules/steps/1",
+      "keyword": "additionalProperties",
+      "reason": "A release carries no answer.",
+      "mentions": "expected"
+    },
+    "carries-a-scoring-profile.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "Scoring belongs to the suite.",
+      "mentions": "scoring_profile"
+    },
+    "carries-a-score.json": {
+      "refused_by": "schema",
+      "pointer": "/compiled/rules/steps/0",
+      "keyword": "additionalProperties",
+      "reason": "A release carries no points, weights or scores.",
+      "mentions": "weight"
+    },
+    "carries-an-sme-sign-off.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A template is released on its own: no SME sign-off.",
+      "mentions": "sme_sign_off"
+    },
+    "carries-an-approval.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A template is released on its own: no approval step.",
+      "mentions": "approved"
+    },
+    "carries-a-state.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "The handoff never changes, so it holds no state; a receipt says it was published.",
+      "mentions": "state"
+    },
+    "carries-a-warning-about-the-fit-list.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "An empty fit list is allowed and carries no warning.",
+      "mentions": "warning"
+    },
+    "released-by-a-service-account.json": {
+      "refused_by": "schema",
+      "pointer": "/released",
+      "keyword": "additionalProperties",
+      "reason": "A release is a person's step; no service account does it.",
+      "mentions": "service_account"
+    },
+    "no-person.json": {
+      "refused_by": "schema",
+      "pointer": "/released",
+      "keyword": "required",
+      "reason": "A release records the person who released it.",
+      "mentions": "by"
+    },
+    "no-digest.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "required",
+      "reason": "A handoff carries its digest.",
+      "mentions": "digest"
+    },
+    "no-fit-list.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "required",
+      "reason": "The fit list is always present; it may be empty.",
+      "mentions": "fits"
+    },
+    "skill-with-no-run.json": {
+      "refused_by": "schema",
+      "pointer": "/released/skill",
+      "keyword": "required",
+      "reason": "A skill is named with its verified run.",
+      "mentions": "run_id"
+    },
+    "released-at-with-no-zone.json": {
+      "refused_by": "schema",
+      "pointer": "/released/at",
+      "keyword": "pattern",
+      "reason": "A time always carries its zone."
+    },
+    "same-fit-listed-twice.json": {
+      "refused_by": "schema",
+      "pointer": "/fits",
+      "keyword": "uniqueItems",
+      "reason": "The fit list names each environment version once."
+    },
+    "same-environment-version-under-two-ids.json": {
+      "refused_by": "rule",
+      "rule": "handoff.fit_is_listed_once",
+      "pointer": "/fits/1",
+      "reason": "An environment version, by key and version or by id, is listed once."
+    },
+    "digest-of-another-payload.json": {
+      "refused_by": "rule",
+      "rule": "handoff.digest_is_of_this_payload",
+      "pointer": "/digest",
+      "reason": "The digest is of this exact payload; a changed payload is refused."
+    },
+    "names-another-template-version.json": {
+      "refused_by": "rule",
+      "rule": "handoff.names_the_compiled_template",
+      "pointer": "/template",
+      "reason": "The release names the template version it carries."
+    },
+    "rules-not-compiled-from-the-template.json": {
+      "refused_by": "rule",
+      "rule": "handoff.rules_are_compiled_from_the_template",
+      "pointer": "/compiled/rules",
+      "reason": "The rules are exactly what the template gives; nothing is added or changed."
+    },
+    "template-that-breaks-its-own-rules.json": {
+      "refused_by": "rule",
+      "rule": "template.review_or_gate_target_exists",
+      "pointer": "/compiled/template/reviews/0/before",
+      "reason": "The template inside a release keeps every rule of a template."
+    },
+    "released-at-a-time-that-does-not-exist.json": {
+      "refused_by": "rule",
+      "rule": "handoff.released_at_is_a_real_time",
+      "pointer": "/released/at",
+      "reason": "The release time is a real date and time."
+    }
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "note": "Each file must be refused. Schema: schemas/shared/publish-receipt.v1.schema.json. refused_by says whether the schema refuses it (pointer and keyword of the one error) or a rule in contracts/shared_rules.py does (the rule's name and pointer); the rule samples pass the schema.",
+  "schema": "publish-receipt.v1",
+  "cases": {
+    "no-digest.json": {
+      "refused_by": "schema",
+      "pointer": "/release",
+      "keyword": "required",
+      "reason": "A receipt is tied to the release by its id and its digest.",
+      "mentions": "digest"
+    },
+    "no-authoring-version.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "required",
+      "reason": "A receipt names the Authoring template version that was published.",
+      "mentions": "authoring"
+    },
+    "no-person.json": {
+      "refused_by": "schema",
+      "pointer": "/published",
+      "keyword": "required",
+      "reason": "A publish records the person who published.",
+      "mentions": "by"
+    },
+    "published-by-a-service-account.json": {
+      "refused_by": "schema",
+      "pointer": "/published/by",
+      "keyword": "type",
+      "reason": "Publish is a person's step; no service account does it."
+    },
+    "published-on-arrival.json": {
+      "refused_by": "schema",
+      "pointer": "/published",
+      "keyword": "additionalProperties",
+      "reason": "Arrival never publishes.",
+      "mentions": "on_arrival"
+    },
+    "skill-with-no-run.json": {
+      "refused_by": "schema",
+      "pointer": "/published/skill",
+      "keyword": "required",
+      "reason": "A skill is named with its verified run.",
+      "mentions": "run_id"
+    },
+    "published-at-with-no-zone.json": {
+      "refused_by": "schema",
+      "pointer": "/published/at",
+      "keyword": "pattern",
+      "reason": "A time always carries its zone."
+    },
+    "carries-a-case-list.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A receipt carries no case.",
+      "mentions": "cases"
+    },
+    "carries-a-second-publication.json": {
+      "refused_by": "schema",
+      "pointer": "",
+      "keyword": "additionalProperties",
+      "reason": "A release is published once; a receipt holds one publication.",
+      "mentions": "republished"
+    },
+    "digest-with-a-line-break-after-it.json": {
+      "refused_by": "schema",
+      "pointer": "/release/digest",
+      "keyword": "pattern",
+      "reason": "The whole digest must match; nothing may follow it."
+    },
+    "for-another-release.json": {
+      "refused_by": "rule",
+      "rule": "receipt.is_for_this_release",
+      "pointer": "/release",
+      "reason": "A receipt is for the release whose id and digest it carries."
+    },
+    "digest-of-another-handoff.json": {
+      "refused_by": "rule",
+      "rule": "receipt.is_for_this_release",
+      "pointer": "/release",
+      "reason": "A receipt whose digest is not the handoff's cannot mark the release published."
+    },
+    "published-at-a-time-that-does-not-exist.json": {
+      "refused_by": "rule",
+      "rule": "receipt.published_at_is_a_real_time",
+      "pointer": "/published/at",
+      "reason": "The publish time is a real date and time."
+    }
+  }
+}

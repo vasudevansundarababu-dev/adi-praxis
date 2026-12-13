@@ -1,0 +1,20 @@
+{
+  "schema_version": "adi.utility.publish-receipt.v1",
+  "release": {
+    "id": "7d4b1f0e-2c5a-4e7b-9a31-0f6c8d2e4b10",
+    "digest": "828e607708692a32c3c3a6bd8d017b89a889807fedcd0869c6e6a392dd160c6c"
+  },
+  "authoring": {
+    "template_version_id": "tv_01sampleversion"
+  },
+  "published": {
+    "by": {
+      "id": "9b1e6d20-7a3c-4f8b-b2d4-5c0a8e7f1d02",
+      "name": "Person B"
+    },
+    "at": "2026-01-07T14:15:00+00:00"
+  },
+  "cases": [
+    "case-001"
+  ]
+}

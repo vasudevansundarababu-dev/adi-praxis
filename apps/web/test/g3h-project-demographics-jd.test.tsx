@@ -8,12 +8,28 @@ import { UnassessedCriteria } from '@/components/forge/assign-screen';
 import { JdRequirements } from '@/components/projects/generated-jd';
 import { JdProposal, JdTextFields } from '@/components/projects/jd-proposal';
 import { ProjectDemographicsEditor, ProjectDemographicsFields } from '@/components/projects/project-demographics';
+import { projectDetailRows } from '@/components/projects/summary';
 
 const criterion: ProjectDemographic = {
   id: '9b1944ca-dff8-4f9f-b0d3-918bb8434655', label: 'Sample review', requirement: 'Review a sample worksheet', required: true, kind: 'yes_no',
 };
 
 describe('G3h project creation and matching', () => {
+  it('shows project-defined demographics on the project details, as frozen at submit', () => {
+    const p = { demographicFilters: [], demographicsSnapshot: { attributes: [], projectCriteria: [criterion] }, projectDemographics: [] } as never;
+    const rows = projectDetailRows({ ...(p as object), domainName: 'D', workflowName: 'W', templateVersion: 1, taskMode: 'AUTHORING' } as never, [], []);
+    expect(rows.find(([k]) => k === 'Demographics')?.[1]).toBe('Sample review (required)');
+  });
+
+  it('binds Priority and Value kind to the saved row', async () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () => root.render(<ProjectDemographicsFields criteria={[criterion]} onChange={() => {}} />));
+    expect((host.querySelector(`[id="${criterion.id}-priority"]`) as HTMLSelectElement).value).toBe('required');
+    expect((host.querySelector(`[id="${criterion.id}-kind"]`) as HTMLSelectElement).value).toBe('yes_no');
+    await act(async () => root.unmount());
+  });
+
   it('REQ-I4 shows project-level inputs and saves only when there are edits', () => {
     const fields = renderToStaticMarkup(<ProjectDemographicsFields criteria={[criterion]} onChange={() => {}} />);
     expect(fields).toContain('Add project demographic');

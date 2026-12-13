@@ -38,6 +38,9 @@ function sniff(buf: Buffer): keyof typeof FILE_TYPES | null {
  */
 async function ensureTaskRows(tx: Tx, projectId: string, clientId: string, audit: (i: AuditInput) => Promise<void>) {
   if (!(await forgeSettings(tx, clientId)).newFlow) return 0;
+  // A draft has no task rows yet: Submit makes them from the saved target.
+  const { status } = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { status: true } });
+  if (status === 'DRAFT') return 0;
   const made = await ensureSlotTasks(tx, projectId);
   if (made) await audit({ entityType: 'Project', entityId: projectId, action: 'project.task_rows_created', after: { tasks: made } });
   await raisePlacesToTaskCount(tx, projectId, audit);

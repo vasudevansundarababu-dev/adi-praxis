@@ -34,7 +34,8 @@ export const forgeReviewRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, 
     const p = await sourcingProject(db, actor, req.params.id);
     await requireNewFlow(db, p.clientId);
     // One row per task the project defines: rows are made on first need (audited when any are made).
-    if (!isArchived(p)) await db.$transaction(async (tx) => {
+    // A draft has no task rows yet: Submit makes them from the saved target, so opening the tab must not fix the count early.
+    if (!isArchived(p) && p.status !== 'DRAFT') await db.$transaction(async (tx) => {
       if (!(await forgeSettings(tx, p.clientId)).newFlow) return;
       const made = await ensureSlotTasks(tx, p.id);
       const audit = (i: AuditInput) => writeAudit(tx, { clientId: actor.clientId, actorType: 'USER', actorId: actor.userId, requestId: String(req.id) }, i);

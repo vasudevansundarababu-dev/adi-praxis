@@ -101,7 +101,9 @@ export function ProjectSummary({
 
 /** The project's Overview rows (frozen snapshots), shared with the MVP1 Dashboard tab. */
 export function projectDetailRows(p: ProjectDto, attributes: DemographicAttributeDto[], jobDescriptions: JobDescriptionDto[]): [string, React.ReactNode][] {
-  const snapshot = (p.demographicsSnapshot ?? { attributes: [] }) as { attributes: { key: string; label: string }[] };
+  const snapshot = (p.demographicsSnapshot ?? { attributes: [] }) as { attributes: { key: string; label: string }[]; projectCriteria?: { label: string; required: boolean }[] };
+  // Project-defined criteria as frozen at submit; before submit, the draft's own rows.
+  const criteria = snapshot.projectCriteria ?? p.projectDemographics ?? [];
   const label = (key: string) => snapshot.attributes.find((a) => a.key === key)?.label ?? attributes.find((a) => a.key === key)?.label ?? key;
   // Show the JD as frozen at submit, not its current (possibly edited) version.
   const jd = (p.jdSnapshot as JobDescriptionDto | null) ?? jobDescriptions.find((j) => j.id === p.jobDescriptionId);
@@ -114,7 +116,7 @@ export function projectDetailRows(p: ProjectDto, attributes: DemographicAttribut
     ['Mode', p.taskMode === 'AUTHORING' ? `Authoring: ${p.distinctTarget} distinct tasks, max ${p.maxPerExpert} per expert` : `Annotation: ${p.taskCount} tasks`],
     ['TPT', p.tptMinutes ? `${p.tptMinutes} minutes (${p.hoursPerWorkerDay} h per worker per day)` : '—'],
     ['Required workers', p.requiredWorkers ?? '—'],
-    ['Demographics', p.demographicFilters.map((f) => `${label(f.attributeKey)} (${f.required ? 'required' : 'preferred'})`).join(', ') || '—'],
+    ['Demographics', [...p.demographicFilters.map((f) => `${label(f.attributeKey)} (${f.required ? 'required' : 'preferred'})`), ...criteria.map((f) => `${f.label} (${f.required ? 'required' : 'preferred'})`)].join(', ') || '—'],
     ['Job description', jd ? jdLine(jd) : '—'],
     ...(reviewerJd ? ([['Reviewer job description', jdLine(reviewerJd)]] as [string, React.ReactNode][]) : []),
     ['Submitted', p.submittedAt ? new Date(p.submittedAt).toLocaleString() : '—'],

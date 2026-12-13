@@ -128,6 +128,11 @@ describe('G3h', () => {
       demographicProfile: criteria.map((row) => ({ label: row.label, text: row.requirement, required: row.required, manualReview: true })) });
     const kept = await db.auditEvent.findFirstOrThrow({ where: { entityId: project.jobDescriptionId, action: 'job_description.project_text_kept' } });
     expect(kept).toMatchObject({ actorId: pm.userId, after: { proposalId: projectJd.proposalId, edited: true, model: 'mock-g3h' } });
+    // Opening the Tasks tab on a draft makes no task rows: Submit makes them from the saved target (here 1).
+    await db.client.update({ where: { id: clientId }, data: { settings: { forge: { newFlow: true } } } });
+    const tab = await send('GET', `${prefix}/${project.id}/forge-tasks`);
+    expect(tab.statusCode, tab.body).toBe(200);
+    expect(await db.coverageSlot.count({ where: { projectId: project.id } })).toBe(0);
     // The template lists no skills: the screen saves the JD with an empty list, and pay must still save.
     const pay = await send('PATCH', `/api/v1/job-descriptions/${project.jobDescriptionId}`, pm, {
       title: projectJd.title, responsibilities: projectJd.responsibilities, skills: [], wagePerTask: 40, wageCurrency: 'USD', locationType: 'REMOTE', location: null,
@@ -137,6 +142,9 @@ describe('G3h', () => {
     const submitted = await send('POST', `${prefix}/${project.id}/submit`);
     expect(submitted.statusCode, submitted.body).toBe(200);
     expect(submitted.json()).toMatchObject({ demographicsSnapshot: { projectCriteria: criteria, revision: 1 }, jdSnapshot: { responsibilities: projectJd.responsibilities } });
+    expect(await db.coverageSlot.count({ where: { projectId: project.id } })).toBe(basics.distinctTarget);
+    expect(await db.taskInstance.count({ where: { projectId: project.id } })).toBe(basics.distinctTarget);
+    expect((await db.project.findUniqueOrThrow({ where: { id: project.id } })).requiredWorkers).toBe(1);
     expect(await projectCriteria(db, { id: project.id, demographicsSnapshot: submitted.json().demographicsSnapshot })).toMatchObject({
       countries: null, minYears: null, notAssessed: criteria.map(({ id, label, requirement }) => ({ id, label, requirement })),
     });

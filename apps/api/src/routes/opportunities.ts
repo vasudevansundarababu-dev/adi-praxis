@@ -54,7 +54,8 @@ async function defaultDraft(tx: Db | Tx, projectId: string, role: JdRole = 'AUTH
   };
   const brief = OpportunityBrief.parse({
     title: jd.title ?? p.name,
-    summary: jd.responsibilities ?? '',
+    summary: jd.responsibilities?.slice(0, 4000) ?? '',
+    fullDescription: (jd.responsibilities?.length ?? 0) > 4000 ? jd.responsibilities : '',
     domain: p.template.domain.name,
     specialty: p.template.workflowName,
     contributionRoles: role === 'REVIEWER' ? ['REVIEWER'] : p.taskMode === 'AUTHORING' ? ['TASK_AUTHOR'] : ['ANNOTATOR'],
@@ -70,7 +71,7 @@ async function defaultDraft(tx: Db | Tx, projectId: string, role: JdRole = 'AUTH
   });
   // Generated JDs (12 Nov 2026): mandatory skills, experience, education and required demographics are REQUIRED;
   // added skills and preferred demographics are PREFERRED. A hand-picked JD keeps the old rule (first skill required).
-  const lines = jdRequirementLines({ skills: jd.skills ?? [], mandatorySkills: jd.mandatorySkills, minExperienceYears: jd.minExperienceYears, educationLevel: jd.educationLevel, demographicProfile: jd.demographicProfile });
+  const lines = jdRequirementLines({ skills: jd.skills ?? [], mandatorySkills: jd.mandatorySkills, minExperienceYears: jd.minExperienceYears, educationLevel: jd.educationLevel, demographicProfile: jd.demographicProfile?.filter((line) => !line.manualReview) });
   const criteria = OpportunityCriteria.parse(
     jd.mandatorySkills?.length
       ? [

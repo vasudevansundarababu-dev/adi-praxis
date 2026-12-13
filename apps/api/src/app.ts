@@ -1,3 +1,4 @@
+import { defaultProjectJdWriter, type ProjectJdWriter } from './projects/jd-proposal';
 import { guardArchiveWrite } from './benchmark-v3/archive';
 import { conversationRoutes } from './routes/conversation';
 import { modelProviderRoutes } from './routes/model-providers';
@@ -220,6 +221,7 @@ export interface AppDeps {
   documentAuthor?: DocumentAuthor;
   /** I7: Author from a document on a Studio V4 task (the in-app model; the mock in tests). */
   v4TaskAuthor?: V4TaskAuthor;
+  projectJdWriter?: ProjectJdWriter;
   /** How its fit check and proposal run after the request (tests await them). */
   documentDraftBackground?: Background;
 }
@@ -481,7 +483,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(metaCompilerTestSetupRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
-      await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio });
+      await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio, jdWriter: deps.projectJdWriter ?? defaultProjectJdWriter(deps.config, policyAiModel(deps.config)) });
       await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,

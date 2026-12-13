@@ -132,7 +132,7 @@ export async function buildRecruiterPack(db: Db, actor: Actor, projectId: string
   const domain = publicText(p.template.domain.name);
 
   // Demographics: the JD's generated profile when it has one, else the project's own filters in plain words.
-  let profile = jd.demographicProfile ?? [];
+  let profile = (jd.demographicProfile ?? []).filter((line) => !line.manualReview);
   if (!profile.length && p.demographicFilters.length) {
     const attributes = await db.demographicAttribute.findMany({ where: { clientId: p.clientId } });
     const filters = p.demographicFilters.map((f) => ({ attributeKey: f.attributeKey, operator: f.operator, values: f.values, required: f.required })) as DemographicFilterInput[];

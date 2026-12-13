@@ -9,6 +9,8 @@ import {
   type DemographicFilterInput,
   type GeneratedJd,
   type JobDescriptionDto,
+  type ProjectDemographic,
+  type ProjectJdText,
   type TemplateDto,
 } from '@praxis/shared';
 import { useEffect, useState } from 'react';
@@ -99,7 +101,7 @@ export function JdRequirements({ jd }: { jd: Pick<GeneratedJd, 'mandatorySkills'
             ))}
           </ul>
         ) : (
-          <span className="text-error">The template has no skills. Ask an Admin to add them.</span>
+          <span className="text-fg-muted">None specified</span>
         )}
       </dd>
       {extra.length > 0 && (
@@ -254,6 +256,9 @@ export function GeneratedJdPanel(props: {
   onPayChange?: (pay: { author: JdPay; reviewer: JdPay }) => void;
   /** D10: show the inline problems (after Next was pressed). */
   showProblems?: boolean;
+  customCriteria?: ProjectDemographic[];
+  editedText?: ProjectJdText | null;
+  showManualText?: boolean;
 }) {
   const { template, projectId, jds, onJdsChange } = props;
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -285,6 +290,9 @@ export function GeneratedJdPanel(props: {
     attributes: props.attributes,
   });
 
+  const custom = (props.customCriteria ?? []).map((row) => ({
+    key: `project:${row.id}`, label: row.label, text: row.requirement, required: row.required,
+  }));
   return (
     <div className="mt-4 space-y-4">
       <p className="text-sm text-fg-muted">
@@ -311,9 +319,11 @@ export function GeneratedJdPanel(props: {
             const pay = props.pay?.[key] ?? EMPTY_PAY;
             return (
               <section key={j.role} aria-label={`${JD_ROLE_LABELS[j.role]} job description`} className="rounded-md border border-line p-4">
-                <h3 className="font-semibold">{j.title}</h3>
-                <p className="mt-1 whitespace-pre-wrap text-sm">{j.responsibilities}</p>
-                <JdRequirements jd={{ ...j, skills: j.mandatorySkills }} />
+                {j.role !== 'AUTHOR' || (!props.showManualText && !props.editedText) ? <>
+                  <h3 className="font-semibold">{j.title}</h3>
+                  <p className="mt-1 whitespace-pre-wrap text-sm">{j.responsibilities}</p>
+                </> : null}
+                <JdRequirements jd={{ ...j, skills: j.mandatorySkills, demographicProfile: [...j.demographicProfile, ...custom] }} />
                 {props.onPayChange && <PayFields role={j.role} pay={pay} onChange={(p) => props.onPayChange!({ ...(props.pay ?? { author: EMPTY_PAY, reviewer: EMPTY_PAY }), [key]: p })} problem={props.showProblems ? payProblem(pay, `${JD_ROLE_LABELS[j.role].toLowerCase()} job description`) : null} />}
               </section>
             );

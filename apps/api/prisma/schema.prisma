@@ -694,6 +694,7 @@ model Project {
   jdSnapshot             JobDescriptionSnapshot?    @relation(fields: [jdSnapshotId], references: [id])
   reviewerJobDescription JobDescription?            @relation("ProjectReviewerJd", fields: [reviewerJobDescriptionId], references: [id])
   demographicFilters     ProjectDemographicFilter[]
+  demographicRevisions   ProjectDemographicsRevision[]
   campaigns              Campaign[]
   assignments            ProjectAssignment[]
   tasks                  TaskInstance[]
@@ -716,6 +717,18 @@ model Project {
   @@unique([clientId, name])
   @@index([ownerId])
   @@index([status])
+}
+
+model ProjectDemographicsRevision {
+  projectId String   @map("project_id") @db.Uuid
+  revision  Int
+  criteria  Json
+  actorId   String   @map("actor_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+
+  @@id([projectId, revision])
+  @@map("project_demographics_revisions")
 }
 
 model ProjectDemographicFilter {

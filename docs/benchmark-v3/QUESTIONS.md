@@ -166,3 +166,43 @@ credential selection with the owner. P24 keeps browser checks local.
 **A-412 decision.** Build and verify with fixtures. The owner runs the
 build-only peer provisioning step. Build credential setup and rollout remain
 with the owner and coordinator.
+
+## Q-D80-TUTORIAL-ADMISSION · A-413
+
+D-80 asks an Admin to generate a live tutorial in C4 at $5 per video and
+$20 per UTC day, while preserving the existing worst-case reservation.
+With the current defaults, the reservation is $2.61 per chapter: two
+8-second clips, up to two attempts each at $0.08/sec, plus $0.05 for
+script and narration. An overview plus one form section already reserves
+$5.22. The legacy profile reserves $23.49 for nine chapters, which also
+exceeds the daily cap. The form schemas require at least one section.
+
+The Admin's existing **Generate tutorial** button posts to the Admin-only
+route and is disabled when the same cost check refuses the run.
+`apps/web/components/templates/tutorial-video-panel.tsx:48–53,107–114`,
+`apps/api/src/routes/tutorial-videos.ts:41–54`,
+`apps/api/src/forge/tutorial-video/plan.ts:36–56`,
+`apps/api/src/forge/tutorial-video/cost.ts:6–19,46–50`,
+`apps/api/src/forge/tutorial-video/stitch.ts:11–12`,
+`apps/api/src/config.ts:232–234`,
+`packages/shared/src/template-profile/schema.ts:312`, and
+`packages/shared/src/template-profile/v2.ts:208`.
+
+Which template should fit the first run, and which change does the owner
+approve for it: a budget that covers the full worst case, or a tutorial
+plan with a lower worst case within the $5/$20 limits? The offline
+reproduction used `loadConfig`, `estimateUsd` and `capProblem` under
+`NODE_ENV=test` with fixture settings.
+
+The C4 launcher lists the Authoring API and both web apps, but no Authoring
+worker (`comms/owner-steps/c4_build.py:186–260`). The tutorial handler runs
+in `apps/api/src/worker.ts:47–48,60,114`. Please confirm whether C4 already
+runs the worker separately or approve wiring it into the build. Also confirm
+the emulator preview path: the existing adapter calls IAM-backed URL signing
+(`apps/api/src/candidate/storage.ts:36–39`), so emulator bucket selection
+alone leaves preview unverified.
+
+**Principles check.** P2–P3 keep template data and procedure out of this
+decision. P13 preserves the Admin's manual start. P20–P22 document the
+verified refusal and leave spend and runtime decisions with the owner.
+P24 keeps GitHub browser checks untriggered.

@@ -46,7 +46,8 @@ const RULES: { kind: string; re: RegExp; check?: (m: string) => boolean }[] = [
   { kind: 'IN_PAN', re: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
   // Exactly three groups of four digits, not part of a longer number (e.g. a 16-digit card).
   { kind: 'IN_AADHAAR', re: /(?<![\d][ -]?)\b\d{4}\s\d{4}\s\d{4}\b(?![ -]?\d)/g },
-  { kind: 'PASSPORT_NUMBER', re: /\bpassport\s*(?:number|no\.?|#)?\s*[:#]?\s*[A-Z0-9]{6,9}\b/gi },
+  // The number part needs a digit: the plain words "passport number" in a procedure are not a passport number (D-74).
+  { kind: 'PASSPORT_NUMBER', re: /\bpassport\s*(?:number|no\.?|#)?\s*[:#]?\s*(?=[A-Z]*\d)[A-Z0-9]{6,9}\b/gi },
   { kind: 'EMAIL', re: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi },
   // International (+CC), national trunk (0…) or bracketed area code; never a slice of a longer number.
   // Indian mobiles: optional +91/0091, ten digits starting 6-9, grouped any way (e.g. +91 98765 43210).

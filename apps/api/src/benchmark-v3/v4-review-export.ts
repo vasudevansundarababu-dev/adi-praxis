@@ -144,7 +144,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
-export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string }, workspace: string) {
+export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
   const { pin, setup, rows } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
@@ -154,6 +154,7 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
   return {
     schema_version: V4_EXPORT_SCHEMA,
     project_id: project.id,
+    project_name: project.name,
     template: { template_id: pin.templateId, key: pin.templateKey, version: pin.version, release_id: pin.releaseId, release_digest: pin.digest },
     publication: { receipt_sha256: jcsSha256(publication.receipt) },
     setup: { revision: setup.revision, declaration_sha256: setup.declaration,

@@ -73,7 +73,7 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); await db.$disconnect(); });
 
 /** A project owned by the PM, with one SME task submitted through I7's routes (Offline: sign-off and signed sheet). */
-async function submittedTask(project?: { id: string }) {
+async function submittedTask(project?: { id: string; name: string }) {
   const p = project ?? await db.project.create({ data: { clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: `Fixture ${randomUUID().slice(0, 8)}`, status: 'IN_PROGRESS' } });
   const sme = await db.smeUser.findFirst({ where: { clientId, contactEmail: SME_EMAIL } })
     ?? await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', contactEmail: SME_EMAIL, identityStatus: 'VERIFIED' } });
@@ -187,7 +187,7 @@ describe('I8 approve or return a submitted V4 task', () => {
 });
 
 describe('I8 export to the RL Gym', () => {
-  it('needs confirmed setup on the current version and every task approved; carries the setup and no coverage or use-case name', async () => {
+  it('REQ-A06 exports the project name and confirmed setup after every task is approved', async () => {
     const { project, task } = await submittedTask();
     const second = await submittedTask(project);
     const state = (await exportState(project)).json();
@@ -209,7 +209,12 @@ describe('I8 export to the RL Gym', () => {
     const row = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exported.json().export_sha256 } } });
     expect(jcsSha256(row.body)).toBe(row.sha256);
     const body = row.body as Record<string, any>;
-    expect(body).toMatchObject({ schema_version: 'adi.forge.project-export.v4', project_id: project.id, template: { template_id: templateId, version: 1, key: 'i8-neutral-fixture' } });
+    expect(body).toMatchObject({
+      schema_version: 'adi.forge.project-export.v4',
+      project_id: project.id,
+      project_name: project.name,
+      template: { template_id: templateId, version: 1, key: 'i8-neutral-fixture' },
+    });
     expect(body.setup).toMatchObject({ confirmed: { template_version: 1 }, entries: { reviewer_role: { value: 'Review officer' } } });
     expect(body.setup.entries_sha256).toBe(jcsSha256(body.setup.entries));
     expect(body.tasks).toHaveLength(2);

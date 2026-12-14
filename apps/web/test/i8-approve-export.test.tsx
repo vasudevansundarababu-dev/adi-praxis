@@ -42,7 +42,7 @@ it('I8 the decision is Approve, or Return with a reason; no checklist, reject or
 it('I8 export says what is missing, carries setup and approved tasks, and lists each export', () => {
   const state: V4ExportState = {
     canExport: false, reasons: ['Confirm Project Setup for template version 2.'], template: { key: 'neutral-fixture', version: 2 },
-    setup: { revision: 3, confirmed: null }, workspace: '', tasks: [{ taskId: 't', status: 'ACCEPTED', approved: true, version: 1 }],
+    setup: { revision: 3, confirmed: null }, workspace: '', linkError: null, tasks: [{ taskId: 't', status: 'ACCEPTED', approved: true, version: 1 }],
     exports: [{ number: 1, sha256: 'b'.repeat(64), at: '2026-12-13T11:00:00.000Z', by: 'Fixture PM', tasks: 1, received: null, receiptId: null, refusal: null }],
   };
   const words = text(renderToStaticMarkup(<V4Export projectId="p" state={state} />));

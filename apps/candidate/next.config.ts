@@ -3,6 +3,8 @@ import path from 'node:path';
 import { securityHeaders } from '@praxis/shared/security-headers';
 
 const dev = process.env.NODE_ENV !== 'production';
+const tutorialMediaOrigin = process.env.TUTORIAL_MEDIA_ORIGIN;
+const media = dev && tutorialMediaOrigin && /^http:\/\/127\.0\.0\.1:\d+$/.test(tutorialMediaOrigin) ? [tutorialMediaOrigin] : [];
 
 const config: NextConfig = {
   // Lets a verification build run beside `next dev` without clobbering its .next folder.
@@ -11,7 +13,7 @@ const config: NextConfig = {
   // Do not advertise the framework; send security headers on every page (hardening, 27 Sep 2026).
   poweredByHeader: false,
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders({ dev, scripts: ['https://accounts.google.com/gsi/client'], frames: ['https://accounts.google.com'], connect: ['https://accounts.google.com'], styles: ['https://accounts.google.com/gsi/style'] }) }];
+    return [{ source: '/:path*', headers: securityHeaders({ dev, media, scripts: ['https://accounts.google.com/gsi/client'], frames: ['https://accounts.google.com'], connect: ['https://accounts.google.com'], styles: ['https://accounts.google.com/gsi/style'] }) }];
   },
   // Container images (M8) ship the standalone server; tracing starts at the monorepo root.
   output: 'standalone',

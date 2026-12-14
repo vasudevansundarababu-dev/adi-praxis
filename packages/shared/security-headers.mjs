@@ -2,10 +2,10 @@
  * HTTP security headers for the Next.js apps (hardening before external testing, 27 Sep 2026). Plain JavaScript so
  * next.config.ts can import it without a build step.
  *
- * @param {{ dev: boolean, scripts?: string[], frames?: string[], connect?: string[], styles?: string[] }} opts
+ * @param {{ dev: boolean, scripts?: string[], frames?: string[], connect?: string[], styles?: string[], media?: string[] }} opts
  * @returns {{ key: string, value: string }[]}
  */
-export function securityHeaders({ dev, scripts = [], frames = [], connect = [], styles = [] }) {
+export function securityHeaders({ dev, scripts = [], frames = [], connect = [], styles = [], media = [] }) {
   const csp = [
     "default-src 'self'",
     // Next.js inlines its bootstrap scripts; dev mode also needs eval for fast refresh.
@@ -14,6 +14,7 @@ export function securityHeaders({ dev, scripts = [], frames = [], connect = [], 
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src 'self'${dev ? ' ws: http://localhost:*' : ''} ${connect.join(' ')}`.trim(),
+    ...(media.length ? [`media-src 'self' ${media.join(' ')}`] : []),
     `frame-src ${frames.length ? frames.join(' ') : "'none'"}`,
     "frame-ancestors 'none'",
     "base-uri 'self'",

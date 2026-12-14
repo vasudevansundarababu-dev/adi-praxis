@@ -1,13 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KYC_ACCOUNT_OPENING_PROFILE, MARKETING_CAMPAIGN_TASK2_PROFILE, TutorialScript, WAVE1_PROFILES, type TemplateProfile } from '@praxis/shared';
 import { seed } from '../prisma/seed';
 import { buildApp } from '../src/app';
 import { MockGoogleVerifier } from '../src/candidate/google';
 import { MockIdentityProvider } from '../src/candidate/identity-provider';
-import { MemorySignedStorage, MemoryStorage } from '../src/candidate/storage';
+import { GcsStorage, MemorySignedStorage, MemoryStorage } from '../src/candidate/storage';
 import { loadConfig, type Config } from '../src/config';
 import { estimateUsd, spentTodayUsd } from '../src/forge/tutorial-video/cost';
 import { chapterPlan, finalizeScript } from '../src/forge/tutorial-video/plan';
@@ -16,7 +16,7 @@ import { executeTutorialRun, servedTutorial, type TutorialPipeline, type Tutoria
 import { cardText, captionsVtt, chapterMarkers, chapterSeconds, FfmpegStitcher, MockStitcher, wrap } from '../src/forge/tutorial-video/stitch';
 import { CloudTextToSpeech, MockNarration, silentWav, wavSeconds } from '../src/forge/tutorial-video/tts';
 import { ClipError, MockClipGenerator, VertexVeoClipGenerator } from '../src/forge/tutorial-video/veo';
-import { tutorialSettings, tutorialVideoHandler } from '../src/forge/tutorial-video';
+import { defaultTutorialPipeline, defaultTutorialStorage, tutorialSettings, tutorialVideoHandler } from '../src/forge/tutorial-video';
 import { MemoryEmailSender } from '../src/lib/email';
 import { HashingEmbeddingProvider } from '../src/tasks/embeddings';
 import { call } from './forge-helpers';
@@ -27,6 +27,12 @@ const SECRET = 'test-mock-secret';
 const PROFILE = WAVE1_PROFILES.find((p) => p.profileId === 'kyb-and-beneficial-ownership')!;
 const MARKETING = MARKETING_CAMPAIGN_TASK2_PROFILE;
 const tpl = (p: TemplateProfile, profileId: string | null = null) => ({ workflowName: p.catalogWorkflowName, profileId, primaryWork: 'Author a synthetic case.', verificationCriteria: 'Checked by a reviewer.', humanGate: 'A reviewer approves every task.' });
+const buildEnv = {
+  NODE_ENV: 'development', APP_ENV: 'local', DATABASE_URL: TEST_DATABASE_URL, REDIS_URL: TEST_REDIS_URL,
+  VERTEX_PROJECT_ID: 'fixture-vertex', TUTORIAL_VIDEO_LIVE: 'true', TUTORIAL_VIDEO_LIVE_LOCAL_BUILD: 'true',
+  TUTORIAL_VIDEO_COST_CAP_USD: '25', TUTORIAL_VIDEO_DAILY_CAP_USD: '50',
+  GCS_EMULATOR_HOST: 'http://127.0.0.1:19443', EVIDENCE_BUCKET: 'fixture-evidence',
+};
 
 // ── Pure parts: plan, script checks, timing, cost, config ──
 
@@ -107,6 +113,47 @@ describe('D2 timing, captions and cost', () => {
     expect(loadConfig({ ...base }).tutorial).toMatchObject({ live: false, onPublish: false, costCapUsd: null, dailyCapUsd: null, veoModel: 'veo-3.1-fast-generate-001', scriptModel: 'gemini-2.5-flash' });
     expect(loadConfig({ ...base, AUTHORING_MODEL: 'gemini:gemini-3-pro' }).tutorial.scriptModel).toBe('gemini-3-pro');
     expect(() => loadConfig({ ...base, TUTORIAL_SCRIPT_MODEL: 'claude-opus-5' })).toThrow(/gemini:<model>/);
+  });
+
+  it('REQ-O1 D-80 requires explicit local opt-in and both caps, and keeps tests and default local development mock', () => {
+    expect(loadConfig(buildEnv).tutorial).toMatchObject({ live: true, onPublish: false, costCapUsd: 25, dailyCapUsd: 50 });
+    expect(() => loadConfig({ ...buildEnv, TUTORIAL_VIDEO_LIVE_LOCAL_BUILD: '' })).toThrow(/needs TUTORIAL_VIDEO_LIVE_LOCAL_BUILD/);
+    for (const cap of ['TUTORIAL_VIDEO_COST_CAP_USD', 'TUTORIAL_VIDEO_DAILY_CAP_USD']) {
+      expect(() => loadConfig({ ...buildEnv, [cap]: '' })).toThrow(/needs TUTORIAL_VIDEO_COST_CAP_USD and TUTORIAL_VIDEO_DAILY_CAP_USD/);
+    }
+    expect(() => loadConfig({ ...buildEnv, NODE_ENV: 'test' })).toThrow(/never allowed in tests/);
+    const test = loadConfig({ ...buildEnv, NODE_ENV: 'test', TUTORIAL_VIDEO_LIVE: 'false' });
+    const pipeline = defaultTutorialPipeline(test, new MemorySignedStorage());
+    expect(pipeline.script).toBeInstanceOf(MockTutorialScriptDrafter);
+    expect(pipeline.clips).toBeInstanceOf(MockClipGenerator);
+    expect(pipeline.narration).toBeInstanceOf(MockNarration);
+    expect(pipeline.stitcher).toBeInstanceOf(MockStitcher);
+    expect(loadConfig({ ...buildEnv, TUTORIAL_VIDEO_LIVE: 'false', TUTORIAL_VIDEO_LIVE_LOCAL_BUILD: 'false' }).tutorial.live).toBe(false);
+  });
+
+  it('REQ-O1 D-80 selects the build emulator and preserves deployed bucket signing', async () => {
+    const local = loadConfig({ ...buildEnv, TUTORIAL_BUCKET: ' ' });
+    expect(local.tutorial.bucket).toBe('fixture-evidence');
+    expect(() => loadConfig({ ...buildEnv, GCS_EMULATOR_HOST: '' })).toThrow(/needs TUTORIAL_BUCKET/);
+    const explicit = loadConfig({ ...buildEnv, TUTORIAL_BUCKET: 'fixture-tutorials' });
+    expect(explicit.tutorial.bucket).toBe('fixture-tutorials');
+
+    const signing = vi.spyOn(GcsStorage.prototype, 'signedUrl').mockResolvedValue('https://storage.test/signed');
+    try {
+      const key = 'tutorials/fixture/video 1.mp4';
+      expect(await defaultTutorialStorage(local).signedUrl(key, 'read', { expiresInSeconds: 3600 }))
+        .toBe('http://127.0.0.1:19443/storage/v1/b/fixture-evidence/o/tutorials%2Ffixture%2Fvideo%201.mp4?alt=media');
+      expect(signing).not.toHaveBeenCalled();
+      for (const APP_ENV of ['staging', 'production']) {
+        expect(() => loadConfig({ ...buildEnv, APP_ENV })).toThrow(/needs TUTORIAL_BUCKET/);
+        const deployed = loadConfig({ ...buildEnv, APP_ENV, TUTORIAL_BUCKET: 'fixture-tutorials' });
+        expect(deployed.tutorial).toMatchObject({ bucket: 'fixture-tutorials', onPublish: true });
+        expect(await defaultTutorialStorage(deployed).signedUrl(key, 'read', { expiresInSeconds: 3600 })).toBe('https://storage.test/signed');
+      }
+      expect(signing).toHaveBeenCalledTimes(2);
+    } finally {
+      signing.mockRestore();
+    }
   });
 });
 
@@ -417,6 +464,43 @@ describe('D2 tutorial video runs through the API', () => {
     expect(spend.filter((s) => s.kind === 'release')).toHaveLength(1);
     // The day's committed spend is now only what was actually billed.
     expect(await spentTodayUsd(db)).toBeCloseTo(Number(run!.actualUsd));
+  });
+
+  it('REQ-O1 D-80 uses the $25 video and $50 daily reserves for manual requests only', async () => {
+    Object.assign(settings.tutorial, loadConfig(buildEnv).tutorial);
+    const a = await template();
+    const b = await template();
+    const c = await template();
+    expect(await db.templateTutorialRun.count()).toBe(0);
+    expect(estimateUsd(settings.tutorial, PROFILE.sections.length + 1).worstCase).toBe(23.49);
+
+    settings.tutorial.veoPricePerSecond = 0.09;
+    const overVideo = await post(admin, `/templates/${a}/tutorial/generate`);
+    expect(overVideo.statusCode).toBe(409);
+    expect(overVideo.json().reason).toMatch(/\$26\.37.*\$25\.00/);
+    expect(await spentTodayUsd(db)).toBe(0);
+    settings.tutorial.veoPricePerSecond = 0.08;
+
+    const results = await Promise.all([a, b, c].map((id) => post(admin, `/templates/${id}/tutorial/generate`)));
+    expect(results.map((r) => r.statusCode).sort()).toEqual([202, 202, 409]);
+    expect(results.find((r) => r.statusCode === 409)!.json().reason).toMatch(/\$50\.00.*\$46\.98/);
+    expect(await spentTodayUsd(db)).toBe(46.98);
+    expect(await audits('template.tutorial_refused')).toHaveLength(2);
+    expect(await db.outboxEvent.count({ where: { name: 'template.tutorial_requested' } })).toBe(2);
+  });
+
+  it('REQ-O1 D-80 does not turn a queued mock request into live spend on worker startup', async () => {
+    const id = await template();
+    const runId = (await post(admin, `/templates/${id}/tutorial/generate`)).json().run.id;
+    Object.assign(settings.tutorial, loadConfig(buildEnv).tutorial);
+    const clips = new MockClipGenerator();
+    const script = new MockTutorialScriptDrafter();
+    const draft = vi.spyOn(script, 'draft');
+    await runAll(pipeline({ clips, script }));
+    expect(draft).not.toHaveBeenCalled();
+    expect(clips.prompts).toHaveLength(0);
+    expect(await db.templateTutorialRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'FAILED', error: expect.stringMatching(/Start a new tutorial/) });
+    expect(await spentTodayUsd(db)).toBe(0);
   });
 
   it('a successful run bills the script, the clips and the narration, and retries a refused clip once with a safe scene', async () => {

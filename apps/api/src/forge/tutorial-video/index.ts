@@ -19,9 +19,23 @@ export const tutorialSettings = (config: Config): TutorialSettings => ({
   },
 });
 
-/** The private bucket for generated videos (the emulator locally). */
+/** Local tutorial previews use the emulator's media endpoint, which supports range reads without IAM signing. */
+class EmulatorTutorialStorage extends GcsStorage {
+  constructor(private readonly name: string, private readonly endpoint: string, projectId: string) {
+    super(name, { apiEndpoint: endpoint, projectId });
+  }
+
+  override async signedUrl(key: string, action: 'read' | 'write') {
+    if (action !== 'read') throw new Error('The tutorial emulator only provides read URLs');
+    return new URL(`/storage/v1/b/${encodeURIComponent(this.name)}/o/${encodeURIComponent(key)}?alt=media`, this.endpoint).href;
+  }
+}
+
+/** The private bucket for generated videos, with emulator media URLs confined to the local build. */
 export function defaultTutorialStorage(config: Config): SignedUrlStorage {
-  return new GcsStorage(config.tutorial.bucket, config.GCS_EMULATOR_HOST ? { apiEndpoint: config.GCS_EMULATOR_HOST, projectId: config.GCS_PROJECT_ID } : {});
+  const endpoint = config.GCS_EMULATOR_HOST.trim();
+  if (config.appEnv === 'local' && endpoint) return new EmulatorTutorialStorage(config.tutorial.bucket, endpoint, config.GCS_PROJECT_ID);
+  return new GcsStorage(config.tutorial.bucket);
 }
 
 /** Live Gemini, Veo, Text-to-Speech and ffmpeg only with TUTORIAL_VIDEO_LIVE (never in tests); otherwise the mocks. */
@@ -33,7 +47,7 @@ export function defaultTutorialPipeline(config: Config, storage: SignedUrlStorag
     script: new GeminiTutorialScriptDrafter(config.tutorial.scriptModel, { projectId, location: config.VERTEX_LOCATION }),
     clips: new VertexVeoClipGenerator(config.tutorial.veoModel, { projectId, location: config.tutorial.veoLocation }),
     narration: new CloudTextToSpeech(config.tutorial.ttsVoice, { projectId }),
-    stitcher: new FfmpegStitcher(),
+    stitcher: new FfmpegStitcher(config.appEnv === 'local' ? { ffmpeg: process.env.D2_FFMPEG, font: process.env.D2_FONT } : {}),
     storage,
     settings,
   };

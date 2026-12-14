@@ -224,6 +224,7 @@ const Env = z.object({
    * Vertex; off = the deterministic mock pipeline. Never in tests. Blank caps (USD) = live generation is refused.
    */
   TUTORIAL_VIDEO_LIVE: flag,
+  TUTORIAL_VIDEO_LIVE_LOCAL_BUILD: flag,
   TUTORIAL_VIDEO_COST_CAP_USD: z.string().default(''),
   TUTORIAL_VIDEO_DAILY_CAP_USD: z.string().default(''),
   TUTORIAL_VEO_MODEL: z.string().regex(/^veo-[a-z0-9.-]+$/).default('veo-3.1-fast-generate-001'),
@@ -235,7 +236,7 @@ const Env = z.object({
   /** Script model: `gemini:<model>`. Empty follows a Gemini AUTHORING_MODEL, otherwise gemini:gemini-2.5-flash. */
   TUTORIAL_SCRIPT_MODEL: z.string().default(''),
   TUTORIAL_TTS_VOICE: z.string().regex(/^[a-z]{2}-[A-Z]{2}-[A-Za-z0-9-]+$/).default('en-US-Chirp3-HD-Achernar'),
-  /** Private bucket for generated tutorial videos. Blank = EVIDENCE_BUCKET (local only; refused when live). */
+  /** Private tutorial bucket. The local build can use EVIDENCE_BUCKET in the emulator. */
   TUTORIAL_BUCKET: z.string().default(''),
 });
 
@@ -364,7 +365,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return { ...c, candidateAuthMode, identityMode, assistantMode, emailMode, payoutMode, appEnv, requireLiveIdentity: appEnv === 'production', metaCompiler, policy, tutorial };
 }
 
-/** D2: live tutorial generation needs Vertex, both caps and its own bucket, and is never allowed in tests or locally. */
+/** Live tutorials need Vertex and both caps. Only the opted-in local build can fall back to emulator storage. */
 function tutorialConfig(c: z.infer<typeof Env>, appEnv: Config['appEnv']): TutorialConfig {
   const costCapUsd = usdOrNull('TUTORIAL_VIDEO_COST_CAP_USD', c.TUTORIAL_VIDEO_COST_CAP_USD);
   const dailyCapUsd = usdOrNull('TUTORIAL_VIDEO_DAILY_CAP_USD', c.TUTORIAL_VIDEO_DAILY_CAP_USD);
@@ -373,11 +374,16 @@ function tutorialConfig(c: z.infer<typeof Env>, appEnv: Config['appEnv']): Tutor
   const authoring = c.AUTHORING_MODEL.startsWith('gemini:') ? c.AUTHORING_MODEL : '';
   const scriptModel = c.TUTORIAL_SCRIPT_MODEL || authoring || 'gemini:gemini-2.5-flash';
   if (!/^gemini:[A-Za-z0-9._-]+$/.test(scriptModel)) throw new Error('Invalid configuration: TUTORIAL_SCRIPT_MODEL must be gemini:<model>');
+  const localBuild = appEnv === 'local' && c.TUTORIAL_VIDEO_LIVE_LOCAL_BUILD;
+  const tutorialBucket = c.TUTORIAL_BUCKET.trim();
   if (c.TUTORIAL_VIDEO_LIVE) {
-    if (c.NODE_ENV === 'test' || appEnv === 'local') throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE is never allowed in tests or local development (live Veo calls cost money)');
+    if (c.NODE_ENV === 'test') throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE is never allowed in tests');
+    if (appEnv === 'local' && !localBuild) throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE locally needs TUTORIAL_VIDEO_LIVE_LOCAL_BUILD');
     if (!c.VERTEX_PROJECT_ID) throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE needs VERTEX_PROJECT_ID');
     if (costCapUsd === null || dailyCapUsd === null) throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE needs TUTORIAL_VIDEO_COST_CAP_USD and TUTORIAL_VIDEO_DAILY_CAP_USD');
-    if (!c.TUTORIAL_BUCKET) throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE needs TUTORIAL_BUCKET');
+    if (!tutorialBucket && !(localBuild && c.GCS_EMULATOR_HOST.trim() && c.EVIDENCE_BUCKET.trim())) {
+      throw new Error('Invalid configuration: TUTORIAL_VIDEO_LIVE needs TUTORIAL_BUCKET or, in the local build, GCS_EMULATOR_HOST and EVIDENCE_BUCKET');
+    }
   }
   return {
     live: c.TUTORIAL_VIDEO_LIVE,
@@ -390,7 +396,7 @@ function tutorialConfig(c: z.infer<typeof Env>, appEnv: Config['appEnv']): Tutor
     textPricePerChapter,
     scriptModel: scriptModel.slice('gemini:'.length),
     ttsVoice: c.TUTORIAL_TTS_VOICE,
-    bucket: c.TUTORIAL_BUCKET || c.EVIDENCE_BUCKET,
+    bucket: tutorialBucket || c.EVIDENCE_BUCKET,
   };
 }
 

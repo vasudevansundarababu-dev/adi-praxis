@@ -51,7 +51,7 @@
 | REQ-I4 | M1-T3, M2-T6, M5-T2, M5-T3, M5-T5, M5-T11, G3h | apps/api/test/benchmark-v3-archive.test.ts, apps/api/test/g3h-project-demographics-jd.scratch.ts | REQ-B2 archive behavior; REQ-I4 verifies JD proposal replay and Keep attribution, project demographic revisions, and the assignment lock | partial |
 | REQ-I5 | M3–M6, M5-T11 | apps/api/src/routes/g3-r-fixture-approvals.ts, apps/api/src/routes/benchmark.ts | REQ-I5 serves fixture approvals only in the isolated tenant and never creates an SME sign-off | partial |
 | REQ-S2 | M5-T3, M6 | apps/api/src/routes/project-values.ts | REQ-B3 REQ-R2 REQ-S2 proposes immutable values, lists gaps and requires Admin approval | partial |
-| REQ-O1 | M1 onward | — | — | not started |
+| REQ-O1 | M1 onward; D-80 | `apps/api/src/config.ts`, `apps/api/src/forge/tutorial-video/` | `apps/api/test/tutorial-video.test.ts` (REQ-O1 D-80) | partial |
 | REQ-O2 | M1 onward | — | — | not started |
 | REQ-O3 | M1-T7 | M1-REPORT.md | A-1 tracked filename check | met |
 | REQ-O4 | M5-T4, M6 CF-1 | apps/candidate/app/layout.tsx, apps/candidate/components/brand.tsx, apps/candidate/components/work/template-instructions.tsx | REQ-O4 active candidate brand and exact gated resource links | met |

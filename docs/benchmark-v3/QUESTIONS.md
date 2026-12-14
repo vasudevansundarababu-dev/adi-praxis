@@ -206,3 +206,8 @@ alone leaves preview unverified.
 decision. P13 preserves the Admin's manual start. P20–P22 document the
 verified refusal and leave spend and runtime decisions with the owner.
 P24 keeps GitHub browser checks untriggered.
+
+**A-414 decision.** The owner raised the limits to $25 per video and $50
+per UTC day. The existing worst-case reserve stays in place. The owner
+will choose a template and use **Generate tutorial**. C4 uses the local
+storage emulator and starts the Authoring worker with the API settings.

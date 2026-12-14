@@ -129,7 +129,7 @@ export class FfmpegStitcher implements Stitcher {
         inputs.push('-i', wav);
         const titleFile = path.join(dir, `t${i}.txt`);
         await writeFile(titleFile, wrap(c.title, 60));
-        const draw = [`drawbox=x=0:y=0:w=iw:h=90:color=0x2B1B4D@0.85:t=fill`, `drawtext=fontfile=${font}:textfile=${titleFile}:x=40:y=28:fontsize=36:fontcolor=white`];
+        const draw = [`drawbox=x=0:y=0:w=iw:h=90:color=0x2B1B4D@0.85:t=fill`, `drawtext=fontfile=${font}:textfile=${titleFile}:expansion=none:x=40:y=28:fontsize=36:fontcolor=white`];
         const slot = c.cards.length ? (d - TITLE_SECONDS) / c.cards.length : 0;
         for (const [k, card] of c.cards.entries()) {
           const f = path.join(dir, `k${i}_${k}.txt`);
@@ -137,7 +137,7 @@ export class FfmpegStitcher implements Stitcher {
           const a = (TITLE_SECONDS + k * slot).toFixed(2);
           const b = (TITLE_SECONDS + (k + 1) * slot).toFixed(2);
           draw.push(`drawbox=x=40:y=ih-330:w=iw-80:h=290:color=black@0.7:t=fill:enable='between(t,${a},${b})'`);
-          draw.push(`drawtext=fontfile=${font}:textfile=${f}:x=64:y=h-310:fontsize=24:line_spacing=8:fontcolor=white:enable='between(t,${a},${b})'`);
+          draw.push(`drawtext=fontfile=${font}:textfile=${f}:expansion=none:x=64:y=h-310:fontsize=24:line_spacing=8:fontcolor=white:enable='between(t,${a},${b})'`);
         }
         const n = c.clips.length;
         const scaled = c.clips.map((_, j) => `[${j}:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1,fps=24[v${j}]`);

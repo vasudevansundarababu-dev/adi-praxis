@@ -198,6 +198,10 @@ export async function executeTutorialRun(db: Db, p: TutorialPipeline, runId: str
   const run = (await db.templateTutorialRun.findUnique({ where: { id: runId }, include: { template: true } }))!;
   const cfg = p.settings.tutorial;
   try {
+    // C4 can already have queued mock requests from before live generation was enabled.
+    if (cfg.live && p.settings.appEnv === 'local' && (run.videoModel === 'mock' || run.trigger !== 'ADMIN')) {
+      throw new Error('Start a new tutorial from the template to use live generation in this build.');
+    }
     // D30: a stored (uploaded) form saved after this process last loaded them is not registered yet; load once more.
     const profile = profileOf(run.template) ?? (await loadUploadedProfiles(db), profileOf(run.template));
     if (!profile) throw new Error('This template has no sections form.');

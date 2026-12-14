@@ -22,6 +22,7 @@ export interface ApiClientActor {
   apiClientId: string;
   clientId: string;
   kind: 'CLIENT_API' | 'RL_GYM' | 'ANVIL';
+  exportWorkspace?: string;
 }
 
 /** A candidate (SME user), resolved from the separate candidate session cookie. A different token audience. */

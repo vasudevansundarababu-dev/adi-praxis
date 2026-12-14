@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
-import { jcsSha256 } from '../src/anvil/jcs';
+import { jcs, jcsSha256 } from '../src/anvil/jcs';
+import type { FetchLike } from '../src/anvil/rlgym-client';
 import { createCandidateSession, createInternalSession, CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE } from '../src/auth/sessions';
 import { procedureItems } from '../src/benchmark-v3/v4-task-authoring';
 import { MemoryStorage } from '../src/candidate/storage';
@@ -13,13 +14,16 @@ import { withForge } from '../src/forge/settings';
 import { sha256 } from '../src/lib/crypto';
 
 /**
- * I8 approve and export, on a disposable scratch database on 55442 only. The template is the neutral release fixture
+ * I8 approve and export, on a disposable scratch database. The template is the neutral release fixture
  * (no use case, template or bank name); the SME's submission goes through I7's own routes.
  */
 const fixture = JSON.parse(readFileSync(new URL('../../../contracts/studio-shared/fixtures/shared/release-handoff/valid/valid.json', import.meta.url), 'utf8'));
 const clientId = randomUUID();
 const tenant = randomUUID();
 const credential = 'studio-v4-release-' + 'c'.repeat(64);
+const gymCredential = 'c4-anvil-export-' + 'd'.repeat(64);
+const forgeCredential = 'fixture-forge-export-peer';
+const gymWorkspace = 'fixture-workspace';
 const issuer = 'http://127.0.0.1:8280/realms/adi-v3-build';
 const origin = 'http://authoring.localhost:19102';
 const env = {
@@ -28,18 +32,32 @@ const env = {
   REDIS_URL: 'redis://127.0.0.1:56389', API_PORT: '19142', OIDC_ISSUER: issuer,
   OIDC_CLIENT_ID: 'authoring-build', OIDC_CLIENT_SECRET: 'fixture', OIDC_CONSOLE_ORIGIN: origin,
   STUDIO_RELEASE_PEER_SHA256: sha256(credential), STUDIO_RELEASE_PEER_CLIENT_ID: clientId, STUDIO_TENANT_ID: tenant,
+  C4_ANVIL_EXPORT_PEER_SHA256: sha256(gymCredential), C4_ANVIL_EXPORT_PEER_CLIENT_ID: clientId,
+  RLGYM_API_URL: 'http://127.0.0.1:8212', RLGYM_WORKSPACE: gymWorkspace, RLGYM_FORGE_CLIENT_KEY: forgeCredential,
 };
 const target = new URL(process.env.I3_AUTHORING_SCRATCH_URL ?? 'postgresql://fixture@127.0.0.1:55442/missing');
-if (!process.env.I3_AUTHORING_SCRATCH_URL || target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.port !== '55442' ||
+if (!process.env.I3_AUTHORING_SCRATCH_URL || target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' ||
+    !target.port || ['5432', '5442', '5542', '55441', '55443'].includes(target.port) ||
     !/^\/i3_authoring_[a-f0-9]+$/.test(target.pathname) || target.search || target.hash) {
-  throw new Error('Use a disposable scratch database on port 55442.');
+  throw new Error('Use a disposable scratch database on an isolated loopback port.');
 }
 const config = loadConfig(env);
 const db = createDb(target.toString());
 const key = () => ({ 'idempotency-key': randomUUID() });
 let app: FastifyInstance;
 let templateId: string;
-const SME_EMAIL = 'fixture.sme@example.test';
+const pushes: { path: string; bytes: string; digest: string }[] = [];
+const gymFetch: FetchLike = async (path, init) => {
+  expect(init.method).toBe('POST');
+  expect(init.headers.Authorization).toBe(`Bearer ${forgeCredential}`);
+  const digest = init.headers['X-ADI-Content-SHA256']!;
+  expect(init.headers['Idempotency-Key']).toBe(digest);
+  const saved = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: digest } } });
+  expect(init.body).toBe(jcs(saved.body));
+  pushes.push({ path, bytes: init.body!, digest });
+  return { status: 202, text: async () => '{"data":{"state":"receiving"}}' };
+};
+const SME_EMAIL = `fixture.sme.${clientId}@example.test`;
 
 async function consoleUser(roles: ('ADMIN' | 'PM')[], name: string, email = `${randomUUID()}@example.test`) {
   const user = await db.user.create({ data: { clientId, name, email, roles, passwordHash: 'fixture' } });
@@ -52,12 +70,12 @@ let otherPm: Awaited<ReturnType<typeof consoleUser>>;
 let smeAsAdmin: Awaited<ReturnType<typeof consoleUser>>;
 
 beforeAll(async () => {
-  await db.client.create({ data: { id: clientId, name: 'I8 fixture', settings: withForge({}, { newFlow: true, candidateSignIn: 'OFFLINE' }) } });
+  await db.client.create({ data: { id: clientId, name: `I8 fixture ${clientId}`, settings: withForge({}, { newFlow: true, candidateSignIn: 'OFFLINE' }) } });
   admin = await consoleUser(['ADMIN'], 'Fixture Admin');
   pm = await consoleUser(['PM'], 'Fixture PM');
   otherPm = await consoleUser(['PM'], 'Other PM');
   smeAsAdmin = await consoleUser(['ADMIN'], 'Fixture SME console', SME_EMAIL);
-  app = await buildApp({ config, db, logger: false, pingRedis: async () => true, storage: new MemoryStorage(), selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
+  app = await buildApp({ config, db, logger: false, rlgymFetch: gymFetch, pingRedis: async () => true, storage: new MemoryStorage(), selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) } });
   await app.ready();
   const { digest: _d, ...body } = structuredClone(fixture);
   body.release.id = randomUUID();
@@ -187,7 +205,7 @@ describe('I8 approve or return a submitted V4 task', () => {
 });
 
 describe('I8 export to the RL Gym', () => {
-  it('REQ-A06 exports the project name and confirmed setup after every task is approved', async () => {
+  it('REQ-A06 pushes committed canonical bytes, discovers saved exports, and displays the Gym receipt', async () => {
     const { project, task } = await submittedTask();
     const second = await submittedTask(project);
     const state = (await exportState(project)).json();
@@ -208,6 +226,11 @@ describe('I8 export to the RL Gym', () => {
     expect(exported.statusCode, exported.body).toBe(201);
     const row = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exported.json().export_sha256 } } });
     expect(jcsSha256(row.body)).toBe(row.sha256);
+    expect(pushes).toContainEqual({
+      path: `http://127.0.0.1:8212/api/v1/workspaces/${gymWorkspace}/v4-export-arrivals/${project.id}/${row.sha256}`,
+      bytes: jcs(row.body), digest: row.sha256,
+    });
+    expect(exported.json().delivery_error).toBeNull();
     const body = row.body as Record<string, any>;
     expect(body).toMatchObject({
       schema_version: 'adi.forge.project-export.v4',
@@ -231,6 +254,40 @@ describe('I8 export to the RL Gym', () => {
     const listed = (await exportState(project)).json();
     expect(listed).toMatchObject({ canExport: true, reasons: [], exports: [{ number: 1, sha256: row.sha256, by: 'Fixture PM', tasks: 2, received: null }] });
     expect(await db.auditEvent.count({ where: { entityId: row.id, action: 'project.v4_exported', actorId: pm.user.id } })).toBe(1);
+
+    const peer = { authorization: `Bearer ${gymCredential}` };
+    const discover = (workspace: string, headers = peer) =>
+      app.inject({ method: 'GET', url: `/api/v1/integrations/anvil/exports/v4?workspace=${workspace}`, headers });
+    expect((await discover('different-workspace')).statusCode).toBe(403);
+    expect((await discover(gymWorkspace, { authorization: 'Bearer wrong-fixture-credential' })).statusCode).toBe(401);
+    expect((await discover(gymWorkspace)).json()).toEqual({ items: [{ project_id: project.id, export_sha256: row.sha256 }], next: null });
+    const saved = await app.inject({ method: 'GET', url: `/api/v1/integrations/anvil/exports/projects/${project.id}/${row.sha256}`, headers: peer });
+    expect(saved.headers['x-adi-content-sha256']).toBe(row.sha256);
+    expect(saved.body).toBe(jcs(row.body));
+    expect((await app.inject({
+      method: 'GET', url: `/api/v1/integrations/anvil/exports/projects/${project.id}/${row.sha256}/tasks/${task.id}/human-verification`, headers: peer,
+    })).statusCode).toBe(403);
+
+    const receiptPost = (receipt: object, id: string, bytes = jcs(receipt)) => {
+      const digest = jcsSha256(receipt);
+      return app.inject({
+        method: 'POST', url: '/api/v1/integrations/rl-gym/export-receipts',
+        headers: { ...peer, 'idempotency-key': id, 'x-adi-content-sha256': digest },
+        payload: { export_sha256: row.sha256, receipt_id: id, receipt_sha256: digest, receipt_bytes: bytes },
+      });
+    };
+    const refused = { export_sha256: row.sha256, receipt_id: randomUUID(), state: 'refused', code: 'HASH_MISMATCH', message: 'Fixture refusal.' };
+    expect((await receiptPost(refused, refused.receipt_id, jcs(refused) + ' ')).statusCode).toBe(409);
+    expect((await receiptPost(refused, refused.receipt_id)).statusCode).toBe(201);
+    expect((await exportState(project)).json().exports[0]).toMatchObject({ received: 'refused', refusal: refused.message, receiptId: refused.receipt_id });
+    const receipt = { export_sha256: row.sha256, receipt_id: randomUUID(), state: 'imported' };
+    expect((await receiptPost(receipt, receipt.receipt_id)).statusCode).toBe(201);
+    expect((await receiptPost(receipt, receipt.receipt_id)).statusCode).toBe(201);
+    expect((await receiptPost({ ...receipt, state: 'unchanged' }, receipt.receipt_id)).statusCode).toBe(422);
+    const late = { ...refused, receipt_id: randomUUID() };
+    expect((await receiptPost(late, late.receipt_id)).statusCode).toBe(200);
+    expect((await exportState(project)).json().exports[0]).toMatchObject({ received: 'imported', receiptId: receipt.receipt_id, refusal: null });
+    expect(await db.benchmarkV3ExportReceipt.count({ where: { exportId: row.id } })).toBe(2);
   });
 
   it('is refused again once the setup changes after it was confirmed', async () => {
@@ -243,6 +300,33 @@ describe('I8 export to the RL Gym', () => {
     const changed = await app.inject({ method: 'PUT', url: url(project, '/setup/draft'), headers: { ...pm.headers, ...key() }, payload: { expectedRevision: setup.revision, declaration: setup.declaration, templateId: setup.templateId, entries: { reviewer_role: 'Senior review officer' } } });
     expect(changed.statusCode, changed.body).toBe(200);
     expect((await exportNow(project)).statusCode).toBe(409);
+  });
+
+  it('REQ-A06 explains missing peer settings while preserving the saved Export', async () => {
+    const { project, task } = await submittedTask();
+    const v = (await view(project, task.id, admin)).json();
+    await decide(project, task.id, admin, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] });
+    await confirmSetup(project);
+    const disconnected = await buildApp({
+      config: loadConfig({ ...env, RLGYM_FORGE_CLIENT_KEY: '', C4_ANVIL_EXPORT_PEER_SHA256: '', C4_ANVIL_EXPORT_PEER_CLIENT_ID: '' }),
+      db, logger: false, pingRedis: async () => true, storage: new MemoryStorage(),
+    });
+    try {
+      const response = await disconnected.inject({
+        method: 'POST', url: url(project, '/v4-exports'), headers: { ...pm.headers, ...key() }, payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      expect(response.json().delivery_error).toMatch(/RLGYM_FORGE_CLIENT_KEY/);
+      expect(await db.benchmarkV3Export.count({ where: { projectId: project.id } })).toBe(1);
+      const discovery = await disconnected.inject({
+        method: 'GET', url: `/api/v1/integrations/anvil/exports/v4?workspace=${gymWorkspace}`,
+        headers: { authorization: `Bearer ${gymCredential}` },
+      });
+      expect(discovery.statusCode).toBe(503);
+      expect(discovery.json().message).toMatch(/C4_ANVIL_EXPORT_PEER_SHA256/);
+    } finally {
+      await disconnected.close();
+    }
   });
 });
 

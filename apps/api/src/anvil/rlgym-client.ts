@@ -34,6 +34,12 @@ export class RlGymClient {
     return this.post(`/projects/${encodeURIComponent(projectId)}/exports`, body, idempotencyKey, workspace);
   }
 
+  pushV4Export(projectId: string, bytes: string, digest: string, workspace: string) {
+    return this.post(`/v4-export-arrivals/${encodeURIComponent(projectId)}/${digest}`, bytes, digest, workspace, {
+      'X-ADI-Content-SHA256': digest,
+    });
+  }
+
   async readExportReceipt(projectId: string, exportSha256: string, workspace: string) {
     const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(projectId)}/exports/${encodeURIComponent(exportSha256)}/receipt`;
     const response = await this.fetchImpl(url, {
@@ -57,21 +63,23 @@ export class RlGymClient {
     return this.post(`/sme-review-batches/${encodeURIComponent(batchId)}/decisions`, body, idempotencyKey);
   }
 
-  private async post(path: string, body: Record<string, unknown>, idempotencyKey: string, workspace?: string | null): Promise<RlGymResult> {
+  private async post(path: string, body: Record<string, unknown> | string, idempotencyKey: string, workspace?: string | null, headers?: Record<string, string>): Promise<RlGymResult> {
     const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(this.workspaceFor(workspace))}${path}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    const timeoutMs = typeof body === 'string' ? Math.min(this.timeoutMs, 10_000) : this.timeoutMs;
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     let res: Awaited<ReturnType<FetchLike>>;
     try {
       res = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${this.settings.key}`, 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify(body),
+        headers: { Authorization: `Bearer ${this.settings.key}`, 'Content-Type': 'application/json', Accept: 'application/json', 'Idempotency-Key': idempotencyKey, ...headers },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+        ...(typeof body === 'string' ? { redirect: 'error' } : {}),
         signal: ctrl.signal,
       });
     } catch (e) {
       const aborted = e instanceof Error && e.name === 'AbortError';
-      return { ok: false, kind: 'unavailable', httpStatus: null, code: aborted ? 'TIMEOUT' : 'NETWORK', message: aborted ? `RL Gym did not answer within ${this.timeoutMs / 1000} s.` : 'RL Gym could not be reached.', requestId: null };
+      return { ok: false, kind: 'unavailable', httpStatus: null, code: aborted ? 'TIMEOUT' : 'NETWORK', message: aborted ? `RL Gym did not answer within ${timeoutMs / 1000} s.` : 'RL Gym could not be reached.', requestId: null };
     } finally {
       clearTimeout(timer);
     }

@@ -414,6 +414,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const pilotGrant = pilotGrantConfig(deps.config.DELEGATED_PILOT_ACTOR_GRANT);
   await app.register(rbacPlugin, {
     db: deps.db, anvilIdentity,
+    exportPeer: deps.config.C4_ANVIL_EXPORT_PEER_SHA256 ? {
+      sha256: deps.config.C4_ANVIL_EXPORT_PEER_SHA256,
+      clientId: deps.config.C4_ANVIL_EXPORT_PEER_CLIENT_ID,
+      workspace: deps.config.RLGYM_WORKSPACE,
+    } : undefined,
     consoleOidc: deps.config.CONSOLE_AUTH_MODE === 'oidc' ? {
       issuer: deps.config.OIDC_ISSUER,
       clientId: deps.config.OIDC_CLIENT_ID,
@@ -465,7 +470,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         await v1.register(benchmarkRoutes, { db: deps.db, pilotGrant, v3ReviewClient: deps.v3RunReviewClient, workspaces: allowedWorkspaces(deps.config), rlgym: rlGymConnected(rl) ? new RlGymClient(rl, deps.outboundFetch) : null, studio, ...(deps.coverageClient ? { coverage: deps.coverageClient } : studioConnected(st) ? (() => { const c = coverageFromConfig(deps.config, deps.outboundFetch); return c ? { coverage: c } : {}; })() : {}) });
         // E-021 step 6 and E-022: each project's own RL Gym workspace, and the content Authoring owns (read by Studio and the RL Gym).
         await v1.register(exportTargetRoutes, { db: deps.db, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, allowed: allowedWorkspaces(deps.config) });
-        await v1.register(v4ExportRoutes, { db: deps.db, storage, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null });
+        await v1.register(v4ExportRoutes, { db: deps.db, storage, defaultWorkspace: deps.config.RLGYM_WORKSPACE || null, rlgym: legacyGym });
         await v1.register(contentRoutes, { db: deps.db });
         await v1.register(edgeCaseRequestRoutes, { db: deps.db, studio });
         await v1.register(edgeOutcomeRoutes, { db: deps.db, studio, truth: studioTruth });

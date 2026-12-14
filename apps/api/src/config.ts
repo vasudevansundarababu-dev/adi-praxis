@@ -32,6 +32,8 @@ const Env = z.object({
   OIDC_PEOPLE: z.string().default('{}'),
   STUDIO_RELEASE_PEER_SHA256: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]).default(''),
   STUDIO_RELEASE_PEER_CLIENT_ID: z.union([z.literal(''), z.string().uuid()]).default(''),
+  C4_ANVIL_EXPORT_PEER_SHA256: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]).default(''),
+  C4_ANVIL_EXPORT_PEER_CLIENT_ID: z.union([z.literal(''), z.string().uuid()]).default(''),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
   COOKIE_SECURE: z
     .enum(['true', 'false'])
@@ -299,6 +301,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const c = parsed.data;
+  if (c.C4_ANVIL_EXPORT_PEER_SHA256 || c.C4_ANVIL_EXPORT_PEER_CLIENT_ID) {
+    if (c.APP_ENV !== 'local' || c.CONSOLE_AUTH_MODE !== 'oidc' ||
+        !c.C4_ANVIL_EXPORT_PEER_SHA256 || !c.C4_ANVIL_EXPORT_PEER_CLIENT_ID || !c.RLGYM_WORKSPACE) {
+      throw new Error('The C4 ANVIL export peer requires isolated build settings, a client binding and RLGYM_WORKSPACE');
+    }
+  }
   if (c.STUDIO_RELEASE_PEER_SHA256 || c.STUDIO_RELEASE_PEER_CLIENT_ID) {
     if (!c.STUDIO_RELEASE_PEER_SHA256 || !c.STUDIO_RELEASE_PEER_CLIENT_ID ||
         !z.string().uuid().safeParse(c.STUDIO_TENANT_ID).success ||

@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import type { Db } from '../db';
@@ -76,7 +77,23 @@ export const routeAccessList = (app: FastifyInstance): RouteAccess[] => ROUTE_AC
  * Resolves the session on every request and enforces each route's declared access policy.
  * A route without `config.access` fails at registration, so no endpoint can ship without RBAC.
  */
-export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null; pilot?: DelegatedPilotAccess; consoleOidc?: { issuer: string; clientId: string; origin: string } }) => {
+type ExportPeer = { sha256: string; clientId: string; workspace: string };
+const EXPORT_PEER_ROUTES = new Set([
+  'GET /api/v1/integrations/anvil/exports/v4',
+  'GET /api/v1/integrations/anvil/exports/projects/:projectId/:exportSha256',
+  'POST /api/v1/integrations/rl-gym/export-receipts',
+]);
+
+function resolveExportPeer(req: FastifyRequest, peer: ExportPeer | undefined): ApiClientActor | null {
+  const token = req.headers.authorization?.match(/^Bearer (c4-anvil-export-[a-f0-9]{64})$/i)?.[1];
+  if (!token) return null;
+  if (!EXPORT_PEER_ROUTES.has(`${req.method} ${req.routeOptions.url}`)) throw forbidden();
+  if (!peer) throw new AppError(503, 'ANVIL_EXPORT_LINK_MISSING', 'Authoring requires C4_ANVIL_EXPORT_PEER_SHA256 and C4_ANVIL_EXPORT_PEER_CLIENT_ID.');
+  if (!timingSafeEqual(Buffer.from(sha256(token), 'hex'), Buffer.from(peer.sha256, 'hex'))) throw unauthorized();
+  return { type: 'SERVICE', kind: 'ANVIL', apiClientId: `c4-anvil-export:${peer.clientId}`, clientId: peer.clientId, exportWorkspace: peer.workspace };
+}
+
+export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilIdentity?: ServiceIdentityVerifier; anvilPilotStop?: Date | null; exportPeer?: ExportPeer; pilot?: DelegatedPilotAccess; consoleOidc?: { issuer: string; clientId: string; origin: string } }) => {
   app.decorateRequest('actor', null);
   app.decorateRequest('pilotGrant', null);
   app.decorateRequest('candidate', null);
@@ -138,7 +155,7 @@ export const rbacPlugin = fp(async (app: FastifyInstance, opts: { db: Db; anvilI
     }
 
     if (policy && typeof policy === 'object' && 'apiClient' in policy && !req.actor) {
-      req.apiClient = await resolveApiClient(opts.db, req.headers.authorization, policy.apiClient === 'ANVIL' ? opts.anvilIdentity : undefined, opts.anvilPilotStop, !!opts.anvilIdentity,
+      req.apiClient = (policy.apiClient === 'ANVIL' && !opts.anvilIdentity ? resolveExportPeer(req, opts.exportPeer) : null) ?? await resolveApiClient(opts.db, req.headers.authorization, policy.apiClient === 'ANVIL' ? opts.anvilIdentity : undefined, opts.anvilPilotStop, !!opts.anvilIdentity,
         // Nonsecret denial reason for QA evidence and support; never the token.
         (reason, extra) => req.log.warn({ reason, requestId: req.id, route: req.routeOptions.url, ...extra }, 'service credential refused'));
       if (req.apiClient?.kind === 'ANVIL') req.log.info({ apiClientId: req.apiClient.apiClientId, requestId: req.id, route: req.routeOptions.url }, 'anvil service call accepted');

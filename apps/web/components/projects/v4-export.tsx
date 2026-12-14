@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Message, RecordView } from '@praxis/screen-parts';
 import { mutate } from '@/lib/client-api';
@@ -12,8 +12,9 @@ export type V4ExportState = {
   template: { key: string; version: number };
   setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null };
   workspace: string;
+  linkError: string | null;
   tasks: { taskId: string; status: string; approved: boolean; version: number | null }[];
-  exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null }[];
+  exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null; receiptId: string | null; refusal: string | null }[];
 };
 
 export function V4Export({ projectId, state }: { projectId: string; state: V4ExportState }) {
@@ -22,13 +23,20 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const approved = state.tasks.filter((t) => t.approved).length;
+  const watching = state.exports.some((e) => !e.received || e.received === 'refused');
+  useEffect(() => {
+    if (!watching) return;
+    const timer = window.setInterval(() => router.refresh(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [watching, router]);
   async function exportNow() {
     setPending(true);
     setError(null);
-    const res = await mutate<{ export_sha256: string; tasks: number; unchanged: boolean }>('POST', `/projects/${projectId}/v4-exports`, {});
+    const res = await mutate<{ export_sha256: string; tasks: number; unchanged: boolean; delivery_error: string | null }>('POST', `/projects/${projectId}/v4-exports`, {});
     setPending(false);
     if (!res.ok || !res.data) return setError(res.error);
     setDone(res.data.unchanged ? 'Nothing changed since the last export: it is the same export.' : `Exported ${res.data.tasks} task${res.data.tasks === 1 ? '' : 's'}.`);
+    if (res.data.delivery_error) setError(res.data.delivery_error);
     router.refresh();
   }
   return (
@@ -43,6 +51,7 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
         ],
       }]} />
       {state.reasons.length > 0 && <Message kind="warning" title="Not ready to export">{state.reasons.join(' ')}</Message>}
+      {state.linkError && <Message kind="warning" title={state.linkError} />}
       {error && <Message kind="error" title={error} />}
       {done && <Message kind="information" title={done} />}
       <div><Button look="main" disabled={pending || !state.canExport} onClick={() => void exportNow()}>Export</Button></div>
@@ -53,7 +62,8 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
           { label: 'By', value: e.by ?? '' },
           { label: 'Tasks', value: String(e.tasks) },
           { label: 'SHA-256', value: <span className="font-mono text-xs [overflow-wrap:anywhere]">{e.sha256}</span> },
-          { label: 'RL Gym', value: e.received ? `Received: ${e.received}` : 'Not received yet' },
+          { label: 'RL Gym', value: e.received === 'refused' ? `Refused: ${e.refusal}` : e.received ? `Received: ${e.received}` : 'Not received yet' },
+          ...(e.receiptId ? [{ label: 'Receipt ID', value: e.receiptId }] : []),
         ],
       }))} />}
     </section>

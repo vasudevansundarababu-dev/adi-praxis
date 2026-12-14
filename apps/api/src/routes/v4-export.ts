@@ -1,7 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { jcsSha256 } from '../anvil/jcs';
+import { jcs, jcsSha256, sha256Hex } from '../anvil/jcs';
 import { rlgymProjectId } from '../anvil/rlgym-export';
+import type { RlGymClient } from '../anvil/rlgym-client';
 import { v4ExportBody, v4ExportReadiness, v4ReleaseOf, v4SignedSheet } from '../benchmark-v3/v4-review-export';
 import type { ObjectStorage } from '../candidate/storage';
 import type { Db } from '../db';
@@ -14,13 +15,14 @@ import { asJson } from '../benchmark-v3/v4-screen-store';
 
 const Params = z.object({ id: z.string().uuid() });
 const ACCESS = ['ADMIN', 'PM'] as const;
+const LINK_MISSING = 'RL Gym delivery requires RLGYM_API_URL, RLGYM_WORKSPACE and RLGYM_FORGE_CLIENT_KEY.';
 
 /**
  * I8: export of a project on a published Studio V4 template (F7.2). The Admin, or the PM who owns the project, exports
  * it when its setup is confirmed for the current template version and its tasks are approved. The export is kept
- * once, by its SHA-256, and served at the address the RL Gym already pulls from; each export is listed with its receipt.
+ * once by SHA-256. Delivery starts after the command commits, and the saved row is also available for catch-up.
  */
-export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; defaultWorkspace: string | null }> = async (app, { db, storage, defaultWorkspace }) => {
+export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; defaultWorkspace: string | null; rlgym: RlGymClient | null }> = async (app, { db, storage, defaultWorkspace, rlgym }) => {
   const workspaceOf = async (projectId: string) => (await projectWorkspace(db, projectId)) ?? defaultWorkspace ?? '';
 
   app.get('/projects/:id/v4-export', { config: { access: ACCESS }, schema: { tags: ['projects'], params: Params } }, async (req) => {
@@ -29,7 +31,7 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
     const ready = await v4ExportReadiness(db, req.actor!, p);
     const exports = await db.benchmarkV3Export.findMany({
       where: { clientId: p.clientId, projectId: p.id, body: { path: ['schema_version'], equals: 'adi.forge.project-export.v4' } },
-      orderBy: { createdAt: 'desc' }, take: 20, include: { receipts: { take: 1, orderBy: { createdAt: 'desc' } } },
+      orderBy: { createdAt: 'desc' }, take: 20, include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] } },
     });
     const people = await db.user.findMany({ where: { id: { in: [...new Set(exports.map((e) => e.requestedById))] } }, select: { id: true, name: true } });
     return {
@@ -38,17 +40,42 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       template: { key: ready.pin.templateKey, version: ready.pin.version },
       setup: { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
       workspace: await workspaceOf(p.id),
+      linkError: rlgym ? null : LINK_MISSING,
       tasks: ready.rows.map(({ t, held }) => ({ taskId: t.id, status: t.status, approved: Boolean(held), version: held?.submission.version ?? t.submissions.at(-1)?.version ?? null })),
-      exports: exports.map((e, i) => ({
-        number: exports.length - i, sha256: e.sha256, at: e.createdAt.toISOString(),
-        by: people.find((u) => u.id === e.requestedById)?.name ?? null,
-        tasks: Array.isArray((e.body as { tasks?: unknown }).tasks) ? (e.body as { tasks: unknown[] }).tasks.length : 0,
-        received: e.receipts[0]?.state ?? null,
-      })),
+      exports: exports.map((e, i) => {
+        const receipt = e.receipts[0];
+        const body = receipt?.body as { state?: string; message?: string } | undefined;
+        return {
+          number: exports.length - i, sha256: e.sha256, at: e.createdAt.toISOString(),
+          by: people.find((u) => u.id === e.requestedById)?.name ?? null,
+          tasks: Array.isArray((e.body as { tasks?: unknown }).tasks) ? (e.body as { tasks: unknown[] }).tasks.length : 0,
+          received: body?.state === 'refused' ? 'refused' : receipt?.state ?? null,
+          receiptId: receipt?.receiptId ?? null,
+          refusal: body?.state === 'refused' ? body.message ?? null : null,
+        };
+      }),
     };
   });
 
-  app.post('/projects/:id/v4-exports', { config: { access: ACCESS }, schema: { tags: ['projects'], params: Params, body: z.object({}).strict() } }, async (req, reply) => {
+  app.post('/projects/:id/v4-exports', {
+    config: { access: ACCESS },
+    schema: { tags: ['projects'], params: Params, body: z.object({}).strict() },
+    preSerialization: async (req, reply, payload) => {
+      if (reply.statusCode >= 300) return payload;
+      const result = payload as { export_sha256: string };
+      const saved = await db.benchmarkV3Export.findFirst({
+        where: { clientId: req.actor!.clientId, projectId: req.params.id, sha256: result.export_sha256 },
+      });
+      if (!saved) return { ...result, delivery_error: 'The saved export is unavailable.' };
+      if (!rlgym || !saved.workspace) return { ...result, delivery_error: LINK_MISSING };
+      const bytes = jcs(saved.body);
+      if (sha256Hex(Buffer.from(bytes)) !== saved.sha256) {
+        return { ...result, delivery_error: 'The saved export did not match its SHA-256.' };
+      }
+      const delivery = await rlgym.pushV4Export(saved.projectId, bytes, saved.sha256, saved.workspace);
+      return { ...result, delivery_error: delivery.ok ? null : delivery.message };
+    },
+  }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const p = await sourcingProject(tx, actor, req.params.id);

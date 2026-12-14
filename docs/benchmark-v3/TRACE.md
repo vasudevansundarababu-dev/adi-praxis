@@ -23,6 +23,7 @@
 | REQ-B04 | C4 step 2 | apps/api/src/auth/console-oidc.ts; apps/api/src/auth/sessions.ts; apps/api/src/routes/auth.ts; apps/web/middleware.ts; apps/web/app/login/page.tsx | REQ-B04 PKCE, browser logout, back-channel delivery and page guard fixtures | partial |
 | REQ-B05 | C4 step 2 | apps/api/src/auth/sessions.ts; apps/api/src/auth/rbac.ts | REQ-B05 maps Authoring Admin and PM | partial |
 | REQ-A05 | C4 step 2 | apps/api/src/platform/command.ts; apps/api/src/platform/audit.ts | REQ-A05 records the signed-in PM and separate SME audience | partial |
+| REQ-A06 | M9-T1, D-77 Part 2 step 1 | apps/api/src/routes/v4-export.ts; apps/api/src/routes/benchmark.ts; apps/api/src/anvil/rlgym-client.ts; apps/web/components/projects/v4-export.tsx | REQ-A06 pushes committed canonical bytes, discovers saved exports, and displays the Gym receipt; REQ-A06 explains missing peer settings while preserving the saved Export | partial, scratch verification complete and build rollout pending |
 | REQ-A08 | C4 step 2 | apps/api/src/config.ts | REQ-A08 refuses inherited pilot endpoints | partial |
 | REQ-F01 | C4 step 2 | apps/api/src/auth/sessions.ts; apps/candidate/components/sign-in-form.tsx | REQ-F01 separate SME audience; Offline existing form fixture | partial |
 | REQ-B1 | M1-T0, M1-F2 | M1-REPORT.md | Draft #113 base and head readback | met |

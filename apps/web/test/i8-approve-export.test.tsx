@@ -51,3 +51,20 @@ it('I8 export says what is missing, carries setup and approved tasks, and lists 
   expect(plainValue(true)).toBe('Yes');
   expect(plainValue(null)).toBe('Not entered');
 });
+
+it('M5 shows RL Gym readiness without disabling an otherwise ready export', () => {
+  const state: V4ExportState = {
+    canExport: true, reasons: [], template: { key: 'fixture', version: 2 },
+    setup: { revision: 1, confirmed: null }, workspace: 'fixture', linkError: null, tasks: [], exports: [],
+    gymReadiness: {
+      environments: [{ id: 'fixture-env', ready: false }],
+      eval_work: [{ name: 'Rule decision', step: 'Review', reference: 'Decision rule', status: 'Blocked', gap: 'Make evals ready' }],
+    },
+  };
+  const html = renderToStaticMarkup(<V4Export projectId="p" state={state} />);
+  expect(text(html)).toContain('Make evals ready');
+  expect(text(html)).toContain('fixture-env');
+  const button = html.match(/<button[^>]+>Export<\/button>/)?.[0];
+  expect(button).toBeDefined();
+  expect(button).not.toMatch(/ disabled(?:=|[ >])/);
+});

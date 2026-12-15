@@ -16,6 +16,11 @@ export interface RlGymSettings {
   key: string;
 }
 
+export type RlGymExportReadiness = {
+  environments: { id: string; ready: boolean }[];
+  eval_work: { name: string | null; step: string | null; reference: string | null; status: string | null; gap: string | null }[] | null;
+};
+
 /** Connected only when the address, workspace and key are all set (QA today: none of them). */
 export const rlGymConnected = (s: Partial<RlGymSettings> | null | undefined): s is RlGymSettings => !!(s?.apiUrl && s.workspace && s.key);
 
@@ -51,6 +56,25 @@ export class RlGymClient {
       bytes: await response.text().catch(() => ''),
       sha256: response.headers?.get('X-ADI-Content-SHA256') ?? null,
     };
+  }
+
+  async readExportReadiness(projectId: string, releaseId: string, workspace: string): Promise<RlGymExportReadiness | null> {
+    const base = this.settings.apiUrl.replace(/\/$/, '');
+    const path = `/api/v1/workspaces/${encodeURIComponent(workspace)}/authoring-readiness/${encodeURIComponent(projectId)}/${encodeURIComponent(releaseId)}`;
+    try {
+      const response = await this.fetchImpl(base + path, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.settings.key}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 3_000)),
+        redirect: 'error',
+      });
+      if (response.status !== 200) return null;
+      const { data } = JSON.parse(await response.text());
+      if (!Array.isArray(data?.environments) || (data.eval_work !== null && !Array.isArray(data.eval_work))) return null;
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   /** The workspace an export goes to: the project's own, else the configured one. */

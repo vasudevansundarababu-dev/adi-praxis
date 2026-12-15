@@ -13,6 +13,10 @@ export type V4ExportState = {
   setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null };
   workspace: string;
   fitWarning?: string | null;
+  gymReadiness?: {
+    environments: { id: string; ready: boolean }[];
+    eval_work: { name: string | null; step: string | null; reference: string | null; status: string | null; gap: string | null }[] | null;
+  } | null;
   linkError: string | null;
   tasks: { taskId: string; status: string; approved: boolean; version: number | null }[];
   exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null; receiptId: string | null; refusal: string | null }[];
@@ -53,6 +57,17 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
       }]} />
       {state.reasons.length > 0 && <Message kind="warning" title="Not ready to export">{state.reasons.join(' ')}</Message>}
       {state.fitWarning && <Message kind="warning" title={state.fitWarning} />}
+      {state.gymReadiness ? <RecordView title="RL Gym readiness" sections={[
+        { heading: 'Fitted environments', items: state.gymReadiness.environments.length
+          ? state.gymReadiness.environments.map((item) => ({ label: item.id, value: item.ready ? 'Ready' : 'Needs work' }))
+          : [{ label: 'Environment', value: 'No fitted environment available' }] },
+        { heading: 'Eval items', items: state.gymReadiness.eval_work?.length
+          ? state.gymReadiness.eval_work.map((item) => ({
+            label: [item.name, item.step, item.reference].filter(Boolean).join(' · '),
+            value: [item.status, item.gap].filter(Boolean).join(' · '),
+          }))
+          : [{ label: 'Eval work list', value: state.gymReadiness.eval_work ? 'No open items' : 'No readiness check yet' }] },
+      ]} /> : <Message kind="information" title="RL Gym readiness is unavailable." />}
       {state.linkError && <Message kind="warning" title={state.linkError} />}
       {error && <Message kind="error" title={error} />}
       {done && <Message kind="information" title={done} />}

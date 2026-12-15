@@ -43,13 +43,18 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       orderBy: { createdAt: 'desc' }, take: 20, include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] } },
     });
     const people = await db.user.findMany({ where: { id: { in: [...new Set(exports.map((e) => e.requestedById))] } }, select: { id: true, name: true } });
+    const workspace = await workspaceOf(p.id);
+    const gymReadiness = rlgym && workspace
+      ? await rlgym.readExportReadiness(p.id, ready.pin.releaseId, workspace)
+      : null;
     return {
       canExport: !ready.reasons.length,
       reasons: ready.reasons,
       template: { key: ready.pin.templateKey, version: ready.pin.version },
       setup: { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
-      workspace: await workspaceOf(p.id),
+      workspace,
       fitWarning,
+      gymReadiness,
       linkError: rlgym ? null : LINK_MISSING,
       tasks: ready.rows.map(({ t, held }) => ({ taskId: t.id, status: t.status, approved: Boolean(held), version: held?.submission.version ?? t.submissions.at(-1)?.version ?? null })),
       exports: exports.map((e, i) => {

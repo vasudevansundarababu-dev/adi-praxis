@@ -83,3 +83,10 @@ T8 receipt display reuses `apps/web/components/projects/rlgym-panel.tsx:83` and 
 
 - The loopback harness calls the normal A-50 project creation route (`apps/api/src/routes/projects.ts:264`), existing scoped policy read by digest (`apps/api/src/routes/policy-library.ts:151`) and the A-57 Studio projection client. It imports nothing from live databases, validates exact source hashes, and records only the three explicit fixture approval scopes.
 - The new append-only fixture table and read endpoint are independent of `BenchmarkSmeSignoff` (`apps/api/prisma/schema.prisma:876`). Only an explicit test harness can register the read API under the same tenant-scoped ANVIL authorization used in `apps/api/src/routes/sme-signoffs.ts:113`. The database row has no real user or SME identifier. Gym must deny these receipts at normal admission.
+
+## M5 Authoring readiness
+
+- Settled by builder, per design. `apps/api/src/anvil/rlgym-client.ts:61` uses the existing configured workspace and Forge bearer. The Gym provides `GET /api/v1/workspaces/{ws}/authoring-readiness/{authoring_id}/{release_id}` in `services/backend/src/anvil/rlgym/routes.py`. The API matches the export's release and workspace before reading the environment and eval work.
+- `apps/api/src/routes/v4-export.ts:47` reads readiness only for the screen. The export operation still derives its permission from the approved tasks and Setup. A peer fault produces an unavailable note.
+
+**Principles check.** P12–P13 preserve the Admin or PM export path. P20–P24 keep tests on fixtures and use the existing link.

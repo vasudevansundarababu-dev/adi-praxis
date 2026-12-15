@@ -159,5 +159,11 @@ export async function smeInbox(db: Db, clientId: string, smeUserId: string): Pro
     const left = b.items.filter((i) => !i.answer).length;
     items.push({ kind: 'edge_outcomes', title: `Write edge-case outcomes: ${plural(b.items.length, 'variant')}`, detail: `${left} left to answer${b.dueBy ? ` · due ${b.dueBy.toISOString().slice(0, 10)}` : ''}`, href: '/edge-outcomes', count: Math.max(left, 1) });
   }
+  // M4: narratives the RL Gym asked this SME to label for its wording judge.
+  const calibration = await db.calibrationBatch.findMany({ where: { clientId, assignedSmeUserId: smeUserId }, include: { _count: { select: { items: true } }, labels: { where: { smeUserId }, select: { id: true } } }, orderBy: { receivedAt: 'asc' } });
+  for (const b of calibration) {
+    const left = b._count.items - b.labels.length;
+    if (left > 0) items.push({ kind: 'calibration', title: `Label narratives: ${plural(left, 'narrative')} left`, detail: b.title, href: `/calibration/${b.id}`, count: left });
+  }
   return items;
 }

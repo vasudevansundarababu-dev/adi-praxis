@@ -4782,3 +4782,65 @@ model StudioV4PublicationDelivery {
   @@index([templateId, attemptedAt])
   @@map("studio_v4_publication_deliveries")
 }
+
+/// M4: a batch of narratives the RL Gym sends for an SME to label, to calibrate its wording judge. Received over the
+/// trusted RL Gym link and assigned to the SME who authored the project's tasks (or, for a second opinion, another
+/// author on the same project). The batch and its items never change; labels are added as the SME gives them.
+model CalibrationBatch {
+  /// The RL Gym's batch id.
+  id                String             @id @db.Uuid
+  clientId          String             @map("client_id") @db.Uuid
+  projectId         String             @map("project_id") @db.Uuid
+  /// label | cross_check | spot_check
+  kind              String
+  title             String
+  /// The RL Gym's set: { id, version, sha256 }. An Excel import must name the same set and version.
+  setRef            Json               @map("set_ref")
+  /// [{ id, text }]: the points to mark Met or Not met.
+  points            Json
+  taskIds           String[]           @map("task_ids")
+  assignedSmeUserId String             @map("assigned_sme_user_id") @db.Uuid
+  requestSha256     String             @map("request_sha256")
+  receivedAt        DateTime           @default(now()) @map("received_at")
+  items             CalibrationItem[]
+  labels            CalibrationLabel[]
+
+  @@index([clientId, assignedSmeUserId])
+  @@index([clientId, projectId])
+}
+
+/// One narrative of a batch. The source note is shown to the SME only after they label the item.
+model CalibrationItem {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  batchId         String             @map("batch_id") @db.Uuid
+  itemKey         String             @map("item_key")
+  position        Int
+  narrative       String
+  narrativeSha256 String             @map("narrative_sha256")
+  sourceNote      String             @map("source_note")
+  batch           CalibrationBatch   @relation(fields: [batchId], references: [id])
+  labels          CalibrationLabel[]
+
+  @@unique([batchId, itemKey])
+}
+
+/// The SME's own label for one narrative: every point Met or Not met. Given once, on screen or by Excel import.
+model CalibrationLabel {
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String           @map("client_id") @db.Uuid
+  batchId   String           @map("batch_id") @db.Uuid
+  itemId    String           @map("item_id") @db.Uuid
+  smeUserId String           @map("sme_user_id") @db.Uuid
+  /// { pointId: true | false }
+  labels    Json
+  /// screen | excel
+  via       String
+  /// True when entered under Offline sign-in (the owner acting on the SME's behalf, as on the task screen).
+  onBehalf  Boolean          @default(false) @map("on_behalf")
+  createdAt DateTime         @default(now()) @map("created_at")
+  batch     CalibrationBatch @relation(fields: [batchId], references: [id])
+  item      CalibrationItem  @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, smeUserId])
+  @@index([batchId])
+}

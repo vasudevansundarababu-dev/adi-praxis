@@ -19,6 +19,8 @@ export interface DraftPrompt {
   thinkingLevel?: 'low' | 'high';
   /** Aborts the call after this many milliseconds (a DrafterError), so a slow model never outlives the request. */
   timeoutMs?: number;
+  /** Optional structured output for Gemini's Vertex generateContent request. */
+  responseJsonSchema?: Record<string, unknown>;
 }
 
 export interface DraftOutput {
@@ -132,9 +134,9 @@ export class GeminiVertexContentDrafter implements ContentDrafter {
       throw new DrafterError('Gemini authentication is unavailable');
     }
     if (!token) throw new DrafterError('Gemini authentication is unavailable');
-    let res;
+    let body;
     try {
-      res = await (this.opts.fetch ?? (fetch as unknown as Fetch))(this.endpoint(), {
+      const res = await (this.opts.fetch ?? (fetch as unknown as Fetch))(this.endpoint(), {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -143,30 +145,33 @@ export class GeminiVertexContentDrafter implements ContentDrafter {
           generationConfig: {
             maxOutputTokens: p.maxOutputTokens,
             responseMimeType: 'application/json',
+            ...(p.responseJsonSchema ? { responseJsonSchema: p.responseJsonSchema } : {}),
             temperature: 0.2,
             ...(p.thinkingLevel && this.model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: p.thinkingLevel } } : {}),
           },
         }),
         ...(p.timeoutMs ? { signal: AbortSignal.timeout(p.timeoutMs) } : {}),
       });
+      if (!res.ok) throw new DrafterError(`Gemini call failed (${res.status})`);
+      body = await res.json();
     } catch (err) {
+      if (err instanceof DrafterError) throw err;
       if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new DrafterError('Gemini call timed out');
       throw new DrafterError(`Gemini call failed: ${err instanceof Error ? err.message : 'unknown error'}`);
     }
-    if (!res.ok) throw new DrafterError(`Gemini call failed (${res.status})`);
-    const body = (await res.json()) as {
+    const response = body as {
       candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean; thoughtSignature?: string }[] } }[];
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
     };
-    const c = body.candidates?.[0];
+    const c = response?.candidates?.[0];
     if (!c) throw new DrafterError('Gemini returned no candidate');
     if (c.finishReason && !['STOP', 'FINISH_REASON_UNSPECIFIED'].includes(c.finishReason)) throw new DrafterError(`Model stopped: ${c.finishReason}`);
     return {
       // Thinking models (Gemini 3.x) may return thought summaries as parts marked `thought: true`; only answer text counts.
       text: (c.content?.parts ?? []).filter((x) => !x.thought).map((x) => x.text ?? '').join(''),
-      inputTokens: body.usageMetadata?.promptTokenCount ?? 0,
+      inputTokens: response.usageMetadata?.promptTokenCount ?? 0,
       // Thinking tokens are billed as output (owner, 27 Nov 2026: cost per AI answer must be real).
-      outputTokens: (body.usageMetadata?.candidatesTokenCount ?? 0) + (body.usageMetadata?.thoughtsTokenCount ?? 0),
+      outputTokens: (response.usageMetadata?.candidatesTokenCount ?? 0) + (response.usageMetadata?.thoughtsTokenCount ?? 0),
     };
   }
 }

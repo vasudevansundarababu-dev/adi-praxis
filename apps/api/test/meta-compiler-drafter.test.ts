@@ -49,13 +49,28 @@ describe('A4 ContentDrafter: Claude, Gemini and the mock, with cost control (D6,
       return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"a":' }, { text: '1}' }] } }], usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 7 } }) };
     };
     const d = new GeminiVertexContentDrafter('gemini-3-pro', { projectId: 'proj', location: 'us-central1', fetch, token: async () => 'tok' });
-    expect(await d.complete(prompt)).toEqual({ text: '{"a":1}', inputTokens: 50, outputTokens: 7 });
+    const responseJsonSchema = { type: 'object', properties: { a: { type: 'integer' } }, required: ['a'] };
+    expect(await d.complete({ ...prompt, responseJsonSchema })).toEqual({ text: '{"a":1}', inputTokens: 50, outputTokens: 7 });
     expect(seen[0]!.url).toBe('https://us-central1-aiplatform.googleapis.com/v1/projects/proj/locations/us-central1/publishers/google/models/gemini-3-pro:generateContent');
     expect(seen[0]!.init.headers.authorization).toBe('Bearer tok');
-    expect(JSON.parse(seen[0]!.init.body)).toMatchObject({ systemInstruction: { parts: [{ text: 'sys' }] }, contents: [{ role: 'user', parts: [{ text: prompt.user }] }], generationConfig: { maxOutputTokens: 100, responseMimeType: 'application/json' } });
+    expect(JSON.parse(seen[0]!.init.body)).toMatchObject({ systemInstruction: { parts: [{ text: 'sys' }] }, contents: [{ role: 'user', parts: [{ text: prompt.user }] }], generationConfig: { maxOutputTokens: 100, responseMimeType: 'application/json', responseJsonSchema } });
     expect(new GeminiVertexContentDrafter('gemini-3-pro', { projectId: 'proj', location: 'global' }).endpoint()).toMatch(/^https:\/\/aiplatform\.googleapis\.com\/v1\/projects\/proj\/locations\/global\//);
     const failing = new GeminiVertexContentDrafter('gemini-3-pro', { projectId: 'p', location: 'global', token: async () => 't', fetch: async () => ({ ok: false, status: 429, json: async () => ({}) }) });
     await expect(failing.complete(prompt)).rejects.toThrow('Gemini call failed (429)');
+  });
+
+  it.each(['headers', 'body'])('REQ-I5 D-96 aborts a Vertex timeout while waiting for %s', async (phase) => {
+    const d = new GeminiVertexContentDrafter('gemini-3-pro', {
+      projectId: 'p', location: 'global', token: async () => 'fixture',
+      fetch: async (_url, { signal }) => {
+        const waitForTimeout = () => new Promise<never>((_resolve, reject) => {
+          signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+        });
+        if (phase === 'headers') return waitForTimeout();
+        return { ok: true, status: 200, json: waitForTimeout };
+      },
+    });
+    await expect(d.complete({ ...prompt, timeoutMs: 5 })).rejects.toThrow('Gemini call timed out');
   });
 
   it('the drafter comes from config: the mock unless liveAi; live drafters only for configured models', () => {

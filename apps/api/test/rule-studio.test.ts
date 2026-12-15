@@ -8,7 +8,7 @@ import { rbacPlugin } from '../src/auth/rbac';
 import { sha256 } from '../src/lib/crypto';
 import { DrafterError, type DraftPrompt } from '../src/meta-compiler/drafter';
 import { calibrationLabellingRoutes } from '../src/routes/calibration-labelling';
-import { checkRuleSource, ruleStudioRoutes } from '../src/routes/rule-studio';
+import { checkRuleSource, matchesPolicyQuote, ruleStudioRoutes } from '../src/routes/rule-studio';
 import { createClient, createUser, db, testConfig } from './helpers';
 
 const clause = 'Review is required at the threshold.';
@@ -38,6 +38,15 @@ describe('Rule Studio draft source', () => {
       document: { sections: [{ text: `${other}   ${clause}\n` }] },
     } } } } };
     expect(checkRuleSource(document, request)).toBe(true);
+  });
+
+  it('REQ-I5 D-96 grounds judge quotes through Markdown and typography changes', () => {
+    const policy = 'Review required when:\n* **The reviewer** checks `record_id`\n  against “open”.\n- Keep the result.';
+    expect(matchesPolicyQuote(policy, 'The reviewer checks record_id against "open". Keep the result.')).toBe(true);
+    expect(matchesPolicyQuote('Use the reviewer’s decision.', 'Use the reviewer\'s decision.')).toBe(true);
+    expect(matchesPolicyQuote(policy, 'The reviewer checks record_id against "closed".')).toBe(false);
+    expect(matchesPolicyQuote(policy, 'The reviewer checks recordid')).toBe(false);
+    expect(matchesPolicyQuote(policy, '` `')).toBe(false);
   });
 
   it('REQ-I4 REQ-I5 D-88 and D-89 validate draft outcomes and route judgment points to the task author', async () => {
@@ -99,6 +108,13 @@ describe('Rule Studio draft source', () => {
         system: expect.stringContaining('Never test a field with a count of zero'),
         user: JSON.stringify({ policy: clause, case_kinds: request.case_kinds, fact_shape: request.fact_shape,
           bank_values: bankValues }),
+        timeoutMs: 120_000,
+        responseJsonSchema: expect.objectContaining({
+          properties: expect.objectContaining({
+            jdm: expect.objectContaining({ type: ['object', 'null'], required: ['nodes', 'edges'] }),
+            judge_points: expect.objectContaining({ items: expect.objectContaining({ required: ['step', 'text', 'quote'] }) }),
+          }),
+        }),
       }));
 
       const refinementUrl = '/api/v1/integrations/rl-gym/data-request-refinements';
@@ -122,27 +138,91 @@ describe('Rule Studio draft source', () => {
         payload: refinement })).json()).toEqual(refined.json());
       expect(complete).toHaveBeenCalledTimes(2);
 
-      complete.mockRejectedValueOnce(new DrafterError('Model stopped: MAX_TOKENS'));
+      const callsBeforeFailure = complete.mock.calls.length;
+      complete.mockRejectedValueOnce(new DrafterError('Gemini call failed (429)'));
       const unavailable = await app.inject({ method: 'POST', url: draftUrl,
         headers: { ...headers, 'idempotency-key': randomUUID() }, payload: draft });
       expect(unavailable.statusCode, unavailable.body).toBe(502);
-      expect(unavailable.json()).toMatchObject({ code: 'RULE_DRAFT_UNAVAILABLE', message: 'Model stopped: MAX_TOKENS' });
+      expect(unavailable.json()).toMatchObject({ code: 'RULE_DRAFT_UNAVAILABLE', message: 'Gemini call failed (429)' });
+      expect(complete).toHaveBeenCalledTimes(callsBeforeFailure + 1);
 
       const steps = [{ name: 'Explain the review', result_kind: 'write_up' }];
       const point = { step: steps[0]!.name, text: 'Explains why review is required.', quote: clause };
       const judgment = { jdm: null, missing: null, assumptions: [], highlights: [], examples: [], judge_points: [point] };
+      const injectJudgment = (idempotencyKey = randomUUID()) => app.inject({
+        method: 'POST', url: draftUrl, payload: { ...draft, steps },
+        headers: { ...headers, 'idempotency-key': idempotencyKey },
+      });
+      const mockDraft = (candidate: unknown) => complete.mockResolvedValueOnce({
+        text: JSON.stringify(candidate), inputTokens: 1, outputTokens: 1,
+      });
       const judgeDraft = async (candidate: unknown) => {
-        complete.mockResolvedValueOnce({ text: JSON.stringify(candidate), inputTokens: 1, outputTokens: 1 });
-        return app.inject({ method: 'POST', url: draftUrl, payload: { ...draft, steps },
-          headers: { ...headers, 'idempotency-key': randomUUID() } });
+        mockDraft(candidate);
+        return injectJudgment();
       };
       const judged = await judgeDraft(judgment);
       expect(judged.statusCode, judged.body).toBe(200);
       expect(judged.json()).toEqual({ draft: judgment });
       expect(JSON.parse(complete.mock.lastCall![0].user).steps).toEqual(steps);
-      expect((await judgeDraft({ ...judgment, judge_points: [{ ...point, step: 'Unknown step' }] })).statusCode).toBe(422);
-      expect((await judgeDraft({ ...judgment, judge_points: [{ ...point, quote: other }] })).statusCode).toBe(422);
-      expect((await judgeDraft({ ...judgment, missing: 'A required field is missing.' })).statusCode).toBe(422);
+      const decision = {
+        ...judgment, judge_points: [],
+        jdm: { nodes: [{ type: 'inputNode' }, { type: 'outputNode' }], edges: [] },
+        examples: ['below', 'at', 'above'].map((name) => ({ name, input: {}, expected: {} })),
+      };
+      const modeled = await judgeDraft(decision);
+      expect(modeled.statusCode, modeled.body).toBe(200);
+      expect(modeled.json().draft).toEqual(decision);
+      for (const [candidate, reason] of [
+        [{ ...judgment, judge_points: [{ ...point, step: 'Unknown step' }] }, 'Judge point 1: step is not in the supplied procedure.'],
+        [{ ...judgment, judge_points: [{ ...point, quote: other }] }, 'Judge point 1: quote not found in the policy.'],
+        [{ ...judgment, missing: 'A required field is missing.' }, 'Gemini reply mixed judge points with a decision, missing inputs or examples.'],
+        [{ ...judgment, judge_points: [] }, 'Gemini reply contained no decision, judge points or missing inputs.'],
+        [{ ...judgment, examples: undefined }, 'Gemini reply has a missing or invalid examples field.'],
+      ] as const) {
+        const before = complete.mock.calls.length;
+        mockDraft(candidate);
+        const refused = await judgeDraft(candidate);
+        expect(refused.statusCode, refused.body).toBe(422);
+        expect(refused.json()).toMatchObject({ code: 'RULE_DRAFT_INVALID', message: reason });
+        expect(complete).toHaveBeenCalledTimes(before + 2);
+      }
+
+      const beforeRetry = complete.mock.calls.length;
+      const retryKey = randomUUID();
+      complete.mockResolvedValueOnce({ text: 'Private malformed reply', inputTokens: 1, outputTokens: 1 });
+      mockDraft(judgment);
+      const recovered = await injectJudgment(retryKey);
+      expect(recovered.statusCode, recovered.body).toBe(200);
+      expect((await injectJudgment(retryKey)).json()).toEqual(recovered.json());
+      expect(complete).toHaveBeenCalledTimes(beforeRetry + 2);
+      const audit = await db.auditEvent.findFirst({
+        where: { entityId: project.id, action: 'rule_studio.drafted', after: { path: ['retryReason'], equals: 'Gemini reply was not valid JSON.' } },
+      });
+      expect(audit).not.toBeNull();
+      expect(JSON.stringify(audit)).not.toContain('Private malformed reply');
+
+      const beforeInvalid = complete.mock.calls.length;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        complete.mockResolvedValueOnce({ text: 'Private malformed reply', inputTokens: 1, outputTokens: 1 });
+      }
+      const invalid = await injectJudgment();
+      expect(invalid.statusCode).toBe(422);
+      expect(invalid.json()).toMatchObject({ code: 'RULE_DRAFT_INVALID', message: 'Gemini reply was not valid JSON.' });
+      expect(invalid.body).not.toContain('Private malformed reply');
+      expect(complete).toHaveBeenCalledTimes(beforeInvalid + 2);
+
+      const beforeTimeout = complete.mock.calls.length;
+      complete.mockRejectedValueOnce(new DrafterError('Gemini call timed out'))
+        .mockRejectedValueOnce(new DrafterError('Gemini call timed out'));
+      const timeout = await injectJudgment();
+      expect(timeout.statusCode).toBe(502);
+      expect(timeout.json()).toMatchObject({ code: 'RULE_DRAFT_UNAVAILABLE', message: 'Gemini timed out after 120 s.' });
+      expect(complete).toHaveBeenCalledTimes(beforeTimeout + 2);
+
+      complete.mockRejectedValueOnce(new DrafterError('Gemini call timed out'));
+      mockDraft(judgment);
+      expect((await injectJudgment()).statusCode).toBe(200);
+      expect(complete).toHaveBeenCalledTimes(beforeTimeout + 4);
 
       const sme = await db.smeUser.create({ data: {
         clientId: client.id, displayName: 'Fixture task author', contactEmail: `${randomUUID()}@example.test`,

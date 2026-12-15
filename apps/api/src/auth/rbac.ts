@@ -87,6 +87,8 @@ const EXPORT_PEER_ROUTES = new Set([
   // M4: the RL Gym pushes calibration batches and reads the SME's labels back over the same link.
   'POST /api/v1/integrations/rl-gym/calibration-batches',
   'GET /api/v1/integrations/rl-gym/calibration-batches/:batchId/labels',
+  // M4: Gemini (through Authoring) writes calibration narratives for the Claude judge.
+  'POST /api/v1/integrations/rl-gym/calibration-narratives',
 ]);
 
 function resolveExportPeer(req: FastifyRequest, peer: ExportPeer | undefined): ApiClientActor | null {

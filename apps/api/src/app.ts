@@ -55,6 +55,7 @@ import { draftingRoutes } from './routes/drafting';
 import { documentDraftRoutes, type Background } from './routes/document-draft';
 import { v4TaskAuthoringRoutes } from './routes/v4-task-authoring';
 import { calibrationLabellingRoutes } from './routes/calibration-labelling';
+import { calibrationWriterRoutes } from './routes/calibration-writer';
 import { defaultV4TaskAuthor, type V4TaskAuthor } from './benchmark-v3/v4-task-authoring';
 import { MockDocumentAuthor, VertexDocumentAuthor, type DocumentAuthor } from './tasks/document-draft/author';
 import { partnerApiRoutes } from './routes/partner-api';
@@ -541,6 +542,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(v4TaskAuthoringRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.v4TaskAuthor ?? defaultV4TaskAuthor(deps.config, policyAiModel(deps.config)), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       // M4: labelling narratives for the RL Gym's wording judge (pushed and read back over the RL Gym link).
       await v1.register(calibrationLabellingRoutes, { db: deps.db });
+      await v1.register(calibrationWriterRoutes, { db: deps.db, config: deps.config });
       await v1.register(policyLibraryRoutes, {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });

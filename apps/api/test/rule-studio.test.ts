@@ -79,6 +79,27 @@ describe('Rule Studio draft source', () => {
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft })).json()).toEqual(drafted.json());
       expect(complete).toHaveBeenCalledTimes(1);
 
+      const refinementUrl = '/api/v1/integrations/rl-gym/data-request-refinements';
+      const refinementHeaders = { ...headers, 'idempotency-key': randomUUID() };
+      const refinement = {
+        workspace: request.workspace, export_sha256: digest, description: 'Missing threshold cases',
+        case_kinds: ['review'], rule_refs: ['threshold'], limit: 100, records: ['review'], tools: ['review.read'],
+      };
+      expect((await app.inject({ method: 'POST', url: refinementUrl, headers: refinementHeaders,
+        payload: { ...refinement, workspace: 'other' } })).statusCode).toBe(403);
+      const proposal = {
+        case_kind: 'review', rule: 'threshold', count: 10, expected: { review: true },
+        required_records: ['review'], required_tools: ['review.read'],
+      };
+      complete.mockResolvedValueOnce({ text: JSON.stringify(proposal), inputTokens: 1, outputTokens: 1 });
+      const refined = await app.inject({ method: 'POST', url: refinementUrl, headers: refinementHeaders,
+        payload: refinement });
+      expect(refined.statusCode, refined.body).toBe(200);
+      expect(refined.json()).toEqual({ proposal, model: 'fixture' });
+      expect((await app.inject({ method: 'POST', url: refinementUrl, headers: refinementHeaders,
+        payload: refinement })).json()).toEqual(refined.json());
+      expect(complete).toHaveBeenCalledTimes(2);
+
       const fixUrl = '/api/v1/integrations/rl-gym/setup-fix-requests';
       const fixHeaders = { ...headers, 'idempotency-key': randomUUID() };
       const fix = {

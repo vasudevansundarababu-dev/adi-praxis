@@ -84,6 +84,7 @@ const EXPORT_PEER_ROUTES = new Set([
   'POST /api/v1/integrations/rl-gym/export-receipts',
   'POST /api/v1/integrations/rl-gym/rule-drafts',
   'POST /api/v1/integrations/rl-gym/setup-fix-requests',
+  'POST /api/v1/integrations/rl-gym/data-request-refinements',
   // M4: the RL Gym pushes calibration batches and reads the SME's labels back over the same link.
   'POST /api/v1/integrations/rl-gym/calibration-batches',
   'GET /api/v1/integrations/rl-gym/calibration-batches/:batchId/labels',

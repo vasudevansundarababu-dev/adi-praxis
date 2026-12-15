@@ -23,6 +23,7 @@ export type V4SetupView = ScreenView & {
   confirmed: Confirmation | null;
   successors: { templateId: string; version: number }[];
   needsSetup: string[];
+  ruleFixRequests?: { id: string; kind: string; field: string | null; reason: string; requestedBy: string }[];
   wording?: C1ProjectWording;
 };
 
@@ -134,6 +135,11 @@ export function V4ProjectSetup({ id, view }: { id: string; view: V4SetupView }) 
 
   return <section className="grid min-w-0 gap-4">
     {error && <Message kind="error" title={error} />}
+    {view.ruleFixRequests?.map((request) => <Message key={request.id} kind="information"
+      title={`Setup fix requested · ${request.kind}`}>
+      <p>{request.reason}</p>
+      <small>{request.requestedBy} · RL Gym{request.field ? ` · ${request.field}` : ''}</small>
+    </Message>)}
     {confirmed && !changed.length && <Message kind="information" title={`Setup confirmed for template version ${confirmed.templateVersion}.`}>
       {confirmed.by} · {new Date(confirmed.at).toLocaleString()}
     </Message>}

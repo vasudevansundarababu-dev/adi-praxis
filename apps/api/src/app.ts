@@ -120,6 +120,7 @@ import { benchmarkReviewRoutes } from './routes/benchmark-review';
 import { smeNeedRoutes } from './routes/sme-needs';
 import { taskPackageRoutes } from './routes/task-packages';
 import { benchmarkRoutes } from './routes/benchmark';
+import { ruleStudioRoutes } from './routes/rule-studio';
 import { edgeOutcomeRoutes } from './routes/edge-outcomes';
 import { RlGymClient, rlGymConnected, type FetchLike as OutboundFetch } from './anvil/rlgym-client';
 import { StudioClient, studioConnected } from './anvil/studio-client';
@@ -456,6 +457,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const legacyGym = rlGymConnected(legacyGymSettings) ? new RlGymClient(legacyGymSettings, deps.rlgymFetch ?? deps.outboundFetch) : null;
       await v1.register(legacyProjectExportRoutes, { db: deps.db, rlgym: legacyGym });
       await v1.register(benchmarkReviewRoutes, { db: deps.db, rlgym: legacyGym });
+      await v1.register(ruleStudioRoutes, { db: deps.db, config: deps.config });
       const legacyStudioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, serviceActorId: deps.config.STUDIO_SERVICE_ACTOR_ID };
       const legacyStudio = legacyStudioConnected(legacyStudioSettings) ? new LegacyStudioClient(legacyStudioSettings, deps.studioFetch ?? deps.outboundFetch) : null;
       await v1.register(smeNeedRoutes, { db: deps.db, studio: legacyStudio });

@@ -1,0 +1,102 @@
+import cookie from '@fastify/cookie';
+import Fastify from 'fastify';
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { jcsSha256 } from '../src/anvil/jcs';
+import { rbacPlugin } from '../src/auth/rbac';
+import { sha256 } from '../src/lib/crypto';
+import { checkRuleSource, ruleStudioRoutes } from '../src/routes/rule-studio';
+import { createClient, createUser, db, testConfig } from './helpers';
+
+const clause = 'Review is required at the threshold.';
+const other = 'This separate section covers documentation.';
+const request = {
+  export_sha256: 'a'.repeat(64), workspace: 'fixture', kind: 'threshold',
+  field: 'rule', text: clause, text_sha256: jcsSha256(clause),
+};
+
+describe('Rule Studio draft source', () => {
+  it('REQ-I5 accepts only the selected Setup section and its exact text digest', () => {
+    const document = { setup: { entries: { rule: { value: {
+      section_or_clause: '1',
+      document: { sections: [{ number: '1', text: clause }, { number: '2', text: other }] },
+    } } } } };
+    expect(checkRuleSource(document, request)).toBe(true);
+    expect(checkRuleSource(document, { ...request, text: other, text_sha256: jcsSha256(other) })).toBe(false);
+    expect(checkRuleSource(document, { ...request, text_sha256: 'b'.repeat(64) })).toBe(false);
+    expect(checkRuleSource(document, { ...request, field: 'constructor' })).toBe(false);
+  });
+
+  it('REQ-I5 supports the confirmed clause text in an unnumbered document', () => {
+    const document = { setup: { entries: { rule: { value: {
+      section_or_clause: clause,
+      document: { sections: [{ text: `${other}   ${clause}\n` }] },
+    } } } } };
+    expect(checkRuleSource(document, request)).toBe(true);
+  });
+
+  it('REQ-I4 REQ-I5 uses the scoped peer, replays drafts, and creates one immutable Setup request', async () => {
+    const client = await createClient();
+    const admin = await createUser(client.id, ['ADMIN']);
+    const domain = await db.domain.create({ data: { clientId: client.id, name: 'Fixture domain' } });
+    const template = await db.template.create({ data: {
+      clientId: client.id, domainId: domain.id, lineageId: randomUUID(),
+      workflowName: 'Rule Studio fixture', skills: [], taskModes: ['AUTHORING'],
+    } });
+    const project = await db.project.create({ data: {
+      clientId: client.id, ownerId: admin.id, templateId: template.id, templateVersion: 1, name: 'Fixture project',
+    } });
+    const document = { schema_version: 'adi.forge.project-export.v4', setup: { entries: { rule: { value: {
+      section_or_clause: '1', document: { sections: [{ number: '1', text: clause }] },
+    } } } } };
+    const digest = jcsSha256(document);
+    await db.benchmarkV3Export.create({ data: {
+      projectId: project.id, requestedById: admin.id, gymProjectId: `prj_${project.id.replaceAll('-', '')}`,
+      clientId: client.id, workspace: request.workspace, sha256: digest, body: document,
+    } });
+    const bearer = 'c4-anvil-export-' + randomBytes(32).toString('hex');
+    const complete = vi.fn(async () => ({
+      text: JSON.stringify({ jdm: null, missing: 'The threshold is absent.', assumptions: [], highlights: [], examples: [] }),
+      inputTokens: 1, outputTokens: 1,
+    }));
+    const app = Fastify();
+    try {
+      app.setValidatorCompiler(validatorCompiler);
+      app.setSerializerCompiler(serializerCompiler);
+      await app.register(cookie);
+      await app.register(rbacPlugin, { db, exportPeer: { sha256: sha256(bearer), clientId: client.id, workspace: request.workspace } });
+      await app.register(ruleStudioRoutes, {
+        prefix: '/api/v1', db, config: testConfig(), drafter: { complete, provider: 'mock', model: 'fixture' },
+      });
+      const draft = { ...request, export_sha256: digest };
+      const headers = { authorization: `Bearer ${bearer}`, 'idempotency-key': randomUUID() };
+      const draftUrl = '/api/v1/integrations/rl-gym/rule-drafts';
+      expect((await app.inject({ method: 'POST', url: draftUrl, payload: draft })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: { ...draft, workspace: 'other' } })).statusCode).toBe(403);
+      const drafted = await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft });
+      expect(drafted.statusCode, drafted.body).toBe(200);
+      expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft })).json()).toEqual(drafted.json());
+      expect(complete).toHaveBeenCalledTimes(1);
+
+      const fixUrl = '/api/v1/integrations/rl-gym/setup-fix-requests';
+      const fixHeaders = { ...headers, 'idempotency-key': randomUUID() };
+      const fix = {
+        export_sha256: digest, workspace: request.workspace, kind: request.kind, field: request.field,
+        requested_by: 'Fixture RL Admin', reason: 'Specify the threshold.',
+      };
+      const created = await app.inject({ method: 'POST', url: fixUrl, headers: fixHeaders, payload: fix });
+      expect(created.statusCode, created.body).toBe(201);
+      expect((await app.inject({ method: 'POST', url: fixUrl, headers: fixHeaders, payload: fix })).json()).toEqual(created.json());
+      const changed = await app.inject({ method: 'POST', url: fixUrl, headers: fixHeaders, payload: { ...fix, reason: 'Different request.' } });
+      expect(changed.statusCode).toBe(422);
+      expect(changed.json().code).toBe('IDEMPOTENCY_KEY_REUSED');
+      expect(await db.ruleStudioSetupFix.findMany({ where: { projectId: project.id } })).toMatchObject([
+        { id: created.json().id, requestedBy: 'Fixture RL Admin', reason: fix.reason },
+      ]);
+      await expect(db.ruleStudioSetupFix.update({ where: { id: created.json().id }, data: { reason: 'Changed' } })).rejects.toThrow(/append-only/);
+    } finally {
+      await app.close();
+    }
+  });
+});

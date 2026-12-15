@@ -14,6 +14,8 @@ const other = 'This separate section covers documentation.';
 const request = {
   export_sha256: 'a'.repeat(64), workspace: 'fixture', kind: 'threshold',
   field: 'rule', text: clause, text_sha256: jcsSha256(clause),
+  case_kinds: ['review'],
+  fact_shape: { threshold: 'number', subject: { threshold: 'number' }, evidence: [{ amount: 'number' }] } as const,
 };
 
 describe('Rule Studio draft source', () => {
@@ -36,7 +38,7 @@ describe('Rule Studio draft source', () => {
     expect(checkRuleSource(document, request)).toBe(true);
   });
 
-  it('REQ-I4 REQ-I5 uses the scoped peer, replays drafts, and creates one immutable Setup request', async () => {
+  it('REQ-I4 REQ-I5 D-87 sends field shapes to the scoped drafter and replays its draft', async () => {
     const client = await createClient();
     const admin = await createUser(client.id, ['ADMIN']);
     const domain = await db.domain.create({ data: { clientId: client.id, name: 'Fixture domain' } });
@@ -74,10 +76,17 @@ describe('Rule Studio draft source', () => {
       const draftUrl = '/api/v1/integrations/rl-gym/rule-drafts';
       expect((await app.inject({ method: 'POST', url: draftUrl, payload: draft })).statusCode).toBe(401);
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: { ...draft, workspace: 'other' } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: {
+        ...draft, fact_shape: { evidence: [{ amount: 50 }] },
+      } })).statusCode).toBe(400);
       const drafted = await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft });
       expect(drafted.statusCode, drafted.body).toBe(200);
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft })).json()).toEqual(drafted.json());
       expect(complete).toHaveBeenCalledTimes(1);
+      expect(complete).toHaveBeenCalledWith(expect.objectContaining({
+        system: expect.stringContaining('upstream expressionNode'),
+        user: JSON.stringify({ policy: clause, case_kinds: request.case_kinds, fact_shape: request.fact_shape }),
+      }));
 
       const refinementUrl = '/api/v1/integrations/rl-gym/data-request-refinements';
       const refinementHeaders = { ...headers, 'idempotency-key': randomUUID() };

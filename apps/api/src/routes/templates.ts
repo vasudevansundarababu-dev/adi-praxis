@@ -1,6 +1,7 @@
 import { asJson, readScreenPreview, screens, storeDefaultScreens } from '../benchmark-v3/v4-screen-store';
 import { screenFit, type ScreenRevision } from '../benchmark-v3/v4-screens';
 import { jcsSha256 } from '../anvil/jcs';
+import type { StudioPublicationClient } from '../anvil/studio-client';
 import { isHandoff, isReceipt, type Receipt } from '../benchmark-v3/v4-release-contract';
 import { caseSelectorOf } from '../tasks/task-service';
 import { Prisma, type Domain, type Template } from '@prisma/client';
@@ -31,9 +32,14 @@ import { requestTutorialRun, type TutorialSettings } from '../forge/tutorial-vid
 
 type TemplateWithDomain = Template & {
   domain: Domain;
-  studioV4Release?: { publication: { receipt: Prisma.JsonValue } | null } | null;
+  studioV4Release?: { publication: { receipt: Prisma.JsonValue; deliveries: { message: string }[] } | null } | null;
 };
-const includePublication = { domain: true, studioV4Release: { include: { publication: true } } } as const;
+const includePublication = {
+  domain: true,
+  studioV4Release: { include: { publication: {
+    include: { deliveries: { take: 1, orderBy: [{ attemptedAt: 'desc' }, { id: 'desc' }] } },
+  } } },
+} satisfies Prisma.TemplateInclude;
 
 /** A chosen authoring form must be a registered profile of the same workflow (owner, 11 Nov 2026). */
 function assertProfile(workflowName: string, profileId: string | null | undefined) {
@@ -83,6 +89,7 @@ export function toTemplateDto(t: TemplateWithDomain): TemplateDto {
     caseLabel: caseSelectorOf(t.caseSelector)?.field.replace(/_/g, ' ') ?? null,
     tutorial: tutorialOf(t),
     publishedAt: t.publishedAt?.toISOString() ?? null,
+    studioDelivery: t.studioV4Release?.publication?.deliveries[0]?.message,
     publishedBy: (t.studioV4Release?.publication?.receipt as Receipt | undefined)?.published.by.name ?? null,
     retiredAt: t.retiredAt?.toISOString() ?? null,
     createdAt: t.createdAt.toISOString(),
@@ -161,7 +168,7 @@ function fieldData(body: z.infer<typeof UpdateTemplateRequest>): Prisma.Template
 }
 
 /** Admin template catalog: Domain -> Workflow templates, versioning, publish and retire (SPEC M1). */
-export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: TutorialSettings }> = async (app, { db, tutorial }) => {
+export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: TutorialSettings; studio?: StudioPublicationClient }> = async (app, { db, tutorial, studio }) => {
   const findTemplate = async (tx: Db | Tx, id: string, clientId: string) =>
     tx.template.findFirst({ where: { id, clientId }, include: includePublication });
 
@@ -499,7 +506,26 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
 
   app.post(
     '/templates/:id/publish',
-    { config: { access: ADMIN }, schema: { tags: ['templates'], params: IdParams, response: { 200: TemplateDto } } },
+    {
+      config: { access: ADMIN },
+      schema: { tags: ['templates'], params: IdParams, response: { 200: TemplateDto } },
+      preSerialization: async (req, reply, payload) => {
+        if (reply.statusCode >= 300) return payload;
+        const published = await db.studioV4Publication.findFirst({
+          where: { templateId: req.params.id, release: { clientId: req.actor!.clientId } },
+        });
+        if (!published) return payload;
+        const message = studio
+          ? await studio.send(published.receipt)
+          : 'Run C4 setup to enable the Authoring to Studio link.';
+        try {
+          await db.studioV4PublicationDelivery.create({ data: { templateId: published.templateId, message } });
+        } catch (error) {
+          req.log.warn({ err: error, templateId: published.templateId }, 'Publication delivery status could not be saved');
+        }
+        return { ...payload as object, studioDelivery: message };
+      },
+    },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
         const t = await findTemplate(tx, req.params.id, actor.clientId);

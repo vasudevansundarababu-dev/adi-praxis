@@ -1,3 +1,4 @@
+import { jcs, jcsSha256 } from './jcs';
 import type { FetchLike } from './rlgym-client';
 import type { StudioCoverageRead } from '../benchmark-v3/coverage-rows';
 import type { PolicyFactProjectionRead } from '../benchmark-v3/policy-fact-catalog';
@@ -34,6 +35,39 @@ export interface InboxItemBody {
   summary: string;
   evidence: Record<string, unknown>[];
   needed_by?: string;
+}
+
+/** Acknowledges the immutable Publish receipt after the person's transaction commits. */
+export class StudioPublicationClient {
+  constructor(
+    private readonly apiUrl: string,
+    private readonly key: string,
+    private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  ) {}
+
+  async send(receipt: unknown): Promise<string> {
+    if (!this.key) return 'Run C4 setup to enable the Authoring to Studio link.';
+    try {
+      const digest = jcsSha256(receipt);
+      const response = await this.fetchImpl(new URL('/api/v1/registry/v4/publish-receipts', this.apiUrl).toString(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.key}`,
+          'Idempotency-Key': `publish-receipt:${digest}`,
+        },
+        body: jcs(receipt),
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      const result = JSON.parse(await response.text()) as { receipt_sha256?: string; error?: { message?: string } };
+      return response.status >= 200 && response.status < 300 && result.receipt_sha256 === digest
+        ? 'Studio received the publication.'
+        : result.error?.message ?? 'Studio did not confirm the publication receipt.';
+    } catch {
+      return 'Studio could not be reached for the publication receipt.';
+    }
+  }
 }
 
 export class StudioClient {

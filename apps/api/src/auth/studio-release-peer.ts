@@ -5,6 +5,7 @@ import { sha256 } from '../lib/crypto';
 import { forbidden, unauthorized } from '../lib/errors';
 
 export const STUDIO_RELEASE_INTAKE = '/integrations/studio/v4-releases';
+export const STUDIO_FIT_STATUS = '/integrations/studio/v4-releases/:id/fit-status';
 export const STUDIO_RELEASE_RECEIPT = '/integrations/studio/v4-releases/:id/receipt';
 
 export function installStudioReleasePeer(app: FastifyInstance, config: Config) {
@@ -13,7 +14,7 @@ export function installStudioReleasePeer(app: FastifyInstance, config: Config) {
   app.addHook('onRequest', async (req) => {
     const token = req.headers.authorization?.match(/^Bearer +(studio-v4-release-[a-f0-9]{64})$/i)?.[1];
     const route = req.routeOptions.url;
-    const permitted = (req.method === 'POST' && route === '/api/v1' + STUDIO_RELEASE_INTAKE)
+    const permitted = (req.method === 'POST' && (route === '/api/v1' + STUDIO_RELEASE_INTAKE || route === '/api/v1' + STUDIO_FIT_STATUS))
       || (req.method === 'GET' && route === '/api/v1' + STUDIO_RELEASE_RECEIPT);
     if (!permitted && !token) return;
     if (!permitted) throw forbidden();

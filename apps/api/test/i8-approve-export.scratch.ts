@@ -252,7 +252,7 @@ describe('I8 export to the RL Gym', () => {
     expect(repeat.statusCode).toBe(200);
     expect(repeat.json()).toMatchObject({ export_sha256: row.sha256, unchanged: true });
     const listed = (await exportState(project)).json();
-    expect(listed).toMatchObject({ canExport: true, reasons: [], exports: [{ number: 1, sha256: row.sha256, by: 'Fixture PM', tasks: 2, received: null }] });
+    expect(listed).toMatchObject({ canExport: true, fitWarning: 'Studio has not sent environment fit status yet.', reasons: [], exports: [{ number: 1, sha256: row.sha256, by: 'Fixture PM', tasks: 2, received: null }] });
     expect(await db.auditEvent.count({ where: { entityId: row.id, action: 'project.v4_exported', actorId: pm.user.id } })).toBe(1);
 
     const peer = { authorization: `Bearer ${gymCredential}` };

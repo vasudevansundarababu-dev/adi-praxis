@@ -29,6 +29,15 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
     const p = await sourcingProject(db, req.actor!, req.params.id);
     if (!(await v4ReleaseOf(db, p))) throw conflict('This project is not on a published Studio template.');
     const ready = await v4ExportReadiness(db, req.actor!, p);
+    const fit = await db.studioV4FitStatus.findFirst({
+      where: { templateId: ready.pin.templateId },
+      orderBy: { seq: 'desc' },
+    });
+    const fitted = fit?.fitted as { covered: boolean; frozen: boolean }[] | undefined;
+    const laterCovered = fit?.laterCovered as unknown[] | undefined;
+    const fitWarning = !fit ? 'Studio has not sent environment fit status yet.'
+      : fitted?.some((item) => item.covered && item.frozen) || laterCovered?.length
+        ? null : 'Studio reports no fully covered environment for this release.';
     const exports = await db.benchmarkV3Export.findMany({
       where: { clientId: p.clientId, projectId: p.id, body: { path: ['schema_version'], equals: 'adi.forge.project-export.v4' } },
       orderBy: { createdAt: 'desc' }, take: 20, include: { receipts: { take: 1, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] } },
@@ -40,6 +49,7 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       template: { key: ready.pin.templateKey, version: ready.pin.version },
       setup: { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
       workspace: await workspaceOf(p.id),
+      fitWarning,
       linkError: rlgym ? null : LINK_MISSING,
       tasks: ready.rows.map(({ t, held }) => ({ taskId: t.id, status: t.status, approved: Boolean(held), version: held?.submission.version ?? t.submissions.at(-1)?.version ?? null })),
       exports: exports.map((e, i) => {

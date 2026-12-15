@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { storeDefaultScreens } from '../src/benchmark-v3/v4-screen-store';
 import { buildApp } from '../src/app';
 import { jcsSha256 } from '../src/anvil/jcs';
@@ -32,12 +32,15 @@ const env = {
   OIDC_CLIENT_ID: consoleClient, OIDC_CLIENT_SECRET: 'fixture', OIDC_CONSOLE_ORIGIN: origin,
   STUDIO_RELEASE_PEER_SHA256: sha256(credential), STUDIO_RELEASE_PEER_CLIENT_ID: clientId,
   STUDIO_TENANT_ID: tenant,
+  STUDIO_API_URL: 'http://127.0.0.1:19991',
+  STUDIO_INBOX_KEY: 'fixture-authoring',
 };
-const target = new URL(process.env.I3_AUTHORING_SCRATCH_URL ?? 'postgresql://fixture@127.0.0.1:55442/missing');
+const target = new URL(process.env.I3_AUTHORING_SCRATCH_URL ?? 'postgresql://fixture@127.0.0.1:1/missing');
 if (!process.env.I3_AUTHORING_SCRATCH_URL || target.protocol !== 'postgresql:' ||
-    target.hostname !== '127.0.0.1' || target.port !== '55442' ||
-    !/^\/i3_authoring_[a-f0-9]+$/.test(target.pathname) || target.search || target.hash) {
-  throw new Error('Use a disposable I3 scratch database on port 55442.');
+    target.hostname !== '127.0.0.1' || Number(target.port) < 1024 ||
+    ['5432', '5442', '5542', '55432', '55441', '55442', '55443'].includes(target.port) ||
+    !/^\/i3_authoring_[a-z0-9_]+$/.test(target.pathname) || target.search || target.hash) {
+  throw new Error('Use a disposable I3 scratch database on a separately allocated loopback port.');
 }
 const config = loadConfig(env);
 const db = createDb(target.toString());
@@ -68,6 +71,14 @@ async function actor(role: 'ADMIN' | 'PM' | 'REVIEWER', actorClient: string = cl
 }
 
 beforeAll(async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    expect(String(input)).toBe('http://127.0.0.1:19991/api/v1/registry/v4/publish-receipts');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-authoring');
+    const receipt = JSON.parse(String(init?.body));
+    const saved = await db.studioV4Publication.findUniqueOrThrow({ where: { templateId: receipt.authoring.template_version_id } });
+    expect(saved.receipt).toEqual(receipt);
+    return Response.json({ receipt_sha256: jcsSha256(receipt) });
+  });
   await db.client.create({ data: { id: clientId, name: 'I3 fixture' } });
   const authority = await actor('ADMIN');
   admin = authority.headers;
@@ -78,12 +89,13 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.restoreAllMocks();
   await app?.close();
   await db.$disconnect();
 });
 
 describe('I3 Studio build peer and Authoring publication', () => {
-  it('REQ-E01 confines the peer to exactly intake and receipt readback', async () => {
+  it('REQ-E01 confines the peer to release intake, receipt readback and fit intake', async () => {
     const paths = [
       { method: 'POST' as const, url: `/api/v1/templates/${randomUUID()}/publish` },
       { method: 'POST' as const, url: '/api/v1/integrations/anvil/templates/proposals' },
@@ -98,7 +110,7 @@ describe('I3 Studio build peer and Authoring publication', () => {
       expect(response.statusCode, route.url).toBe(403);
     }
     expect(routeAccessList(app).filter((route) => route.access === 'studioReleasePeer').map(({ method, url }) => [method, url]))
-      .toEqual([['POST', intake], ['GET', `${intake}/:id/receipt`]]);
+      .toEqual([['POST', intake], ['POST', `${intake}/:id/fit-status`], ['GET', `${intake}/:id/receipt`]]);
     expect((await app.inject({ method: 'POST', url: intake, headers: { ...admin, ...key() }, payload: fixture })).statusCode)
       .toBe(401);
     expect((await app.inject({ method: 'POST', url: intake, headers: { ...peer, ...key() }, payload: handoff(1, randomUUID()) })).statusCode)
@@ -142,10 +154,20 @@ describe('I3 Studio build peer and Authoring publication', () => {
       published: { by: { id: adminId, name: 'Fixture ADMIN' } },
     });
     expect(results.find((result) => result.statusCode === 200)?.json())
-      .toMatchObject({ publishedBy: 'Fixture ADMIN', publishedAt: signed.published.at });
+      .toMatchObject({ publishedBy: 'Fixture ADMIN', publishedAt: signed.published.at, studioDelivery: 'Studio received the publication.' });
     expect(await db.auditEvent.count({ where: { entityId: id, action: 'template.published', actorId: adminId } })).toBe(1);
     expect((await deliver(first)).json()).toEqual({ template_version_id: id });
     expect((await deliver(first, key())).json()).toEqual({ template_version_id: id });
+    const fit = { seq: 1, release_digest: first.digest, fitted: [], later_covered: [] };
+    const fitUrl = `${intake}/${first.release.id}/fit-status`;
+    const fitKey = key();
+    const pushFit = (payload = fit, headers: Record<string, string> = { ...peer, ...fitKey }) =>
+      app.inject({ method: 'POST', url: fitUrl, headers, payload });
+    expect((await pushFit(fit, { ...admin, ...fitKey })).statusCode).toBe(401);
+    expect((await pushFit()).json()).toEqual({ sha256: jcsSha256(fit) });
+    expect((await pushFit()).statusCode).toBe(201);
+    expect((await pushFit({ ...fit, release_digest: '0'.repeat(64) }, { ...peer, ...key() })).statusCode).toBe(409);
+    expect(await db.studioV4FitStatus.count({ where: { templateId: id } })).toBe(1);
     expect((await read()).json()).toEqual(signed);
   });
 });

@@ -165,6 +165,7 @@ export const TemplateDto = z.object({
   tutorial: Tutorial.nullable().optional(),
   publishedAt: z.string().nullable(),
   publishedBy: z.string().nullable().optional(),
+  studioDelivery: z.string().optional(),
   retiredAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

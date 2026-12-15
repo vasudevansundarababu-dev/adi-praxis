@@ -4667,6 +4667,7 @@ model StudioV4Release {
   handoff Json
   template Template @relation(fields: [templateId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   publication StudioV4Publication?
+  fitStatuses StudioV4FitStatus[]
 
   @@unique([clientId, studioTenant, releaseId])
   @@unique([clientId, studioTenant, templateKey, version], map: "studio_v4_releases_version_key")
@@ -4678,6 +4679,7 @@ model StudioV4Publication {
   receipt Json
   release StudioV4Release @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
 
+  deliveries StudioV4PublicationDelivery[]
   screenRevisions StudioV4ScreenRevision[]
   screenDrafts StudioV4ScreenDraft[]
   setupRevisions V4ProjectSetupRevision[]
@@ -4739,4 +4741,29 @@ model V4ProjectWordingRevision {
 
   @@id([projectId, screen, revision])
   @@map("v4_project_wording_revisions")
+}
+
+/// Snapshots pushed from Studio after a published release's environment fit changes.
+model StudioV4FitStatus {
+  templateId String @db.Uuid @map("template_id")
+  seq BigInt
+  sha256 String
+  fitted Json
+  laterCovered Json @map("later_covered")
+  release StudioV4Release @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([templateId, seq])
+  @@map("studio_v4_fit_statuses")
+}
+
+/// Studio's acknowledgement or refusal of a saved, person-attributed publication.
+model StudioV4PublicationDelivery {
+  id String @id @default(uuid()) @db.Uuid
+  templateId String @db.Uuid @map("template_id")
+  message String
+  attemptedAt DateTime @default(now()) @map("attempted_at")
+  publication StudioV4Publication @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([templateId, attemptedAt])
+  @@map("studio_v4_publication_deliveries")
 }

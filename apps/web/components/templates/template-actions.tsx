@@ -1,6 +1,7 @@
 'use client';
 
 import { profileForWorkflow, profilesForWorkflow, type TemplateDto } from '@praxis/shared';
+import { Message } from '@praxis/screen-parts';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { mutate } from '@/lib/client-api';
@@ -17,15 +18,18 @@ export interface FormOption {
 export function TemplateActions({ template: t, hasDraft, forms: fromApi }: { template: TemplateDto; hasDraft: boolean; forms?: FormOption[] }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmRetire, setConfirmRetire] = useState(false);
 
   async function run(path: string, then?: (data: TemplateDto) => void) {
     setPending(true);
     setError(null);
+    setDelivery(null);
     const res = await mutate<TemplateDto>('POST', path);
     setPending(false);
     if (!res.ok) return setError(res.error);
+    setDelivery(res.data?.studioDelivery ?? null);
     if (then) then(res.data!);
     else router.refresh();
   }
@@ -87,6 +91,7 @@ export function TemplateActions({ template: t, hasDraft, forms: fromApi }: { tem
           Retiring hides this workflow from new projects. Projects already using it keep their version.
         </p>
       )}
+      {(delivery ?? t.studioDelivery) && <Message kind="information" title={(delivery ?? t.studioDelivery)!} />}
       {error && (
         <p role="alert" className="mt-2 text-sm text-error">
           {error}

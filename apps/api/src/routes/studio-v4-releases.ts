@@ -2,11 +2,27 @@ import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import { STUDIO_RELEASE_INTAKE, STUDIO_RELEASE_RECEIPT } from '../auth/studio-release-peer';
+import { jcsSha256 } from '../anvil/jcs';
+import { STUDIO_FIT_STATUS, STUDIO_RELEASE_INTAKE, STUDIO_RELEASE_RECEIPT } from '../auth/studio-release-peer';
 import { isHandoff, isReceipt } from '../benchmark-v3/v4-release-contract';
 import type { Db } from '../db';
 import { AppError, conflict, forbidden, notFound } from '../lib/errors';
 import { runStudioReleaseCommand } from '../platform/command';
+
+const environment = z.object({
+  id: z.string().uuid(), key: z.string(), version: z.number().int().positive(),
+  model_ref: z.string(), catalog_version: z.number().int().positive(),
+});
+export const studioFitStatus = z.object({
+  seq: z.number().int().safe().positive(),
+  release_digest: z.string().regex(/^[a-f0-9]{64}$/),
+  fitted: z.array(z.object({
+    environment, fit: z.record(z.string(), z.unknown()), outcomes: z.record(z.string(), z.number()),
+    covered: z.boolean(), frozen: z.boolean(),
+    tool_requests: z.array(z.object({ tool: z.string(), field: z.string() })),
+  })),
+  later_covered: z.array(environment),
+}).strict();
 
 export const studioV4ReleaseRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
   app.post(STUDIO_RELEASE_INTAKE, {
@@ -60,6 +76,35 @@ export const studioV4ReleaseRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (a
         after: { releaseId, digest: handoff.digest, status: 'DRAFT' },
       });
       return { status: 201, body: { template_version_id: draft.id } };
+    });
+    return reply;
+  });
+
+  app.post(STUDIO_FIT_STATUS, {
+    config: { access: 'studioReleasePeer' },
+    schema: { params: z.object({ id: z.string().uuid() }), body: studioFitStatus },
+  }, async (req, reply) => {
+    const body = req.body;
+    await runStudioReleaseCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const mapping = await tx.studioV4Release.findFirst({
+        where: { clientId: actor.clientId, studioTenant: actor.tenantId, releaseId: req.params.id },
+        include: { publication: true },
+      });
+      if (!mapping?.publication) throw notFound('Published Studio release not found.');
+      if (mapping.digest !== body.release_digest) throw conflict('Fit status belongs to a different release.');
+      const sha256 = jcsSha256(body);
+      const key = { templateId: mapping.templateId, seq: BigInt(body.seq) };
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`studio-fit:${mapping.templateId}`}))`;
+      const previous = await tx.studioV4FitStatus.findUnique({ where: { templateId_seq: key } });
+      if (previous && previous.sha256 !== sha256) throw conflict('Studio already sent different fit data at this sequence.');
+      if (!previous) await tx.studioV4FitStatus.create({
+        data: { ...key, sha256, fitted: body.fitted as Prisma.InputJsonArray, laterCovered: body.later_covered },
+      });
+      await audit({
+        entityType: 'Template', entityId: mapping.templateId, action: 'template.studio_fit_received',
+        after: { sha256, seq: body.seq },
+      });
+      return { status: previous ? 200 : 201, body: { sha256 } };
     });
     return reply;
   });

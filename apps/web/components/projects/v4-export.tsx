@@ -12,6 +12,7 @@ export type V4ExportState = {
   template: { key: string; version: number };
   setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null };
   workspace: string;
+  fitWarning?: string | null;
   linkError: string | null;
   tasks: { taskId: string; status: string; approved: boolean; version: number | null }[];
   exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null; receiptId: string | null; refusal: string | null }[];
@@ -51,6 +52,7 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
         ],
       }]} />
       {state.reasons.length > 0 && <Message kind="warning" title="Not ready to export">{state.reasons.join(' ')}</Message>}
+      {state.fitWarning && <Message kind="warning" title={state.fitWarning} />}
       {state.linkError && <Message kind="warning" title={state.linkError} />}
       {error && <Message kind="error" title={error} />}
       {done && <Message kind="information" title={done} />}

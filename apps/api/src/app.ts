@@ -122,7 +122,7 @@ import { taskPackageRoutes } from './routes/task-packages';
 import { benchmarkRoutes } from './routes/benchmark';
 import { edgeOutcomeRoutes } from './routes/edge-outcomes';
 import { RlGymClient, rlGymConnected, type FetchLike as OutboundFetch } from './anvil/rlgym-client';
-import { StudioClient, studioConnected } from './anvil/studio-client';
+import { StudioClient, StudioPublicationClient, studioConnected } from './anvil/studio-client';
 import { StudioTruthClient } from './anvil/studio-truth-client';
 import { taskTruthRoutes } from './routes/task-truth';
 import { AnvilGatedValidator, PraxisPrecheckValidator, type AnvilTaskValidator } from './anvil/validator';
@@ -449,7 +449,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const idSearch: IdSearch = async (actor, type, q) => (await searchService.search(actor, type, q, 1)).ids;
       await v1.register(userRoutes, { db: deps.db, search: idSearch });
       if (deps.config.STUDIO_RELEASE_PEER_SHA256) await v1.register(studioV4ReleaseRoutes, { db: deps.db });
-      await v1.register(templateRoutes, { db: deps.db, tutorial: tutorialSettings(deps.config) });
+      await v1.register(templateRoutes, {
+        db: deps.db, tutorial: tutorialSettings(deps.config),
+        studio: new StudioPublicationClient(
+          deps.config.STUDIO_API_URL, deps.config.STUDIO_INBOX_KEY, deps.studioFetch ?? deps.outboundFetch,
+        ),
+      });
       await v1.register(tutorialVideoRoutes, { db: deps.db, settings: tutorialSettings(deps.config), storage: tutorialStorage });
       await v1.register(projectExportRoutes, { db: deps.db, storage, validator: deps.anvilValidator ?? (deps.config.ANVIL_EXPORT_BASE_URL ? new AnvilGatedValidator(new AnvilExportClient(deps.config.ANVIL_EXPORT_BASE_URL, deps.anvilIdTokenProvider ?? googleIdTokenProvider(anvilAudience(deps.config.ANVIL_EXPORT_BASE_URL, deps.config.ANVIL_OUTBOUND_AUDIENCE)))) : new PraxisPrecheckValidator()) });
       const legacyGymSettings = { apiUrl: deps.config.RLGYM_API_URL, workspace: deps.config.RLGYM_WORKSPACE, key: deps.config.RLGYM_FORGE_CLIENT_KEY };

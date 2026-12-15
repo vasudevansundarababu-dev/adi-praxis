@@ -99,7 +99,13 @@ export const projectSetupRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config;
   app.get('/projects/:projectId/setup', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: ProjectParams } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
     const pin = await publishedScreenPin(db, p.templateId, p.clientId);
-    if (pin) return { ...await setupView(db, p, pin), templateId: pin.templateId, successors: await v4Successors(db, pin) };
+    if (pin) {
+      const [view, successors, ruleFixRequests] = await Promise.all([
+        setupView(db, p, pin), v4Successors(db, pin),
+        db.ruleStudioSetupFix.findMany({ where: { projectId: p.id }, orderBy: { createdAt: 'desc' } }),
+      ]);
+      return { ...view, templateId: pin.templateId, successors, ruleFixRequests };
+    }
     return setupState(db, req.actor!.clientId, p);
   });
 

@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { jcsSha256 } from '../src/anvil/jcs';
 import { rbacPlugin } from '../src/auth/rbac';
 import { sha256 } from '../src/lib/crypto';
-import { DrafterError } from '../src/meta-compiler/drafter';
+import { DrafterError, type DraftPrompt } from '../src/meta-compiler/drafter';
+import { calibrationLabellingRoutes } from '../src/routes/calibration-labelling';
 import { checkRuleSource, ruleStudioRoutes } from '../src/routes/rule-studio';
 import { createClient, createUser, db, testConfig } from './helpers';
 
@@ -39,7 +40,7 @@ describe('Rule Studio draft source', () => {
     expect(checkRuleSource(document, request)).toBe(true);
   });
 
-  it('REQ-I4 REQ-I5 D-88 sends only field aggregates, replays the draft and explains provider failures', async () => {
+  it('REQ-I4 REQ-I5 D-88 and D-89 validate draft outcomes and route judgment points to the task author', async () => {
     const client = await createClient();
     const admin = await createUser(client.id, ['ADMIN']);
     const domain = await db.domain.create({ data: { clientId: client.id, name: 'Fixture domain' } });
@@ -59,7 +60,7 @@ describe('Rule Studio draft source', () => {
       clientId: client.id, workspace: request.workspace, sha256: digest, body: document,
     } });
     const bearer = 'c4-anvil-export-' + randomBytes(32).toString('hex');
-    const complete = vi.fn(async () => ({
+    const complete = vi.fn(async (_prompt: DraftPrompt) => ({
       text: JSON.stringify({ jdm: null, missing: 'The threshold is absent.', assumptions: [], highlights: [], examples: [] }),
       inputTokens: 1, outputTokens: 1,
     }));
@@ -72,6 +73,7 @@ describe('Rule Studio draft source', () => {
       await app.register(ruleStudioRoutes, {
         prefix: '/api/v1', db, config: testConfig(), drafter: { complete, provider: 'mock', model: 'fixture' },
       });
+      await app.register(calibrationLabellingRoutes, { prefix: '/api/v1', db });
       const bankValues = {
         'subject.entity_id': { count: 30, distinct_count: 2, values: ['ENTITY-00000', 'ENTITY-00001'] },
         'subject.owner': { count: 0, distinct_count: 0 },
@@ -90,6 +92,7 @@ describe('Rule Studio draft source', () => {
       } })).statusCode).toBe(400);
       const drafted = await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft });
       expect(drafted.statusCode, drafted.body).toBe(200);
+      expect(drafted.json().draft).toMatchObject({ jdm: null, missing: 'The threshold is absent.' });
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft })).json()).toEqual(drafted.json());
       expect(complete).toHaveBeenCalledTimes(1);
       expect(complete).toHaveBeenCalledWith(expect.objectContaining({
@@ -124,6 +127,45 @@ describe('Rule Studio draft source', () => {
         headers: { ...headers, 'idempotency-key': randomUUID() }, payload: draft });
       expect(unavailable.statusCode, unavailable.body).toBe(502);
       expect(unavailable.json()).toMatchObject({ code: 'RULE_DRAFT_UNAVAILABLE', message: 'Model stopped: MAX_TOKENS' });
+
+      const steps = [{ name: 'Explain the review', result_kind: 'write_up' }];
+      const point = { step: steps[0]!.name, text: 'Explains why review is required.', quote: clause };
+      const judgment = { jdm: null, missing: null, assumptions: [], highlights: [], examples: [], judge_points: [point] };
+      const judgeDraft = async (candidate: unknown) => {
+        complete.mockResolvedValueOnce({ text: JSON.stringify(candidate), inputTokens: 1, outputTokens: 1 });
+        return app.inject({ method: 'POST', url: draftUrl, payload: { ...draft, steps },
+          headers: { ...headers, 'idempotency-key': randomUUID() } });
+      };
+      const judged = await judgeDraft(judgment);
+      expect(judged.statusCode, judged.body).toBe(200);
+      expect(judged.json()).toEqual({ draft: judgment });
+      expect(JSON.parse(complete.mock.lastCall![0].user).steps).toEqual(steps);
+      expect((await judgeDraft({ ...judgment, judge_points: [{ ...point, step: 'Unknown step' }] })).statusCode).toBe(422);
+      expect((await judgeDraft({ ...judgment, judge_points: [{ ...point, quote: other }] })).statusCode).toBe(422);
+      expect((await judgeDraft({ ...judgment, missing: 'A required field is missing.' })).statusCode).toBe(422);
+
+      const sme = await db.smeUser.create({ data: {
+        clientId: client.id, displayName: 'Fixture task author', contactEmail: `${randomUUID()}@example.test`,
+        identityStatus: 'VERIFIED',
+      } });
+      const candidate = await db.candidate.create({ data: { clientId: client.id, smeUserId: sme.id, country: 'US' } });
+      const task = await db.taskInstance.create({ data: {
+        clientId: client.id, projectId: project.id, taskType: 'AUTHORING', assignedToId: candidate.id,
+        assignedAt: new Date(), status: 'ACCEPTED',
+      } });
+      const narrative = 'The step explains that the recorded amount meets the threshold.';
+      const batch = {
+        batch_id: randomUUID(), kind: 'label', project_id: project.id, task_ids: [task.id],
+        exclude_labellers: [], title: 'Label narratives: Rule judgments',
+        set: { id: randomUUID(), version: 1, sha256: 'a'.repeat(64) },
+        points: [{ id: `p-${jcsSha256(point.text).slice(0, 18)}`, text: point.text }],
+        items: [{ item_id: 'n001', narrative, narrative_sha256: jcsSha256(narrative), source_note: 'Fixture narrative' }],
+      };
+      const delivered = await app.inject({ method: 'POST', url: '/api/v1/integrations/rl-gym/calibration-batches',
+        headers: { ...headers, 'idempotency-key': batch.batch_id, 'x-adi-content-sha256': jcsSha256(batch) },
+        payload: batch });
+      expect(delivered.statusCode, delivered.body).toBe(201);
+      expect(delivered.json().assigned_to).toBe(sme.displayName);
 
       const fixUrl = '/api/v1/integrations/rl-gym/setup-fix-requests';
       const fixHeaders = { ...headers, 'idempotency-key': randomUUID() };

@@ -125,7 +125,13 @@ export class GeminiVertexContentDrafter implements ContentDrafter {
 
   async complete(p: DraftPrompt): Promise<DraftOutput> {
     this.auth ??= new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
-    const token = this.opts.token ? await this.opts.token() : ((await (await this.auth.getClient()).getAccessToken()).token ?? '');
+    let token;
+    try {
+      token = this.opts.token ? await this.opts.token() : (await (await this.auth.getClient()).getAccessToken()).token;
+    } catch {
+      throw new DrafterError('Gemini authentication is unavailable');
+    }
+    if (!token) throw new DrafterError('Gemini authentication is unavailable');
     let res;
     try {
       res = await (this.opts.fetch ?? (fetch as unknown as Fetch))(this.endpoint(), {

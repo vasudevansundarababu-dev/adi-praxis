@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { jcsSha256 } from '../src/anvil/jcs';
 import { rbacPlugin } from '../src/auth/rbac';
 import { sha256 } from '../src/lib/crypto';
+import { DrafterError } from '../src/meta-compiler/drafter';
 import { checkRuleSource, ruleStudioRoutes } from '../src/routes/rule-studio';
 import { createClient, createUser, db, testConfig } from './helpers';
 
@@ -38,7 +39,7 @@ describe('Rule Studio draft source', () => {
     expect(checkRuleSource(document, request)).toBe(true);
   });
 
-  it('REQ-I4 REQ-I5 D-87 sends field shapes to the scoped drafter and replays its draft', async () => {
+  it('REQ-I4 REQ-I5 D-88 sends only field aggregates, replays the draft and explains provider failures', async () => {
     const client = await createClient();
     const admin = await createUser(client.id, ['ADMIN']);
     const domain = await db.domain.create({ data: { clientId: client.id, name: 'Fixture domain' } });
@@ -71,7 +72,12 @@ describe('Rule Studio draft source', () => {
       await app.register(ruleStudioRoutes, {
         prefix: '/api/v1', db, config: testConfig(), drafter: { complete, provider: 'mock', model: 'fixture' },
       });
-      const draft = { ...request, export_sha256: digest };
+      const bankValues = {
+        'subject.entity_id': { count: 30, distinct_count: 2, values: ['ENTITY-00000', 'ENTITY-00001'] },
+        'subject.owner': { count: 0, distinct_count: 0 },
+        'evidence.*.record_id': { count: 30, distinct_count: 30, pattern: 'RECORD-[0-9]+' },
+      };
+      const draft = { ...request, export_sha256: digest, bank_values: bankValues };
       const headers = { authorization: `Bearer ${bearer}`, 'idempotency-key': randomUUID() };
       const draftUrl = '/api/v1/integrations/rl-gym/rule-drafts';
       expect((await app.inject({ method: 'POST', url: draftUrl, payload: draft })).statusCode).toBe(401);
@@ -79,13 +85,17 @@ describe('Rule Studio draft source', () => {
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: {
         ...draft, fact_shape: { evidence: [{ amount: 50 }] },
       } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: {
+        ...draft, bank_values: { evidence: [{ amount: 50 }] },
+      } })).statusCode).toBe(400);
       const drafted = await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft });
       expect(drafted.statusCode, drafted.body).toBe(200);
       expect((await app.inject({ method: 'POST', url: draftUrl, headers, payload: draft })).json()).toEqual(drafted.json());
       expect(complete).toHaveBeenCalledTimes(1);
       expect(complete).toHaveBeenCalledWith(expect.objectContaining({
-        system: expect.stringContaining('upstream expressionNode'),
-        user: JSON.stringify({ policy: clause, case_kinds: request.case_kinds, fact_shape: request.fact_shape }),
+        system: expect.stringContaining('Never test a field with a count of zero'),
+        user: JSON.stringify({ policy: clause, case_kinds: request.case_kinds, fact_shape: request.fact_shape,
+          bank_values: bankValues }),
       }));
 
       const refinementUrl = '/api/v1/integrations/rl-gym/data-request-refinements';
@@ -108,6 +118,12 @@ describe('Rule Studio draft source', () => {
       expect((await app.inject({ method: 'POST', url: refinementUrl, headers: refinementHeaders,
         payload: refinement })).json()).toEqual(refined.json());
       expect(complete).toHaveBeenCalledTimes(2);
+
+      complete.mockRejectedValueOnce(new DrafterError('Model stopped: MAX_TOKENS'));
+      const unavailable = await app.inject({ method: 'POST', url: draftUrl,
+        headers: { ...headers, 'idempotency-key': randomUUID() }, payload: draft });
+      expect(unavailable.statusCode, unavailable.body).toBe(502);
+      expect(unavailable.json()).toMatchObject({ code: 'RULE_DRAFT_UNAVAILABLE', message: 'Model stopped: MAX_TOKENS' });
 
       const fixUrl = '/api/v1/integrations/rl-gym/setup-fix-requests';
       const fixHeaders = { ...headers, 'idempotency-key': randomUUID() };

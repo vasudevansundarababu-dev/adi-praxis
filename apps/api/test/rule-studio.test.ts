@@ -49,7 +49,7 @@ describe('Rule Studio draft source', () => {
     expect(matchesPolicyQuote(policy, '` `')).toBe(false);
   });
 
-  it('REQ-I4 REQ-I5 D-88 and D-89 validate draft outcomes and route judgment points to the task author', async () => {
+  it('REQ-I4 REQ-I5 D-100 validates fixed-only drafts and preserves D-88 and D-89 outcomes', async () => {
     const client = await createClient();
     const admin = await createUser(client.id, ['ADMIN']);
     const domain = await db.domain.create({ data: { clientId: client.id, name: 'Fixture domain' } });
@@ -223,6 +223,31 @@ describe('Rule Studio draft source', () => {
       mockDraft(judgment);
       expect((await injectJudgment()).statusCode).toBe(200);
       expect(complete).toHaveBeenCalledTimes(beforeTimeout + 4);
+
+      const fixed = { ...draft, steps, fixed_only: true, rule_inputs: { rule_review: 'review' },
+        fact_shape: { ...draft.fact_shape, rule_review: { review: 'boolean' } },
+        rules_to_fix: ['evidence-review'] };
+      const injectFixed = (key = randomUUID(), payload = fixed) => app.inject({
+        method: 'POST', url: draftUrl, payload, headers: { ...headers, 'idempotency-key': key },
+      });
+      const missingFacts = [{ fact: 'The completed review date', rule: null },
+        { fact: 'Whether the evidence is sufficient', rule: 'evidence-review' }];
+      const blocked = { ...judgment, judge_points: undefined, missing_facts: missingFacts };
+      mockDraft(judgment);
+      mockDraft(blocked);
+      const fixedKey = randomUUID();
+      const result = await injectFixed(fixedKey);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(result.json().draft.missing_facts).toEqual(missingFacts);
+      expect(JSON.parse(complete.mock.lastCall![0].user).rule_inputs).toEqual(fixed.rule_inputs);
+      expect(complete.mock.lastCall![0].system).toContain('Never return judge points');
+      expect((await injectFixed(fixedKey)).json()).toEqual(result.json());
+      expect((await injectFixed(fixedKey, { ...fixed, rules_to_fix: [] })).json().code).toBe('IDEMPOTENCY_KEY_REUSED');
+      mockDraft({ ...decision, judge_points: undefined, jdm: { nodes: [{ type: 'decisionTableNode' }], edges: [] } });
+      expect((await injectFixed()).statusCode).toBe(200);
+      mockDraft({ ...blocked, missing_facts: [{ fact: 'An external answer', rule: 'unknown-rule' }] });
+      mockDraft(decision);
+      expect((await injectFixed()).json().code).toBe('RULE_DRAFT_INVALID');
 
       const sme = await db.smeUser.create({ data: {
         clientId: client.id, displayName: 'Fixture task author', contactEmail: `${randomUUID()}@example.test`,

@@ -274,15 +274,49 @@ async function verifiedExport(db: Db | Tx, clientId: string, workspace: string |
   return saved;
 }
 
+type SetupSection = { number?: string; heading?: string; text: string };
+
+/**
+ * D-106: the text of a confirmed Setup clause with its sub-clauses. A clause named by number N brings every later
+ * section numbered N.<x>; a clause named by heading brings the following sections without a heading, numbered ones
+ * only while they run 1, 2, 3 ... A clause with no sub-clauses keeps exactly its own text. The RL Gym builds the same
+ * text (services/backend/src/anvil/rlgym/catalog/setup_clause.py); keep the two in step.
+ */
+export function clauseText(sections: SetupSection[], clause: string): string | null {
+  const byNumber = sections.flatMap((section, index) => (section.number === clause ? [index] : []));
+  const how = byNumber.length ? 'number' : 'heading';
+  const hits = byNumber.length ? byNumber
+    : sections.flatMap((section, index) => (section.heading?.toLowerCase() === clause.toLowerCase() ? [index] : []));
+  if (hits.length !== 1) return null;
+  const index = hits[0]!;
+  const children: SetupSection[] = [];
+  if (how === 'number') {
+    const prefix = `${clause}.`;
+    children.push(...sections.slice(index + 1).filter((section) => (section.number ?? '').startsWith(prefix)));
+  } else {
+    let expected = 1;
+    for (const section of sections.slice(index + 1)) {
+      if (section.heading) break;
+      if (section.number) {
+        if (section.number !== String(expected)) break;
+        expected += 1;
+      }
+      children.push(section);
+    }
+  }
+  if (!children.length) return sections[index]!.text;
+  return [sections[index]!.text, ...children.map((section) => (section.number ? `${section.number}. ${section.text}` : section.text))].join('\n');
+}
+
 export function checkRuleSource(document: unknown, body: Pick<z.infer<typeof draftRequest>, 'field' | 'text' | 'text_sha256'>) {
   const entries = exportSetup.parse(document).setup.entries;
   const value = entrySchema.safeParse(Object.hasOwn(entries, body.field) ? entries[body.field] : null).data?.value;
   if (!value || jcsSha256(body.text) !== body.text_sha256) return false;
   const clause = value.section_or_clause.trim();
   const sections = value.document.sections;
-  const numbered = sections.filter((section) => section.number === clause);
-  const named = numbered.length ? numbered : sections.filter((section) => section.heading?.toLowerCase() === clause.toLowerCase());
-  if (named.length) return named.length === 1 && named[0]?.text === body.text;
+  if (sections.some((section) => section.number === clause || section.heading?.toLowerCase() === clause.toLowerCase())) {
+    return clauseText(sections, clause) === body.text;
+  }
   const normalize = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
   return !sections.some((section) => section.number || section.heading) &&
     body.text === clause && normalize(clause).length >= 12 &&

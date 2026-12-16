@@ -8,7 +8,7 @@ import { rbacPlugin } from '../src/auth/rbac';
 import { sha256 } from '../src/lib/crypto';
 import { DrafterError, type DraftPrompt } from '../src/meta-compiler/drafter';
 import { calibrationLabellingRoutes } from '../src/routes/calibration-labelling';
-import { checkRuleSource, matchesPolicyQuote, ruleStudioRoutes } from '../src/routes/rule-studio';
+import { checkRuleSource, clauseText, matchesPolicyQuote, ruleStudioRoutes } from '../src/routes/rule-studio';
 import { createClient, createUser, db, testConfig } from './helpers';
 
 const clause = 'Review is required at the threshold.';
@@ -38,6 +38,30 @@ describe('Rule Studio draft source', () => {
       document: { sections: [{ text: `${other}   ${clause}\n` }] },
     } } } } };
     expect(checkRuleSource(document, request)).toBe(true);
+  });
+
+  it('REQ-I5 D-106 a clause brings its sub-clauses; sibling clauses stay out', () => {
+    const sections = [
+      { number: '7', text: 'Funding Policy' },
+      { number: '7.1', text: 'Hold outbound debits until checks clear.' },
+      { number: '7.2', text: 'First funding must be first-party.' },
+      { number: '8', text: 'Other policy' },
+      { heading: 'Part A', text: 'Before opening, collect at least:' },
+      { number: '1', text: 'the name;' },
+      { number: '2', text: 'an address.' },
+      { heading: 'Part B', text: 'Owners.' },
+      { heading: '9. Receipt Rule', text: 'Look up status before sending.' },
+      { number: '10', text: 'Regulatory Requirements Rule' },
+    ];
+    expect(clauseText(sections, '7')).toBe('Funding Policy\n7.1. Hold outbound debits until checks clear.\n7.2. First funding must be first-party.');
+    expect(clauseText(sections, 'Part A')).toBe('Before opening, collect at least:\n1. the name;\n2. an address.');
+    expect(clauseText(sections, 'part b')).toBe('Owners.');
+    expect(clauseText(sections, '9. Receipt Rule')).toBe('Look up status before sending.');
+    expect(clauseText([...sections, { number: '3', text: 'a' }, { number: '3', text: 'b' }], '3')).toBe(null);
+    const full = clauseText(sections, '7')!;
+    const document = { setup: { entries: { rule: { value: { section_or_clause: '7', document: { sections } } } } } };
+    expect(checkRuleSource(document, { ...request, text: full, text_sha256: jcsSha256(full) })).toBe(true);
+    expect(checkRuleSource(document, { ...request, text: 'Funding Policy', text_sha256: jcsSha256('Funding Policy') })).toBe(false);
   });
 
   it('REQ-I5 D-96 grounds judge quotes through Markdown and typography changes', () => {

@@ -89,3 +89,30 @@ it('builds the output from fixed parts, with no text box', () => {
   expect(panel).toContain('Locked: always required.');
   expect(panel).toContain('Evidence cited');
 });
+
+// 20 Dec 2026: a template that declares capture fields gets one more tab, drawn by the standard renderer; no code per template.
+import { readFileSync } from 'node:fs';
+import { smeTabs } from '../components/work/v4-sme-authoring';
+import type { C1ScreenDefinition, C1Template } from '@praxis/screen-parts';
+
+it('draws a template\'s own capture fields in a "Template fields" tab, with the standard renderer and no save bar of its own', () => {
+  const handoff = JSON.parse(readFileSync(new URL('../../../contracts/studio-shared/fixtures/shared/release-handoff/valid/valid.json', import.meta.url), 'utf8'));
+  const tpl = handoff.compiled.template;
+  const template: C1Template = { template: tpl.template, capture: tpl.capture, setup_needs: tpl.setup_needs };
+  const definition: C1ScreenDefinition = {
+    schema_version: 'adi.utility.screen-definition.v1', template: { key: tpl.template.key, version: tpl.template.version }, screen: 'sme_task', version: 1, default: true,
+    tabs: (['understand', 'author', 'how_it_is_scored', 'check_and_submit'] as const).map((g) => ({ id: g, group: g, label: g.replace(/_/g, ' '), what_to_do: 'Do this tab.' })),
+    fields: tpl.capture.map((c: { id: string }, i: number) => ({ field: c.id, tab: 'author', order: i + 1, label: c.id.replace(/_/g, ' ') })),
+  } as C1ScreenDefinition;
+  const withFields: V4TaskView = { ...task, screen: { template, current: { definition }, fit: [] } };
+  expect(smeTabs(withFields).map((t) => t.id)).toEqual(['assignment', 'fields', ...SME_TABS.slice(1).map((t) => t.id)]);
+  expect(smeTabs(task).map((t) => t.id)).toEqual(SME_TABS.map((t) => t.id));
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={{ ...withFields, entries: { notes: 'Saved note.' } }} ctx={ctx} startTab="fields" />);
+  expect(html).toContain('data-sme-tab="fields"');
+  expect(html).toContain('data-renderer');
+  for (const id of ['review_needed_when', 'notes']) expect(html).toContain(`id="${id}"`);
+  expect(html).toContain('Saved note.');
+  // One Save and Submit bar pair for the whole screen (the embedded renderer draws none).
+  const fieldsPart = html.slice(html.indexOf('data-sme-tab="fields"'));
+  expect(fieldsPart.slice(0, fieldsPart.indexOf('</div></div></div>'))).not.toContain('data-save-submit');
+});

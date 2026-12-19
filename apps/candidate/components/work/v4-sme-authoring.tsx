@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import {
-  Button, ChoiceRadio, FloatingHelp, FormGroup, isJudged, JudgementControl, LongTextBox, Message, MultiChoice, NumberBox,
+  Button, ChoiceRadio, FloatingHelp, fromC1, isAnswered, ScreenRenderer, FormGroup, isJudged, JudgementControl, LongTextBox, Message, MultiChoice, NumberBox,
   PickFromList, PickList, SaveSubmit, SidePanel, StatusPill, Table, Tabs, TextBox, YesNo,
   type FormState, type HelpContext, type Judgement, type TabItem,
 } from '@praxis/screen-parts';
@@ -71,6 +71,16 @@ export const SME_TABS = [
   { id: 'submit', label: 'Provenance and submit', line: 'Say where the task comes from, check it, sign it off and submit.' },
 ] as const;
 
+/**
+ * The template's own capture fields, when it declares any (20 Dec 2026): one more tab, after Assignment, drawn by the
+ * standard renderer from the published SME task screen (principles 17, 18). None when the template has none.
+ */
+export const FIELDS_TAB = { id: 'fields', label: 'Template fields', line: 'The fields this template asks for, as its screen places them.' } as const;
+export function smeTabs(task: Pick<V4TaskView, 'screen'>) {
+  const has = Boolean(task.screen.current?.definition.fields.length);
+  return has ? [SME_TABS[0], FIELDS_TAB, ...SME_TABS.slice(1)] : [...SME_TABS];
+}
+
 // ───────── Pure helpers (tested) ─────────
 
 export function emptyAuthoring(ctx: AuthoringContext): Authoring {
@@ -134,6 +144,10 @@ const toolStatus = (r: ToolRequestView) => r.status === 'PENDING' ? 'With the PM
 
 export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; ctx: AuthoringContext; startTab?: string }) {
   const [tab, setTab] = useState<string>(startTab ?? 'assignment');
+  const [entries, setEntries] = useState(task.entries);
+  const [fieldsTab, setFieldsTab] = useState<string | undefined>(undefined);
+  const tabsList = smeTabs(task);
+  const definition = task.screen.current?.definition ?? null;
   const [a, setA] = useState<Authoring>(() => ({ ...emptyAuthoring(ctx), ...(ctx.authoring ?? {}) }));
   const [procedure, setProcedure] = useState<Record<string, string>>(task.procedure?.values ?? {});
   const [revision, setRevision] = useState(task.revision);
@@ -172,7 +186,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   async function save() {
     if (saving || readOnly || state !== 'unsaved') return;
     setSaving(true); setError(null);
-    const r = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, { expectedRevision: revision, output: task.entries, procedure, authoring: a });
+    const r = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, { expectedRevision: revision, output: entries, procedure, authoring: a });
     setSaving(false);
     setNotReached(r.status === 0);
     if (!r.data) { setError(saveFailure(r).message); return; }
@@ -469,18 +483,36 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     </div>
   );
 
-  const views: Record<string, ReactNode> = { assignment, inputs, steps, rights, coverage, output, scored, submit: provenance };
+  let capture: ReturnType<typeof fromC1> | null = null;
+  let refused: string | null = null;
+  try {
+    capture = definition && definition.fields.length && !task.screen.fit.length ? fromC1({ definition, template: task.screen.template, wording: task.screen.wording }) : null;
+  } catch (e) { refused = e instanceof Error ? e.message : 'The screen definition could not be read.'; }
+  const fields = refused || task.screen.fit.length ? (
+    <Message kind="error" title="The template's fields could not be drawn.">{[refused, ...task.screen.fit].filter(Boolean).map((l) => <p key={l}>{l}</p>)}<p>Who can fix it: the Authoring Admin, on the template's Screens page.</p></Message>
+  ) : capture ? (
+    <div data-sme-tab="fields" className="flex min-w-0 flex-col gap-3">
+      <ScreenRenderer {...capture} embedded entered={entries} zone="UTC" state={state} onTab={setFieldsTab}
+        tab={fieldsTab ?? capture.definition.fields[0]?.tab}
+        onEnter={(id, value) => { if (off) return; setEntries((e) => ({ ...e, [id]: value })); setState('unsaved'); setProblems(null); }}
+        offReasons={off ? Object.fromEntries(capture.definition.fields.map((f) => [f.fieldId, off])) : undefined}
+        onSave={save} onSubmit={submit} />
+    </div>
+  ) : null;
+  const views: Record<string, ReactNode> = { assignment, fields, inputs, steps, rights, coverage, output, scored, submit: provenance };
   const marks: Record<string, TabItem['mark']> = {
     assignment: a.assignment.title && a.assignment.trigger && a.assignment.caseKinds.length ? 'complete' : 'untouched',
     inputs: a.inputs.inputContract && a.inputs.environment ? 'complete' : 'untouched',
     steps: ctx.setup.steps.every((s) => stepOf(a, s.name).rules.length) ? 'complete' : 'untouched',
-    rights: 'complete',
+    // Reviews are required when the template names one (the API's check says the same).
+    rights: !ctx.setup.reviews.length || a.reviews.some((r) => r.name.trim()) ? 'complete' : 'untouched',
     coverage: a.situations.length && a.situations.every((s) => s.facts.length) ? 'complete' : 'untouched',
     output: 'complete', scored: 'read_only', submit: submitted ? 'complete' : 'untouched',
+    fields: capture && capture.fields.every((f) => !f.required || isAnswered(f, entries[f.id])) ? 'complete' : 'untouched',
   };
   const submitOffReason = readOnly ? off : state === 'unsaved' ? 'Save your changes first.' : !problems ? 'Run the check on the "Provenance and submit" tab first.'
     : problems.length ? 'Fix what the check found first.' : !declared ? 'Confirm the task holds no real customer, employer or confidential information.' : undefined;
-  const current = SME_TABS.find((t) => t.id === tab) ?? SME_TABS[0];
+  const current = tabsList.find((t) => t.id === tab) ?? tabsList[0]!;
   const bar = (place: 'top' | 'bottom') => (
     <SaveSubmit place={place} state={state} savedAt={savedAt ? new Date(savedAt).toLocaleString() : undefined} notReached={notReached} onSave={save} onSubmit={submit}
       submitWord="Submit" submitOffReason={submitOffReason} submitWillDo={task.offline ? `Submits the task on ${smeName}'s behalf for approval.` : 'Submits the task for approval.'} />
@@ -497,7 +529,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {submitted && <Message kind="information" title={`Submitted${submitted.version ? ` (version ${submitted.version})` : ''}. It now waits for approval.`} />}
       {error && <Message kind="error" title={refuseMessageText(error) ? `The server could not finish this (${error.trim() || 'no detail'}). Your work is still on this screen; try again.` : error} />}
       {bar('top')}
-      <Tabs label="Task" tabs={SME_TABS.map((t) => ({ id: t.id, label: t.label, mark: marks[t.id] ?? 'untouched' }))} current={current.id} onSelect={setTab} line={current.line}>
+      <Tabs label="Task" tabs={tabsList.map((t) => ({ id: t.id, label: t.label, mark: marks[t.id] ?? 'untouched' }))} current={current.id} onSelect={setTab} line={current.line}>
         {views[current.id]}
       </Tabs>
       {bar('bottom')}

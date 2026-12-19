@@ -57,6 +57,8 @@ export interface ScreenRendererProps {
   onTab?: (tab: string) => void;
   /** Read-only material shown at the top of a tab, by tab id, before its fields (reference before the fields it explains). */
   reference?: Record<string, ReactNode>;
+  /** Drawn inside a screen that has its own Save and Submit (20 Dec 2026): the renderer then shows no save bar. */
+  embedded?: boolean;
 }
 
 const SCREEN_WORDS = { sme_task: 'Task', project_setup: 'Project setup' } as const;
@@ -436,13 +438,13 @@ export function ScreenRenderer(p: ScreenRendererProps) {
   return (
     <div ref={root} data-renderer data-screen={p.definition.screen} data-definition-version={p.definition.version} className="flex w-full min-w-0 flex-col gap-4 pb-24 sm:pb-0">
       <ErrorSummary errors={errorList} onGoTo={(e) => { if (e.tab) setTab(e.tab); setGoTo(e.fieldId); }} />
-      {bar('top')}
+      {!p.embedded && bar('top')}
       <Tabs label={title} tabs={tabs} current={here?.id ?? ''} onSelect={setTab} line={here?.line ?? ''}>
         {here && p.reference?.[here.id] ? <div data-reference={here.id} className="flex min-w-0 flex-col gap-4">{p.reference[here.id]}</div> : null}
         {blocks}
         {blocks.length === 0 && !(here && p.reference?.[here.id]) ? <p className="font-sans text-base text-muted">Nothing to enter on this tab.</p> : null}
       </Tabs>
-      {bar('bottom')}
+      {!p.embedded && bar('bottom')}
     </div>
   );
 }

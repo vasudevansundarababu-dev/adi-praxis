@@ -137,8 +137,10 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
   const failing = view.checks.filter((c) => !c.ok);
   const tabs: TabItem[] = TABS.map(([tid, label]) => ({
     id: tid, label,
+    // A tab the template asks nothing of (no case kind requires a document) has nothing to complete.
     mark: tid === 'confirm' ? (view.confirmed && !dirty ? 'complete' : 'untouched')
-      : failing.some((c) => c.tab === tid) ? 'errors' : view.checks.some((c) => c.tab === tid) ? 'complete' : 'untouched',
+      : failing.some((c) => c.tab === tid) ? 'errors' : view.checks.some((c) => c.tab === tid) ? 'complete'
+        : tid === 'accepted' && !view.shape.caseKinds.some((k) => k.documents.length) ? 'read_only' : 'untouched',
     errorCount: failing.filter((c) => c.tab === tid).length || undefined,
   }));
 
@@ -249,7 +251,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
       <nav aria-label="Steps" className="grid content-start gap-1">
         {view.shape.steps.map((s, n) => {
           const b = stepOf(s.name);
-          const ready = b.findingValues.length > 0 && (b.sop.length > 0 || b.notInSop);
+          const ready = b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop);
           return <button key={s.name} type="button" aria-current={s.name === step ? 'step' : undefined} onClick={() => setStep(s.name)}
             className={`rounded-lg border p-2 text-left text-sm ${s.name === step ? 'border-action' : 'border-line'}`}>
             <strong>{n + 1}.</strong> {s.name}

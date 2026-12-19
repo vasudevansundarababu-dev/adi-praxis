@@ -59,7 +59,7 @@ export function authoringSections(a: Authoring, l: Labels | null = null) {
       ...(a.reviews ?? []).map((r, i) => ({ label: `Review ${i + 1}`, value: pre(`${r.name ?? ''} · ${r.who ?? ''} · ${r.where ?? ''}`) })),
     ] },
     { heading: 'Coverage (data requests for the RL Gym)', items: (a.situations ?? []).map((s, i) => ({
-      label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${say('facts', f.fact)} = ${typeof f.value === 'string' ? plainWords(f.value) : f.value === true ? 'yes' : f.value === false ? 'no' : String(f.value)}`).join('\n')),
+      label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${say('facts', f.fact)} = ${typeof f.value === 'string' ? plainWords(f.value) : f.value === true ? 'yes' : f.value === false ? 'no' : f.value && typeof f.value === 'object' && 'from' in f.value ? `${String((f.value as { from: unknown }).from)} to ${String((f.value as { to?: unknown }).to ?? '')}` : String(f.value)}`).join('\n')),
     })) },
     { heading: 'Output parts', items: [{ label: 'Chosen', value: pre(Object.entries(a.output ?? {}).filter(([, on]) => on).map(([k]) => say('output', k)).join(', ')) }] },
     { heading: 'Provenance', items: [{ label: 'Sources', value: pre(a.provenance?.sources ?? '') }, { label: 'Notes for the reviewer', value: pre(a.provenance?.reviewerNotes ?? '') }] },
@@ -92,7 +92,7 @@ export function V4TaskReview({ projectId, taskId, view }: { projectId: string; t
       {groups.length > 0 && <RecordView title="What the SME entered" sections={groups} />}
       {(view.setupFlags ?? []).length > 0 && <Message kind="warning" title="Project Setup was corrected after this task was saved. These steps have associated rules and changed:">
         <ul className="list-disc pl-5">{view.setupFlags!.map((f) => <li key={f.step}>{f.step}: {f.parts.map((p) => p.replace(/_/g, ' ')).join(', ')}</li>)}</ul>
-        <p>Return the task if the SME should look at them.</p></Message>}
+        <p>Export waits until the SME has looked at them: send the task back for rework, and approve it again after the SME saves and resubmits.</p></Message>}
       {view.authoring && <RecordView title="The task as the SME authored it" sections={authoringSections(view.authoring, view.authoringLabels ?? null)} />}
       {view.procedure.length > 0 && <RecordView title="The procedure the SME confirms" sections={[{
         heading: 'Rule, recognition and review at the bank',

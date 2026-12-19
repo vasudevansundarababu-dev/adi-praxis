@@ -142,3 +142,25 @@ it('flags steps whose Setup was corrected since the task was saved, and changes 
   expect(html).not.toContain('finding_values');
   expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} startTab="steps" />)).not.toContain('data-setup-flag');
 });
+
+it('coverage takes typed values only: a fact with no type or values is named and can\'t be added; Save is off when read-only (review of PR #163)', () => {
+  const rule = ctx.library.rules[0]!;
+  const free = { id: 'free_words', label: 'Free words', type: 'string', allowed: [], availability: 'case_data' };
+  const when = { id: 'opened_between', label: 'Opened between', type: 'date', allowed: [], availability: 'case_data' };
+  const withFacts: AuthoringContext = {
+    ...ctx, facts: [...ctx.facts, free, when] as AuthoringContext['facts'],
+    library: { ...ctx.library, rules: [{ ...rule, facts: [...rule.facts, 'free_words', 'opened_between'] }, ...ctx.library.rules.slice(1)] },
+  };
+  const a = { ...emptyAuthoring(withFacts), steps: { [withFacts.setup.steps[0]!.name]: { rules: [{ ruleKey: rule.ruleKey, version: rule.version, appliesTo: '', rationale: '', exception: '' }], duties: [] } } };
+  expect(situationFacts(withFacts, a).map((f) => f.id)).toContain('opened_between');
+  expect(situationFacts(withFacts, a).map((f) => f.id)).not.toContain('free_words');
+  const situated = { ...a, situations: [{ facts: [{ fact: 'opened_between', value: { from: '2026-01-01', to: '2026-03-31' } }], cases: 3, note: '' }] };
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withFacts, authoring: situated }} startTab="coverage" />);
+  expect(html).toContain('data-unusable-facts');
+  expect(html).toContain('Free words');
+  expect(html).toContain('Value: from');
+  expect(html).toContain('Value: to');
+  expect(html).toContain('only the facts go to the RL Gym');
+  const ro = renderToStaticMarkup(<SmeAuthoringScreen task={{ ...task, readOnly: true }} ctx={ctx} />);
+  expect(ro).toMatch(/<button[^>]*data-action="save"[^>]*disabled/);
+});

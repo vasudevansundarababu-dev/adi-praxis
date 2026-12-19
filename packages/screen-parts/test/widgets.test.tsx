@@ -53,6 +53,17 @@ describe('REQ-C08 Save at top and bottom; Submit always shown, greyed with its r
     click(button);
     expect(submit).not.toHaveBeenCalled();
   });
+  it('Save can be off too (a read-only record), greyed with the reason, and pressing it does nothing', () => {
+    const save = vi.fn();
+    const s = mount(<SaveSubmit place="top" state="saved" onSave={save} onSubmit={nothing} saveOffReason="This task is read-only." />);
+    const button = s.one<HTMLButtonElement>('[data-action="save"]');
+    expect(button.disabled).toBe(true);
+    expect(s.one('[data-save-reason]').textContent).toBe('Save is off: This task is read-only.');
+    click(button);
+    expect(save).not.toHaveBeenCalled();
+    const both = mount(<SaveSubmit place="top" state="saved" onSave={save} onSubmit={nothing} saveOffReason="This task is read-only." submitOffReason="This task is read-only." />);
+    expect(both.one<HTMLButtonElement>('[data-action="save"]').getAttribute('aria-describedby')).toBe(both.one('[data-submit-reason]').id);
+  });
   it('shows unsaved changes, and Saved with the time', () => {
     expect(markup(bars())).toContain('Unsaved changes');
     expect(markup(<SaveSubmit place="top" state="saved" savedAt="14:02" onSave={nothing} onSubmit={nothing} />)).toContain('Saved 14:02');

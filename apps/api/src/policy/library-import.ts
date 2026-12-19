@@ -7,7 +7,7 @@ import {
 import { jcs } from '../anvil/jcs';
 import type { ObjectStorage } from '../candidate/storage';
 import type { Db, Tx } from '../db';
-import { AppError, conflict } from '../lib/errors';
+import { AppError, conflict, notFound } from '../lib/errors';
 import type { AuditInput } from '../platform/audit';
 import { assertApprovable } from './approval-route';
 import { backingFor, blockingProblems } from './backing';
@@ -244,7 +244,7 @@ const LIBRARY_KIND = (kind: string) => (kind === 'official_text' || kind === 'ba
 export async function applyImport(tx: Tx, storage: ObjectStorage, plan: ImportPlan, ctx: { clientId: string; projectId: string; actorId: string }, audit: (a: AuditInput) => Promise<void>) {
   const { clientId, projectId, actorId } = ctx;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library-import:' + projectId}))`;
-  const report = { created: { documents: 0, rules: 0, versions: 0 }, unchanged: { versions: 0 }, documentIds: {} as Record<string, string>, notes: [...plan.notes], warnings: plan.warnings, sourceApprovals: 0 };
+  const report = { created: { documents: 0, rules: 0, versions: 0 }, createdVersionIds: [] as string[], unchanged: { versions: 0 }, documentIds: {} as Record<string, string>, notes: [...plan.notes], warnings: plan.warnings, sourceApprovals: 0 };
 
   // The fact catalog: a new version when it differs from the project's latest.
   const current = await tx.projectFactCatalog.findFirst({ where: { projectId }, orderBy: { version: 'desc' } });
@@ -316,6 +316,7 @@ export async function applyImport(tx: Tx, storage: ObjectStorage, plan: ImportPl
       for (const c of citations) citationRows.push({ clientId, ruleVersionId: id, documentVersionId: c.documentVersionId, fieldPath: c.fieldPath, role: c.role, quote: c.quote, locator: c.locator as Prisma.InputJsonValue, resolution: 'RESOLVED' });
       if (v.sourceApproval?.state === 'approved') report.sourceApprovals++;
       report.created.versions++;
+      report.createdVersionIds.push(id);
     }
     const top = Math.max(...r.versions.map((v) => v.version));
     if (have && top > have.latestVersion) raise.push({ id: have.id, latestVersion: top });
@@ -346,33 +347,47 @@ export async function importLibrary(tx: Tx, storage: ObjectStorage, input: Impor
  * same checks as Mark Reviewed (the definition, the evidence, the approval route's flags). A rule that cannot be
  * approved is reported with its reasons and left as a draft; the others are approved.
  */
-export async function approveImportedRules(tx: Tx, input: { clientId: string; projectId: string; actorId: string; ruleIds: string[] }, audit: (a: AuditInput) => Promise<void>) {
+export async function approveImportedRules(tx: Tx, input: { clientId: string; projectId: string; actorId: string; importId: string; versions: { versionId: string; version: number; contentHash: string }[] }, audit: (a: AuditInput) => Promise<void>) {
+  const imp = await tx.policyLibraryImport.findFirst({ where: { id: input.importId, clientId: input.clientId, projectId: input.projectId } });
+  if (!imp) throw notFound('That import is not in this library.');
+  const fromImport = new Set(Array.isArray((imp.report as { createdVersionIds?: unknown })?.createdVersionIds) ? ((imp.report as { createdVersionIds: string[] }).createdVersionIds) : []);
   const approved: string[] = [];
   const refused: { ruleKey: string; reasons: string[] }[] = [];
-  for (const ruleId of input.ruleIds) {
-    const rule = await tx.policyRule.findFirst({ where: { id: ruleId, clientId: input.clientId, projectId: input.projectId }, include: { versions: { orderBy: { version: 'asc' } } } });
-    if (!rule) { refused.push({ ruleKey: ruleId, reasons: ['Not in this library.'] }); continue; }
-    await tx.$queryRaw`SELECT id FROM "PolicyRule" WHERE id = ${rule.id}::uuid FOR UPDATE`;
-    const drafts = rule.versions.filter((v) => v.state === 'DRAFT');
-    if (!drafts.length) continue;
+  // One rule at a time: every shown version of a rule, oldest first, approved together or not at all.
+  const byRule = new Map<string, { versionId: string; version: number; contentHash: string; ruleId: string; ruleKey: string }[]>();
+  for (const shown of input.versions) {
+    const v = await tx.policyRuleVersion.findFirst({ where: { id: shown.versionId, clientId: input.clientId, rule: { projectId: input.projectId } }, include: { rule: { select: { id: true, ruleKey: true } } } });
+    if (!v) { refused.push({ ruleKey: shown.versionId, reasons: ['Not a version of this library.'] }); continue; }
+    if (!fromImport.has(v.id)) { refused.push({ ruleKey: v.rule.ruleKey, reasons: [`Version ${v.version} did not come from this import.`] }); continue; }
+    if (v.version !== shown.version || v.contentHash !== shown.contentHash) { refused.push({ ruleKey: v.rule.ruleKey, reasons: [`Version ${v.version} changed since it was shown. Read it again.`] }); continue; }
+    if (v.state !== 'DRAFT') continue;
+    byRule.set(v.rule.id, [...(byRule.get(v.rule.id) ?? []), { ...shown, ruleId: v.rule.id, ruleKey: v.rule.ruleKey }]);
+  }
+  for (const [ruleId, shown] of byRule) {
+    const ruleKey = shown[0]!.ruleKey;
+    await tx.$queryRaw`SELECT id FROM "PolicyRule" WHERE id = ${ruleId}::uuid FOR UPDATE`;
     try {
-      await assertApprovable(tx, { clientId: input.clientId, projectId: input.projectId, ruleId: rule.id, ruleKey: rule.ruleKey });
+      await assertApprovable(tx, { clientId: input.clientId, projectId: input.projectId, ruleId, ruleKey });
     } catch (error) {
-      refused.push({ ruleKey: rule.ruleKey, reasons: [error instanceof Error ? error.message : 'Flagged.'] });
+      refused.push({ ruleKey, reasons: [error instanceof Error ? error.message : 'Flagged.'] });
       continue;
     }
+    const full = await Promise.all(shown.sort((x, y) => x.version - y.version).map((d) => ruleVersionFull(tx, input.clientId, d.versionId)));
     const reasons: string[] = [];
-    const full = await Promise.all(drafts.map((d) => ruleVersionFull(tx, input.clientId, d.id)));
-    for (const v of full) for (const p of blockingProblems(reviewProblems(v))) reasons.push(`v${v.version}: ${p}`);
-    if (reasons.length) { refused.push({ ruleKey: rule.ruleKey, reasons }); continue; }
+    for (const v of full) {
+      if (v.contentHash !== shown.find((x) => x.versionId === v.id)!.contentHash) reasons.push(`v${v.version}: changed since it was shown.`);
+      for (const p of blockingProblems(reviewProblems(v))) reasons.push(`v${v.version}: ${p}`);
+    }
+    if (reasons.length) { refused.push({ ruleKey, reasons }); continue; }
     for (const v of full) {
       const at = new Date();
-      const backing = await backingFor(tx, { clientId: input.clientId, ruleId: rule.id, actorId: input.actorId, at, citations: v.citations });
+      const backing = await backingFor(tx, { clientId: input.clientId, ruleId, actorId: input.actorId, at, citations: v.citations });
       await tx.policyRuleVersion.update({ where: { id: v.id }, data: { state: 'REVIEWED', reviewedById: input.actorId, reviewedAt: at, backing: backing as unknown as Prisma.InputJsonValue } });
-      await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_reviewed', after: { contentHash: v.contentHash, version: v.version, ruleKey: rule.ruleKey, backing, via: 'library_screen' } });
+      await audit({ entityType: 'PolicyRuleVersion', entityId: v.id, action: 'policy.rule_reviewed', after: { contentHash: v.contentHash, version: v.version, ruleKey, backing, via: 'library_screen', importId: input.importId } });
     }
-    approved.push(rule.ruleKey);
+    approved.push(ruleKey);
   }
+  if (!approved.length) await audit({ entityType: 'PolicyLibraryImport', entityId: imp.id, action: 'policy.library_approval_refused', after: { refused } });
   return { approved, refused };
 }
 
@@ -383,6 +398,12 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     db.policyLibraryImport.findMany({ where: { clientId, projectId }, orderBy: { createdAt: 'desc' }, take: 10 }),
     db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true } }),
   ]);
+  // Which import made each draft (review of PR #163): the Admin approves the drafts of one import at a time.
+  const madeBy = new Map<string, string>();
+  for (const i of await db.policyLibraryImport.findMany({ where: { clientId, projectId }, select: { id: true, report: true } })) {
+    const ids = (i.report as { createdVersionIds?: unknown })?.createdVersionIds;
+    if (Array.isArray(ids)) for (const v of ids) madeBy.set(String(v), i.id);
+  }
   const rows = rules.map((r) => {
     const latest = r.versions.at(-1)!;
     const body = PolicyRuleBody.parse(latest.body);
@@ -390,6 +411,7 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     return {
       id: r.id, versionId: latest.id, ruleKey: r.ruleKey, title: body.title, text: body.requirement, version: latest.version, versions: r.versions.length,
       state: latest.state, drafts: r.versions.filter((v) => v.state === 'DRAFT').length, contentHash: latest.contentHash,
+      draftVersions: r.versions.filter((v) => v.state === 'DRAFT').map((v) => ({ versionId: v.id, version: v.version, contentHash: v.contentHash, importId: madeBy.get(v.id) ?? null })),
       kind: body.library?.kind ?? null, process: body.library?.scope?.process ?? null, condition: body.condition ?? null,
       requirementCheck: body.library?.requirementCheck ?? null,
       source: cite ? { document: cite.documentVersion.document.title, quote: cite.quote, locator: (cite.locator as { section?: string | null })?.section ?? null } : null,

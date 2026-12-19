@@ -1,5 +1,5 @@
 import { StudioValidationReceipt } from '../benchmark-v3/task-draft';
-import { v4Decide, v4ReleaseOf, v4ReviewView } from '../benchmark-v3/v4-review-export';
+import { v4Decide, v4ReleaseOf, v4ReviewView, v4SendBack } from '../benchmark-v3/v4-review-export';
 import { jcsSha256 } from '../anvil/jcs';
 import { isStudioTemplateV3 } from '../benchmark-v3/studio-template';
 import { followUpsOf, provenanceSummary, stepToolWarnings, toolOptionLabel } from '@praxis/shared';
@@ -209,7 +209,8 @@ export async function forgeTaskView(tx: Db | Tx, actor: Actor, projectId: string
       versions: t.submissions.map((v) => ({ version: v.version, submittedAt: v.submittedAt.toISOString(), sha256: jcsSha256(v.output) })),
       coverageTags: null, checks: [], procedure: null, flags: [], reviews: await reviewHistory(tx, t),
       date: lastChange(t, t.reviews.map((r) => r.createdAt)),
-      ...turn(t, blocked), canSendBack: false, canCorrect: false, expertPass: null,
+      // Review of PR #163: an approved V4 task can be sent back to its SME (for example after Setup changed).
+      ...turn(t, blocked), canSendBack: t.status === 'ACCEPTED' && !blocked, canCorrect: false, expertPass: null,
       expectedVersion: latest?.version ?? null, expectedRevision: t.revision,
       checklist: [], checklistRequired: false, flaggedDuplicate: false, confirmCoverage: false,
       v4: await v4ReviewView(tx, v4, t),
@@ -296,6 +297,7 @@ export async function forgeSendBack(tx: Tx, actor: Actor, projectId: string, tas
   const t = await consoleTask(tx, actor, projectId, taskId);
   if (await ownOrConflicted(tx, actor, t.assignedTo?.smeUser)) throw forbidden('You cannot send back this task: you wrote it, or you declared a conflict with its author.');
   if (t.revision !== body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'The task changed since you opened it. Reload and try again.');
+  if (await v4ReleaseOf(tx, t.project)) return v4SendBack(tx, actor.userId, t, body.notes, audit);
   const { recordId } = await sendBackApproved(tx, t, { actorId: actor.userId, notes: body.notes, source: 'pm_send_back', audit, auditExtra: { via: 'tasks_tab' } });
   return { status: 'REWORK' as const, recordId, recordKept: true };
 }

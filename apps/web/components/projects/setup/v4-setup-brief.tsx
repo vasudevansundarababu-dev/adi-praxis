@@ -54,7 +54,7 @@ export type SetupBriefView = {
 };
 export type SendBack = { id: string; sendBackId: string; requestedBy: string; role: string; reason: string; items: { stepKey: string; stepName: string | null; part: string; note: string | null }[]; status: string; addressedRevision: number | null; at: string };
 const ROLE_WORDS: Record<string, string> = { rl_admin: 'RL Admin', rl_engineer: 'RL Engineer' };
-const PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citation' };
+const PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citation', library: 'rule library' };
 
 const TABS = [
   ['documents', 'Bank documents', 'Upload the bank’s own documents and say what kind each is. Each step cites the SOP.'],
@@ -265,17 +265,15 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
     </section>;
   } else if (tab === 'steps' && current && sb) {
     body = <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">
-      <nav aria-label="Steps" className="grid content-start gap-1">
-        {view.shape.steps.map((s, n) => {
-          const b = stepOf(s.name);
-          const ready = Boolean(b.meaning.trim()) && b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop);
-          return <button key={s.name} type="button" aria-current={s.name === step ? 'step' : undefined} onClick={() => setStep(s.name)}
-            className={`rounded-lg border p-2 text-left text-sm ${s.name === step ? 'border-action' : 'border-line'}`}>
-            <strong>{n + 1}.</strong> {s.name}
-            <div><StatusPill look={ready ? 'good' : 'attention'}>{ready ? 'Ready' : 'To do'}</StatusPill> {b.sop.length} SOP cites · {b.values.length} values</div>
-          </button>;
-        })}
-      </nav>
+      {/* Review of PR #163 (principle 17): the step chooser is the standard pick list, as on the SME screen. */}
+      <div className="grid content-start gap-1">
+        <PickList id="setup.step" label="Step" value={step} onChange={setStep}
+          choices={view.shape.steps.map((s, n) => {
+            const b = stepOf(s.name);
+            const ready = Boolean(b.meaning.trim()) && b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop);
+            return { value: s.name, label: `${n + 1}. ${s.name} · ${ready ? 'Ready' : 'To do'} · ${b.sop.length} SOP cites · ${b.values.length} values` };
+          })} />
+      </div>
       <div className="grid content-start gap-4">
         <section className="rounded-lg border border-line p-3">
           <h3 className="font-semibold">{current.name}</h3>

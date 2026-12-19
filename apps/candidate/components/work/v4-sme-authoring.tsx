@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import {
-  Button, ChoiceRadio, FloatingHelp, fromC1, isAnswered, ScreenRenderer, FormGroup, isJudged, JudgementControl, LongTextBox, Message, MultiChoice, NumberBox,
+  Button, ChoiceRadio, DatePicker, FloatingHelp, fromC1, isAnswered, ScreenRenderer, FormGroup, isJudged, JudgementControl, LongTextBox, Message, MultiChoice, NumberBox,
   PickFromList, PickList, SaveSubmit, SidePanel, StatusPill, Table, Tabs, TextBox, YesNo,
   type FormState, type HelpContext, type Judgement, type TabItem,
 } from '@praxis/screen-parts';
@@ -20,7 +20,9 @@ import { helpRequest, saveFailure, type V4TaskView } from './v4-task-screen';
  * here names a template, bank or use case.
  */
 
-type Value = string | number | boolean;
+type DateRange = { from: string; to: string };
+type Value = string | number | boolean | DateRange;
+const isRange = (v: unknown): v is DateRange => Boolean(v) && typeof v === 'object' && 'from' in (v as object);
 type Cond = Record<string, unknown> | null;
 export interface LibraryRule {
   ruleKey: string; version: number; title: string; text: string; process: string | null;
@@ -50,7 +52,7 @@ export interface AuthoringContext {
   /** 20 Dec 2026: steps whose Setup changed since this task was last saved; flagged for the SME, never changed for them. */
   setupFlags?: { step: string; parts: string[] }[];
 }
-const SETUP_PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citations' };
+const SETUP_PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citations', library: 'rule library' };
 const setupPartWords = (parts: string[]) => parts.map((p) => SETUP_PART_WORDS[p] ?? p).join(', ');
 
 export interface RuleLink { ruleKey: string; version: number; appliesTo: string; rationale: string; exception: string }
@@ -117,8 +119,23 @@ export function disassociate(a: Authoring, step: string, ruleKey: string): Autho
 export function situationFacts(ctx: AuthoringContext, a: Authoring): CatalogFact[] {
   const keys = new Set(Object.values(a.steps).flatMap((s) => s.rules.map((r) => r.ruleKey)));
   const used = new Set(ctx.library.rules.filter((r) => keys.has(r.ruleKey)).flatMap((r) => r.facts));
-  return ctx.facts.filter((f) => used.has(f.id)).sort((x, y) => x.label.localeCompare(y.label));
+  return ctx.facts.filter((f) => used.has(f.id) && !factUnusable(f)).sort((x, y) => x.label.localeCompare(y.label));
 }
+
+/**
+ * Review of PR #163 (owner's rule: no free text for coverage). A fact takes a typed value: yes/no, a number, a date
+ * range, or one of its allowed values. A fact the rules use that has no type or values can't be added; the screen
+ * says which, and why.
+ */
+export function factUnusable(f: Pick<CatalogFact, 'type' | 'allowed'>): boolean {
+  return !(f.allowed.length || f.type === 'boolean' || f.type === 'number' || f.type === 'date');
+}
+export function unusableFacts(ctx: AuthoringContext, a: Authoring): CatalogFact[] {
+  const keys = new Set(Object.values(a.steps).flatMap((s) => s.rules.map((r) => r.ruleKey)));
+  const used = new Set(ctx.library.rules.filter((r) => keys.has(r.ruleKey)).flatMap((r) => r.facts));
+  return ctx.facts.filter((f) => used.has(f.id) && factUnusable(f)).sort((x, y) => x.label.localeCompare(y.label));
+}
+const firstValue = (f: CatalogFact | undefined): Value => (f?.type === 'boolean' ? true : f?.type === 'number' ? 0 : f?.type === 'date' && !f.allowed.length ? { from: '', to: '' } : f?.allowed[0] ?? '');
 
 export interface ScenarioFact { fact: string; value: Value; words: string }
 export type FactJudgement = Judgement & { value?: Value };
@@ -133,7 +150,7 @@ export function keptSituation(facts: ScenarioFact[], judgements: Record<string, 
   return { facts: facts.flatMap((f) => { const j = judgements[f.fact]!; return j.choice === 'exclude' ? [] : [{ fact: f.fact, value: j.choice === 'change' ? j.value! : f.value }]; }), cases, note };
 }
 
-const valueText = (v: Value) => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v).replace(/_/g, ' '));
+const valueText = (v: Value) => (isRange(v) ? `${v.from || '…'} to ${v.to || '…'}` : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v).replace(/_/g, ' '));
 function predicateText(p: Cond): string {
   if (!p) return 'Always, within its process';
   if (Array.isArray(p.all)) return (p.all as Cond[]).map(predicateText).join(' AND ');
@@ -390,19 +407,28 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
 
   // ── 5 Coverage
   const usable = situationFacts(ctx, a);
+  const unusable = unusableFacts(ctx, a);
   const valueField = (id: string, label: string, f: CatalogFact | undefined, v: Value | undefined, onChange: (v: Value) => void) => {
     if (!f) return null;
     if (f.type === 'boolean') return <ChoiceRadio id={id} label={label} choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={v === true ? 'yes' : v === false ? 'no' : ''} onChange={(x) => onChange(x === 'yes')} readOnly={readOnly} offReason={off} />;
     if (f.type === 'number') return <NumberBox id={id} label={label} unit={f.unit} decimals value={v === undefined ? '' : String(v)} onChange={(x) => { if (x !== '' && !Number.isNaN(Number(x))) onChange(Number(x)); }} readOnly={readOnly} offReason={off} />;
     if (f.allowed.length) return <PickList id={id} label={label} choices={f.allowed.map((x) => ({ value: String(x), label: valueText(x) }))} value={v === undefined ? '' : String(v)} onChange={onChange} readOnly={readOnly} offReason={off} />;
-    return <TextBox id={id} label={label} value={v === undefined ? '' : String(v)} onChange={onChange} limit={200} readOnly={readOnly} offReason={off} />;
+    if (f.type === 'date') {
+      const r = isRange(v) ? v : { from: '', to: '' };
+      return <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+        <DatePicker id={`${id}.from`} label={`${label}: from`} value={r.from} onChange={(x) => onChange({ ...r, from: x })} latest={r.to || undefined} readOnly={readOnly} offReason={off} />
+        <DatePicker id={`${id}.to`} label={`${label}: to`} value={r.to} onChange={(x) => onChange({ ...r, to: x })} earliest={r.from || undefined} readOnly={readOnly} offReason={off} />
+      </div>;
+    }
+    // No free text (review of PR #163): a fact with no type or values is never given a text box.
+    return <Message kind="warning" title={`${f.label} has no type or values in the case model, so it can't be used in a situation.`} />;
   };
   const setSituation = (i: number, s: Authoring['situations'][number]) => setPart('situations', a.situations.map((x, k) => (k === i ? s : x)));
   const casesChoices = [1, 2, 3, 5, 10].map((n) => ({ value: String(n), label: String(n) }));
   const ready = scenario ? scenarioReady(scenario.facts, judged) : false;
   const coverage = (
     <div data-sme-tab="coverage" className="flex min-w-0 flex-col gap-4">
-      <FormGroup heading="Describe a scenario" help="Write the situation in your own words. The assistant turns it into facts from the case model, using only facts and values the model allows. You judge each fact; only what you accept is kept. You never give the answer.">
+      <FormGroup heading="Describe a scenario" help="Write the situation in your own words. The assistant turns it into facts from the case model, using only facts and values the model allows. You judge each fact; only what you accept is kept. You never give the answer. Your words stay in Authoring as provenance; only the facts go to the RL Gym.">
         <LongTextBox id="scenario.text" label="The situation" value={describe.text} onChange={(v) => setDescribe((d) => ({ ...d, text: v }))} limit={4000} readOnly={readOnly} offReason={off} />
         <PickList id="scenario.cases" label="Cases wanted" choices={casesChoices} value={String(describe.cases)} onChange={(v) => setDescribe((d) => ({ ...d, cases: Number(v) }))} readOnly={readOnly} offReason={off} />
         {!readOnly && <div><Button look="main" disabled={!describe.text.trim() || describe.busy} onClick={convert}>{describe.busy ? 'Reading…' : 'Turn into facts'}</Button></div>}
@@ -427,6 +453,8 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       </FormGroup>
       <FormGroup heading="Situations the task's cases must include" help="Build each situation from the facts the associated rules use, choose from their allowed values, and say how many cases you want. It travels with the approved task as a data request for the RL Gym, where the cases are made and each right answer is worked out by the rules.">
         {usable.length === 0 && <Message kind="information" title="No rules are associated with the steps yet, so there are no facts to build situations from. Associate rules on Steps and rules first." />}
+        {unusable.length > 0 && <div data-unusable-facts><Message kind="information" title="Facts the associated rules use that can't be added to a situation">
+          <p>The case model gives these no type or values, so there is nothing to choose from: {unusable.map((f) => f.label).join(', ')}.</p></Message></div>}
         {a.situations.map((s, i) => (
           <div key={i} data-situation={i + 1} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line p-3">
             <strong>Situation {i + 1}</strong>
@@ -435,7 +463,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
               <div key={k} className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
                 <PickList id={`situation.${i}.${k}.fact`} label="Fact" value={c.fact}
                   choices={(usable.some((f) => f.id === c.fact) ? usable : [...usable, ...(factById.get(c.fact) ? [factById.get(c.fact)!] : [])]).map((f) => ({ value: f.id, label: f.label }))}
-                  onChange={(v) => setSituation(i, { ...s, facts: s.facts.map((x, n) => (n === k ? { fact: v, value: factById.get(v)?.type === 'boolean' ? true : factById.get(v)?.allowed[0] ?? '' } : x)) })} readOnly={readOnly} offReason={off} />
+                  onChange={(v) => setSituation(i, { ...s, facts: s.facts.map((x, n) => (n === k ? { fact: v, value: firstValue(factById.get(v)) } : x)) })} readOnly={readOnly} offReason={off} />
                 {valueField(`situation.${i}.${k}.value`, 'Value', factById.get(c.fact), c.value, (v) => setSituation(i, { ...s, facts: s.facts.map((x, n) => (n === k ? { ...x, value: v } : x)) }))}
                 {!readOnly && <Button onClick={() => setSituation(i, { ...s, facts: s.facts.filter((_, n) => n !== k) })}>Remove the fact</Button>}
               </div>
@@ -443,7 +471,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
             <PickList id={`situation.${i}.cases`} label="Cases wanted" choices={casesChoices} value={String(s.cases)} onChange={(v) => setSituation(i, { ...s, cases: Number(v) })} readOnly={readOnly} offReason={off} />
             {!readOnly && (
               <div className="flex flex-wrap gap-2">
-                <Button disabled={!usable.length} onClick={() => { const f = usable[0]!; setSituation(i, { ...s, facts: [...s.facts, { fact: f.id, value: f.type === 'boolean' ? true : f.allowed[0] ?? '' }] }); }}>Add a fact</Button>
+                <Button disabled={!usable.length} onClick={() => { const f = usable[0]!; setSituation(i, { ...s, facts: [...s.facts, { fact: f.id, value: firstValue(f) }] }); }}>Add a fact</Button>
                 <Button onClick={() => setPart('situations', a.situations.filter((_, n) => n !== i))}>Remove the situation</Button>
               </div>
             )}
@@ -523,7 +551,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const current = tabsList.find((t) => t.id === tab) ?? tabsList[0]!;
   const bar = (place: 'top' | 'bottom') => (
     <SaveSubmit place={place} state={state} savedAt={savedAt ? new Date(savedAt).toLocaleString() : undefined} notReached={notReached} onSave={save} onSubmit={submit}
-      submitWord="Submit" submitOffReason={submitOffReason} submitWillDo={task.offline ? `Submits the task on ${smeName}'s behalf for approval.` : 'Submits the task for approval.'} />
+      submitWord="Submit" submitOffReason={submitOffReason} saveOffReason={readOnly ? off : undefined} submitWillDo={task.offline ? `Submits the task on ${smeName}'s behalf for approval.` : 'Submits the task for approval.'} />
   );
   const picked = panel?.kind === 'read' ? rulesByKey.get(panel.ruleKey) : null;
   const q = search.trim().toLowerCase();

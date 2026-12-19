@@ -14,6 +14,7 @@ import { mutate } from '@/lib/client-api';
 type Predicate = Record<string, unknown> | null;
 type LibraryRuleRow = {
   id: string; versionId: string; ruleKey: string; title: string; text: string; version: number; versions: number; state: string; drafts: number; contentHash: string;
+  draftVersions?: { versionId: string; version: number; contentHash: string; importId: string | null }[];
   kind: string | null; process: string | null; condition: Predicate;
   requirementCheck: { kind: string; met: Predicate; when?: Predicate; judged?: string } | null;
   source: { document: string; quote: string; locator: string | null } | null;
@@ -84,8 +85,18 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     let approved = 0;
     const refused: string[] = [];
     setPending(true); setError(null); setProblems([]); setNote(null);
+    // The exact draft versions shown here, each with the hash of what was shown, sent per import that made them.
+    const batches: { importId: string; versions: { versionId: string; version: number; contentHash: string }[] }[] = [];
     for (let i = 0; i < ids.length; i += 100) {
-      const r = await mutate<{ approved: string[]; refused: { ruleKey: string; reasons: string[] }[] }>('POST', `/projects/${projectId}/policy/library/approvals`, { ruleIds: ids.slice(i, i + 100) });
+      const byImport = new Map<string, { versionId: string; version: number; contentHash: string }[]>();
+      for (const [ruleKey, d] of ids.slice(i, i + 100).flatMap((id) => (byId.get(id)?.draftVersions ?? []).map((x) => [byId.get(id)!.ruleKey, x] as const))) {
+        if (!d.importId) { refused.push(`${ruleKey} version ${d.version}: not from an import, so it is approved on the rule's own page.`); continue; }
+        byImport.set(d.importId, [...(byImport.get(d.importId) ?? []), { versionId: d.versionId, version: d.version, contentHash: d.contentHash }]);
+      }
+      for (const [importId, versions] of byImport) batches.push({ importId, versions });
+    }
+    for (const batch of batches) {
+      const r = await mutate<{ approved: string[]; refused: { ruleKey: string; reasons: string[] }[] }>('POST', `/projects/${projectId}/policy/library/approvals`, batch);
       if (!r.ok || !r.data) { setPending(false); setError(r.error); return; }
       approved += r.data.approved.length;
       refused.push(...r.data.refused.map((x) => `${x.ruleKey}: ${x.reasons.join(' ')}`));

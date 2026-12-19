@@ -224,7 +224,7 @@ export async function briefAt(db: Db | Tx, projectId: string, revision: number) 
   return row ? SetupBriefContent.parse(row.content) : null;
 }
 
-export type StepPart = 'meaning' | 'finding_values' | 'values' | 'sop';
+export type StepPart = 'meaning' | 'finding_values' | 'values' | 'sop' | 'library';
 /** Which parts of each step changed between two Setup revisions (the SME sees these flagged on their task). */
 export function stepChanges(before: SetupBriefContent | null, after: SetupBriefContent | null): Record<string, StepPart[]> {
   const out: Record<string, StepPart[]> = {};
@@ -239,6 +239,8 @@ export function stepChanges(before: SetupBriefContent | null, after: SetupBriefC
     if (!same(a?.findingValues, b?.findingValues)) parts.push('finding_values');
     if (!same(a?.values, b?.values)) parts.push('values');
     if (!same(a?.sop, b?.sop) || !same(a?.notInSop, b?.notInSop)) parts.push('sop');
+    // 20 Dec 2026 (review of PR #163): a different library changes what every step's rules mean.
+    if (!same(before.library?.projectId, after.library?.projectId)) parts.push('library');
     if (parts.length) out[name] = parts;
   }
   return out;

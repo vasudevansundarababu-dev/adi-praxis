@@ -13,6 +13,7 @@
  * - Output is fixed parts, no text box. Nothing here names a template, bank or use case (principle 16).
  */
 import { z } from 'zod';
+import { factUnusable, factValueFits, FactValue } from './v4-fact-values';
 import { PolicyRuleBody, type ClauseCondition, type FactCatalog } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { projectFactCatalog } from '../policy/fact-catalog';
@@ -44,7 +45,7 @@ const OPTIONAL_PARTS = OUTPUT_PARTS.filter((p) => !p.locked).map((p) => p.id);
 export const WHO_CHOICES = [{ value: 'agent', label: 'The agent' }, { value: 'person', label: 'A person' }] as const;
 
 const s = (max = 300) => z.string().trim().max(max).default('');
-const Value = z.union([z.string().max(200), z.number().finite(), z.boolean()]);
+const Value = FactValue;
 export const SmeAuthoring = z.object({
   assignment: z.object({
     title: s(), trigger: s(1000), businessContext: s(2000), deliverable: s(2000),
@@ -109,7 +110,12 @@ export async function projectBrief(db: Db | Tx, project: { id: string; templateI
 export async function setupFlags(db: Db | Tx, project: { id: string; templateId: string }, authoring: SmeAuthoring | null) {
   const brief = await projectBrief(db, project);
   if (!authoring?.setupRevision || !brief?.revision || authoring.setupRevision === brief.revision) return [] as { step: string; parts: StepPart[] }[];
-  const changes = stepChanges(await briefAt(db, project.id, authoring.setupRevision), brief.content);
+  const before = await briefAt(db, project.id, authoring.setupRevision);
+  const changes = stepChanges(before, brief.content);
+  // A different library (review of PR #163): every step that has rules is flagged, named in Setup or not.
+  if (before && (before.library?.projectId ?? null) !== (brief.content.library?.projectId ?? null)) {
+    for (const step of Object.keys(authoring.steps)) if (!changes[step]?.includes('library')) changes[step] = [...(changes[step] ?? []), 'library'];
+  }
   return Object.entries(changes).filter(([step]) => (authoring.steps[step]?.rules.length ?? 0) > 0).map(([step, parts]) => ({ step, parts }));
 }
 
@@ -117,11 +123,17 @@ export async function setupFlags(db: Db | Tx, project: { id: string; templateId:
 export async function libraryRules(db: Db | Tx, clientId: string, libraryProjectId: string): Promise<LibraryRule[]> {
   const rules = await db.policyRule.findMany({
     where: { clientId, projectId: libraryProjectId }, orderBy: { ruleKey: 'asc' },
-    include: { versions: { orderBy: { version: 'desc' }, take: 1, include: { citations: { take: 1, select: { quote: true, locator: true, documentVersion: { select: { document: { select: { title: true } } } } } } } } },
+    include: { versions: { orderBy: { version: 'asc' }, include: { citations: { take: 1, select: { quote: true, locator: true, documentVersion: { select: { document: { select: { title: true } } } } } } } } },
   });
   return rules.flatMap((r) => {
-    const v = r.versions[0];
-    if (!v || v.state !== 'REVIEWED') return [];
+    // The same choice the library export makes (review of PR #163): a rule whose latest version is excluded, or an
+    // unapplied draft, is not offered; otherwise the latest approved version is, and a newer draft doesn't hide it.
+    const latest = r.versions.at(-1);
+    if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) return [];
+    const chain: typeof r.versions = [];
+    for (const x of r.versions.filter((y) => y.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== x.contentHash) chain.push(x);
+    const v = chain.at(-1);
+    if (!v) return [];
     const body = PolicyRuleBody.parse(v.body);
     const check = body.library?.requirementCheck;
     const cite = v.citations[0];
@@ -171,16 +183,18 @@ export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseK
     for (const r of step.rules) {
       if (seen.has(r.ruleKey)) out.push(`${name}: ${r.ruleKey} is associated twice.`);
       seen.add(r.ruleKey);
-      if (!rules.has(r.ruleKey)) out.push(`${name}: ${r.ruleKey} is not an approved rule of the project's library.`);
+      const known = rules.get(r.ruleKey);
+      if (!known) out.push(`${name}: ${r.ruleKey} is not an approved rule of the project's library.`);
+      else if (known.version !== r.version) out.push(`${name}: ${r.ruleKey} version ${r.version} is not the library's approved version (${known.version}). Associate the rule again.`);
     }
   }
   for (const [i, sit] of a.situations.entries()) {
     for (const f of sit.facts) {
       const def = facts.get(f.fact);
       if (!def) { out.push(`Situation ${i + 1}: "${f.fact}" is not a fact of the case model.`); continue; }
-      const ok = def.type === 'boolean' ? typeof f.value === 'boolean' : def.type === 'number' ? typeof f.value === 'number'
-        : def.allowed.length ? def.allowed.includes(f.value) : typeof f.value === 'string';
-      if (!ok) out.push(`Situation ${i + 1}: ${String(f.value)} is not a value the case model allows for ${def.label}.`);
+      const unusable = factUnusable(def);
+      if (unusable) { out.push(`Situation ${i + 1}: ${unusable}`); continue; }
+      if (!factValueFits(def, f.value)) out.push(`Situation ${i + 1}: ${JSON.stringify(f.value)} is not a value the case model allows for ${def.label}.`);
     }
   }
   return out;

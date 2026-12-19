@@ -11,6 +11,7 @@
  * The mock is clearly not a model (tests and local runs): it matches words, and says so in its notes.
  */
 import { jsonOf, vertexComplete, type ModelUse } from '../tasks/document-draft/author';
+import { factUnusable, factValueFits, type FactValue } from './v4-fact-values';
 import type { BriefShape } from './v4-setup-brief';
 import { sectionLabel } from './v4-setup-brief';
 
@@ -25,7 +26,7 @@ export type SetupTarget = 'step.sop' | 'step.findingValues' | 'step.values' | 's
 export interface SetupProposalItem { id: string; target: SetupTarget; step?: string; label: string; value: unknown; source: ItemSource }
 
 export interface CatalogFact { id: string; label: string; type: string; allowed?: (string | number | boolean)[]; unit?: string }
-export interface ScenarioFact { fact: string; value: string | number | boolean; words: string; note?: string }
+export interface ScenarioFact { fact: string; value: FactValue; words: string; note?: string }
 export interface ScenarioResult { facts: ScenarioFact[]; notInModel: string[] }
 
 export interface V4Assistant {
@@ -234,12 +235,11 @@ export function scenarioResult(facts: CatalogFact[], raw: unknown): ScenarioResu
     const words = str(p.words).slice(0, 300);
     if (!f) { if (words) notInModel.push(words); continue; }
     const v = p.value;
-    const ok = f.type === 'boolean' ? typeof v === 'boolean'
-      : f.type === 'number' ? typeof v === 'number' && Number.isFinite(v)
-        : f.allowed?.length ? f.allowed.includes(v as string) : typeof v === 'string' && v.length > 0 && v.length <= 200;
-    if (!ok) { notInModel.push(`${words || f.label}: "${String(v)}" is not a value the case model allows for ${f.label}`); continue; }
+    const unusable = factUnusable(f);
+    if (unusable) { notInModel.push(unusable); continue; }
+    if (!factValueFits(f, v)) { notInModel.push(`${words || f.label}: "${String(v)}" is not a value the case model allows for ${f.label}`); continue; }
     if (out.some((x) => x.fact === f.id)) continue;
-    out.push({ fact: f.id, value: v as string | number | boolean, words });
+    out.push({ fact: f.id, value: v as FactValue, words });
   }
   return { facts: out, notInModel: [...new Set(notInModel)] };
 }

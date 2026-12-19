@@ -19,7 +19,12 @@ const ImportBody = z.object({
   requirements: z.record(z.string(), z.unknown()).nullable().optional(),
   factCatalog: z.record(z.string(), z.unknown()).nullable().optional(),
 }).strict();
-const ApproveBody = z.object({ ruleIds: z.array(z.string().uuid()).min(1).max(200) }).strict();
+// Review of PR #163: the Admin approves exactly the draft versions the screen showed, from one import, each by its id,
+// version and the hash of what was shown.
+const ApproveBody = z.object({
+  importId: z.string().uuid(),
+  versions: z.array(z.object({ versionId: z.string().uuid(), version: z.number().int().positive(), contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict()).min(1).max(500),
+}).strict();
 export const LIBRARY_IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 
 export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage }> = async (app, { db, storage }) => {
@@ -27,11 +32,23 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
     config: { access: ['ADMIN'], rateLimit: { max: 10, timeWindow: '1 minute' } }, bodyLimit: LIBRARY_IMPORT_MAX_BYTES,
     schema: { tags: ['policy'], params, body: ImportBody },
   }, async (req, reply) => {
-    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const p = await policyProject(tx, actor, req.params.projectId);
-      const out = await importLibrary(tx, storage, req.body, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId }, audit);
-      return { status: 201, body: out };
-    });
+    // Review of PR #163: the document files are written inside the import; if its transaction does not commit (an
+    // error, or another request with the same key won), the files whose document version doesn't exist are removed.
+    const written: string[] = [];
+    const tracked: ObjectStorage = { put: async (k, b, t) => { await storage.put(k, b, t); written.push(k); }, get: (k) => storage.get(k), delete: (k) => storage.delete(k) };
+    try {
+      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        const p = await policyProject(tx, actor, req.params.projectId);
+        const out = await importLibrary(tx, tracked, req.body, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId }, audit);
+        return { status: 201, body: out };
+      });
+    } finally {
+      if (written.length) {
+        const idOf = (k: string) => k.split('/')[3] ?? '';
+        const kept = new Set((await db.policyDocumentVersion.findMany({ where: { id: { in: [...new Set(written.map(idOf))].filter((x) => /^[0-9a-f-]{36}$/.test(x)) } }, select: { id: true } })).map((v) => v.id));
+        await Promise.all(written.filter((k) => !kept.has(idOf(k))).map((k) => storage.delete(k).catch(() => undefined)));
+      }
+    }
     return reply;
   });
 
@@ -45,7 +62,7 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
   }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
-      const out = await approveImportedRules(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, ruleIds: req.body.ruleIds }, audit);
+      const out = await approveImportedRules(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, importId: req.body.importId, versions: req.body.versions }, audit);
       return { status: 200, body: out };
     });
     return reply;

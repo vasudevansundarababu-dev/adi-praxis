@@ -31,6 +31,16 @@ export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
   });
 }
 
+/** The rule versions a published library revision ships: "rule_id@version". */
+export function shippedRules(bytes: string): Set<string> {
+  const lib = JSON.parse(bytes) as { rules?: { rule_id?: unknown; versions?: { version?: unknown }[] }[] };
+  return new Set((lib.rules ?? []).flatMap((r) => (r.versions ?? []).map((v) => `${String(r.rule_id)}@${Number(v.version)}`)));
+}
+const taskName = (i: number, authoring: Row) => {
+  const title = record(authoring.assignment) && typeof authoring.assignment.title === 'string' ? authoring.assignment.title.trim() : '';
+  return `Task ${i + 1}${title ? ` (${title})` : ''}`;
+};
+
 /** coverage-situation.v1: each approved task's situations, as the RL Gym's Data Studio reads a data request. */
 export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
   return tasks.flatMap(({ taskId, output }) => {
@@ -38,9 +48,24 @@ export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
     const situations = Array.isArray(authoring.situations) ? authoring.situations.filter(record) : [];
     return situations.map((s, i) => ({
       schema_version: 'adi.forge.coverage-situation.v1', task_id: taskId, situation: i + 1,
-      facts: Array.isArray(s.facts) ? s.facts : [], cases: s.cases, ...(typeof s.note === 'string' && s.note ? { note: s.note } : {}),
+      facts: Array.isArray(s.facts) ? s.facts : [], cases: s.cases,
     }));
   });
+}
+
+/**
+ * The submission as it travels (review of PR #163, owner's rule: no free text for coverage): the SME's own words that
+ * were only input to the model ("Describe a scenario", kept on each situation as its note) stay in Authoring as
+ * provenance and are left out. Everything else is the submission as approved.
+ */
+export function exportedSubmission(output: unknown): unknown {
+  if (!record(output) || !record(output.authoring) || !Array.isArray(output.authoring.situations)) return output;
+  const situations = output.authoring.situations.map((x) => {
+    if (!record(x)) return x;
+    const { note: _note, ...kept } = x;
+    return kept;
+  });
+  return { ...output, authoring: { ...output.authoring, situations } };
 }
 
 /**
@@ -161,6 +186,23 @@ export async function v4Decide(tx: Tx, actorId: string, t: V4Task, body: { decis
   return { status };
 }
 
+/**
+ * Review of PR #163: the PM or Admin sends an approved V4 task back to its SME (for example when Setup changed on a step
+ * it has rules on). A V4 task's approved record is its approved submission and that approval, which stay as they are;
+ * the task goes back to its SME for a new version.
+ */
+export async function v4SendBack(tx: Tx, actorId: string, t: V4Task & { revision: number; slotId: string | null }, notes: string, audit: Audit) {
+  const held = heldApproval(t);
+  if (!held) throw new AppError(409, 'NOT_APPROVED', 'Only an approved task can be sent back for rework.');
+  const text = notes.trim();
+  const { count } = await tx.taskInstance.updateMany({ where: { id: t.id, status: 'ACCEPTED', revision: t.revision }, data: { status: 'REWORK', reviewStage: null, reworkCount: { increment: 1 }, revision: { increment: 1 }, reviewNotes: text, reviewerId: actorId } });
+  if (!count) throw new AppError(409, 'STALE_REVISION', 'The task changed since you opened it. Reload and try again.');
+  await tx.taskReview.create({ data: { clientId: t.clientId, taskInstanceId: t.id, submissionVersion: held.submission.version, reviewerId: actorId, decision: 'REWORK', checklist: {}, comments: [{ section: 'general', text, source: 'pm_send_back' }], notes: text } });
+  if (t.slotId) await tx.coverageSlot.update({ where: { id: t.slotId }, data: { status: 'IN_PROGRESS' } });
+  await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.sent_back_after_approval', before: { status: 'ACCEPTED', revision: t.revision }, after: { status: 'REWORK', studioV4: true, approvedVersion: held.submission.version, approvalReviewId: held.review.id, recordKept: true, notes: text, via: 'tasks_tab' } });
+  return { status: 'REWORK' as const, recordId: held.review.id, recordKept: true };
+}
+
 /** The signed judgement sheet of the task's submitted version, for the reviewer, checked against its recorded hash. */
 export async function v4SignedSheet(db: Db | Tx, storage: ObjectStorage, t: V4Task & { drafting: unknown }) {
   const sheet = record(v4Submission(t)?.output) ? (v4Submission(t)!.output as Row).signedSheet as Row | null : null;
@@ -201,6 +243,21 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
+  // 20 Dec 2026 (review of PR #163): every rule an approved task names, at its version, must be in the library
+  // revision that ships; and a task authored on an earlier Setup whose ruled steps changed waits for its SME.
+  const shipped = library ? shippedRules(library.bytes) : null;
+  for (const [i, { held }] of rows.entries()) {
+    const output = held ? held.submission.output : null;
+    const authoring = record(output) && record(output.authoring) ? output.authoring : null;
+    if (!authoring) continue;
+    const name = taskName(i, authoring);
+    if (shipped) for (const step of stepAssociations(pin, authoring)) for (const r of step.rules) {
+      if (!shipped.has(`${r.rule_id}@${r.version}`)) reasons.push(`${name}: step ${step.key} (${step.name}) names ${r.rule_id} version ${r.version}, which is not in library revision ${library!.revision}. Return the task so its SME can choose again.`);
+    }
+    const parsed = SmeAuthoring.safeParse(authoring);
+    const flags = parsed.success ? await setupFlags(db, project, parsed.data) : [];
+    if (flags.length) reasons.push(`${name}: Setup changed on ${flags.map((f) => f.step).join(', ')} after it was authored. Return the task so its SME can look at those steps and save it again.`);
+  }
   return { pin, setup, brief, library, rows, reasons };
 }
 
@@ -243,8 +300,8 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       // 1-based position in the template, with its name and the SME's notes. Present only for the new authoring.
       ...(record((held!.submission.output as Row).authoring) ? { steps: stepAssociations(pin, (held!.submission.output as Row).authoring as Row) } : {}),
       submission_version: held!.submission.version,
-      submission_sha256: jcsSha256(held!.submission.output),
-      submission: held!.submission.output,
+      submission_sha256: jcsSha256(exportedSubmission(held!.submission.output)),
+      submission: exportedSubmission(held!.submission.output),
       approval: { review_id: held!.review.id, by: held!.review.reviewerId, at: held!.review.createdAt.toISOString() },
     })),
     workspace,

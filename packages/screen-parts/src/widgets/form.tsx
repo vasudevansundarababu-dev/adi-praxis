@@ -64,6 +64,8 @@ interface SaveSubmitProps {
   onSubmit: () => void;
   /** When Submit cannot be pressed: it is greyed and this reason is shown beside it. It is never hidden. */
   submitOffReason?: string;
+  /** When set, Save is off (a read-only or submitted record) and this says why. */
+  saveOffReason?: string;
   /** What Submit will do, said before it does something that cannot be undone. */
   submitWillDo?: string;
 }
@@ -98,8 +100,9 @@ export function SaveSubmit(p: SaveSubmitProps) {
           <span data-save-state role="status" className={cx('text-sm', p.notReached ? 'font-semibold text-problem' : 'text-muted')}>
             {p.notReached ? 'Not saved yet: the save did not reach the server. What you typed is kept here. Press Save to try again.' : formStateText(p.state, p.savedAt, p.savedBy, p.errorCount)}
           </span>
-          <Button look="main" data-action="save" className="flex-1 sm:flex-none" onClick={p.onSave}>Save</Button>
+          <Button look="main" data-action="save" className="flex-1 sm:flex-none" disabled={Boolean(p.saveOffReason)} aria-describedby={p.saveOffReason ? (off ? reasonId : `save-reason-${p.place}`) : undefined} onClick={p.onSave}>Save</Button>
           <Button data-action="submit" className="flex-1 sm:flex-none" disabled={off} aria-describedby={off ? reasonId : undefined} onClick={() => (p.submitWillDo ? setAsking(true) : p.onSubmit())}>{word}</Button>
+          {p.saveOffReason && !off ? <span id={`save-reason-${p.place}`} data-save-reason className="w-full text-right text-sm text-muted sm:w-auto">Save is off: {p.saveOffReason}</span> : null}
           {off ? <span id={reasonId} data-submit-reason className="w-full text-right text-sm text-muted sm:w-auto">{word} is off: {p.submitOffReason}</span> : null}
         </>
       )}

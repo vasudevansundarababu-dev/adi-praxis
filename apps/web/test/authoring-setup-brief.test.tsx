@@ -49,7 +49,7 @@ describe('new Project Setup', () => {
     for (const f of ['../components/projects/setup/v4-setup-brief.tsx', '../components/policy/library-screen.tsx', '../components/projects/tool-requests.tsx']) {
       const src = readFileSync(new URL(f, import.meta.url), 'utf8');
       expect(src).not.toMatch(/\bK[1-4]\b|\bUC[1-4]\b|kyc-k|aml-uc|nb-us/i);
-      expect(src).not.toMatch(/<select|<input|<textarea/);
+      expect(src).not.toMatch(/<select|<input|<textarea|<button/);
     }
   });
 });

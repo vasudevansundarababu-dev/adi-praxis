@@ -27,8 +27,11 @@ export function ToolRequestsPanel({ projectId, state }: { projectId: string; sta
   const act = async (path: string, body: unknown) => {
     setPending(true); setError(null);
     const r = await mutate('POST', `/projects/${projectId}/tool-requests/${path}`, body);
+    // An approval is committed first; only then is it sent to Studio (the same "send" step as "Send again").
+    const sent = r.ok && (body as { decision?: string }).decision === 'approve' ? await mutate('POST', `/projects/${projectId}/tool-requests/${path.replace(/\/decision$/, '/send')}`, {}) : null;
     setPending(false);
     if (!r.ok) { setError(r.error); return; }
+    if (sent && !sent.ok) setError(sent.error);
     setDeclining(null); setReason(''); router.refresh();
   };
   return <section className="mb-4 grid gap-3 rounded-lg border border-line p-3" aria-label="Tool requests">

@@ -11,7 +11,7 @@ import {
 } from '../benchmark-v3/v4-sme-authoring';
 import type { Db, Tx } from '../db';
 import { AppError, conflict, notFound } from '../lib/errors';
-import { runCandidateCommand, runCommandPrepared } from '../platform/command';
+import { runCandidateCommand, runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import type { SelectionGate } from '../staffing/selection-gate';
 import { conversationInputProblems } from '../tasks/conversation/guards';
@@ -39,6 +39,8 @@ const toolRequestView = (r: { id: string; need: string; environment: string | nu
   decidedBy: r.decidedName, decidedAt: r.decidedAt?.toISOString() ?? null, declineReason: r.declineReason,
   push: record(r.push) ? r.push : null, at: r.createdAt.toISOString(),
 });
+
+const fitIds = (pin: { handoff: unknown }) => (isHandoff(pin.handoff) && Array.isArray((pin.handoff as unknown as Row).fits) ? ((pin.handoff as unknown as Row).fits as Row[]) : []).filter(record).map((f) => String(f.id ?? ''));
 
 /** The environment versions the template is fitted to, each with its tools as Studio holds them. */
 export async function environmentsOf(pin: { handoff: unknown }, reader: EnvironmentReader) {
@@ -133,8 +135,10 @@ export const v4SmeAuthoringRoutes: FastifyPluginAsyncZod<{
   // environment version (principle 6).
   app.post('/me/tasks/:id/v4/tool-requests', { config: { access: 'candidate', rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams, body: ToolRequestBody } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const { t } = await v4Task(tx, req.params.id, actor.smeUserId, true);
+      const { t, pin } = await v4Task(tx, req.params.id, actor.smeUserId, true);
       if (conversationInputProblems(req.body.need).length) throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts from the request.');
+      // Review of PR #163: only an environment version the template is fitted to.
+      if (req.body.environment && !fitIds(pin).includes(req.body.environment)) throw new AppError(422, 'VALIDATION_FAILED', 'Choose an environment version the template is fitted to.');
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true } });
       const row = await tx.toolRequest.create({ data: {
         clientId: t.clientId, projectId: t.projectId, taskInstanceId: t.id, smeUserId: actor.smeUserId, smeName: me?.displayName ?? null,
@@ -153,58 +157,62 @@ export const v4SmeAuthoringRoutes: FastifyPluginAsyncZod<{
     return { requests: rows.map(toolRequestView), studioConnected: Boolean(studio) };
   });
 
-  type Prep = { result: StudioResult | null; item: InboxItemBody | null };
-  async function prepareSend(actor: { userId: string; clientId: string; roles: string[] }, projectId: string, requestId: string, approving: boolean): Promise<Prep> {
+  type Prep = { result: StudioResult | null; item: InboxItemBody | null; already: boolean };
+  // Review of PR #163 (outbox order): nothing is pushed to Studio before the approval is committed. The decision only
+  // records the decision; the push is the separate "send" step, which first checks the request is approved and unsent.
+  // An approved request never goes back, so a push made after that check is never left behind by a refusal.
+  async function prepareSend(actor: { userId: string; clientId: string; roles: string[] }, projectId: string, requestId: string): Promise<Prep> {
     const p = await policyProject(db, actor as never, projectId);
     const r = await db.toolRequest.findFirst({ where: { id: requestId, projectId: p.id } });
     if (!r) throw notFound('Tool request not found');
-    if (!approving) return { result: null, item: null };
+    if (r.status !== 'APPROVED') throw conflict('Only an approved tool request is sent to Studio.');
+    if (record(r.push) && r.push.sentAt) return { result: null, item: null, already: true };
     const pin = await publishedScreenPin(db, p.templateId, p.clientId);
-    const me = await db.user.findFirst({ where: { id: actor.userId }, select: { name: true } });
     const item: InboxItemBody = {
       kind: 'new_tool', source: 'adi-forge', template_id: (pin?.templateKey ?? '').slice(0, 64), version: pin?.version ?? 1, project_id: p.id,
-      summary: r.need, evidence: [{ tool_request_id: r.id, task_id: r.taskInstanceId, requested_by: r.smeName ?? 'SME', approved_by: me?.name ?? 'PM/Admin', requested_at: r.createdAt.toISOString() }],
+      summary: r.need, evidence: [{ tool_request_id: r.id, task_id: r.taskInstanceId, requested_by: r.smeName ?? 'SME', approved_by: r.decidedName ?? 'PM/Admin', requested_at: r.createdAt.toISOString() }],
       ...(r.environment ? { environment_version: r.environment } : {}),
     };
-    // Sent before the decision is written; the request's own id is the idempotency key, so a retry is the same item.
+    // The request's own id is the idempotency key, so a retry is the same Studio item.
     const result = studio ? await studio.sendInboxItem(item, `forge-tool-request-${r.id}`) : null;
-    return { result, item };
+    return { result, item, already: false };
   }
   const pushOf = (prep: Prep) => (prep.result?.ok
     ? { sentAt: new Date().toISOString(), itemId: String((prep.result.data as Row).id ?? (record(prep.result.data.data) ? prep.result.data.data.id : '') ?? '') }
     : { lastError: prep.result ? prep.result.message : 'Studio is not connected to Authoring here: the request is approved and waits to be sent.', at: new Date().toISOString() });
 
   app.post('/projects/:projectId/tool-requests/:requestId/decision', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: RequestParams, body: DecisionBody } }, async (req, reply) => {
-    await runCommandPrepared<Prep, unknown>(db, req, reply,
-      async (actor) => prepareSend(actor, req.params.projectId, req.params.requestId, req.body.decision === 'approve'),
-      async ({ tx, actor, audit }, prep) => {
-        const p = await policyProject(tx, actor, req.params.projectId);
-        const r = await tx.toolRequest.findFirst({ where: { id: req.params.requestId, projectId: p.id } });
-        if (!r) throw notFound('Tool request not found');
-        if (r.status !== 'PENDING') throw conflict('This tool request is already decided.');
-        if (req.body.decision === 'decline' && !req.body.reason) throw new AppError(422, 'REASON_REQUIRED', 'Say why the tool request is declined.');
-        const me = await tx.user.findFirst({ where: { id: actor.userId }, select: { name: true } });
-        const approving = req.body.decision === 'approve';
-        const out = await tx.toolRequest.update({ where: { id: r.id }, data: {
-          status: approving ? 'APPROVED' : 'DECLINED', decidedById: actor.userId, decidedName: me?.name ?? null, decidedAt: new Date(),
-          declineReason: approving ? null : req.body.reason!, ...(approving ? { push: pushOf(prep) } : {}),
-        } });
-        await audit({ entityType: 'ToolRequest', entityId: r.id, action: approving ? 'tool_request.approved' : 'tool_request.declined', after: { push: out.push ?? null, reason: out.declineReason } });
-        return { status: 200, body: toolRequestView(out) };
-      });
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const r = await tx.toolRequest.findFirst({ where: { id: req.params.requestId, projectId: p.id } });
+      if (!r) throw notFound('Tool request not found');
+      if (r.status !== 'PENDING') throw conflict('This tool request is already decided.');
+      if (req.body.decision === 'decline' && !req.body.reason) throw new AppError(422, 'REASON_REQUIRED', 'Say why the tool request is declined.');
+      const me = await tx.user.findFirst({ where: { id: actor.userId }, select: { name: true } });
+      const approving = req.body.decision === 'approve';
+      const out = await tx.toolRequest.update({ where: { id: r.id }, data: {
+        status: approving ? 'APPROVED' : 'DECLINED', decidedById: actor.userId, decidedName: me?.name ?? null, decidedAt: new Date(),
+        declineReason: approving ? null : req.body.reason!,
+      } });
+      await audit({ entityType: 'ToolRequest', entityId: r.id, action: approving ? 'tool_request.approved' : 'tool_request.declined', after: { reason: out.declineReason } });
+      return { status: 200, body: toolRequestView(out) };
+    });
     return reply;
   });
 
   // Send again an approved request that has not reached Studio yet.
   app.post('/projects/:projectId/tool-requests/:requestId/send', { config: { access: POLICY_ACCESS }, schema: { tags: ['projects'], params: RequestParams } }, async (req, reply) => {
     await runCommandPrepared<Prep, unknown>(db, req, reply,
-      async (actor) => prepareSend(actor, req.params.projectId, req.params.requestId, true),
+      async (actor) => prepareSend(actor, req.params.projectId, req.params.requestId),
       async ({ tx, actor, audit }, prep) => {
         const p = await policyProject(tx, actor, req.params.projectId);
         const r = await tx.toolRequest.findFirst({ where: { id: req.params.requestId, projectId: p.id } });
         if (!r) throw notFound('Tool request not found');
         if (r.status !== 'APPROVED') throw conflict('Only an approved tool request is sent to Studio.');
-        if (record(r.push) && r.push.sentAt) return { status: 200, body: toolRequestView(r) };
+        if (prep.already || (record(r.push) && r.push.sentAt)) {
+          await audit({ entityType: 'ToolRequest', entityId: r.id, action: 'tool_request.send_repeated', after: { push: r.push } });
+          return { status: 200, body: toolRequestView(r) };
+        }
         const out = await tx.toolRequest.update({ where: { id: r.id }, data: { push: pushOf(prep) } });
         await audit({ entityType: 'ToolRequest', entityId: r.id, action: 'tool_request.sent', after: { push: out.push } });
         return { status: 200, body: toolRequestView(out) };

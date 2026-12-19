@@ -18,6 +18,16 @@ export const DECISION_LABEL: Record<string, string> = {
   cannot_assess: 'Can’t assess',
 };
 
+/** 20 Dec 2026: a judge disagreement item. The judge's runs disagreed; the assigned SME decides. */
+export const JUDGED_LABEL: Record<string, string> = { met: 'Met', not_met: 'Not met', cannot_assess: 'Can’t assess' };
+export type JudgedPoint = { step_key: string; step_name: string; rule_id: string; version: number; point: string; agent_text: string };
+export function judgedPointOf(episode: Record<string, unknown>): JudgedPoint | null {
+  const j = episode.kind === 'judged_point' && episode.judged_point && typeof episode.judged_point === 'object' ? episode.judged_point as Record<string, unknown> : null;
+  if (!j || typeof j.step_name !== 'string' || typeof j.rule_id !== 'string' || typeof j.point !== 'string') return null;
+  return { step_key: String(j.step_key ?? ''), step_name: j.step_name, rule_id: j.rule_id, version: Number(j.version ?? 0), point: j.point, agent_text: typeof j.agent_text === 'string' ? j.agent_text : '' };
+}
+export const decisionLabel = (d: string) => DECISION_LABEL[d] ?? JUDGED_LABEL[d] ?? d;
+
 /** The RL Gym sends `score` as a number or as {score, passed, failed_criteria}. */
 export function scoreText(score: unknown): string {
   if (typeof score === 'number') return `Score ${score}`;

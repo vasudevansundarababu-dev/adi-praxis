@@ -172,17 +172,29 @@ async function studioTemplateRef(tx: Db | Tx, t: Template) {
   return null;
 }
 
-const DECISIONS = ['agent_failure', 'task_correction', 'rubric_correction', 'grader_wrong', 'environment_wrong', 'cannot_assess'] as const;
+const DECISIONS = ['agent_failure', 'task_correction', 'rubric_correction', 'grader_wrong', 'environment_wrong', 'cannot_assess', 'met', 'not_met'] as const;
+/**
+ * 20 Dec 2026: a judge disagreement is a "judged point" item of a batch: the LLM judge's runs disagreed on whether the
+ * agent's words for a step meet a library rule's judged point. Only the SME assigned to the task decides it, met or not
+ * met, with a reason (the owner's decision: judged parts are settled by the SME). It carries no expected answer.
+ */
+const JudgedPoint = z.object({
+  step_key: z.string().regex(/^[1-9]\d{0,2}$/), step_name: z.string().trim().min(1).max(300),
+  rule_id: z.string().trim().min(1).max(200), version: z.number().int().positive(),
+  point: z.string().trim().min(1).max(4000), agent_text: z.string().max(20000),
+}).strict();
+const isJudgedPoint = (episode: Record<string, unknown>) => episode.kind === 'judged_point';
+const judgedPointOf = (episode: Record<string, unknown>) => JudgedPoint.parse(episode.judged_point);
 /**
  * E-007 phase 2 (owner, 24 Nov 2026): each decision is Accept (the score stands: agent failure confirmed), Dispute (with
  * what is wrong: task, rubric, grader or environment) or Can't assess. Can't assess stays in ADI Forge: the RL Gym takes
  * only its five decisions, and nothing is released by it.
  */
-const verdictOf = (decision: string) => (decision === 'agent_failure' ? 'accept' : decision === 'cannot_assess' ? 'cannot_assess' : 'dispute');
+const verdictOf = (decision: string) => (decision === 'met' || decision === 'not_met' ? decision : decision === 'agent_failure' ? 'accept' : decision === 'cannot_assess' ? 'cannot_assess' : 'dispute');
 const DecisionsBody = z
   .object({
     decisions: z
-      .array(z.object({ itemId: z.string().min(1).max(200), decision: z.enum(DECISIONS), rationale: z.string().trim().min(1).max(4000), criterionId: z.string().min(1).max(100).optional(), evidenceSha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict())
+      .array(z.object({ itemId: z.string().min(1).max(200), decision: z.enum(DECISIONS), rationale: z.string().trim().min(1).max(4000), criterionId: z.string().min(1).max(300).optional(), evidenceSha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict())
       .min(1)
       .max(200),
     /** The score pass the reviewer saw; a decision for another pass is refused. */
@@ -901,6 +913,9 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
     if (!Array.isArray(body.tasks)) throw new AppError(422, 'VALIDATION_FAILED', 'tasks must be an array');
     // Reference answers are never in a batch; a batch that carries them is refused rather than stored.
     if (/"reference_answers"\s*:/.test(JSON.stringify(body))) throw new AppError(422, 'VALIDATION_FAILED', 'A review batch must not carry reference answers.');
+    for (const i of batchItems(body)) if (isJudgedPoint(i.episode) && !JudgedPoint.safeParse(i.episode.judged_point).success) {
+      throw new AppError(422, 'VALIDATION_FAILED', `Item ${i.itemId}: a judged point needs step_key, step_name, rule_id, version, point and agent_text.`);
+    }
     // Idempotent by batch_id: the same batch sent again returns the same ref, whatever the route's project.
     const existing = await db.runReviewBatch.findUnique({ where: { clientId_batchId: { clientId: client.clientId, batchId } } });
     if (existing) return reply.status(202).send({ forge_batch_ref: existing.forgeBatchRef });
@@ -968,7 +983,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
   type Decisions = z.infer<typeof DecisionsBody>['decisions'];
 
   /** Checks the decisions and sends them to the RL Gym (outside the transaction). `mayDecide` limits which tasks the person may decide. */
-  async function prepareDecisions(where: Prisma.RunReviewBatchWhereInput, decisions: Decisions, decidedBy: string, mayDecide: (taskId: string, current: Map<string, string>) => boolean, seenPass?: number): Promise<DecisionPrep> {
+  async function prepareDecisions(where: Prisma.RunReviewBatchWhereInput, decisions: Decisions, decidedBy: string, mayDecide: (taskId: string, current: Map<string, string>) => boolean, seenPass?: number, bySme = false): Promise<DecisionPrep> {
     if (!rlgym) throw new AppError(409, 'RLGYM_NOT_CONNECTED', 'RL Gym isn’t connected yet, so decisions cannot be sent.');
     const b = await db.runReviewBatch.findFirst({ where, include: { decisions: true, assignments: { orderBy: { createdAt: 'asc' } } } });
     if (!b) throw notFound('Review batch not found');
@@ -994,13 +1009,21 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
       seen.add(d.itemId);
       // A decision is final: a different decision on the same item is refused.
       if (b.decisions.some((x) => x.itemId === d.itemId)) throw new AppError(409, 'ALREADY_DECIDED', `Item ${d.itemId} already has a decision.`);
+      if (isJudgedPoint(item.episode)) {
+        if (!bySme) throw new AppError(403, 'SME_DECIDES', `Item ${d.itemId} is a judged point: only the SME assigned to its task decides it.`);
+        if (!['met', 'not_met', 'cannot_assess'].includes(d.decision)) throw new AppError(422, 'VALIDATION_FAILED', `Item ${d.itemId} is a judged point: decide met, not met, or can't assess.`);
+        const jp = judgedPointOf(item.episode);
+        d.criterionId = `${jp.rule_id}@${jp.version}`;
+      } else if (d.decision === 'met' || d.decision === 'not_met') throw new AppError(422, 'VALIDATION_FAILED', `Item ${d.itemId} is not a judged point; met and not met are only for judged points.`);
       if ((d.decision === 'grader_wrong' || d.decision === 'rubric_correction') && !d.criterionId) throw new AppError(422, 'CRITERION_REQUIRED', `${d.decision} needs the criterion it is about.`);
       if (d.evidenceSha256 && d.evidenceSha256 !== evidenceDigest(item.episode)) throw new AppError(409, 'EVIDENCE_CHANGED', `The evidence for item ${d.itemId} is not what you reviewed. Reload and review it again.`);
     }
     const evidenceOf = Object.fromEntries(items.map((i) => [i.itemId, evidenceDigest(i.episode)]));
     // Can't assess is kept in ADI Forge only; the RL Gym takes the other decisions, with the pass and evidence they bind.
     const toSend = decisions.filter((d) => d.decision !== 'cannot_assess');
-    const body = { schema: 'rlgym.sme-decisions.v1', batch_id: b.batchId, decisions: toSend.map((d) => ({ item_id: d.itemId, decision: d.decision, rationale: d.rationale, decided_by: decidedBy, ...(d.criterionId ? { criterion_id: d.criterionId } : {}), verdict: verdictOf(d.decision), ...(pass !== null ? { score_pass: pass } : {}), evidence_sha256: evidenceOf[d.itemId] })) };
+    // A judged point is not bound to a score pass (agreed with the RL Gym, 20 Dec): its decision carries none.
+    const judged = new Set(items.filter((i) => isJudgedPoint(i.episode)).map((i) => i.itemId));
+    const body = { schema: 'rlgym.sme-decisions.v1', batch_id: b.batchId, decisions: toSend.map((d) => ({ item_id: d.itemId, decision: d.decision, rationale: d.rationale, decided_by: decidedBy, ...(d.criterionId ? { criterion_id: d.criterionId } : {}), verdict: verdictOf(d.decision), ...(pass !== null && !judged.has(d.itemId) ? { score_pass: pass } : {}), evidence_sha256: evidenceOf[d.itemId] })) };
     const result: RlGymResult = toSend.length ? await rlgym.sendDecisions(b.batchId, body, `${b.batchId}-${jcsSha256(body).slice(0, 16)}`) : { ok: true, httpStatus: null, requestId: null, data: { not_sent: 'cannot_assess' } } as unknown as RlGymResult;
     return { batchRowId: b.id, batchId: b.batchId, items: decisions, taskOf: Object.fromEntries(items.map((i) => [i.itemId, i.taskId])), evidenceOf, scorePass: pass, result, decidedBy };
   }
@@ -1111,7 +1134,7 @@ export const benchmarkRoutes: FastifyPluginAsyncZod<{ db: Db; rlgym: RlGymClient
         const fixture = await prepareFixtureRunReview(db, v3ReviewClient, actor, req.params.ref, req.body.decisions, req.body.scorePass);
         if (fixture) return { mode: 'fixture', review: fixture };
         const sme = await db.smeUser.findUniqueOrThrow({ where: { id: actor.smeUserId }, select: { displayName: true, contactEmail: true } });
-        const legacy = await prepareDecisions({ forgeBatchRef: req.params.ref, clientId: actor.clientId }, req.body.decisions, sme.displayName || sme.contactEmail || actor.smeUserId, (taskId, current) => current.get(taskId) === actor.smeUserId, req.body.scorePass);
+        const legacy = await prepareDecisions({ forgeBatchRef: req.params.ref, clientId: actor.clientId }, req.body.decisions, sme.displayName || sme.contactEmail || actor.smeUserId, (taskId, current) => current.get(taskId) === actor.smeUserId, req.body.scorePass, true);
         return { mode: 'legacy', review: legacy };
       },
       async ({ tx, actor, audit }, prep) => {

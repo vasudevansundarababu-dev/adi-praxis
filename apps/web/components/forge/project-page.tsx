@@ -16,6 +16,7 @@ import { BenchmarkBatchList } from '@/components/forge/benchmark-review';
 import { SmeNeedsTab } from '@/components/forge/sme-needs';
 import { ExportPanel as LegacyExportPanel, type ExportState as LegacyExportState } from '@/components/projects/legacy-export-panel';
 import { BenchmarkSection } from '@/components/projects/benchmark-section';
+import { BenchmarkReviewPanel, type ReviewBatch } from '@/components/projects/rlgym-panel';
 import { V4Export, type V4ExportState } from '@/components/projects/v4-export';
 import { ApprovedClausesPanel, DispositionsPanel, QualityPanel, type ClauseRow, type QualityRun } from '@/components/projects/clause-panels';
 import { PolicyWorkspace, type DocumentsData, type ExtractionData, type PreviewData, type RuleRow } from '@/components/policy/policy-workspace';
@@ -115,8 +116,16 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     </>;
   } else if (tab === 'benchmark') {
     if (project.studioV4) {
-      const v4 = await apiGet<V4ExportState>(`/projects/${id}/v4-export`);
-      body = v4.data ? <V4Export projectId={id} state={v4.data} /> : <Message kind="error" title="The export could not be loaded." />;
+      // 20 Dec 2026: the RL Gym's SME review batches (judge disagreements included) are reviewed here too, by the SME the
+      // PM or Admin assigns, as on every other project. The existing panel; nothing new.
+      const [v4, reviews] = await Promise.all([
+        apiGet<V4ExportState>(`/projects/${id}/v4-export`),
+        apiGet<{ items: ReviewBatch[]; connected: boolean; canDecide?: boolean }>(`/projects/${id}/run-reviews`),
+      ]);
+      body = <>
+        {v4.data ? <V4Export projectId={id} state={v4.data} /> : <Message kind="error" title="The export could not be loaded." />}
+        {reviews.data && reviews.data.items.length > 0 && <div className="mt-6"><BenchmarkReviewPanel projectId={id} batches={reviews.data.items} connected={reviews.data.connected} canDecide={reviews.data.canDecide ?? true} /></div>}
+      </>;
     } else body = <BenchmarkSection projectId={id} studioV3={!!project.template} />;
   } else if (tab === 'legacy-benchmark') {
     const [reviews, legacyExport] = await Promise.all([

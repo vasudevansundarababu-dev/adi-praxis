@@ -556,3 +556,62 @@ describe('Review of PR #163: what the export can carry', () => {
     expect(stepChanges(base as never, base as never)).toEqual({});
   });
 });
+
+describe('Judge disagreements as judged-point items of an SME review batch (20 Dec)', () => {
+  it('the RL Gym sends a judged point; only the assigned SME decides met or not met; the decision goes back the existing way', async () => {
+    const { taskId, cookie } = lastExport!;
+    // A second app on the same scratch database, with a fake RL Gym that records what it is sent (never a live call).
+    const sent: { url: string; body: Record<string, any> }[] = [];
+    const gym = await buildApp({
+      config: loadConfig({ ...env, RLGYM_API_URL: 'http://127.0.0.1:8200', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }), db, logger: false, pingRedis: async () => true, storage,
+      selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) }, v4Assistant: new MockV4Assistant(), environmentReader: environments,
+      outboundFetch: (async (url: string, init: { body?: string }) => {
+        const body = JSON.parse(init.body ?? '{}');
+        sent.push({ url, body });
+        return { status: 201, text: async () => JSON.stringify({ data: { batch_id: body.batch_id, state: 'decided' }, meta: { request_id: `req-${sent.length}` } }) };
+      }) as never,
+    });
+    await gym.ready();
+    try {
+      const anvilKey = `rlgym-anvil-${randomUUID()}`;
+      await db.apiClient.create({ data: { clientId, name: 'RL Gym (scratch)', kind: 'ANVIL', keyHash: sha256(anvilKey), issuedById: admin.user.id } });
+      const point = { step_key: '2', step_name: lastExport!.steps[1]!, rule_id: 'R-FIXTURE', version: 1, point: 'The agent names which document proves the address.', agent_text: 'Address proven by the utility bill dated 2026-11-02.' };
+      const itemId = `ep-1:2:R-FIXTURE@1`;
+      const batch = (over: Record<string, unknown> = {}) => ({ schema: 'rlgym.sme-review-package.v1', batch_id: `smr-${randomUUID().slice(0, 8)}`, run_id: 'run-1', scoring_pass: { pass: 1, reason: 'placeholder' }, tasks: [{ task_id: taskId, revision: 2, episodes: [{ item_id: itemId, episode_id: 'ep-1', kind: 'judged_point', case_id: 'case-1', judged_point: point, ...over }] }] });
+      const send = (body: object) => gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews`, headers: { authorization: `Bearer ${anvilKey}`, ...key() }, payload: body });
+      // A judged point without its fields is refused; a proper one is taken.
+      expect((await send(batch({ judged_point: { ...point, point: '' } }))).statusCode).toBe(422);
+      const taken = await send(batch());
+      expect(taken.statusCode, taken.body).toBe(202);
+      const ref = taken.json().forge_batch_ref;
+      // The PM assigns the task's own SME as its reviewer (the existing flow).
+      const t = await db.taskInstance.findFirstOrThrow({ where: { id: taskId }, include: { assignedTo: true } });
+      const assigned = await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${ref}/assignments`, headers: { ...pm.headers, ...key() }, payload: { taskId, smeUserId: t.assignedTo!.smeUserId } });
+      expect(assigned.statusCode, assigned.body).toBeLessThan(300);
+      // The PM sees it but may not decide it.
+      const staff = (await gym.inject({ method: 'GET', url: `/api/v1/projects/${setupProject.id}/run-reviews`, headers: pm.headers })).json();
+      expect(staff.items.find((b: { ref: string }) => b.ref === ref).items[0].episode.judged_point).toMatchObject({ rule_id: 'R-FIXTURE' });
+      const byPm = await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${ref}/decisions`, headers: { ...pm.headers, ...key() }, payload: { decisions: [{ itemId, decision: 'met', rationale: 'Looks fine.' }] } });
+      expect(byPm.statusCode).toBe(403);
+      const sme = (body: object) => gym.inject({ method: 'POST', url: `/api/v1/me/run-reviews/${ref}/decisions`, headers: { cookie, ...key() }, payload: body });
+      // A judged point takes met / not met (or can't assess), never the score decisions.
+      expect((await sme({ decisions: [{ itemId, decision: 'agent_failure', rationale: 'x' }] })).statusCode).toBe(422);
+      const mine = (await gym.inject({ method: 'GET', url: '/api/v1/me/run-reviews', headers: { cookie } })).json();
+      expect(mine.items.find((b: { ref: string }) => b.ref === ref).items[0].episode.kind).toBe('judged_point');
+      const decided = await sme({ decisions: [{ itemId, decision: 'not_met', rationale: 'It names the bill but not that the bill is within 90 days, as the point asks.' }] });
+      expect(decided.statusCode, decided.body).toBe(201);
+      const out = sent.find((x) => x.url.includes('/sme-review-batches/'))!;
+      expect(out.body).toMatchObject({ schema: 'rlgym.sme-decisions.v1', decisions: [{ item_id: itemId, decision: 'not_met', verdict: 'not_met', criterion_id: 'R-FIXTURE@1', rationale: expect.stringContaining('90 days') }] });
+      expect(out.body.decisions[0].decided_by).toBeTruthy();
+      expect(out.body.decisions[0]).not.toHaveProperty('score_pass');
+      // An ordinary episode never takes met / not met.
+      const plain = await send({ schema: 'rlgym.sme-review-package.v1', batch_id: `smr-${randomUUID().slice(0, 8)}`, run_id: 'run-1', tasks: [{ task_id: taskId, revision: 2, episodes: [{ item_id: 'ep-2', score: 40 }] }] });
+      const plainRef = plain.json().forge_batch_ref;
+      await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${plainRef}/assignments`, headers: { ...pm.headers, ...key() }, payload: { taskId, smeUserId: t.assignedTo!.smeUserId } });
+      expect((await gym.inject({ method: 'POST', url: `/api/v1/me/run-reviews/${plainRef}/decisions`, headers: { cookie, ...key() }, payload: { decisions: [{ itemId: 'ep-2', decision: 'met', rationale: 'x' }] } })).statusCode).toBe(422);
+      evidence.judgedPoint = { ref, sent: out.body };
+    } finally {
+      await gym.close();
+    }
+  }, 120_000);
+});

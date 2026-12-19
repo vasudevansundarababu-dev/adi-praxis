@@ -6,7 +6,8 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { ClientPager } from '@/components/pager';
 import { call } from '@/lib/client';
-import { canDecide, decideHint, DECISION_LABEL, pathText, scoreText, type AssignedReview } from '@/lib/run-review';
+import { Button, ChoiceRadio, LongTextBox } from '@praxis/screen-parts';
+import { canDecide, decideHint, decisionLabel, DECISION_LABEL, JUDGED_LABEL, judgedPointOf, pathText, scoreText, type AssignedReview } from '@/lib/run-review';
 
 /**
  * D-004 (owner, 23 Nov 2026): RL Gym run results a PM or Admin asked this SME to verify (as the task's author or an SME
@@ -67,6 +68,31 @@ export function RunReviews({ reviews }: { reviews: AssignedReview[] }) {
           <ul className="mt-3 space-y-3 text-sm">
             {b.items.map((i) => {
               const e = i.episode;
+              const jp = judgedPointOf(e);
+              if (jp) {
+                // A judge disagreement (20 Dec 2026): the SME reads the rule's point and the agent's own words, and
+                // decides met or not met with a reason. Standard widgets only (principle 17).
+                const j = draft[i.itemId] ?? { decision: '', rationale: '', criterionId: '' };
+                const setJ = (patch: Partial<typeof j>) => setDraft({ ...draft, [i.itemId]: { ...j, ...patch } });
+                return (
+                  <li key={i.itemId} data-judged-point={i.itemId} className="rounded-md border border-line p-3">
+                    <p className="font-semibold">The judge could not agree: step {jp.step_key}, {jp.step_name}</p>
+                    <p className="text-fg-muted">Rule {jp.rule_id} version {jp.version}</p>
+                    <p className="mt-2"><span className="font-semibold">The point: </span>{jp.point}</p>
+                    <div className="mt-2"><p className="font-semibold">What the agent wrote for this step</p><p className="whitespace-pre-wrap rounded-md bg-surface p-2">{jp.agent_text || 'The agent wrote nothing for this step.'}</p></div>
+                    {i.decision ? (
+                      <p className="mt-2">Decided: {decisionLabel(i.decision.decision)} by {i.decision.decidedBy} · {i.decision.rationale}</p>
+                    ) : (
+                      <div className="mt-2 flex flex-col gap-2">
+                        <ChoiceRadio id={`jp.${i.itemId}.decision`} label="Does what the agent wrote meet the point?" choices={Object.entries(JUDGED_LABEL).map(([value, label]) => ({ value, label }))} value={j.decision} onChange={(v) => setJ({ decision: v })} />
+                        <LongTextBox id={`jp.${i.itemId}.reason`} label="Your reason" required value={j.rationale} onChange={(v) => setJ({ rationale: v })} limit={4000} />
+                        <div><Button look="main" disabled={!j.decision || !j.rationale.trim()} onClick={() => decide(b.ref, i)}>Decide</Button></div>
+                        <p className="text-xs text-fg-muted">{!j.decision || !j.rationale.trim() ? 'Choose an answer and write your reason to decide.' : 'Ready to decide. A decision is final.'}</p>
+                      </div>
+                    )}
+                  </li>
+                );
+              }
               const d = draft[i.itemId] ?? { decision: 'agent_failure', rationale: '', criterionId: '' };
               const set = (patch: Partial<typeof d>) => setDraft({ ...draft, [i.itemId]: { ...d, ...patch } });
               const path = pathText((e.path ?? {}) as { summary?: string; failed_node?: string; failed_why?: string });
@@ -83,7 +109,7 @@ export function RunReviews({ reviews }: { reviews: AssignedReview[] }) {
                   {typeof e.suspected_cause === 'string' && <p className="text-fg-muted">RL Gym’s hint (not a decision): {e.suspected_cause}</p>}
                   {i.decision ? (
                     <p className="mt-1">
-                      Decided: {DECISION_LABEL[i.decision.decision] ?? i.decision.decision} by {i.decision.decidedBy} · {i.decision.rationale}
+                      Decided: {decisionLabel(i.decision.decision)} by {i.decision.decidedBy} · {i.decision.rationale}
                     </p>
                   ) : (
                     <div className="mt-2 flex flex-wrap items-end gap-2">

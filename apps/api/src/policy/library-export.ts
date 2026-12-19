@@ -171,6 +171,8 @@ export async function buildPolicyLibrary(
         // D-175 (A2 §3): the regulation of the project's regulations library this version implements.
         ...(meta.implementsRegulation ? { implements_regulation: { regulation_id: meta.implementsRegulation } } : {}),
         ...(vb ? { backing: vb } : {}),
+        // 20 Dec 2026 (v1.4, as the RL Gym reads it): when a graded rule is met.
+        ...(meta.requirementCheck ? { requirement_check: meta.requirementCheck } : {}),
         approval: { state: 'approved', approval_id: v.id, approved_by: v.reviewedById ?? '', approved_at: v.reviewedAt?.toISOString() ?? '' },
       });
     }
@@ -210,8 +212,11 @@ export async function buildPolicyLibrary(
   const known = new Set(regulations.map((g) => g.regulation_id));
   for (const x of implemented) if (!known.has(x.regulationId)) problems.push(`${x.at}: implements regulation ${x.regulationId}, which is not among the confirmed regulations.`);
   const v13 = regulations.length > 0 || tables.length > 0 || implemented.length > 0;
+  // 20 Dec 2026: v1.4 = v1.3 plus an optional requirement_check per version. Written only when a version carries one,
+  // so every library without requirement checks keeps its format and exactly the same bytes.
+  const v14 = out.some((r) => r.versions.some((v) => 'requirement_check' in v));
   const content = {
-    schema_version: v13 ? 'adi.utility.policy-library.v1.3' : sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
+    schema_version: v14 ? 'adi.utility.policy-library.v1.4' : v13 ? 'adi.utility.policy-library.v1.3' : sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
     library_id: `project-${projectId}.library`,
     fact_catalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : '',
     documents: docs,

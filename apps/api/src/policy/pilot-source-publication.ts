@@ -19,7 +19,7 @@ import { createRuleFromCandidate, editRule, markReviewed, type CitationEdit } fr
 import { textSha256 } from './text-hash';
 
 const SourceLibrary = z.object({
-  schema_version: z.enum(['adi.utility.policy-library.v1.1', 'adi.utility.policy-library.v1.2', 'adi.utility.policy-library.v1.3']),
+  schema_version: z.enum(['adi.utility.policy-library.v1.1', 'adi.utility.policy-library.v1.2', 'adi.utility.policy-library.v1.3', 'adi.utility.policy-library.v1.4']),
   library_id: z.string(),
   fact_catalog: z.string(),
   export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),

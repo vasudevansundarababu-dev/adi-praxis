@@ -1,0 +1,617 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { jcsSha256 } from '../src/anvil/jcs';
+import type { EnvironmentReader } from '../src/anvil/studio-environment';
+import type { StudioClient } from '../src/anvil/studio-client';
+import { createCandidateSession, createInternalSession, CANDIDATE_SESSION_COOKIE, CONSOLE_OIDC_COOKIE } from '../src/auth/sessions';
+import { MockV4Assistant } from '../src/benchmark-v3/v4-assistant';
+import { MemoryStorage } from '../src/candidate/storage';
+import { loadConfig } from '../src/config';
+import { createDb } from '../src/db';
+import { withForge } from '../src/forge/settings';
+import { sha256 } from '../src/lib/crypto';
+
+/**
+ * 20 Dec 2026: the policy library import with requirements, the new Project Setup and the new SME task authoring, end
+ * to end through the product's own routes, on a disposable scratch database (never the pilot's). The model is the
+ * mock; Studio is a fake that records what it is sent. The template and library are test inputs read from files
+ * (AUTHORING_SETUP_SME_TEMPLATE, AUTHORING_SETUP_SME_LIBRARY_DIR); product code names none of them.
+ */
+const fixture = JSON.parse(readFileSync(new URL('../../../contracts/studio-shared/fixtures/shared/release-handoff/valid/valid.json', import.meta.url), 'utf8'));
+const LIB_DIR = process.env.AUTHORING_SETUP_SME_LIBRARY_DIR ?? '';
+const TEMPLATE_FILE = process.env.AUTHORING_SETUP_SME_TEMPLATE ?? '';
+const SOP_FILE = process.env.AUTHORING_SETUP_SME_SOP ?? '';
+const OUT = process.env.AUTHORING_SETUP_SME_OUT ?? '';
+const EXPORT_OUT = process.env.AUTHORING_SETUP_SME_EXPORT_OUT ?? '';
+const clientId = randomUUID();
+const tenant = randomUUID();
+const credential = 'studio-v4-release-' + 'e'.repeat(64);
+const gymCredential = 'c4-anvil-export-' + 'a'.repeat(64);
+const gymWorkspace = 'fixture-workspace';
+const issuer = 'http://127.0.0.1:8280/realms/adi-v3-build';
+const origin = 'http://authoring.localhost:19102';
+const env = {
+  NODE_ENV: 'test', APP_ENV: 'local', CONSOLE_AUTH_MODE: 'oidc',
+  // Config literals only, to pass the build's isolation check: the app is given the scratch database below and never
+  // connects with these (no Redis, no pilot database).
+  DATABASE_URL: 'postgresql://fixture@127.0.0.1:55442/praxis_authoring_v3_build', REDIS_URL: 'redis://127.0.0.1:56389', API_PORT: '19142', OIDC_ISSUER: issuer,
+  OIDC_CLIENT_ID: 'authoring-build', OIDC_CLIENT_SECRET: 'fixture', OIDC_CONSOLE_ORIGIN: origin,
+  STUDIO_RELEASE_PEER_SHA256: sha256(credential), STUDIO_RELEASE_PEER_CLIENT_ID: clientId, STUDIO_TENANT_ID: tenant,
+  // The RL Gym's trusted link (send-backs); no RL Gym address, so nothing is delivered anywhere.
+  C4_ANVIL_EXPORT_PEER_SHA256: sha256(gymCredential), C4_ANVIL_EXPORT_PEER_CLIENT_ID: clientId, RLGYM_WORKSPACE: gymWorkspace,
+};
+const target = new URL(process.env.AUTHORING_SETUP_SME_SCRATCH_URL ?? 'postgresql://x@127.0.0.1:1/missing');
+if (target.hostname !== '127.0.0.1' || ['5432', '5442', '5542', '55432', '55441', '55442', '55443'].includes(target.port) || !/^\/scratch_authoring_[a-f0-9]+$/.test(target.pathname)) {
+  throw new Error('Use a disposable scratch database on an isolated loopback port.');
+}
+const config = loadConfig(env);
+const db = createDb(target.toString());
+const key = () => ({ 'idempotency-key': randomUUID() });
+const j = (f: string) => JSON.parse(readFileSync(`${LIB_DIR}/${f}`, 'utf8'));
+
+const storage = new MemoryStorage();
+const studioSent: { body: Record<string, unknown>; key: string }[] = [];
+const fakeStudio = { sendInboxItem: async (body: Record<string, unknown>, idem: string) => { studioSent.push({ body, key: idem }); return { ok: true, httpStatus: 202, data: { id: `inb-${String(studioSent.length).padStart(4, '0')}` } }; } } as unknown as StudioClient;
+const environments: EnvironmentReader = { tools: async () => ({ ok: true, tools: ['application.read', 'document.read', 'policy.read', 'case.note', 'decision.record'] }) };
+
+let app: FastifyInstance;
+let templateId: string;
+let template: Record<string, unknown>;
+const evidence: Record<string, unknown> = {};
+
+async function consoleUser(roles: ('ADMIN' | 'PM')[], name: string) {
+  const user = await db.user.create({ data: { clientId, name, email: `${randomUUID()}@example.test`, roles, passwordHash: 'fixture' } });
+  const { token } = await createInternalSession(db, { clientId, userId: user.id, ttlHours: 1, oidc: { issuer, clientId: 'authoring-build', sid: randomUUID() } });
+  return { user, headers: { cookie: `${CONSOLE_OIDC_COOKIE}=${token}`, origin } };
+}
+let admin: Awaited<ReturnType<typeof consoleUser>>;
+let pm: Awaited<ReturnType<typeof consoleUser>>;
+const call = (who: { headers: Record<string, string> }, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
+  app.inject({ method, url: `/api/v1${url}`, headers: { ...who.headers, ...(method === 'GET' ? {} : key()) }, ...(payload === undefined ? {} : { payload: payload as object }) });
+
+function multipart(name: string, buf: Buffer) {
+  const boundary = `----sme${randomUUID()}`;
+  return { boundary, payload: Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: text/plain\r\n\r\n`), buf, Buffer.from(`\r\n--${boundary}--\r\n`)]) };
+}
+
+beforeAll(async () => {
+  if (!existsSync(`${LIB_DIR}/nb-us-kyc-aml.policy-library.draft.json`) || !existsSync(TEMPLATE_FILE) || !existsSync(SOP_FILE)) throw new Error('Set the library, template and SOP test inputs.');
+  await db.client.create({ data: { id: clientId, name: `Setup SME fixture ${clientId}`, settings: withForge({}, { newFlow: true, candidateSignIn: 'OFFLINE' }) } });
+  admin = await consoleUser(['ADMIN'], 'Fixture Admin');
+  pm = await consoleUser(['PM'], 'Fixture PM');
+  app = await buildApp({
+    config, db, logger: process.env.DEBUG_LOG === '1', pingRedis: async () => true, storage,
+    selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) },
+    v4Assistant: new MockV4Assistant(), environmentReader: environments, toolRequestStudio: fakeStudio,
+  });
+  await app.ready();
+  const { digest: _d, ...body } = structuredClone(fixture);
+  template = JSON.parse(readFileSync(TEMPLATE_FILE, 'utf8'));
+  body.release.id = randomUUID();
+  body.release.tenant = tenant;
+  body.template = { key: (template.template as { key: string }).key, version: (template.template as { version: number }).version };
+  body.compiled.template = template;
+  // Studio's compiled rules projection of the template (release-handoff.v1: rules are compiled from the template).
+  const members = ['name', 'needs_first', 'applies_to', 'mandatory', 'finishing', 'result_kind', 'parts', 'rule_refs'];
+  body.compiled.rules = {
+    steps: (template.steps as Record<string, unknown>[]).map((st) => Object.fromEntries(members.filter((m) => m in st).map((m) => [m, st[m]]))),
+    decisions: template.decisions, reviews: template.reviews, safety_gates: template.safety_gates,
+  };
+  const intake = await app.inject({ method: 'POST', url: '/api/v1/integrations/studio/v4-releases', headers: { authorization: `Bearer ${credential}`, ...key() }, payload: { ...body, digest: jcsSha256(body) } });
+  expect(intake.statusCode, intake.body).toBe(201);
+  templateId = intake.json().template_version_id;
+  expect((await call(admin, 'POST', `/templates/${templateId}/publish`)).statusCode).toBe(200);
+}, 120_000);
+afterAll(async () => {
+  if (OUT) writeFileSync(OUT, JSON.stringify(evidence, null, 1));
+  await app?.close();
+  await db.$disconnect();
+});
+
+const files = () => ({ library: j('nb-us-kyc-aml.policy-library.draft.json'), requirements: j('nb-us-kyc-aml.requirements.draft.json'), factCatalog: j('nb-us-kyc-aml.fact-catalog.draft.json') });
+let libraryProject: { id: string };
+let lastExport: { sha256: string; taskId: string; cookie: string; steps: string[] } | null = null;
+let setupProject: { id: string };
+
+describe('policy library import with requirements', () => {
+  it('imports every rule as a draft, with its requirement check; the same file again changes nothing; a PM may not import', async () => {
+    libraryProject = await db.project.create({ data: { clientId, ownerId: admin.user.id, templateId, templateVersion: 1, name: 'Common library holder', status: 'IN_PROGRESS' } });
+    const f = files();
+    expect((await call(pm, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, f)).statusCode).toBe(403);
+    const first = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, f);
+    expect(first.statusCode, first.body.slice(0, 2000)).toBe(201);
+    const out = first.json();
+    const versions = (f.library.rules as { versions: unknown[] }[]).reduce((n, r) => n + r.versions.length, 0);
+    expect(out.rules).toBe(f.library.rules.length);
+    expect(out.versions).toBe(versions);
+    expect(out.requirements).toBe(Object.keys(f.requirements.requirements).length);
+    expect(out.report.created.versions).toBe(versions);
+    const states = await db.policyRuleVersion.groupBy({ by: ['state'], where: { rule: { projectId: libraryProject.id } }, _count: true });
+    expect(states).toEqual([{ state: 'DRAFT', _count: versions }]);
+    const again = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, f);
+    expect(again.statusCode, again.body.slice(0, 500)).toBe(201);
+    expect(again.json().report).toMatchObject({ created: { documents: 0, rules: 0, versions: 0 }, unchanged: { versions } });
+    // Review of PR #163: an import that is refused part-way leaves no document files behind.
+    const clash = files();
+    const doc = { ...clash.library.documents[0], document_id: randomUUID(), title: 'A new passage file.md', sha256: 'f'.repeat(64) };
+    clash.library.documents = [...clash.library.documents, doc];
+    const v0 = clash.library.rules[0].versions[0];
+    clash.library.rules[0].versions[0] = { ...v0, requirement: `${v0.requirement} (changed)`, source: { ...v0.source, document_id: doc.document_id } };
+    const before = storage.objects.size;
+    const refusedImport = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, clash);
+    expect(refusedImport.statusCode, refusedImport.body.slice(0, 500)).toBe(409);
+    expect(storage.objects.size).toBe(before);
+    // The library project is the Admin's: a PM who does not own it does not see it.
+    expect((await call(pm, 'GET', `/projects/${libraryProject.id}/policy/library`)).statusCode).toBe(404);
+    const view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
+    expect(view.counts).toMatchObject({ rules: f.library.rules.length, approved: 0, draft: f.library.rules.length });
+    expect(view.counts.graded).toBeGreaterThan(0);
+    evidence.import = { file_rules: f.library.rules.length, file_versions: versions, requirements: out.requirements, documents: out.documents, warnings: out.report.warnings.length, notes: out.report.notes.map((n: string) => n.slice(0, 300)), counts: view.counts };
+  }, 120_000);
+
+  it('refuses a file whose requirement names a fact the catalog lacks, and writes nothing', async () => {
+    const p = await db.project.create({ data: { clientId, ownerId: admin.user.id, templateId, templateVersion: 1, name: 'Broken library', status: 'IN_PROGRESS' } });
+    const f = files();
+    const first = Object.keys(f.requirements.requirements)[0]!;
+    f.requirements.requirements[first] = { ...f.requirements.requirements[first], met: { fact: 'no_such_fact_here', op: 'eq', value: true } };
+    const r = await call(admin, 'POST', `/projects/${p.id}/policy/library-imports`, f);
+    expect(r.statusCode).toBe(422);
+    expect(r.json().error).toBe('LIBRARY_NOT_IMPORTABLE');
+    expect(await db.policyRule.count({ where: { projectId: p.id } })).toBe(0);
+  });
+
+  it('the Admin approves on the library screen (nothing was auto-approved), excludes what the export refuses, and publishes v1.4 with requirement checks', async () => {
+    const view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
+    type Shown = { versionId: string; version: number; contentHash: string; importId: string | null };
+    const shown: Shown[] = view.rules.flatMap((r: { draftVersions: Shown[] }) => r.draftVersions);
+    const importId = shown[0]!.importId!;
+    expect(shown.every((d) => d.importId === importId)).toBe(true);
+    const strip = ({ importId: _i, ...d }: Shown) => d;
+    expect((await call(pm, 'POST', `/projects/${libraryProject.id}/policy/library/approvals`, { importId, versions: [strip(shown[0]!)] })).statusCode).toBe(403);
+    // Review of PR #163: only what was shown (id, version, hash), and only from that import.
+    const stale = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/approvals`, { importId, versions: [{ ...strip(shown[0]!), contentHash: 'e'.repeat(64) }] });
+    expect(stale.json()).toMatchObject({ approved: [], refused: [{ reasons: [expect.stringMatching(/changed since it was shown/)] }] });
+    const other = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/approvals`, { importId: randomUUID(), versions: [strip(shown[0]!)] });
+    expect(other.statusCode).toBe(404);
+    expect(await db.policyRuleVersion.count({ where: { rule: { projectId: libraryProject.id }, state: 'REVIEWED' } })).toBe(0);
+    const approved: string[] = [];
+    const refused: { ruleKey: string; reasons: string[] }[] = [];
+    for (let i = 0; i < shown.length; i += 300) {
+      const r = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/approvals`, { importId, versions: shown.slice(i, i + 300).map(strip) });
+      expect(r.statusCode, r.body.slice(0, 500)).toBe(200);
+      approved.push(...r.json().approved);
+      refused.push(...r.json().refused);
+    }
+    evidence.approval = { approved: approved.length, refused };
+    let published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    const blocked: string[] = [];
+    if (published.statusCode === 422) {
+      const problems: string[] = published.json().details?.problems ?? [];
+      evidence.publishProblems = problems;
+      // The Admin excludes each rule the export refuses, with a reason (a person's decision on the library screen).
+      const keys = [...new Set(problems.map((p) => p.split(/[ :]/)[0]!))];
+      for (const k of keys) {
+        const rule = await db.policyRule.findFirst({ where: { projectId: libraryProject.id, ruleKey: k }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
+        if (!rule) continue;
+        const v = rule.versions[0]!;
+        const ex = v.state === 'REVIEWED'
+          ? await call(admin, 'PUT', `/projects/${libraryProject.id}/policy/rules/${rule.id}/applied`, { applied: false, expectedContentHash: v.contentHash })
+          : null;
+        const latest = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: rule.id }, orderBy: { version: 'desc' } });
+        const r = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/rule-versions/${latest.id}/exclude`, { expectedContentHash: latest.contentHash, reason: 'Fact catalog does not list a value this rule uses; excluded until the catalog is fixed.' });
+        expect(r.statusCode, `${ex?.body ?? ''} ${r.body}`).toBe(200);
+        blocked.push(k);
+      }
+      published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    }
+    expect(published.statusCode, published.body.slice(0, 1500)).toBe(201);
+    const row = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
+    const lib = JSON.parse(row.bytes);
+    expect(lib.schema_version).toBe('adi.utility.policy-library.v1.4');
+    const checks = lib.rules.flatMap((r: { versions: { requirement_check?: unknown }[] }) => r.versions.filter((v) => v.requirement_check));
+    expect(checks.length).toBeGreaterThan(0);
+    for (const r of lib.rules) for (const v of r.versions) expect(v.approval.state).toBe('approved');
+    evidence.published = { revision: row.revision, rules: lib.rules.length, versions_with_requirement_check: checks.length, excluded_for_export: blocked, sha256: row.bytesSha256 };
+  }, 300_000);
+});
+
+describe('new Project Setup', () => {
+  it('upload, kind, library, propose (mock) and judge, steps, routing, accepted documents, then confirm with every check', async () => {
+    setupProject = await db.project.create({ data: { clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: 'Setup project', status: 'IN_PROGRESS' } });
+    const view0 = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    const steps = (template.steps as { name: string; establishes: string }[]);
+    expect(view0.shape.steps.map((s: { name: string }) => s.name)).toEqual(steps.map((s) => s.name));
+    expect(view0.shape.steps[0].goalKey).toBe(steps[0]!.establishes);
+    expect(view0.shape.steps[0].goal).not.toMatch(/^[a-z0-9]+(-[a-z0-9]+)+$/);
+    expect(view0.libraries.map((l: { projectId: string }) => l.projectId)).toContain(libraryProject.id);
+    // Confirm is refused before anything is saved.
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: 0 })).statusCode).toBe(409);
+    const { boundary, payload } = multipart(basename(SOP_FILE), readFileSync(SOP_FILE));
+    const up = await app.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/setup/documents`, headers: { ...pm.headers, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
+    expect(up.statusCode, up.body).toBe(201);
+    const doc = { id: 'sop-0001', kind: 'sop', note: '', ...up.json().document };
+    const lib = view0.libraries.find((l: { projectId: string }) => l.projectId === libraryProject.id);
+    let content: Record<string, unknown> = { documents: [doc], library: { projectId: lib.projectId, libraryId: lib.libraryId } };
+    let saved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: 0, content });
+    expect(saved.statusCode, saved.body).toBe(200);
+    // Propose from the documents (the mock), then judge every item: nothing is kept without a judgement.
+    const proposal = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/proposals`, {});
+    expect(proposal.statusCode, proposal.body).toBe(201);
+    const items: { id: string; target: string; step?: string; value: unknown }[] = proposal.json().items;
+    expect(items.length).toBeGreaterThan(0);
+    const unchanged = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(unchanged.revision).toBe(1);
+    const partial = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/proposals/${proposal.json().id}/judgements`, { judgements: [{ itemId: items[0]!.id, decision: 'correct' }] });
+    expect(items.length === 1 || partial.statusCode === 422).toBe(true);
+    const judged = items.length === 1 ? partial : await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/proposals/${proposal.json().id}/judgements`, {
+      judgements: items.map((i, n) => ({ itemId: i.id, decision: n % 5 === 4 ? 'exclude' : 'correct' })),
+    });
+    expect(judged.statusCode, judged.body).toBe(200);
+    const kept: typeof items = judged.json().kept;
+    // The person applies what they kept, fills what the documents did not say, and saves.
+    const stepContent: Record<string, { sop: { document: string; section: string }[]; notInSop: boolean; findingValues: string[]; values: unknown[]; meaning: string }> = {};
+    for (const s of steps) stepContent[s.name] = { sop: [], notInSop: false, findingValues: [], values: [], meaning: '' };
+    for (const k of kept) {
+      if (k.target === 'step.sop') stepContent[k.step!]!.sop.push({ document: doc.id, section: String(k.value) });
+      if (k.target === 'step.values') stepContent[k.step!]!.values.push(k.value);
+      if (k.target === 'step.meaning') stepContent[k.step!]!.meaning = String(k.value);
+    }
+    for (const s of steps) {
+      const b = stepContent[s.name]!;
+      b.sop = [...new Map(b.sop.map((c) => [c.section, c])).values()];
+      if (!b.sop.length) b.notInSop = true;
+      b.findingValues = ['Met', 'Not met', 'Not applicable'];
+      if (!b.meaning) b.meaning = `What ${s.name.toLowerCase()} decides at this bank.`;
+    }
+    const accepted = (template.case_kinds as { name: string; required_documents: string[] }[]).flatMap((k) => k.required_documents.map((d) => ({ caseKind: k.name, document: d, accepted: `Bank-accepted ${d}`, source: 'Fixture SOP' })));
+    content = { ...content, steps: stepContent, routing: { queues: [{ name: 'Fixture review queue', usedFor: 'Referrals', acknowledgement: '30 minutes', source: 'SOP' }], roles: [{ role: 'Analyst', who: 'Fixture analyst', mayDecide: 'Prepares', source: 'SOP' }], timeZone: 'America/Los_Angeles' }, accepted };
+    saved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: 1, content });
+    expect(saved.statusCode, saved.body).toBe(200);
+    // A citation to a section the SOP does not have is refused.
+    const bad = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: 2, content: { ...content, steps: { ...stepContent, [steps[0]!.name]: { ...stepContent[steps[0]!.name], notInSop: false, sop: [{ document: doc.id, section: 'No such section' }] } } } });
+    expect(bad.statusCode).toBe(422);
+    const view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    const failing = view.checks.filter((c: { ok: boolean }) => !c.ok);
+    expect(failing, JSON.stringify(failing)).toEqual([]);
+    const confirmed = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: 2 });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    evidence.setup = { proposals: items.length, kept: kept.length, checks: view.checks.length, sop_cited_steps: Object.values(stepContent).filter((b) => b.sop.length).length, not_in_sop_steps: Object.values(stepContent).filter((b) => b.notInSop).length };
+    // Setup associates no rules: there is no rule in what it saved.
+    expect(JSON.stringify(content)).not.toMatch(/"ruleKey"|"rule_id"/);
+  }, 120_000);
+});
+
+describe('new SME task authoring', () => {
+  it('rules per step from the library only, tools locked with a tool request through the PM, coverage from catalog facts, fixed output, then check, sign-off, submit, approve, export', async () => {
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', contactEmail: `${randomUUID()}@example.test`, identityStatus: 'VERIFIED' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
+    await db.projectAssignment.create({ data: { clientId, projectId: setupProject.id, candidateId: candidate.id } });
+    const { token } = await createCandidateSession(db, { clientId, smeUserId: sme.id, ttlHours: 1 });
+    const cookie = `${CANDIDATE_SESSION_COOKIE}=${token}`;
+    const task = await db.taskInstance.create({ data: { clientId, projectId: setupProject.id, taskType: 'AUTHORING', assignedToId: candidate.id, status: 'ASSIGNED' } });
+    const base = `/api/v1/me/tasks/${task.id}`;
+    const me = (method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url: `${base}${url}`, headers: { cookie, ...(method === 'GET' ? {} : key()) }, ...(payload === undefined ? {} : { payload: payload as object }) });
+
+    const ctx = (await me('GET', '/v4/authoring')).json();
+    expect(ctx.usesLibrary).toBe(true);
+    expect(ctx.setup.confirmed).toBe(true);
+    // The step's goal for the SME is the senior SME's meaning from Setup; the template's tag travels beside it.
+    expect(ctx.setup.steps.every((st: { meaning: string }) => st.meaning.trim().length > 0)).toBe(true);
+    expect(ctx.library.rules.length).toBeGreaterThan(0);
+    expect(ctx.environments[0].tools).toContain('policy.read');
+    const steps: string[] = ctx.setup.steps.map((s: { name: string }) => s.name);
+    // The per-step rule item of the old procedure is gone: rules are associated instead.
+    const v = (await me('GET', '')).json();
+    expect(v.procedure.items.filter((i: { kind: string }) => i.kind === 'step_rule')).toEqual([]);
+
+    // A rule outside the library is refused.
+    const notInLibrary = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { steps: { [steps[0]!]: { rules: [{ ruleKey: 'R-NOT-IN-THE-LIBRARY', version: 1 }] } } } });
+    expect(notInLibrary.statusCode).toBe(422);
+    // Review of PR #163: a library rule at a version the library doesn't offer is refused too.
+    const known = ctx.library.rules[0] as { ruleKey: string; version: number };
+    const wrongVersion = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { steps: { [steps[0]!]: { rules: [{ ruleKey: known.ruleKey, version: 999 }] } } } });
+    expect(wrongVersion.statusCode).toBe(422);
+    expect(wrongVersion.body).toMatch(/version 999 is not the library's approved version/);
+    // No free text for coverage: a fact with no type or values the case model gives can't be put in a situation.
+    const textFact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'string' && !f.allowed.length);
+    if (textFact) {
+      const free = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { situations: [{ facts: [{ fact: textFact.id, value: 'anything typed' }], cases: 1, note: '' }] } });
+      expect(free.statusCode).toBe(422);
+      expect(free.body).toMatch(/has no type or values in the case model/);
+    }
+
+    // Describe a scenario (mock model): only catalog facts and allowed values come back.
+    const scenario = await me('POST', '/v4/scenario', { text: 'The applicant opens the account online. She has a utility bill. She has a criminal record.' });
+    expect(scenario.statusCode, scenario.body).toBe(200);
+    const facts = new Map(ctx.facts.map((f: { id: string }) => [f.id, f]));
+    for (const f of scenario.json().facts) expect(facts.has(f.fact)).toBe(true);
+    expect(scenario.json().notInModel.join(' ')).toMatch(/criminal record/);
+
+    // Associate suggested (or else the first) library rules on every step; one situation from catalog facts.
+    const rules = ctx.library.rules as { ruleKey: string; version: number; facts: string[] }[];
+    const stepsAuth = Object.fromEntries(steps.map((s, i) => {
+      const keys = (ctx.suggestions[s] as string[]).slice(0, 3);
+      const pick = keys.length ? keys : [rules[i % rules.length]!.ruleKey];
+      return [s, { rules: pick.map((k) => ({ ruleKey: k, version: rules.find((r) => r.ruleKey === k)!.version, appliesTo: '', rationale: 'Governs this step.', exception: '' })), duties: [] }];
+    }));
+    const fact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'boolean') ?? ctx.facts[0];
+    const authoring = {
+      assignment: { title: 'Review a new application', trigger: 'A customer submits an application', businessContext: 'Fixture context.', deliverable: 'A recommendation with the audit trail.', caseKinds: [ctx.setup.caseKinds[0]], scope: 'Fixture scope.', language: 'English' },
+      inputs: { inputContract: 'The application id.', environment: ctx.environments[0].id, failure: 'retry_once_could_not_complete' },
+      steps: stepsAuth,
+      rights: [{ action: 'Recommend a decision', who: 'agent', approval: 'An officer', irreversible: false, escalateWhen: '', escalateTo: '' }],
+      reviews: [{ name: 'Approval before opening', who: 'An officer', where: 'Approval record' }],
+      situations: [{ facts: [{ fact: fact.id, value: fact.type === 'boolean' ? true : fact.allowed[0] }], cases: 3, note: 'From the description.' }],
+      output: { evidence: true, items_to_ask: true, per_party: false, reasons_not_applied: true, timeline: false },
+      provenance: { sources: 'Fixture checklist.', reviewerNotes: '', privateNotes: '' },
+    };
+    const before = (await me('GET', '')).json();
+    const procedure = Object.fromEntries(before.procedure.items.map((i: { id: string; subject: string }) => [i.id, `Our words for ${i.subject}.`]));
+    let saved = await me('PUT', '/v4', { expectedRevision: before.revision, output: {}, procedure, authoring });
+    expect(saved.statusCode, saved.body).toBe(200);
+
+    // Request a new tool: it waits with the PM; on the PM's OK Authoring sends it to Studio.
+    expect((await me('POST', '/v4/tool-requests', { need: 'Read the image of a tax notice letter', environment: 'not-a-fitted-environment' })).statusCode).toBe(422);
+    const reqd = await me('POST', '/v4/tool-requests', { need: 'Read the image of a tax notice letter', environment: ctx.environments[0].id });
+    expect(reqd.statusCode, reqd.body).toBe(201);
+    expect(studioSent).toHaveLength(0);
+    const list = (await call(pm, 'GET', `/projects/${setupProject.id}/tool-requests`)).json();
+    expect(list.requests[0]).toMatchObject({ status: 'PENDING', requestedBy: 'Fixture SME' });
+    const ok = await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${reqd.json().id}/decision`, { decision: 'approve' });
+    expect(ok.statusCode, ok.body).toBe(200);
+    // Review of PR #163: the decision only records the approval; the push is the separate send, after the commit.
+    expect(ok.json()).toMatchObject({ status: 'APPROVED', decidedBy: 'Fixture PM', push: null });
+    expect(studioSent).toHaveLength(0);
+    const sent = await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${reqd.json().id}/send`, {});
+    expect(sent.json()).toMatchObject({ status: 'APPROVED', push: { itemId: 'inb-0001' } });
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${reqd.json().id}/send`, {})).json()).toMatchObject({ push: { itemId: 'inb-0001' } });
+    expect(studioSent).toHaveLength(1);
+    // A declined request never reaches Studio, even if "send" is pressed.
+    const second = await me('POST', '/v4/tool-requests', { need: 'Read a scanned utility bill', environment: '' });
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${second.json().id}/decision`, { decision: 'decline', reason: 'Covered by the document reader.' })).statusCode).toBe(200);
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${second.json().id}/send`, {})).statusCode).toBe(409);
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${second.json().id}/decision`, { decision: 'approve' })).statusCode).toBe(409);
+    expect(studioSent).toHaveLength(1);
+    expect(studioSent[0]!.body).toMatchObject({ kind: 'new_tool', source: 'adi-forge', project_id: setupProject.id, summary: 'Read the image of a tax notice letter', environment_version: ctx.environments[0].id });
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/tool-requests/${reqd.json().id}/decision`, { decision: 'decline', reason: 'x' })).statusCode).toBe(409);
+
+    // Check, sign off, attach the signed sheet (Offline), submit.
+    let check = (await me('POST', '/v4/check')).json();
+    expect(check.problems.map((p: { text: string }) => p.text)).toEqual(expect.arrayContaining(['The procedure is not signed off yet.']));
+    const signed = await me('POST', '/v4/sign-off', { expectedRevision: saved.json().revision, confirm: true });
+    expect(signed.statusCode, signed.body).toBe(200);
+    const boundary = `----sheet${randomUUID()}`;
+    const sheet = await app.inject({ method: 'POST', url: `${base}/v4/signed-sheet`, headers: { cookie, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="verifiedBy"\r\n\r\nFixture Verifier\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), Buffer.from('%PDF-1.4 fixture'), Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]) });
+    expect(sheet.statusCode, sheet.body).toBe(201);
+    check = (await me('POST', '/v4/check')).json();
+    expect(check.problems).toEqual([]);
+    // A change after the sign-off clears it (the sign-off covers the authoring too).
+    saved = await me('PUT', '/v4', { expectedRevision: sheet.json().revision, output: {}, procedure, authoring: { ...authoring, provenance: { ...authoring.provenance, reviewerNotes: 'Changed.' } } });
+    expect(saved.json().signOff).toBeNull();
+    const resigned = await me('POST', '/v4/sign-off', { expectedRevision: saved.json().revision, confirm: true });
+    const done = await me('POST', '/submit', { expectedRevision: resigned.json().revision, syntheticDeclaration: true });
+    expect(done.statusCode, done.body).toBe(200);
+
+    // The PM approves; the export carries the Setup, the library (v1.4) and the situations as data requests.
+    const review = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${task.id}`)).json();
+    expect(review.v4?.authoring ?? review.authoring ?? null).not.toBeNull();
+    const labels = review.v4?.authoringLabels ?? review.authoringLabels;
+    expect(labels.failure.retry_once_could_not_complete).toMatch(/^Retry once/);
+    expect(labels.environments[ctx.environments[0].id]).toContain('version');
+    const decided = await call(pm, 'POST', `/projects/${setupProject.id}/tasks/${task.id}/decision`, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: review.expectedRevision, comments: [] });
+    expect(decided.statusCode, decided.body).toBe(200);
+    const state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
+    expect(state.reasons).toEqual([]);
+    const exported = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
+    expect(exported.statusCode, exported.body).toBe(201);
+    const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: exported.json().export_sha256 } });
+    const body = row.body as Record<string, any>;
+    if (EXPORT_OUT) writeFileSync(EXPORT_OUT, JSON.stringify(body, null, 1));
+    lastExport = { sha256: row.sha256, taskId: task.id, cookie, steps };
+    expect(body.setup_brief.content.library.projectId).toBe(libraryProject.id);
+    expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
+    // Review of PR #163: the SME's own words stay in Authoring; the RL Gym gets only the structured situation.
+    expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3 }]);
+    expect(body.tasks[0].submission.authoring.situations[0]).toEqual({ facts: authoring.situations[0]!.facts, cases: 3 });
+    expect(body.tasks[0].submission_sha256).toBe(jcsSha256(body.tasks[0].submission));
+    expect(JSON.stringify(body)).not.toContain('From the description.');
+    const kept = await db.taskSubmission.findFirstOrThrow({ where: { taskInstanceId: task.id }, orderBy: { version: 'desc' } });
+    expect(JSON.stringify(kept.output)).toContain('From the description.');
+    expect(body.tasks[0].submission.authoring.steps[steps[0]!].rules.length).toBeGreaterThan(0);
+    // The step associations as the RL Gym reads them: template order, key = position, rules as {rule_id, version}.
+    expect(body.tasks[0].steps.map((x: { key: string; name: string }) => [x.key, x.name])).toEqual(steps.map((n, i) => [String(i + 1), n]));
+    expect(body.tasks[0].steps[0].rules[0]).toMatchObject({ rule_id: stepsAuth[steps[0]!]!.rules[0]!.ruleKey, version: stepsAuth[steps[0]!]!.rules[0]!.version, rationale: 'Governs this step.' });
+    evidence.sme = { steps: steps.length, rules_associated: Object.values(stepsAuth).reduce((n, s) => n + s.rules.length, 0), scenario: scenario.json(), tool_request_sent: studioSent[0]!.body, export_sha256: row.sha256, data_requests: body.data_requests.length };
+  }, 120_000);
+});
+
+describe('Send back to Setup, re-open, correct, re-confirm (owner, 20 Dec)', () => {
+  it('the RL Gym sends Setup back; the PM re-opens it with a reason, corrects a step, confirms; the task is flagged; the re-export carries the new revision', async () => {
+    expect(lastExport).not.toBeNull();
+    const { sha256: exportSha, taskId, cookie, steps } = lastExport!;
+    const url = '/api/v1/integrations/rl-gym/setup-send-backs';
+    const gym = (payload: object) => app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${gymCredential}`, 'idempotency-key': randomUUID() }, payload });
+    const body = {
+      schema_version: 'adi.rlgym.setup-send-back.v1', send_back_id: `sb-${randomUUID()}`, export_sha256: exportSha, workspace: gymWorkspace,
+      requested_by: { name: 'Fixture RL Admin', role: 'rl_admin' }, reason: 'Step 2 needs the bank\'s finding values for insufficient evidence.',
+      items: [{ step_key: '2', part: 'finding_values', note: 'Add "Insufficient (items needed)".' }],
+    };
+    // Only the RL Gym's key, only an export Authoring sent, only a real step.
+    expect((await app.inject({ method: 'POST', url, headers: { ...pm.headers, ...key() }, payload: body })).statusCode).toBe(403);
+    expect((await gym({ ...body, send_back_id: 'x', export_sha256: 'f'.repeat(64) })).statusCode).toBe(404);
+    expect((await gym({ ...body, send_back_id: 'y', items: [{ step_key: '99', part: 'meaning' }] })).statusCode).toBe(422);
+    const sent = await gym(body);
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json().setup_url).toBe(`/projects/${setupProject.id}?tab=setup&send_back=${sent.json().id}`);
+    const repeat = await gym(body);
+    expect(repeat.json(), repeat.body).toEqual(sent.json());
+    // The PM sees it in the inbox and on Setup.
+    const inbox = (await call(pm, 'GET', '/me/inbox')).json();
+    expect(inbox.items.some((i: { kind: string; href: string }) => i.kind === 'setup_sent_back' && i.href === `/projects/${setupProject.id}?tab=setup`)).toBe(true);
+    let view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.sendBacks[0]).toMatchObject({ status: 'OPEN', requestedBy: 'Fixture RL Admin', items: [{ stepKey: '2', stepName: steps[1], part: 'finding_values' }] });
+    // A confirmed Setup is not edited silently: re-open first, with a reason.
+    expect((await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: view.revision, content: view.content })).statusCode).toBe(409);
+    const reopened = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/reopen`, { expectedRevision: view.revision, reason: 'The RL Gym asked for step 2\'s values.', sendBacks: [view.sendBacks[0].id] });
+    expect(reopened.statusCode, reopened.body).toBe(200);
+    view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.confirmed).toBeNull();
+    expect(view.reopened).toMatchObject({ reason: 'The RL Gym asked for step 2\'s values.', fromRevision: view.revision - 1 });
+    // While re-opened: tasks keep the last confirmed Setup, and the project can't be exported.
+    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toContain('Setup is re-opened for correction. Confirm it again before exporting.');
+    const content = structuredClone(view.content);
+    content.steps[steps[1]!].findingValues = [...content.steps[steps[1]!].findingValues, 'Insufficient (items needed)'];
+    const saved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: view.revision, content });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const confirmed = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: saved.json().revision });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.sendBacks[0]).toMatchObject({ status: 'ADDRESSED', addressedRevision: confirmed.json().revision });
+    // The SME sees the new values, and the step they had rules on is flagged, not changed.
+    const ctx = (await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${taskId}/v4/authoring`, headers: { cookie } })).json();
+    expect(ctx.setup.steps[1].findingValues).toContain('Insufficient (items needed)');
+    expect(ctx.setupFlags).toEqual([{ step: steps[1], parts: ['finding_values'] }]);
+    const review = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${taskId}`)).json();
+    expect((review.v4 ?? review).setupFlags).toEqual([{ step: steps[1], parts: ['finding_values'] }]);
+    // Review of PR #163: the export waits until the task's SME has looked at the changed step.
+    const waiting = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
+    expect(waiting.reasons.join(' ')).toMatch(/Setup changed on .* after it was authored/);
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {})).statusCode).toBe(409);
+    // The PM sends the approved task back; the SME looks, saves (which clears the flag), signs off and resubmits.
+    const back = await call(pm, 'POST', `/projects/${setupProject.id}/tasks/${taskId}/send-back`, { notes: 'Setup changed on a step you have rules on; please look at it.', expectedRevision: review.expectedRevision });
+    expect(back.statusCode, back.body).toBe(200);
+    const meUrl = `/api/v1/me/tasks/${taskId}`;
+    const asSme = (method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url: `${meUrl}${url}`, headers: { cookie, ...(method === 'GET' ? {} : key()) }, ...(payload === undefined ? {} : { payload: payload as object }) });
+    const current = (await asSme('GET', '')).json();
+    const mine = (await asSme('GET', '/v4/authoring')).json().authoring;
+    const resaved = await asSme('PUT', '/v4', { expectedRevision: current.revision, output: {}, procedure: current.procedure.values, authoring: mine });
+    expect(resaved.statusCode, resaved.body).toBe(200);
+    expect((await asSme('GET', '/v4/authoring')).json().setupFlags).toEqual([]);
+    const resigned = await asSme('POST', '/v4/sign-off', { expectedRevision: resaved.json().revision, confirm: true });
+    expect(resigned.statusCode, resigned.body).toBe(200);
+    const resubmitted = await asSme('POST', '/submit', { expectedRevision: resigned.json().revision, syntheticDeclaration: true });
+    expect(resubmitted.statusCode, resubmitted.body).toBe(200);
+    const reviewAgain = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${taskId}`)).json();
+    const approvedAgain = await call(pm, 'POST', `/projects/${setupProject.id}/tasks/${taskId}/decision`, { decision: 'APPROVE', expectedVersion: 2, expectedRevision: reviewAgain.expectedRevision, comments: [] });
+    expect(approvedAgain.statusCode, approvedAgain.body).toBe(200);
+    // Re-export through the normal path: the new Setup revision and the send-back it answers travel with it.
+    const again = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
+    expect(again.statusCode, again.body).toBe(201);
+    const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: again.json().export_sha256 } });
+    const b = row.body as Record<string, any>;
+    expect(b.setup_brief.revision).toBe(confirmed.json().revision);
+    expect(b.setup_brief.addresses_send_backs).toEqual([body.send_back_id]);
+    expect(b.setup_brief.content.correction).toMatchObject({ reason: 'The RL Gym asked for step 2\'s values.', sendBacks: [body.send_back_id] });
+    evidence.sendBack = { sendBackId: body.send_back_id, reopenedFrom: view.reopened, addressedRevision: confirmed.json().revision, flags: ctx.setupFlags, reExportSha256: row.sha256 };
+  }, 120_000);
+});
+
+describe('Review of PR #163: what the export can carry', () => {
+  it('a rule excluded from the library after a task named it blocks the export; a newer draft does not hide an approved rule', async () => {
+    const { taskId, cookie } = lastExport!;
+    const authoring = (await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${taskId}/v4/authoring`, headers: { cookie } })).json();
+    const firstStep = Object.keys(authoring.authoring.steps).find((n) => authoring.authoring.steps[n].rules.length)!;
+    const named = authoring.authoring.steps[firstStep].rules[0] as { ruleKey: string; version: number };
+    const rule = await db.policyRule.findFirstOrThrow({ where: { projectId: libraryProject.id, ruleKey: named.ruleKey }, include: { versions: { orderBy: { version: 'asc' } } } });
+    const top = rule.versions.at(-1)!;
+    // A newer ordinary draft above the approved version: the SME's list still offers the approved one.
+    await db.policyRuleVersion.create({ data: { clientId, ruleId: rule.id, version: top.version + 1, state: 'DRAFT', body: top.body as object, contentHash: 'd'.repeat(64), origin: 'edit', editedById: admin.user.id } });
+    await db.policyRule.update({ where: { id: rule.id }, data: { latestVersion: top.version + 1 } });
+    const offered = (await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${taskId}/v4/authoring`, headers: { cookie } })).json().library.rules.find((r: { ruleKey: string }) => r.ruleKey === named.ruleKey);
+    expect(offered).toMatchObject({ ruleKey: named.ruleKey, version: named.version });
+    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toEqual([]);
+    // The Admin excludes the rule and publishes the library again: the task names a rule the export no longer ships.
+    const draft = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: rule.id }, orderBy: { version: 'desc' } });
+    const ex = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/rule-versions/${draft.id}/exclude`, { expectedContentHash: draft.contentHash, reason: 'Withdrawn by the bank.' });
+    expect(ex.statusCode, ex.body).toBe(200);
+    const published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    expect(published.statusCode, published.body.slice(0, 500)).toBe(201);
+    const state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
+    expect(state.reasons.join(' ')).toContain(`names ${named.ruleKey} version ${named.version}, which is not in library revision`);
+    const refused = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
+    expect(refused.statusCode).toBe(409);
+    expect((await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${taskId}/v4/authoring`, headers: { cookie } })).json().library.rules.some((r: { ruleKey: string }) => r.ruleKey === named.ruleKey)).toBe(false);
+    evidence.review163 = { excluded: named.ruleKey, reasons: state.reasons };
+  }, 120_000);
+
+  it('fact values are typed; a different library flags every step', async () => {
+    const { factUnusable, factValueFits } = await import('../src/benchmark-v3/v4-fact-values');
+    const { stepChanges } = await import('../src/benchmark-v3/v4-setup-brief');
+    expect(factUnusable({ type: 'string', allowed: [], label: 'Free words' })).toMatch(/can't be used/);
+    expect(factUnusable({ type: 'string', allowed: ['a', 'b'], label: 'Choice' })).toBeNull();
+    expect(factValueFits({ type: 'number', label: 'n' }, 3)).toBe(true);
+    expect(factValueFits({ type: 'number', label: 'n' }, '3')).toBe(false);
+    expect(factValueFits({ type: 'date', label: 'd' }, { from: '2026-01-01', to: '2026-03-31' })).toBe(true);
+    expect(factValueFits({ type: 'date', label: 'd' }, { from: '2026-04-01', to: '2026-03-31' })).toBe(false);
+    expect(factValueFits({ type: 'date', label: 'd' }, 'sometime in spring')).toBe(false);
+    const step = { meaning: 'm', findingValues: ['a'], values: [], sop: [], notInSop: true };
+    const base = { documents: [], library: { projectId: randomUUID(), libraryId: 'x' }, steps: { One: step, Two: step }, routing: { queues: [], roles: [], timeZone: '' }, accepted: [] };
+    expect(stepChanges(base as never, { ...base, library: { projectId: randomUUID(), libraryId: 'y' } } as never)).toEqual({ One: ['library'], Two: ['library'] });
+    expect(stepChanges(base as never, base as never)).toEqual({});
+  });
+});
+
+describe('Judge disagreements as judged-point items of an SME review batch (20 Dec)', () => {
+  it('the RL Gym sends a judged point; only the assigned SME decides met or not met; the decision goes back the existing way', async () => {
+    const { taskId, cookie } = lastExport!;
+    // A second app on the same scratch database, with a fake RL Gym that records what it is sent (never a live call).
+    const sent: { url: string; body: Record<string, any> }[] = [];
+    const gym = await buildApp({
+      config: loadConfig({ ...env, RLGYM_API_URL: 'http://127.0.0.1:8200', RLGYM_FORGE_CLIENT_KEY: 'test-rlgym-forge-key' }), db, logger: false, pingRedis: async () => true, storage,
+      selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) }, v4Assistant: new MockV4Assistant(), environmentReader: environments,
+      outboundFetch: (async (url: string, init: { body?: string }) => {
+        const body = JSON.parse(init.body ?? '{}');
+        sent.push({ url, body });
+        return { status: 201, text: async () => JSON.stringify({ data: { batch_id: body.batch_id, state: 'decided' }, meta: { request_id: `req-${sent.length}` } }) };
+      }) as never,
+    });
+    await gym.ready();
+    try {
+      const anvilKey = `rlgym-anvil-${randomUUID()}`;
+      await db.apiClient.create({ data: { clientId, name: 'RL Gym (scratch)', kind: 'ANVIL', keyHash: sha256(anvilKey), issuedById: admin.user.id } });
+      const point = { step_key: '2', step_name: lastExport!.steps[1]!, rule_id: 'R-FIXTURE', version: 1, point: 'The agent names which document proves the address.', agent_text: 'Address proven by the utility bill dated 2026-11-02.' };
+      const itemId = `ep-1:2:R-FIXTURE@1`;
+      const batch = (over: Record<string, unknown> = {}) => ({ schema: 'rlgym.sme-review-package.v1', batch_id: `smr-${randomUUID().slice(0, 8)}`, run_id: 'run-1', scoring_pass: { pass: 1, reason: 'placeholder' }, tasks: [{ task_id: taskId, revision: 2, episodes: [{ item_id: itemId, episode_id: 'ep-1', kind: 'judged_point', case_id: 'case-1', judged_point: point, ...over }] }] });
+      const send = (body: object) => gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews`, headers: { authorization: `Bearer ${anvilKey}`, ...key() }, payload: body });
+      // A judged point without its fields is refused; a proper one is taken.
+      expect((await send(batch({ judged_point: { ...point, point: '' } }))).statusCode).toBe(422);
+      const taken = await send(batch());
+      expect(taken.statusCode, taken.body).toBe(202);
+      const ref = taken.json().forge_batch_ref;
+      // The PM assigns the task's own SME as its reviewer (the existing flow).
+      const t = await db.taskInstance.findFirstOrThrow({ where: { id: taskId }, include: { assignedTo: true } });
+      const assigned = await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${ref}/assignments`, headers: { ...pm.headers, ...key() }, payload: { taskId, smeUserId: t.assignedTo!.smeUserId } });
+      expect(assigned.statusCode, assigned.body).toBeLessThan(300);
+      // The PM sees it but may not decide it.
+      const staff = (await gym.inject({ method: 'GET', url: `/api/v1/projects/${setupProject.id}/run-reviews`, headers: pm.headers })).json();
+      expect(staff.items.find((b: { ref: string }) => b.ref === ref).items[0].episode.judged_point).toMatchObject({ rule_id: 'R-FIXTURE' });
+      const byPm = await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${ref}/decisions`, headers: { ...pm.headers, ...key() }, payload: { decisions: [{ itemId, decision: 'met', rationale: 'Looks fine.' }] } });
+      expect(byPm.statusCode).toBe(403);
+      const sme = (body: object) => gym.inject({ method: 'POST', url: `/api/v1/me/run-reviews/${ref}/decisions`, headers: { cookie, ...key() }, payload: body });
+      // A judged point takes met / not met (or can't assess), never the score decisions.
+      expect((await sme({ decisions: [{ itemId, decision: 'agent_failure', rationale: 'x' }] })).statusCode).toBe(422);
+      const mine = (await gym.inject({ method: 'GET', url: '/api/v1/me/run-reviews', headers: { cookie } })).json();
+      expect(mine.items.find((b: { ref: string }) => b.ref === ref).items[0].episode.kind).toBe('judged_point');
+      const decided = await sme({ decisions: [{ itemId, decision: 'not_met', rationale: 'It names the bill but not that the bill is within 90 days, as the point asks.' }] });
+      expect(decided.statusCode, decided.body).toBe(201);
+      const out = sent.find((x) => x.url.includes('/sme-review-batches/'))!;
+      expect(out.body).toMatchObject({ schema: 'rlgym.sme-decisions.v1', decisions: [{ item_id: itemId, decision: 'not_met', verdict: 'not_met', criterion_id: 'R-FIXTURE@1', rationale: expect.stringContaining('90 days') }] });
+      expect(out.body.decisions[0].decided_by).toBeTruthy();
+      expect(out.body.decisions[0]).not.toHaveProperty('score_pass');
+      // An ordinary episode never takes met / not met.
+      const plain = await send({ schema: 'rlgym.sme-review-package.v1', batch_id: `smr-${randomUUID().slice(0, 8)}`, run_id: 'run-1', tasks: [{ task_id: taskId, revision: 2, episodes: [{ item_id: 'ep-2', score: 40 }] }] });
+      const plainRef = plain.json().forge_batch_ref;
+      await gym.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/run-reviews/${plainRef}/assignments`, headers: { ...pm.headers, ...key() }, payload: { taskId, smeUserId: t.assignedTo!.smeUserId } });
+      expect((await gym.inject({ method: 'POST', url: `/api/v1/me/run-reviews/${plainRef}/decisions`, headers: { cookie, ...key() }, payload: { decisions: [{ itemId: 'ep-2', decision: 'met', rationale: 'x' }] } })).statusCode).toBe(422);
+      evidence.judgedPoint = { ref, sent: out.body };
+    } finally {
+      await gym.close();
+    }
+  }, 120_000);
+});

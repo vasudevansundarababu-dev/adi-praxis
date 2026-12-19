@@ -119,6 +119,18 @@ export async function staffInbox(db: Db, clientId: string): Promise<InboxItem[]>
     if (unassigned) items.push({ kind: 'run_review_unassigned', title: `Assign a reviewer to ${plural(unassigned, 'task')} in run review ${b.batchId}`, detail: `${name}${b.runId ? ` · run ${b.runId}` : ''}`, href, count: unassigned });
     if (waiting) items.push({ kind: 'run_review_waiting', title: `${plural(waiting, 'episode')} waiting for the assigned SME in ${b.batchId}`, detail: `${name}${b.runId ? ` · run ${b.runId}` : ''}`, href, count: waiting });
   }
+  // 20 Dec 2026: Setup sent back by the RL Gym, and SMEs' tool requests waiting for the PM/Admin.
+  const backs = await db.setupSendBack.groupBy({ by: ['projectId'], where: { clientId, status: 'OPEN' }, _count: { _all: true } });
+  const tools = await db.toolRequest.groupBy({ by: ['projectId'], where: { clientId, status: 'PENDING' }, _count: { _all: true } });
+  const sbNames = new Map((await db.project.findMany({ where: { id: { in: [...new Set([...backs, ...tools].map((b) => b.projectId))] }, clientId }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+  for (const b of backs) {
+    const name = sbNames.get(b.projectId);
+    if (name) items.push({ kind: 'setup_sent_back', title: `Setup sent back by the RL Gym (${plural(b._count._all, 'request')})`, detail: name, href: `/projects/${b.projectId}?tab=setup`, count: b._count._all });
+  }
+  for (const t of tools) {
+    const name = sbNames.get(t.projectId);
+    if (name) items.push({ kind: 'tool_requests', title: `${plural(t._count._all, 'tool request')} from SMEs`, detail: name, href: `/projects/${t.projectId}?tab=tasks`, count: t._count._all });
+  }
   // E-001 §6b: outcome batches waiting for a PM/Admin (answer as Admin, do the second check, or send again).
   const ob = await db.outcomeBatch.findMany({ where: { clientId, OR: [{ state: 'awaiting_check' }, { state: 'send_failed' }, { state: 'open', answererKind: 'admin' }] }, select: { projectId: true, state: true, requestId: true } });
   const obNames = new Map((await db.project.findMany({ where: { id: { in: [...new Set(ob.map((b) => b.projectId))] }, clientId }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));

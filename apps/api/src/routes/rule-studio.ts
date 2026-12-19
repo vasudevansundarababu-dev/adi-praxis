@@ -31,6 +31,19 @@ const draftRequest = source.extend({
   rule_inputs: z.record(z.string().min(1)).optional(),
   rules_to_fix: z.array(z.string().min(1)).optional(),
 }).strict();
+/** 20 Dec 2026 (agreed with the RL Gym): adi.rlgym.setup-send-back.v1, the RL Admin's "Send back to Setup". */
+const sendBack = z.object({
+  schema_version: z.literal('adi.rlgym.setup-send-back.v1'),
+  send_back_id: z.string().trim().min(1).max(200),
+  export_sha256: sha,
+  workspace: z.string().min(1).max(120),
+  requested_by: z.object({ name: z.string().trim().min(1).max(240), role: z.string().trim().min(1).max(60) }).strict(),
+  reason: z.string().trim().min(1).max(4000),
+  items: z.array(z.object({
+    step_key: z.string().regex(/^[1-9]\d{0,2}$/), step_name: z.string().max(300).optional(),
+    part: z.enum(['meaning', 'finding_values', 'values', 'sop']), note: z.string().trim().max(2000).optional(),
+  }).strict()).min(1).max(50),
+}).strict();
 const fixRequest = source.extend({
   field: z.string().min(1).max(240).nullable(),
   reason: z.string().trim().min(1).max(2000),
@@ -379,6 +392,41 @@ export const ruleStudioRoutes: FastifyPluginAsyncZod<{ db: Db; config: Settings;
         await audit({ entityType: 'Project', entityId: saved.projectId, action: 'rule_studio.setup_fix_requested',
           after: { requestId: row.id, kind: row.kind, requestedBy: row.requestedBy } });
         return { status: 201, body: { id: row.id } };
+      });
+      return reply;
+    });
+
+    // The RL Admin's "Send back to Setup": tied to an export Authoring sent to that workspace; shown to the project's
+    // PM/Admin (inbox and banners). The same send_back_id again is the same send-back.
+    app.post('/integrations/rl-gym/setup-send-backs', {
+      config: access, schema: { tags: ['anvil'], body: sendBack },
+    }, async (req, reply) => {
+      const peer = req.apiClient!;
+      await runStaffOrServiceCommand(db, req, reply, async ({ tx, audit }) => {
+        const saved = await verifiedExport(tx, peer.clientId, peer.exportWorkspace, req.body);
+        const view = (id: string, projectId: string) => ({ id, project_id: projectId, setup_url: `/projects/${projectId}?tab=setup&send_back=${id}` });
+        const same = await tx.setupSendBack.findUnique({ where: { clientId_sendBackId: { clientId: peer.clientId, sendBackId: req.body.send_back_id } } });
+        if (same) {
+          if (same.exportSha256 !== saved.sha256 || same.reason !== req.body.reason) throw new AppError(409, 'CONFLICT', 'This send_back_id was used for a different send-back.');
+          await audit({ entityType: 'Project', entityId: same.projectId, action: 'setup.send_back_repeated', after: { sendBackId: same.sendBackId } });
+          return { status: 200, body: view(same.id, same.projectId) };
+        }
+        const exported = saved.body as { tasks?: { steps?: { key: string; name: string }[] }[]; template?: { template_id?: string } };
+        const steps = exported.tasks?.find((t) => t.steps?.length)?.steps ?? [];
+        const project = await tx.project.findUnique({ where: { id: saved.projectId }, select: { templateId: true } });
+        const pin = project ? await tx.studioV4Release.findFirst({ where: { templateId: project.templateId } }) : null;
+        const names = pin && typeof pin.handoff === 'object' && pin.handoff ? ((pin.handoff as { compiled?: { template?: { steps?: { name: string }[] } } }).compiled?.template?.steps ?? []).map((x) => x.name) : steps.map((x) => x.name);
+        const unknown = req.body.items.filter((i) => Number(i.step_key) > names.length);
+        if (unknown.length) throw new AppError(422, 'VALIDATION_FAILED', `The template has ${names.length} steps; no step ${unknown.map((i) => i.step_key).join(', ')}.`);
+        const row = await tx.setupSendBack.create({ data: {
+          clientId: peer.clientId, projectId: saved.projectId, sendBackId: req.body.send_back_id, exportSha256: saved.sha256,
+          requestedByName: req.body.requested_by.name, requestedByRole: req.body.requested_by.role, reason: req.body.reason,
+          items: req.body.items.map((i) => ({ stepKey: i.step_key, stepName: names[Number(i.step_key) - 1] ?? i.step_name ?? null, part: i.part, note: i.note ?? null })),
+        } });
+        await audit({ entityType: 'Project', entityId: saved.projectId, action: 'setup.sent_back', after: {
+          sendBackId: row.sendBackId, by: row.requestedByName, role: row.requestedByRole, items: req.body.items.length, exportSha256: saved.sha256,
+        } });
+        return { status: 201, body: view(row.id, saved.projectId) };
       });
       return reply;
     });

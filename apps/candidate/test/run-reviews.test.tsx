@@ -62,3 +62,21 @@ describe('Run reviews page', () => {
     expect(text(renderToStaticMarkup(<RunReviews reviews={[]} />))).toContain('No run reviews are assigned to you right now.');
   });
 });
+
+describe('Judged points (20 Dec)', () => {
+  it('shows the rule\'s point and the agent\'s words, and asks Met / Not met with a reason, with standard widgets', () => {
+    const review = { ...REVIEW, items: [{ itemId: 'ep-1:2:R-FIXTURE@1', taskId: 't', revision: 2, runId: 'run-1', episode: { kind: 'judged_point', case_id: 'case-1', judged_point: { step_key: '2', step_name: 'Verify the address', rule_id: 'R-FIXTURE', version: 1, point: 'The agent names which document proves the address.', agent_text: 'Address proven by the utility bill.' } }, decision: null }] };
+    const html = renderToStaticMarkup(<RunReviews reviews={[review]} />);
+    const t = text(html);
+    expect(t).toContain('The judge could not agree: step 2, Verify the address');
+    expect(t).toContain('Rule R-FIXTURE version 1');
+    expect(t).toContain('The point: The agent names which document proves the address.');
+    expect(t).toContain('Address proven by the utility bill.');
+    for (const v of ['Met', 'Not met', 'Can’t assess', 'Your reason']) expect(t).toContain(v);
+    expect(html).toContain('data-judged-point');
+    expect(html.slice(html.indexOf('data-judged-point'))).not.toMatch(/<select/);
+    expect(a11yProblems(html)).toEqual([]);
+    const done = { ...review, items: [{ ...review.items[0]!, decision: { decision: 'not_met', rationale: 'No date check.', criterionId: 'R-FIXTURE@1', decidedBy: 'Fixture SME', at: '2026-12-20T13:00:00Z' } }] };
+    expect(text(renderToStaticMarkup(<RunReviews reviews={[done]} />))).toContain('Decided: Not met by Fixture SME · No date check.');
+  });
+});

@@ -10,6 +10,63 @@ import { EXPERT_TASK_TYPES } from '../tasks/task-service';
 import { setupView } from './v4-project-setup';
 import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
+import { plainWords } from '@praxis/shared';
+import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
+import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
+
+/** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
+export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
+  const template = record(pin.handoff) && record(pin.handoff.compiled) && record((pin.handoff.compiled as Row).template) ? (pin.handoff.compiled as Row).template as Row : {};
+  const names = (Array.isArray(template.steps) ? template.steps : []).map((x) => (record(x) ? String(x.name ?? '') : ''));
+  const steps = record(authoring.steps) ? authoring.steps : {};
+  return names.map((name, i) => {
+    const rules = record(steps[name]) && Array.isArray((steps[name] as Row).rules) ? ((steps[name] as Row).rules as Row[]) : [];
+    return {
+      key: String(i + 1), name,
+      rules: rules.map((r) => ({
+        rule_id: String(r.ruleKey), version: Number(r.version),
+        ...(r.appliesTo ? { applies_to: String(r.appliesTo) } : {}), ...(r.rationale ? { rationale: String(r.rationale) } : {}), ...(r.exception ? { exception: String(r.exception) } : {}),
+      })),
+    };
+  });
+}
+
+/** The rule versions a published library revision ships: "rule_id@version". */
+export function shippedRules(bytes: string): Set<string> {
+  const lib = JSON.parse(bytes) as { rules?: { rule_id?: unknown; versions?: { version?: unknown }[] }[] };
+  return new Set((lib.rules ?? []).flatMap((r) => (r.versions ?? []).map((v) => `${String(r.rule_id)}@${Number(v.version)}`)));
+}
+const taskName = (i: number, authoring: Row) => {
+  const title = record(authoring.assignment) && typeof authoring.assignment.title === 'string' ? authoring.assignment.title.trim() : '';
+  return `Task ${i + 1}${title ? ` (${title})` : ''}`;
+};
+
+/** coverage-situation.v1: each approved task's situations, as the RL Gym's Data Studio reads a data request. */
+export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
+  return tasks.flatMap(({ taskId, output }) => {
+    const authoring = record(output) && record(output.authoring) ? output.authoring : {};
+    const situations = Array.isArray(authoring.situations) ? authoring.situations.filter(record) : [];
+    return situations.map((s, i) => ({
+      schema_version: 'adi.forge.coverage-situation.v1', task_id: taskId, situation: i + 1,
+      facts: Array.isArray(s.facts) ? s.facts : [], cases: s.cases,
+    }));
+  });
+}
+
+/**
+ * The submission as it travels (review of PR #163, owner's rule: no free text for coverage): the SME's own words that
+ * were only input to the model ("Describe a scenario", kept on each situation as its note) stay in Authoring as
+ * provenance and are left out. Everything else is the submission as approved.
+ */
+export function exportedSubmission(output: unknown): unknown {
+  if (!record(output) || !record(output.authoring) || !Array.isArray(output.authoring.situations)) return output;
+  const situations = output.authoring.situations.map((x) => {
+    if (!record(x)) return x;
+    const { note: _note, ...kept } = x;
+    return kept;
+  });
+  return { ...output, authoring: { ...output.authoring, situations } };
+}
 
 /**
  * I8 (owner, 13 Dec 2026): the Admin or the project's PM approves or returns a submitted Studio V4 task, and exports
@@ -55,7 +112,7 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
   const out = (latest?.output ?? {}) as Row;
   const values = record(out.procedure) ? (out.procedure as Record<string, string>) : {};
   const template = record(pin.handoff) && record(pin.handoff.compiled) ? (pin.handoff.compiled as Row).template as Row : {};
-  const items = procedureItems(template ?? {}).map((item) => ({ id: item.id, label: item.label, value: values[item.id] ?? '' }));
+  const items = procedureItems(template ?? {}, { rulesFromLibrary: record(out.authoring) }).map((item) => ({ id: item.id, label: item.label, value: values[item.id] ?? '' }));
   const checks = record(latest?.checks) && Array.isArray(latest.checks.problems) ? latest.checks.problems as string[] : null;
   return {
     template: { key: pin.templateKey, version: pin.version },
@@ -67,11 +124,33 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
       fields: definition.fields.map(({ field, tab, label }) => ({ field, tab, label, value: record(out.screenEntries) ? out.screenEntries[field] ?? null : null })),
     } : null,
     procedure: items,
+    // 20 Dec 2026: the new authoring tabs as submitted (rules per step, tools, rights, coverage, output, provenance).
+    authoring: record(out.authoring) ? out.authoring : null,
+    authoringLabels: record(out.authoring) ? await authoringLabels(db, pin, t) : null,
+    // 20 Dec 2026: steps whose Setup changed after this version was written (the PM may return it to the SME).
+    setupFlags: record(out.authoring) ? await setupFlags(db, { id: t.projectId, templateId: pin.templateId }, SmeAuthoring.parse(out.authoring)) : [],
     check: checks ? { problems: checks } : null,
     signOff: record(out.signOff) ? out.signOff : null,
     signedSheet: record(out.signedSheet) ? out.signedSheet : null,
     submittedOnBehalf: out.submittedOnBehalf === true,
     approved: Boolean(heldApproval(t)),
+  };
+}
+
+/** Words for what the authored task stores as codes: failure choices, output parts, who, environments, facts, case kinds. */
+async function authoringLabels(db: Db | Tx, pin: StudioV4Release, t: { projectId: string }) {
+  const project = await db.project.findUnique({ where: { id: t.projectId }, select: { id: true, templateId: true, clientId: true } });
+  const brief = project ? await projectBrief(db, project) : null;
+  const lib = project ? await libraryContext(db, project.clientId, brief?.content ?? null) : { facts: [] as { id: string; label: string }[] };
+  const fits = record(pin.handoff) && Array.isArray(pin.handoff.fits) ? (pin.handoff.fits as Row[]) : [];
+  const template = record(pin.handoff) && record(pin.handoff.compiled) && record((pin.handoff.compiled as Row).template) ? (pin.handoff.compiled as Row).template as Row : {};
+  return {
+    failure: Object.fromEntries(FAILURE_CHOICES.map((c) => [c.value, c.label])),
+    output: Object.fromEntries(OUTPUT_PARTS.map((p) => [p.id, p.label])),
+    who: Object.fromEntries(WHO_CHOICES.map((w) => [w.value, w.label])),
+    environments: Object.fromEntries(fits.filter(record).map((f) => [String(f.id), `${String(f.key)} · version ${String(f.version)}`])),
+    facts: Object.fromEntries(lib.facts.map((f) => [f.id, f.label])),
+    caseKinds: Object.fromEntries((Array.isArray(template.case_kinds) ? template.case_kinds as Row[] : []).map((k) => [String(k.name), plainWords(String(k.name))])),
   };
 }
 
@@ -107,6 +186,23 @@ export async function v4Decide(tx: Tx, actorId: string, t: V4Task, body: { decis
   return { status };
 }
 
+/**
+ * Review of PR #163: the PM or Admin sends an approved V4 task back to its SME (for example when Setup changed on a step
+ * it has rules on). A V4 task's approved record is its approved submission and that approval, which stay as they are;
+ * the task goes back to its SME for a new version.
+ */
+export async function v4SendBack(tx: Tx, actorId: string, t: V4Task & { revision: number; slotId: string | null }, notes: string, audit: Audit) {
+  const held = heldApproval(t);
+  if (!held) throw new AppError(409, 'NOT_APPROVED', 'Only an approved task can be sent back for rework.');
+  const text = notes.trim();
+  const { count } = await tx.taskInstance.updateMany({ where: { id: t.id, status: 'ACCEPTED', revision: t.revision }, data: { status: 'REWORK', reviewStage: null, reworkCount: { increment: 1 }, revision: { increment: 1 }, reviewNotes: text, reviewerId: actorId } });
+  if (!count) throw new AppError(409, 'STALE_REVISION', 'The task changed since you opened it. Reload and try again.');
+  await tx.taskReview.create({ data: { clientId: t.clientId, taskInstanceId: t.id, submissionVersion: held.submission.version, reviewerId: actorId, decision: 'REWORK', checklist: {}, comments: [{ section: 'general', text, source: 'pm_send_back' }], notes: text } });
+  if (t.slotId) await tx.coverageSlot.update({ where: { id: t.slotId }, data: { status: 'IN_PROGRESS' } });
+  await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.sent_back_after_approval', before: { status: 'ACCEPTED', revision: t.revision }, after: { status: 'REWORK', studioV4: true, approvedVersion: held.submission.version, approvalReviewId: held.review.id, recordKept: true, notes: text, via: 'tasks_tab' } });
+  return { status: 'REWORK' as const, recordId: held.review.id, recordKept: true };
+}
+
 /** The signed judgement sheet of the task's submitted version, for the reviewer, checked against its recorded hash. */
 export async function v4SignedSheet(db: Db | Tx, storage: ObjectStorage, t: V4Task & { drafting: unknown }) {
   const sheet = record(v4Submission(t)?.output) ? (v4Submission(t)!.output as Row).signedSheet as Row | null : null;
@@ -136,16 +232,38 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   const rows = tasks.map((t) => ({ t, held: heldApproval(t) }));
   const reasons: string[] = [];
   if (['DRAFT', 'ARCHIVED', 'CANCELLED'].includes(project.status)) reasons.push('The project is not active.');
-  if (!setup.confirmed) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  // 20 Dec 2026: the new Setup names one library; its latest published revision travels with the export.
+  const brief = await confirmedBrief(db, project);
+  if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  if (brief && await reopenedBrief(db, project)) reasons.push('Setup is re-opened for correction. Confirm it again before exporting.');
+  const library = brief?.content.library
+    ? await db.policyLibraryExport.findFirst({ where: { projectId: brief.content.library.projectId, clientId: project.clientId }, orderBy: { revision: 'desc' } })
+    : null;
+  if (brief?.content.library && !library) reasons.push('The rule library the Setup names is not published yet: the Admin publishes it on the library screen.');
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
-  return { pin, setup, rows, reasons };
+  // 20 Dec 2026 (review of PR #163): every rule an approved task names, at its version, must be in the library
+  // revision that ships; and a task authored on an earlier Setup whose ruled steps changed waits for its SME.
+  const shipped = library ? shippedRules(library.bytes) : null;
+  for (const [i, { held }] of rows.entries()) {
+    const output = held ? held.submission.output : null;
+    const authoring = record(output) && record(output.authoring) ? output.authoring : null;
+    if (!authoring) continue;
+    const name = taskName(i, authoring);
+    if (shipped) for (const step of stepAssociations(pin, authoring)) for (const r of step.rules) {
+      if (!shipped.has(`${r.rule_id}@${r.version}`)) reasons.push(`${name}: step ${step.key} (${step.name}) names ${r.rule_id} version ${r.version}, which is not in library revision ${library!.revision}. Return the task so its SME can choose again.`);
+    }
+    const parsed = SmeAuthoring.safeParse(authoring);
+    const flags = parsed.success ? await setupFlags(db, project, parsed.data) : [];
+    if (flags.length) reasons.push(`${name}: Setup changed on ${flags.map((f) => f.step).join(', ')} after it was authored. Return the task so its SME can look at those steps and save it again.`);
+  }
+  return { pin, setup, brief, library, rows, reasons };
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
 export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
-  const { pin, setup, rows } = ready;
+  const { pin, setup, rows, brief, library } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
   const entries = Object.fromEntries(Object.entries(setup.entries).map(([id, entry]) => [id, {
@@ -159,11 +277,31 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
     publication: { receipt_sha256: jcsSha256(publication.receipt) },
     setup: { revision: setup.revision, declaration_sha256: setup.declaration,
       confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion } : null, entries_sha256: jcsSha256(entries), entries },
+    // 20 Dec 2026: the new Setup as confirmed, the named library as published (v1.4 carries each graded rule's
+    // requirement check), and the SME's coverage situations as data requests for the RL Gym's Data Studio, where the
+    // RL Admin or RL Engineer makes the cases (principle 11). Present only when the project uses the new Setup.
+    ...(brief ? await (async () => {
+      // 20 Dec 2026: the RL Gym's send-backs this Setup answers, and the correction's own list, both by the RL Gym's ids.
+      const answered = await db.setupSendBack.findMany({ where: { projectId: project.id, status: 'ADDRESSED', addressedRevision: { lte: brief.revision } }, orderBy: { createdAt: 'asc' }, select: { id: true, sendBackId: true } });
+      const gymId = new Map(answered.map((r) => [r.id, r.sendBackId]));
+      const content = brief.content.correction
+        ? { ...brief.content, correction: { ...brief.content.correction, sendBacks: brief.content.correction.sendBacks.map((id) => gymId.get(id) ?? id) } }
+        : brief.content;
+      return { setup_brief: { revision: brief.revision, confirmed: { by: brief.by, at: brief.at }, content_sha256: jcsSha256(content), content,
+        addresses_send_backs: answered.map((r) => r.sendBackId) } };
+    })() : {}),
+    ...(library ? {
+      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
+    } : {}),
+    ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     tasks: rows.map(({ t, held }) => ({
       task_id: t.id,
+      // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's
+      // 1-based position in the template, with its name and the SME's notes. Present only for the new authoring.
+      ...(record((held!.submission.output as Row).authoring) ? { steps: stepAssociations(pin, (held!.submission.output as Row).authoring as Row) } : {}),
       submission_version: held!.submission.version,
-      submission_sha256: jcsSha256(held!.submission.output),
-      submission: held!.submission.output,
+      submission_sha256: jcsSha256(exportedSubmission(held!.submission.output)),
+      submission: exportedSubmission(held!.submission.output),
       approval: { review_id: held!.review.id, by: held!.review.reviewerId, at: held!.review.createdAt.toISOString() },
     })),
     workspace,

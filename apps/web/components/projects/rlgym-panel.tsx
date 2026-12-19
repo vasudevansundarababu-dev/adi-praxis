@@ -433,6 +433,17 @@ export function BenchmarkReviewPanel({ projectId, batches, connected, canDecide:
           <ul className="mt-1 space-y-2 text-sm">
             {b.items.map((i) => {
               const e = i.episode;
+              // 20 Dec 2026: a judge disagreement is decided only by the SME assigned to its task; staff see it here.
+              const jp = e.kind === 'judged_point' && e.judged_point && typeof e.judged_point === 'object' ? e.judged_point as { step_key?: string; step_name?: string; rule_id?: string; version?: number; point?: string } : null;
+              if (jp) return (
+                <li key={i.itemId} data-judged-point={i.itemId} className="rounded border border-line p-2">
+                  <p className="font-medium">Judged point the judge could not agree on: step {String(jp.step_key ?? '')}, {String(jp.step_name ?? '')}</p>
+                  <p className="text-fg-muted">Rule {String(jp.rule_id ?? '')} version {String(jp.version ?? '')}: {String(jp.point ?? '')}</p>
+                  <p className="mt-1">{i.decision
+                    ? `Decided: ${i.decision.decision === 'met' ? 'Met' : i.decision.decision === 'not_met' ? 'Not met' : 'Can’t assess'} by ${i.decision.decidedBy} · ${i.decision.rationale}`
+                    : 'Waiting for the SME assigned to this task. Only that SME decides a judged point.'}</p>
+                </li>
+              );
               const d = draft[i.itemId] ?? { decision: 'agent_failure', rationale: '', criterionId: '' };
               const path = (e.path ?? {}) as { summary?: string; failed_node?: string; failed_why?: string };
               return (

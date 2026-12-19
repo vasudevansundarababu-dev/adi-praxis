@@ -89,6 +89,11 @@ import { fieldCoachRoutes } from './routes/field-coach';
 import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coach';
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
 import { policyLibraryRoutes } from './routes/policy-library';
+import { policyLibraryImportRoutes } from './routes/policy-library-import';
+import { v4SetupBriefRoutes } from './routes/v4-setup-brief';
+import { v4SmeAuthoringRoutes } from './routes/v4-sme-authoring';
+import { NoEnvironmentReader, StudioEnvironmentReader, type EnvironmentReader } from './anvil/studio-environment';
+import { defaultV4Assistant, type V4Assistant } from './benchmark-v3/v4-assistant';
 import { v4ProjectSetupRoutes } from './routes/v4-project-setup';
 import { v4ExportRoutes } from './routes/v4-export';
 import { projectSetupRoutes } from './routes/project-setup';
@@ -224,6 +229,12 @@ export interface AppDeps {
   documentAuthor?: DocumentAuthor;
   /** I7: Author from a document on a Studio V4 task (the in-app model; the mock in tests). */
   v4TaskAuthor?: V4TaskAuthor;
+  /** 20 Dec 2026: the in-app model for Setup proposals and SME scenarios (tests pass the mock). */
+  v4Assistant?: V4Assistant;
+  /** 20 Dec 2026: reads an environment version's tools from Studio (tests pass a fake). */
+  environmentReader?: EnvironmentReader;
+  /** 20 Dec 2026: where approved tool requests are sent (tests pass a fake; null = not connected). */
+  toolRequestStudio?: StudioClient | null;
   projectJdWriter?: ProjectJdWriter;
   /** How its fit check and proposal run after the request (tests await them). */
   documentDraftBackground?: Background;
@@ -546,6 +557,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(policyLibraryRoutes, {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });
+      await v1.register(policyLibraryImportRoutes, { db: deps.db, storage });
+      const v4Assistant = deps.v4Assistant ?? defaultV4Assistant(deps.config, policyAiModel(deps.config));
+      await v1.register(v4SetupBriefRoutes, { db: deps.db, storage, assistant: v4Assistant, log: (msg, extra) => v1.log.warn(extra, msg) });
+      const environmentReader = deps.environmentReader ?? (deps.config.STUDIO_API_URL && deps.config.STUDIO_INBOX_KEY
+        ? new StudioEnvironmentReader(deps.config.STUDIO_API_URL, deps.config.STUDIO_INBOX_KEY, deps.studioFetch ?? deps.outboundFetch) : new NoEnvironmentReader());
+      const toolStudioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
+      await v1.register(v4SmeAuthoringRoutes, { db: deps.db, selectionGate, assistant: v4Assistant, environments: environmentReader, studio: deps.toolRequestStudio !== undefined ? deps.toolRequestStudio : studioConnected(toolStudioSettings) ? new StudioClient(toolStudioSettings, deps.outboundFetch) : null });
       await v1.register(v4ProjectSetupRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, maxPages: deps.config.policy.maxPages });
       await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
       await v1.register(smeSignoffRoutes, { db: deps.db });

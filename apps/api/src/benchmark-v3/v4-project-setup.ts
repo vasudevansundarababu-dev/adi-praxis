@@ -7,6 +7,7 @@ import { jcsSha256 } from '../anvil/jcs';
 import type { Db, Tx } from '../db';
 import { AppError, badRequest, conflict } from '../lib/errors';
 import { sectionNamed } from './v4-setup-documents';
+import { confirmedBrief } from './v4-setup-brief';
 import { asJson, publishedScreenPin, readScreen } from './v4-screen-store';
 import type { Screen } from './v4-screens';
 
@@ -135,7 +136,9 @@ export async function assignmentReadiness(db: Db | Tx, project: ProjectPin & { t
     if (error instanceof AppError && error.statusCode === 409) return null;
     throw error;
   });
-  const setupReady = Boolean(setup?.confirmed && !setup.fit.length && pin.version === project.templateVersion);
+  // 20 Dec 2026: the new Setup (one library named, steps cited to the SOP) confirms Setup as well as the old entries.
+  const brief = await confirmedBrief(db, project);
+  const setupReady = Boolean((setup?.confirmed || brief) && !setup?.fit.length && pin.version === project.templateVersion);
   const screenReady = Boolean(screen?.current && !screen.fit.length);
   const reason = !setupReady
     ? 'Confirm Project Setup for the current template version before assigning a task.'

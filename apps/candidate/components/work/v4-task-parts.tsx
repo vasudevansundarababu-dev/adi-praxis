@@ -178,6 +178,8 @@ export function CheckAndSubmit(p: {
   problems: { where: string; text: string }[] | null;
   /** The person's declaration that the task holds no real customer, employer or confidential information. */
   declared: boolean; onDeclare: (value: boolean) => void;
+  /** What the sign-off confirms, in words, when the screen signs off more than the procedure. */
+  confirmsWords?: string;
   onCheck: () => void; onSigned: (signOff: SignOff, revision: number) => void; onSheet: (sheet: SignedSheet, revision: number) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
@@ -227,7 +229,7 @@ export function CheckAndSubmit(p: {
       </section>
       <section data-sign-off className="flex min-w-0 flex-col gap-3 rounded-xl border border-line p-4">
         <h2 className="font-display text-lg font-semibold">2. Sign off the procedure</h2>
-        <p className="font-sans text-base sm:text-sm">You confirm the rule each step relies on at your bank, how each kind of case is recognised, and where a person reviews.</p>
+        <p className="font-sans text-base sm:text-sm">{p.confirmsWords ?? 'You confirm the rule each step relies on at your bank, how each kind of case is recognised, and where a person reviews.'}</p>
         {p.signOff
           ? <p data-signed-off><StatusPill look="good">Signed off</StatusPill>{' '}by {p.signOff.name ?? 'the SME'}{p.signOff.onBehalf ? ', entered on their behalf' : ''}, {new Date(p.signOff.at).toLocaleString()}</p>
           : (

@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { TaskPage } from '@/components/work/task-page';
 import { StudioTaskEditor, type StudioTaskView } from '@/components/work/studio-task-editor';
 import { V4TaskScreen, type V4TaskView } from '@/components/work/v4-task-screen';
+import { SmeAuthoringScreen, type AuthoringContext } from '@/components/work/v4-sme-authoring';
 import { TaskAids } from '@/components/forge/task-aids';
 import { PolicyProposals } from '@/components/work/policy-proposals';
 import { BenchmarkFields } from '@/components/work/benchmark-fields';
@@ -31,6 +32,11 @@ export default async function TaskRoute({ params }: { params: Promise<{ id: stri
   }
   if (data.studioV4) {
     const draft = await api<{ run: V4TaskView['draftRun'] }>(`/me/tasks/${id}/v4/drafts/latest`);
+    // 20 Dec 2026: when the project's Setup names a rule library, the eight-tab authoring screen is shown instead.
+    const ctx = await api<AuthoringContext>(`/me/tasks/${id}/v4/authoring`);
+    if (ctx.data?.usesLibrary) {
+      return <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6"><SmeAuthoringScreen task={{ ...data, draftRun: draft.data?.run ?? null }} ctx={ctx.data} /></main>;
+    }
     return <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6"><V4TaskScreen task={{ ...data, draftRun: draft.data?.run ?? null }} /></main>;
   }
   if (data.studioV3) {

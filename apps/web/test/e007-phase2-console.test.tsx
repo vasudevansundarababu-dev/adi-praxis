@@ -81,3 +81,18 @@ describe('Benchmark review: the run, score pass and evidence under review; Accep
     expect(a11yProblems(html)).toEqual([]);
   });
 });
+
+describe('Judged points (20 Dec): staff see them; only the assigned SME decides', () => {
+  it('shows the point and says who decides, with no decision controls', () => {
+    const batch: ReviewBatch = {
+      ref: 'rr-2', batchId: 'smr-2', runId: 'run-1', receivedAt: '2026-12-20T12:00:00Z', note: null,
+      items: [{ itemId: 'ep-1:2:R-FIXTURE@1', taskId: 't', revision: 2, runId: 'run-1', scorePass: null, evidenceSha256: 'e'.repeat(64), episode: { kind: 'judged_point', case_id: 'case-1', judged_point: { step_key: '2', step_name: 'Verify the address', rule_id: 'R-FIXTURE', version: 1, point: 'The agent names which document proves the address.', agent_text: 'Address proven by the utility bill.' } }, decision: null }],
+    } as ReviewBatch;
+    const html = renderToStaticMarkup(<BenchmarkReviewPanel projectId="p" batches={[batch]} connected />);
+    const t = text(html);
+    expect(t).toContain('Judged point the judge could not agree on: step 2, Verify the address');
+    expect(t).toContain('Only that SME decides a judged point.');
+    expect(t).not.toContain('Your verdict');
+    expect(a11yProblems(html)).toEqual([]);
+  });
+});

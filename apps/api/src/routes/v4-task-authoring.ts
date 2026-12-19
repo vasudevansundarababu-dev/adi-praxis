@@ -23,6 +23,8 @@ import { DOC_DRAFT_MAX_BYTES } from '../tasks/document-draft/author';
 import { storeSource } from '../tasks/drafting/service';
 import { extractSourceText, scanSource } from '../tasks/drafting/source-text';
 import { outstanding, ownTask, workContext } from './work';
+import { authoringCheck, authoringProblems, libraryContext, projectBrief, SmeAuthoring } from '../benchmark-v3/v4-sme-authoring';
+import { briefShape } from '../benchmark-v3/v4-setup-brief';
 
 /**
  * I7: authoring a Studio V4 task on the SME app. Every write is the signed-in person's own action, under their session,
@@ -41,6 +43,8 @@ export const SaveV4Task = z.object({
   expectedRevision: z.number().int().min(0),
   output: z.record(z.string(), z.unknown()),
   procedure: z.record(z.string(), z.unknown()).default({}),
+  /** 20 Dec 2026: the new authoring tabs (rules per step, tools, rights, coverage, output, provenance). */
+  authoring: z.unknown().optional(),
   activeSecondsDelta: z.number().int().min(0).max(3600).default(0),
 }).strict();
 export const StartV4Draft = z.object({ sourceId: z.string().uuid() }).strict();
@@ -60,6 +64,7 @@ type Task = Awaited<ReturnType<typeof ownTask>>;
 type Drafting = {
   screenEntries?: Record<string, unknown>;
   procedure?: Record<string, string>;
+  authoring?: SmeAuthoring;
   signOff?: SignOff;
   signedSheet?: SignedSheet;
 };
@@ -90,6 +95,20 @@ const handoffOf = (pin: { handoff: unknown }): Handoff => {
 };
 const compiled = (h: Handoff) => h.compiled.template as Record<string, unknown>;
 
+/** Whether the project's Setup names a rule library (the new authoring), read once per request. */
+async function usesLibrary(db: Db | Tx, t: { project: { id: string; templateId: string } }) {
+  return Boolean((await projectBrief(db, t.project))?.content.library);
+}
+async function itemsFor(db: Db | Tx, t: { project: { id: string; templateId: string } }, h: Handoff) {
+  return procedureItems(compiled(h), { rulesFromLibrary: await usesLibrary(db, t) });
+}
+const authoringOf = (t: { drafting: unknown }): SmeAuthoring | null => {
+  const a = draftingOf(t).authoring;
+  return a ? SmeAuthoring.parse(a) : null;
+};
+/** What the one sign-off confirms: the procedure, and the new authoring when there is one (else exactly as before). */
+export const signedContent = (procedure: Record<string, string>, authoring: SmeAuthoring | null) => (authoring ? { procedure, authoring } : procedure);
+
 /** Whether the person is signed in by Offline sign-in (the owner acting on the SME's behalf, checkpoint 04). */
 async function offline(db: Db | Tx, clientId: string) {
   return (await forgeSettings(db, clientId)).candidateSignIn !== 'ONLINE';
@@ -101,7 +120,7 @@ const sheetView = (s?: SignedSheet) => (s ? { fileName: s.fileName, contentType:
 export async function v4TaskExtras(db: Db | Tx, t: Task, pin: { handoff: unknown }, smeUserId: string) {
   const h = handoffOf(pin);
   const d = draftingOf(t);
-  const items = procedureItems(compiled(h));
+  const items = await itemsFor(db, t, h);
   const latest = await db.taskSubmission.findFirst({ where: { taskInstanceId: t.id, clientId: t.clientId }, orderBy: { version: 'desc' }, select: { version: true, submittedAt: true } });
   const me = await db.smeUser.findUnique({ where: { id: smeUserId }, select: { displayName: true, contactEmail: true } });
   return {
@@ -128,9 +147,14 @@ export async function v4CheckProblems(db: Db | Tx, t: Task, h: Handoff): Promise
     const v = entries[f.id];
     if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length))) out.push({ where: 'Author', text: `"${f.id}" is required and not filled in.` });
   }
-  for (const item of procedureItems(compiled(h))) if (!procedure[item.id]?.trim()) out.push({ where: 'Author', text: `${item.label}: not filled in.` });
+  for (const item of await itemsFor(db, t, h)) if (!procedure[item.id]?.trim()) out.push({ where: 'Author', text: `${item.label}: not filled in.` });
+  if (await usesLibrary(db, t)) {
+    const tpl = compiled(h);
+    const steps = (Array.isArray(tpl.steps) ? tpl.steps : []).map((x) => String((x as Record<string, unknown>).name ?? '')).filter(Boolean);
+    out.push(...authoringCheck(authoringOf(t), { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0 }));
+  }
   if (!d.signOff) out.push({ where: 'Check and submit', text: 'The procedure is not signed off yet.' });
-  else if (d.signOff.procedureSha256 !== jcsSha256(procedure)) out.push({ where: 'Check and submit', text: 'The procedure changed after it was signed off. Sign it off again.' });
+  else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t)))) out.push({ where: 'Check and submit', text: 'The procedure changed after it was signed off. Sign it off again.' });
   if (await offline(db, t.clientId)) {
     if (!d.signedSheet) out.push({ where: 'Check and submit', text: 'Attach the signed judgement sheet.' });
     else if (!d.signedSheet.verification.by.trim()) out.push({ where: 'Check and submit', text: 'Record who verified the signed judgement sheet.' });
@@ -168,22 +192,35 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
   app.put('/me/tasks/:id/v4', { config: { access: 'candidate', rateLimit: { max: 120, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams, body: SaveV4Task } }, async (req, reply) => {
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
       await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
-      const { t, h } = await v4Task(tx, req.params.id, actor.smeUserId, { editable: true });
-      const items = procedureItems(compiled(h));
+      const { t, h, pin } = await v4Task(tx, req.params.id, actor.smeUserId, { editable: true });
+      const items = await itemsFor(tx, t, h);
       const problems = [...entryProblems(screenTemplate(h).capture ?? [], req.body.output), ...procedureProblems(items, req.body.procedure)];
+      let authoring: SmeAuthoring | undefined;
+      if (req.body.authoring !== undefined) {
+        const parsed = SmeAuthoring.safeParse(req.body.authoring);
+        if (!parsed.success) problems.push(...parsed.error.issues.slice(0, 5).map((i) => `authoring.${i.path.join('.')}: ${i.message}`));
+        else {
+          const brief = await projectBrief(tx, t.project);
+          authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
+          const lib = await libraryContext(tx, t.clientId, brief?.content ?? null);
+          const shape = briefShape(pin);
+          problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts }));
+        }
+      }
       if (problems.length) throw new AppError(422, 'SCREEN_ENTRIES_INVALID', 'The draft contains invalid fields.', { problems });
-      if (conversationInputProblems(JSON.stringify([req.body.output, req.body.procedure])).length) {
+      if (conversationInputProblems(JSON.stringify([req.body.output, req.body.procedure, authoring ?? null])).length) {
         throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts before saving.');
       }
       const procedure = Object.fromEntries(Object.entries(req.body.procedure as Record<string, string>).filter(([, v]) => v.trim()));
       const d = draftingOf(t);
       // A sign-off confirms the procedure as it was: a change to it needs a new sign-off.
-      const signOff = d.signOff && d.signOff.procedureSha256 === jcsSha256(procedure) ? d.signOff : undefined;
+      const nextAuthoring = authoring ?? (d.authoring ? SmeAuthoring.parse(d.authoring) : null);
+      const signOff = d.signOff && d.signOff.procedureSha256 === jcsSha256(signedContent(procedure, nextAuthoring)) ? d.signOff : undefined;
       const now = new Date();
       const { count } = await tx.taskInstance.updateMany({
         where: { id: t.id, revision: req.body.expectedRevision },
         data: {
-          drafting: asJson({ ...d, screenEntries: req.body.output, procedure, signOff }),
+          drafting: asJson({ ...d, screenEntries: req.body.output, procedure, ...(nextAuthoring ? { authoring: nextAuthoring } : {}), signOff }),
           status: 'IN_PROGRESS', startedAt: t.startedAt ?? now, lastSavedAt: now,
           activeSeconds: { increment: req.body.activeSecondsDelta }, revision: { increment: 1 },
         },
@@ -269,7 +306,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       const scan = scanSource(doc.text);
       if (scan.flags.length) return finish(run, { status: 'NOT_A_FIT', fit: asJson({ reasons: ['The document looks like it holds real identifiers. Remove them, then upload it again.'] }) }, 'task.document_draft.not_a_fit', { reason: 'real_identifiers' });
       const tpl = compiled(h);
-      const targets = proposalTargets(screenTemplate(h).capture ?? [], procedureItems(tpl));
+      const targets = proposalTargets(screenTemplate(h).capture ?? [], procedureItems(tpl, { rulesFromLibrary: await usesLibrary(db, t) }));
       const steps = scoringView(tpl).steps.map((s) => s.name);
       const p = await author.propose({ template: h.template.key, steps }, targets, doc);
       const result = v4ProposalItems(targets, p.raw, scan.forbidden);
@@ -316,11 +353,11 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       const { t, h } = await v4Task(tx, req.params.id, actor.smeUserId, { editable: true });
       if (t.revision !== req.body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'Save your changes, then sign off.');
       const procedure = procedureOf(t);
-      const missing = procedureItems(compiled(h)).filter((i) => !procedure[i.id]?.trim());
+      const missing = (await itemsFor(tx, t, h)).filter((i) => !procedure[i.id]?.trim());
       if (missing.length) throw new AppError(422, 'PROCEDURE_INCOMPLETE', 'Fill in every part of the procedure and save it before signing off.', { missing: missing.map((i) => i.label) });
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true, contactEmail: true } });
       const onBehalf = await offline(tx, t.clientId);
-      const signOff: SignOff = { confirms: 'procedure', smeUserId: actor.smeUserId, name: me?.displayName ?? actor.name ?? null, email: me?.contactEmail ?? null, at: new Date().toISOString(), onBehalf, procedureSha256: jcsSha256(procedure) };
+      const signOff: SignOff = { confirms: 'procedure', smeUserId: actor.smeUserId, name: me?.displayName ?? actor.name ?? null, email: me?.contactEmail ?? null, at: new Date().toISOString(), onBehalf, procedureSha256: jcsSha256(signedContent(procedure, authoringOf(t))) };
       await tx.taskInstance.update({ where: { id: t.id }, data: { drafting: asJson({ ...draftingOf(t), signOff }), revision: { increment: 1 } } });
       await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.procedure_signed_off', after: { onBehalf, procedureSha256: signOff.procedureSha256, revision: t.revision + 1 } });
       return { status: 200, body: { signOff, revision: t.revision + 1 } };
@@ -399,6 +436,7 @@ export async function submitV4Task(db: Db, req: FastifyRequest, reply: FastifyRe
     const version = (latest?.version ?? 0) + 1;
     const output = {
       kind: 'studio_v4_task', template: h.template, screenEntries: taskScreenEntries(t.drafting), procedure: procedureOf(t),
+      ...(authoringOf(t) ? { authoring: authoringOf(t) } : {}),
       signOff: d.signOff, signedSheet: sheetView(d.signedSheet), submittedOnBehalf: onBehalf,
     };
     await tx.taskSubmission.create({ data: { clientId: t.clientId, taskInstanceId: t.id, version, output: asJson(output), checks: asJson({ problems: [] }) } });

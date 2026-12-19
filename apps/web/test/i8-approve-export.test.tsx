@@ -68,3 +68,14 @@ it('M5 shows RL Gym readiness without disabling an otherwise ready export', () =
   expect(button).toBeDefined();
   expect(button).not.toMatch(/ disabled(?:=|[ >])/);
 });
+
+it('the export panel says which Setup revision goes out, and the send-backs it answers (review of PR #163)', () => {
+  const state: V4ExportState = {
+    canExport: true, reasons: [], template: { key: 'fixture', version: 2 },
+    setup: { revision: 9, confirmed: { by: 'Fixture PM', at: '2026-12-20T10:00:00.000Z', templateVersion: 2 }, brief: true, answersSendBacks: 2, library: { libraryId: 'bank.library', revision: 3 } },
+    workspace: 'fixture', linkError: null, tasks: [], exports: [],
+  };
+  const words = text(renderToStaticMarkup(<V4Export projectId="p" state={state} />));
+  expect(words).toContain('Revision 9, confirmed for version 2 by Fixture PM · answers 2 send-backs from the RL Gym');
+  expect(words).toContain('bank.library · revision 3');
+});

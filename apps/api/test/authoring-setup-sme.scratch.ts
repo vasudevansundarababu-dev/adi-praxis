@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
@@ -201,7 +202,7 @@ describe('new Project Setup', () => {
     expect(view0.libraries.map((l: { projectId: string }) => l.projectId)).toContain(libraryProject.id);
     // Confirm is refused before anything is saved.
     expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: 0 })).statusCode).toBe(409);
-    const { boundary, payload } = multipart('bank-sop.txt', readFileSync(SOP_FILE));
+    const { boundary, payload } = multipart(basename(SOP_FILE), readFileSync(SOP_FILE));
     const up = await app.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/setup/documents`, headers: { ...pm.headers, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
     expect(up.statusCode, up.body).toBe(201);
     const doc = { id: 'sop-0001', kind: 'sop', note: '', ...up.json().document };
@@ -355,6 +356,9 @@ describe('new SME task authoring', () => {
     expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
     expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3, note: 'From the description.' }]);
     expect(body.tasks[0].submission.authoring.steps[steps[0]!].rules.length).toBeGreaterThan(0);
+    // The step associations as the RL Gym reads them: template order, key = position, rules as {rule_id, version}.
+    expect(body.tasks[0].steps.map((x: { key: string; name: string }) => [x.key, x.name])).toEqual(steps.map((n, i) => [String(i + 1), n]));
+    expect(body.tasks[0].steps[0].rules[0]).toMatchObject({ rule_id: stepsAuth[steps[0]!]!.rules[0]!.ruleKey, version: stepsAuth[steps[0]!]!.rules[0]!.version, rationale: 'Governs this step.' });
     evidence.sme = { steps: steps.length, rules_associated: Object.values(stepsAuth).reduce((n, s) => n + s.rules.length, 0), scenario: scenario.json(), tool_request_sent: studioSent[0]!.body, export_sha256: row.sha256, data_requests: body.data_requests.length };
   }, 120_000);
 });

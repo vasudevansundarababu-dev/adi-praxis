@@ -12,6 +12,23 @@ import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
 import { confirmedBrief } from './v4-setup-brief';
 
+/** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
+export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
+  const template = record(pin.handoff) && record(pin.handoff.compiled) && record((pin.handoff.compiled as Row).template) ? (pin.handoff.compiled as Row).template as Row : {};
+  const names = (Array.isArray(template.steps) ? template.steps : []).map((x) => (record(x) ? String(x.name ?? '') : ''));
+  const steps = record(authoring.steps) ? authoring.steps : {};
+  return names.map((name, i) => {
+    const rules = record(steps[name]) && Array.isArray((steps[name] as Row).rules) ? ((steps[name] as Row).rules as Row[]) : [];
+    return {
+      key: String(i + 1), name,
+      rules: rules.map((r) => ({
+        rule_id: String(r.ruleKey), version: Number(r.version),
+        ...(r.appliesTo ? { applies_to: String(r.appliesTo) } : {}), ...(r.rationale ? { rationale: String(r.rationale) } : {}), ...(r.exception ? { exception: String(r.exception) } : {}),
+      })),
+    };
+  });
+}
+
 /** coverage-situation.v1: each approved task's situations, as the RL Gym's Data Studio reads a data request. */
 export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
   return tasks.flatMap(({ taskId, output }) => {
@@ -192,6 +209,9 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     tasks: rows.map(({ t, held }) => ({
       task_id: t.id,
+      // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's
+      // 1-based position in the template, with its name and the SME's notes. Present only for the new authoring.
+      ...(record((held!.submission.output as Row).authoring) ? { steps: stepAssociations(pin, (held!.submission.output as Row).authoring as Row) } : {}),
       submission_version: held!.submission.version,
       submission_sha256: jcsSha256(held!.submission.output),
       submission: held!.submission.output,

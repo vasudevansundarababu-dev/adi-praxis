@@ -3037,6 +3037,8 @@ enum PolicyDocumentOrigin {
   SEED
   /// Accepted from an SME's policy proposal (authoring v2.1 Wave 3).
   SME_PROPOSAL
+  /// Brought in by an Admin's policy library import (20 Dec 2026): the library's quotes, not the original file.
+  LIBRARY_IMPORT
 }
 
 enum PolicyProposalStatus {
@@ -4843,4 +4845,88 @@ model CalibrationLabel {
 
   @@unique([itemId, smeUserId])
   @@index([batchId])
+}
+
+/// 20 Dec 2026: an Admin's import of a policy library file (policy-library v1.1–v1.4, with the requirement for each
+/// graded rule). Every rule it brings arrives as a draft; nothing is approved by the import. Append-only record.
+model PolicyLibraryImport {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  libraryId     String   @map("library_id")
+  schemaVersion String   @map("schema_version")
+  fileSha256    String   @map("file_sha256")
+  factCatalog   String?  @map("fact_catalog")
+  rules         Int
+  versions      Int
+  requirements  Int
+  documents     Int
+  /// What the import did and what it left out: { created, skipped, problems }.
+  report        Json
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([clientId, projectId])
+  @@map("policy_library_imports")
+}
+
+/// 20 Dec 2026: the new Project Setup (the PM or Admin as senior SME): bank documents with their kind, the one rule
+/// library named, each step's SOP citations, finding values and named values, routing and people, accepted documents.
+/// Setup associates no rules. Append-only revisions; the latest confirmed one for the project's template counts.
+model V4ProjectSetupBrief {
+  projectId  String   @db.Uuid @map("project_id")
+  revision   Int
+  templateId String   @db.Uuid @map("template_id")
+  content    Json
+  confirmed  Boolean
+  actorId    String   @db.Uuid @map("actor_id")
+  actorName  String   @map("actor_name")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@id([projectId, revision])
+  @@map("v4_project_setup_briefs")
+}
+
+/// 20 Dec 2026: "Propose from the documents" on Project Setup. The in-app model's proposals, each with its source;
+/// the PM or Admin judges each one (Correct, Change, Exclude). Nothing is kept unless they accept it and save.
+model V4SetupProposal {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String    @map("client_id") @db.Uuid
+  projectId   String    @map("project_id") @db.Uuid
+  model       String
+  items       Json
+  notes       String?
+  judgements  Json?
+  requestedById String  @map("requested_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  judgedAt    DateTime? @map("judged_at")
+
+  @@index([projectId, createdAt])
+  @@map("v4_setup_proposals")
+}
+
+/// 20 Dec 2026: an SME's "Request a new tool". It goes to the project's PM or Admin; on their OK Authoring pushes it
+/// to Studio (a new tool is a new environment version, principle 6). The request text never changes.
+model ToolRequest {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String    @map("client_id") @db.Uuid
+  projectId     String    @map("project_id") @db.Uuid
+  taskInstanceId String   @map("task_instance_id") @db.Uuid
+  smeUserId     String    @map("sme_user_id") @db.Uuid
+  smeName       String?   @map("sme_name")
+  need          String
+  environment   String?
+  /// PENDING (with the PM/Admin), APPROVED (sent or waiting to send), DECLINED.
+  status        String    @default("PENDING")
+  decidedById   String?   @map("decided_by_id") @db.Uuid
+  decidedName   String?   @map("decided_name")
+  decidedAt     DateTime? @map("decided_at")
+  declineReason String?   @map("decline_reason")
+  /// The Studio push: { sentAt, itemId } once Studio took it, or { lastError, at } while it has not.
+  push          Json?
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([projectId, status])
+  @@index([taskInstanceId])
+  @@map("tool_requests")
 }

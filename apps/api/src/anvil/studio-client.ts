@@ -27,7 +27,7 @@ export type StudioResult = { ok: true; httpStatus: number; data: Record<string, 
 /** Only these fields are sent: Studio refuses unknown fields. */
 export interface InboxItemBody {
   /** E-022 §3 / contracts-e022 §13: `edge_case_request` from a template-driven (v2) task. */
-  kind: 'more_data' | 'new_case_kind' | 'new_edge_case_family' | 'new_edge_case_variant' | 'edge_case_request';
+  kind: 'more_data' | 'new_case_kind' | 'new_edge_case_family' | 'new_edge_case_variant' | 'edge_case_request' | 'new_tool';
   source: 'adi-forge';
   template_id: string;
   version: number;
@@ -35,6 +35,8 @@ export interface InboxItemBody {
   summary: string;
   evidence: Record<string, unknown>[];
   needed_by?: string;
+  /** 20 Dec 2026: the environment version a `new_tool` request is for. */
+  environment_version?: string;
 }
 
 /** Acknowledges the immutable Publish receipt after the person's transaction commits. */

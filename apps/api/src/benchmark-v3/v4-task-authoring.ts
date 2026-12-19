@@ -89,9 +89,11 @@ function capturedKinds(fields: unknown, into = new Set<string>()): Set<string> {
  * the template's capture fields already ask about a kind of thing (a field referring to a step, a kind of case or a
  * review), the template's field is used and no item of that kind is added.
  */
-export function procedureItems(template: Row): ProcedureItem[] {
+export function procedureItems(template: Row, opts: { rulesFromLibrary?: boolean } = {}): ProcedureItem[] {
   const asked = capturedKinds(template.capture);
-  const steps = asked.has('step') ? [] : rows(template.steps).map((s) => text(s.name)).filter(Boolean);
+  // 20 Dec 2026: when the project names a rule library, the SME associates library rules with each step instead of
+  // naming the rule in words, so the per-step rule item is not asked.
+  const steps = asked.has('step') || opts.rulesFromLibrary ? [] : rows(template.steps).map((s) => text(s.name)).filter(Boolean);
   const kinds = asked.has('case_kind') ? [] : rows(template.case_kinds).map((k) => text(k.name)).filter(Boolean);
   const reviews = asked.has('review') ? [] : rows(template.reviews).map((r) => ({ name: text(r.name), before: target(r.before) })).filter((r) => r.name);
   return [

@@ -10,6 +10,19 @@ import { EXPERT_TASK_TYPES } from '../tasks/task-service';
 import { setupView } from './v4-project-setup';
 import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
+import { confirmedBrief } from './v4-setup-brief';
+
+/** coverage-situation.v1: each approved task's situations, as the RL Gym's Data Studio reads a data request. */
+export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
+  return tasks.flatMap(({ taskId, output }) => {
+    const authoring = record(output) && record(output.authoring) ? output.authoring : {};
+    const situations = Array.isArray(authoring.situations) ? authoring.situations.filter(record) : [];
+    return situations.map((s, i) => ({
+      schema_version: 'adi.forge.coverage-situation.v1', task_id: taskId, situation: i + 1,
+      facts: Array.isArray(s.facts) ? s.facts : [], cases: s.cases, ...(typeof s.note === 'string' && s.note ? { note: s.note } : {}),
+    }));
+  });
+}
 
 /**
  * I8 (owner, 13 Dec 2026): the Admin or the project's PM approves or returns a submitted Studio V4 task, and exports
@@ -55,7 +68,7 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
   const out = (latest?.output ?? {}) as Row;
   const values = record(out.procedure) ? (out.procedure as Record<string, string>) : {};
   const template = record(pin.handoff) && record(pin.handoff.compiled) ? (pin.handoff.compiled as Row).template as Row : {};
-  const items = procedureItems(template ?? {}).map((item) => ({ id: item.id, label: item.label, value: values[item.id] ?? '' }));
+  const items = procedureItems(template ?? {}, { rulesFromLibrary: record(out.authoring) }).map((item) => ({ id: item.id, label: item.label, value: values[item.id] ?? '' }));
   const checks = record(latest?.checks) && Array.isArray(latest.checks.problems) ? latest.checks.problems as string[] : null;
   return {
     template: { key: pin.templateKey, version: pin.version },
@@ -67,6 +80,8 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
       fields: definition.fields.map(({ field, tab, label }) => ({ field, tab, label, value: record(out.screenEntries) ? out.screenEntries[field] ?? null : null })),
     } : null,
     procedure: items,
+    // 20 Dec 2026: the new authoring tabs as submitted (rules per step, tools, rights, coverage, output, provenance).
+    authoring: record(out.authoring) ? out.authoring : null,
     check: checks ? { problems: checks } : null,
     signOff: record(out.signOff) ? out.signOff : null,
     signedSheet: record(out.signedSheet) ? out.signedSheet : null,
@@ -136,16 +151,22 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   const rows = tasks.map((t) => ({ t, held: heldApproval(t) }));
   const reasons: string[] = [];
   if (['DRAFT', 'ARCHIVED', 'CANCELLED'].includes(project.status)) reasons.push('The project is not active.');
-  if (!setup.confirmed) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  // 20 Dec 2026: the new Setup names one library; its latest published revision travels with the export.
+  const brief = await confirmedBrief(db, project);
+  if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  const library = brief?.content.library
+    ? await db.policyLibraryExport.findFirst({ where: { projectId: brief.content.library.projectId, clientId: project.clientId }, orderBy: { revision: 'desc' } })
+    : null;
+  if (brief?.content.library && !library) reasons.push('The rule library the Setup names is not published yet: the Admin publishes it on the library screen.');
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
-  return { pin, setup, rows, reasons };
+  return { pin, setup, brief, library, rows, reasons };
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
 export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
-  const { pin, setup, rows } = ready;
+  const { pin, setup, rows, brief, library } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
   const entries = Object.fromEntries(Object.entries(setup.entries).map(([id, entry]) => [id, {
@@ -159,6 +180,16 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
     publication: { receipt_sha256: jcsSha256(publication.receipt) },
     setup: { revision: setup.revision, declaration_sha256: setup.declaration,
       confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion } : null, entries_sha256: jcsSha256(entries), entries },
+    // 20 Dec 2026: the new Setup as confirmed, the named library as published (v1.4 carries each graded rule's
+    // requirement check), and the SME's coverage situations as data requests for the RL Gym's Data Studio, where the
+    // RL Admin or RL Engineer makes the cases (principle 11). Present only when the project uses the new Setup.
+    ...(brief ? {
+      setup_brief: { revision: brief.revision, confirmed: { by: brief.by, at: brief.at }, content_sha256: jcsSha256(brief.content), content: brief.content },
+    } : {}),
+    ...(library ? {
+      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
+    } : {}),
+    ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     tasks: rows.map(({ t, held }) => ({
       task_id: t.id,
       submission_version: held!.submission.version,

@@ -12,7 +12,9 @@ import { POLICY_FACT_CATALOG_SCOPE } from '../benchmark-v3/policy-fact-catalog';
 import { projectValuesRequirements, projectValuesStatus, requirePublishedScopeValues, verifyPilotProjectScope, type ProjectValuesRequirementsSource } from '../benchmark-v3/project-values';
 import { PilotPolicyPublicationRef } from '../policy/pilot-publication-manifest';
 import { buildPilotSourcePublication } from '../policy/pilot-source-publication';
-import type { Db } from '../db';
+import type { Db, Tx } from '../db';
+import type { Actor } from '../auth/actor';
+import type { AuditInput } from '../platform/audit';
 import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
@@ -35,7 +37,7 @@ const SourceLink = z.object({
 }).strict();
 const SourceLibrary = z.object({
   schema_version: z.enum([
-    'adi.utility.policy-library.v1.1', 'adi.utility.policy-library.v1.2', 'adi.utility.policy-library.v1.3',
+    'adi.utility.policy-library.v1.1', 'adi.utility.policy-library.v1.2', 'adi.utility.policy-library.v1.3', 'adi.utility.policy-library.v1.4',
   ]),
   library_id: z.string(),
   export: z.object({ project_id: z.string().uuid(), library_revision: z.number().int().positive() }),
@@ -87,24 +89,7 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
       if (await publishedScreenPin(tx, p.templateId, p.clientId)) throw new AppError(409, 'CONFLICT', 'Confirm the library from Project Setup.');
-      // One export at a time per project, so two requests can't take the same revision.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + p.id}))`;
-      const built = await buildPolicyLibrary(tx, actor.clientId, p.id, { loadText });
-      if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
-      const contentSha256 = jcsSha256(built.content);
-      const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
-      if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256) {
-        await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
-        return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
-      }
-      const revision = (latest?.revision ?? 0) + 1;
-      const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
-      const library = { ...built.content, export: { export_id: exportId, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
-      const bytes = jcs(library);
-      const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
-      const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM' } });
-      await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions } });
-      return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
+      return publishLibrary(tx, actor, p, loadText, audit);
     });
     return reply;
   });
@@ -416,3 +401,28 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
     return reply.header('Content-Type', 'application/json').header('Cache-Control', 'no-store').header('x-policy-library-sha256', row.bytesSha256).send(body);
   });
 };
+
+/**
+ * Publishes the project's policy library as its next revision (or returns the stored one when nothing changed). Shared
+ * by the library export and, since 20 Dec 2026, the library screen where the Admin approves imported rules.
+ */
+export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, loadText: (v: { textStorageKey: string }) => Promise<{ text: string }>, audit: (a: AuditInput) => Promise<void>) {
+  // One export at a time per project, so two requests can't take the same revision.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + p.id}))`;
+  const built = await buildPolicyLibrary(tx, actor.clientId, p.id, { loadText });
+  if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
+  const contentSha256 = jcsSha256(built.content);
+  const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
+  if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256) {
+    await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
+    return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
+  }
+  const revision = (latest?.revision ?? 0) + 1;
+  const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
+  const library = { ...built.content, export: { export_id: exportId, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
+  const bytes = jcs(library);
+  const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
+  const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM' } });
+  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions } });
+  return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
+}

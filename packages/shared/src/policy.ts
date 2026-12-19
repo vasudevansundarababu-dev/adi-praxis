@@ -1,4 +1,4 @@
-import { ClauseCondition, DerivedFactDef } from './clause-condition';
+import { ClauseCondition, ConditionPredicate, DerivedFactDef } from './clause-condition';
 import { z } from 'zod';
 import { RuleAnnotation } from './policy-annotations';
 
@@ -104,6 +104,23 @@ export type LibraryScope = z.infer<typeof LibraryScope>;
 /** D-173 (A2 §2): a regulation's key in the project's regulations library. */
 export const REGULATION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
+/**
+ * 20 Dec 2026 (policy-library v1.4, as the RL Gym reads it): when a graded rule is met. `kind` says where the facts are
+ * read: case (the case data), record (the agent's step record) or action (the agent's actions in the trace). `met` is a
+ * clause-condition.v1 predicate; `when`, optional, narrows when the rule applies beyond its condition; `judged`,
+ * optional, names the part a predicate cannot settle (it goes to the LLM judge).
+ */
+export const REQUIREMENT_CHECK_KINDS = ['case', 'record', 'action'] as const;
+export const RequirementCheck = z
+  .object({
+    kind: z.enum(REQUIREMENT_CHECK_KINDS),
+    met: ConditionPredicate,
+    when: ConditionPredicate.optional(),
+    judged: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict();
+export type RequirementCheck = z.infer<typeof RequirementCheck>;
+
 export const RuleLibraryMeta = z
   .object({
     kind: z.enum(LIBRARY_RULE_KINDS).optional(),
@@ -119,6 +136,8 @@ export const RuleLibraryMeta = z
     defines: DerivedFactDef.optional(),
     /** D-173 (A2 §2): the regulation of the project's regulations library this bank rule implements. */
     implementsRegulation: z.string().regex(REGULATION_ID).optional(),
+    /** 20 Dec 2026 (v1.4): when the rule is met, for a graded rule. Optional: an ungraded rule has none. */
+    requirementCheck: RequirementCheck.optional(),
   })
   .strict();
 export type RuleLibraryMeta = z.infer<typeof RuleLibraryMeta>;

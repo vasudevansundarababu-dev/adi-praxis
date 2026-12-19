@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { type SetupProposalItem, setupProposalItems, type V4Assistant } from '../benchmark-v3/v4-assistant';
 import { lockSetup, requireV4Project } from '../benchmark-v3/v4-project-setup';
-import { briefChecks, briefProblems, briefShape, DOCUMENT_KINDS, latestBrief, parseBrief, type SetupBriefContent } from '../benchmark-v3/v4-setup-brief';
+import { briefChecks, briefProblems, briefShape, confirmedBrief, DOCUMENT_KINDS, latestBrief, parseBrief, type SetupBriefContent } from '../benchmark-v3/v4-setup-brief';
 import { verifySetupDocument } from '../benchmark-v3/v4-setup-documents';
 import type { ObjectStorage } from '../candidate/storage';
 import type { Db, Tx } from '../db';
@@ -20,6 +20,10 @@ import { librariesOf } from '../policy/library-import';
 const params = z.object({ projectId: z.string().uuid() });
 const SaveBody = z.object({ expectedRevision: z.number().int().nonnegative(), content: z.unknown() }).strict();
 const ConfirmBody = z.object({ expectedRevision: z.number().int().nonnegative() }).strict();
+const ReopenBody = z.object({
+  expectedRevision: z.number().int().positive(), reason: z.string().trim().min(5).max(4000),
+  sendBacks: z.array(z.string().uuid()).max(50).default([]),
+}).strict();
 const Judge = z.object({
   judgements: z.array(z.object({
     itemId: z.string().min(1).max(40), decision: z.enum(['correct', 'change', 'exclude']),
@@ -41,17 +45,31 @@ export async function briefView(db: Db | Tx, project: { id: string; clientId: st
   const shape = briefShape(pin);
   const row = await latestBrief(db, project.id);
   const content = parseBrief(row && row.templateId === project.templateId ? row.content : {});
-  const [checks, libraries, proposal] = await Promise.all([
+  const [checks, libraries, proposal, sendBacks, lastConfirmed] = await Promise.all([
     briefChecks(db, project.clientId, shape, content),
     librariesOf(db, project.clientId),
     db.v4SetupProposal.findFirst({ where: { projectId: project.id, judgedAt: null }, orderBy: { createdAt: 'desc' } }),
+    sendBacksOf(db, project.id),
+    confirmedBrief(db, project),
   ]);
   const confirmed = row?.confirmed && row.templateId === project.templateId ? { by: row.actorName, at: row.createdAt.toISOString(), revision: row.revision } : null;
+  // Re-opened for correction: the last confirmed revision still counts until this one is confirmed.
+  const reopened = !confirmed && content.correction && lastConfirmed ? { ...content.correction, lastConfirmedRevision: lastConfirmed.revision } : null;
   return {
-    model: 'setup-brief' as const, shape, revision: row?.revision ?? 0, content, confirmed, checks, libraries,
+    model: 'setup-brief' as const, shape, revision: row?.revision ?? 0, content, confirmed, reopened, sendBacks, checks, libraries,
     documentKinds: DOCUMENT_KINDS,
     proposal: proposal ? { id: proposal.id, model: proposal.model, items: proposal.items as unknown as SetupProposalItem[], notes: proposal.notes, at: proposal.createdAt.toISOString() } : null,
   };
+}
+
+/** The RL Gym's send-backs for a project, newest first, in the words the PM reads. */
+export async function sendBacksOf(db: Db | Tx, projectId: string) {
+  const rows = await db.setupSendBack.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' } });
+  return rows.map((r) => ({
+    id: r.id, sendBackId: r.sendBackId, requestedBy: r.requestedByName, role: r.requestedByRole, reason: r.reason,
+    items: r.items as { stepKey: string; stepName: string | null; part: string; note: string | null }[],
+    status: r.status, addressedRevision: r.addressedRevision, at: r.createdAt.toISOString(),
+  }));
 }
 
 export const v4SetupBriefRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; assistant: V4Assistant; log?: (msg: string, extra: Record<string, unknown>) => void }> = async (app, { db, storage, assistant, log }) => {
@@ -61,11 +79,17 @@ export const v4SetupBriefRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
   });
 
   async function write(ctx: Ctx, projectId: string, expectedRevision: number, content: SetupBriefContent, confirmed: boolean) {
+    content = { ...content };
     const project = await policyProject(ctx.tx, ctx.actor as never, projectId);
     await lockSetup(ctx.tx, project.id);
     const pin = await requireV4Project(ctx.tx, project);
     const row = await latestBrief(ctx.tx, project.id);
     if ((row?.revision ?? 0) !== expectedRevision) throw conflict('Project Setup has changed. Reload the project before saving.');
+    // A confirmed Setup is corrected only after it is re-opened, with a reason (20 Dec 2026).
+    if (!confirmed && row?.confirmed && row.templateId === project.templateId) throw conflict('Setup is confirmed. Re-open it, with a reason, to correct it.');
+    // The correction note is the server's record of the re-open; the screen cannot change it.
+    const kept = row && row.templateId === project.templateId ? parseBrief(row.content).correction : undefined;
+    if (kept && !row!.confirmed) content = { ...content, correction: kept }; else if (!confirmed) { const { correction: _c, ...rest } = content; content = rest; }
     const shape = briefShape(pin);
     const problems = briefProblems(shape, content);
     if (problems.length) throw new AppError(422, 'SETUP_INVALID', problems[0]!, { problems });
@@ -78,6 +102,10 @@ export const v4SetupBriefRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
       projectId: project.id, revision: (row?.revision ?? 0) + 1, templateId: pin.templateId, content: content as unknown as Prisma.InputJsonValue,
       confirmed, actorId: ctx.actor.userId, actorName: name,
     } });
+    // Re-confirmed after a correction: the send-backs it answers are addressed by this revision.
+    if (confirmed && content.correction?.sendBacks.length) {
+      await ctx.tx.setupSendBack.updateMany({ where: { projectId: project.id, id: { in: content.correction.sendBacks }, status: 'OPEN' }, data: { status: 'ADDRESSED', addressedRevision: next.revision, addressedAt: new Date() } });
+    }
     return { project, pin, next };
   }
 
@@ -100,10 +128,39 @@ export const v4SetupBriefRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
       if (!row) throw conflict('Save the Setup before confirming it.');
       const content = parseBrief(row.content);
       const { project, pin, next } = await write(ctx, req.params.projectId, req.body.expectedRevision, content, true);
-      await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup_brief.confirmed', after: { revision: next.revision, templateVersion: pin.version, library: content.library } });
+      await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup_brief.confirmed', after: { revision: next.revision, templateVersion: pin.version, library: content.library, correctionOf: content.correction?.fromRevision ?? null, sendBacksAddressed: content.correction?.sendBacks ?? [] } });
       return { status: 200, body: { revision: next.revision, confirmed: { by: next.actorName, at: next.createdAt.toISOString(), revision: next.revision } } };
     });
     return reply;
+  });
+
+  // Re-open a confirmed Setup for correction: the PM/Admin's own action, with a reason; it may answer the RL Gym's
+  // send-backs. The last confirmed revision still counts until the corrected one is confirmed (20 Dec 2026).
+  app.post('/projects/:projectId/setup/brief/reopen', { config: access, schema: { tags: ['projects'], params, body: ReopenBody } }, async (req, reply) => {
+    await runCommand(db, req, reply, async (ctx) => {
+      const project = await policyProject(ctx.tx, ctx.actor, req.params.projectId);
+      await lockSetup(ctx.tx, project.id);
+      const pin = await requireV4Project(ctx.tx, project);
+      const row = await latestBrief(ctx.tx, project.id);
+      if (!row || row.revision !== req.body.expectedRevision) throw conflict('Project Setup has changed. Reload the project before re-opening it.');
+      if (!row.confirmed || row.templateId !== project.templateId) throw conflict('Only a confirmed Setup is re-opened.');
+      const open = await ctx.tx.setupSendBack.findMany({ where: { projectId: project.id, id: { in: req.body.sendBacks }, status: 'OPEN' }, select: { id: true } });
+      if (open.length !== req.body.sendBacks.length) throw conflict('A send-back named is not open on this project.');
+      const name = await stamp(ctx.tx, ctx.actor);
+      const content = { ...parseBrief(row.content), correction: { reason: req.body.reason, by: name, at: new Date().toISOString(), sendBacks: req.body.sendBacks, fromRevision: row.revision } };
+      const next = await ctx.tx.v4ProjectSetupBrief.create({ data: {
+        projectId: project.id, revision: row.revision + 1, templateId: pin.templateId, content: content as unknown as Prisma.InputJsonValue,
+        confirmed: false, actorId: ctx.actor.userId, actorName: name,
+      } });
+      await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup_brief.reopened', after: { revision: next.revision, fromRevision: row.revision, reason: req.body.reason, sendBacks: req.body.sendBacks } });
+      return { status: 200, body: { revision: next.revision } };
+    });
+    return reply;
+  });
+
+  app.get('/projects/:projectId/setup/send-backs', { config: access, schema: { tags: ['projects'], params } }, async (req) => {
+    const project = await policyProject(db, req.actor!, req.params.projectId);
+    return { sendBacks: await sendBacksOf(db, project.id) };
   });
 
   // Propose from the documents: the model reads the saved documents (outside the transaction: it can take minutes).

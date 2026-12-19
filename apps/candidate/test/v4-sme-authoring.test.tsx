@@ -131,3 +131,14 @@ it('shows every finding value Setup gives for the step, in order', () => {
   const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={three} startTab="steps" />);
   expect(html).toContain('Decisive for · Decisive against · Insufficient (items needed)');
 });
+
+it('flags steps whose Setup was corrected since the task was saved, and changes nothing (owner, 20 Dec)', () => {
+  const name = ctx.setup.steps[0]!.name;
+  const flagged: AuthoringContext = { ...ctx, setupFlags: [{ step: name, parts: ['finding_values', 'meaning'] }] };
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={flagged} startTab="steps" />);
+  expect(html).toContain('data-setup-flags');
+  expect(html).toContain(`data-setup-flag="${name}"`);
+  expect(html).toContain('Setup changed for this step: finding values, meaning.');
+  expect(html).not.toContain('finding_values');
+  expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} startTab="steps" />)).not.toContain('data-setup-flag');
+});

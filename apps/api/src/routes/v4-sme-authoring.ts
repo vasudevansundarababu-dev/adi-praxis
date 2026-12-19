@@ -7,7 +7,7 @@ import { isHandoff } from '../benchmark-v3/v4-release-contract';
 import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import { briefShape, sectionLabel } from '../benchmark-v3/v4-setup-brief';
 import {
-  FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, SmeAuthoring, suggestions, WHO_CHOICES,
+  FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, suggestions, WHO_CHOICES,
 } from '../benchmark-v3/v4-sme-authoring';
 import type { Db, Tx } from '../db';
 import { AppError, conflict, notFound } from '../lib/errors';
@@ -84,6 +84,8 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
     failureChoices: FAILURE_CHOICES, outputParts: OUTPUT_PARTS, whoChoices: WHO_CHOICES,
     toolRequests: requests.map(toolRequestView),
     authoring: record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null,
+    setupRevision: brief?.revision ?? null,
+    setupFlags: await setupFlags(db, t.project, record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null),
   };
 }
 

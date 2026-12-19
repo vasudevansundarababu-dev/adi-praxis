@@ -30,6 +30,8 @@ const EXPORT_OUT = process.env.AUTHORING_SETUP_SME_EXPORT_OUT ?? '';
 const clientId = randomUUID();
 const tenant = randomUUID();
 const credential = 'studio-v4-release-' + 'e'.repeat(64);
+const gymCredential = 'c4-anvil-export-' + 'a'.repeat(64);
+const gymWorkspace = 'fixture-workspace';
 const issuer = 'http://127.0.0.1:8280/realms/adi-v3-build';
 const origin = 'http://authoring.localhost:19102';
 const env = {
@@ -39,6 +41,8 @@ const env = {
   DATABASE_URL: 'postgresql://fixture@127.0.0.1:55442/praxis_authoring_v3_build', REDIS_URL: 'redis://127.0.0.1:56389', API_PORT: '19142', OIDC_ISSUER: issuer,
   OIDC_CLIENT_ID: 'authoring-build', OIDC_CLIENT_SECRET: 'fixture', OIDC_CONSOLE_ORIGIN: origin,
   STUDIO_RELEASE_PEER_SHA256: sha256(credential), STUDIO_RELEASE_PEER_CLIENT_ID: clientId, STUDIO_TENANT_ID: tenant,
+  // The RL Gym's trusted link (send-backs); no RL Gym address, so nothing is delivered anywhere.
+  C4_ANVIL_EXPORT_PEER_SHA256: sha256(gymCredential), C4_ANVIL_EXPORT_PEER_CLIENT_ID: clientId, RLGYM_WORKSPACE: gymWorkspace,
 };
 const target = new URL(process.env.AUTHORING_SETUP_SME_SCRATCH_URL ?? 'postgresql://x@127.0.0.1:1/missing');
 if (target.hostname !== '127.0.0.1' || ['5432', '5442', '5542', '55432', '55441', '55442', '55443'].includes(target.port) || !/^\/scratch_authoring_[a-f0-9]+$/.test(target.pathname)) {
@@ -79,7 +83,7 @@ beforeAll(async () => {
   admin = await consoleUser(['ADMIN'], 'Fixture Admin');
   pm = await consoleUser(['PM'], 'Fixture PM');
   app = await buildApp({
-    config, db, logger: false, pingRedis: async () => true, storage: new MemoryStorage(),
+    config, db, logger: process.env.DEBUG_LOG === '1', pingRedis: async () => true, storage: new MemoryStorage(),
     selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) },
     v4Assistant: new MockV4Assistant(), environmentReader: environments, toolRequestStudio: fakeStudio,
   });
@@ -109,6 +113,7 @@ afterAll(async () => {
 
 const files = () => ({ library: j('nb-us-kyc-aml.policy-library.draft.json'), requirements: j('nb-us-kyc-aml.requirements.draft.json'), factCatalog: j('nb-us-kyc-aml.fact-catalog.draft.json') });
 let libraryProject: { id: string };
+let lastExport: { sha256: string; taskId: string; cookie: string; steps: string[] } | null = null;
 let setupProject: { id: string };
 
 describe('policy library import with requirements', () => {
@@ -362,6 +367,7 @@ describe('new SME task authoring', () => {
     const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: exported.json().export_sha256 } });
     const body = row.body as Record<string, any>;
     if (EXPORT_OUT) writeFileSync(EXPORT_OUT, JSON.stringify(body, null, 1));
+    lastExport = { sha256: row.sha256, taskId: task.id, cookie, steps };
     expect(body.setup_brief.content.library.projectId).toBe(libraryProject.id);
     expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
     expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3, note: 'From the description.' }]);
@@ -370,5 +376,65 @@ describe('new SME task authoring', () => {
     expect(body.tasks[0].steps.map((x: { key: string; name: string }) => [x.key, x.name])).toEqual(steps.map((n, i) => [String(i + 1), n]));
     expect(body.tasks[0].steps[0].rules[0]).toMatchObject({ rule_id: stepsAuth[steps[0]!]!.rules[0]!.ruleKey, version: stepsAuth[steps[0]!]!.rules[0]!.version, rationale: 'Governs this step.' });
     evidence.sme = { steps: steps.length, rules_associated: Object.values(stepsAuth).reduce((n, s) => n + s.rules.length, 0), scenario: scenario.json(), tool_request_sent: studioSent[0]!.body, export_sha256: row.sha256, data_requests: body.data_requests.length };
+  }, 120_000);
+});
+
+describe('Send back to Setup, re-open, correct, re-confirm (owner, 20 Dec)', () => {
+  it('the RL Gym sends Setup back; the PM re-opens it with a reason, corrects a step, confirms; the task is flagged; the re-export carries the new revision', async () => {
+    expect(lastExport).not.toBeNull();
+    const { sha256: exportSha, taskId, cookie, steps } = lastExport!;
+    const url = '/api/v1/integrations/rl-gym/setup-send-backs';
+    const gym = (payload: object) => app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${gymCredential}`, 'idempotency-key': randomUUID() }, payload });
+    const body = {
+      schema_version: 'adi.rlgym.setup-send-back.v1', send_back_id: `sb-${randomUUID()}`, export_sha256: exportSha, workspace: gymWorkspace,
+      requested_by: { name: 'Fixture RL Admin', role: 'rl_admin' }, reason: 'Step 2 needs the bank\'s finding values for insufficient evidence.',
+      items: [{ step_key: '2', part: 'finding_values', note: 'Add "Insufficient (items needed)".' }],
+    };
+    // Only the RL Gym's key, only an export Authoring sent, only a real step.
+    expect((await app.inject({ method: 'POST', url, headers: { ...pm.headers, ...key() }, payload: body })).statusCode).toBe(403);
+    expect((await gym({ ...body, send_back_id: 'x', export_sha256: 'f'.repeat(64) })).statusCode).toBe(404);
+    expect((await gym({ ...body, send_back_id: 'y', items: [{ step_key: '99', part: 'meaning' }] })).statusCode).toBe(422);
+    const sent = await gym(body);
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json().setup_url).toBe(`/projects/${setupProject.id}?tab=setup&send_back=${sent.json().id}`);
+    const repeat = await gym(body);
+    expect(repeat.json(), repeat.body).toEqual(sent.json());
+    // The PM sees it in the inbox and on Setup.
+    const inbox = (await call(pm, 'GET', '/me/inbox')).json();
+    expect(inbox.items.some((i: { kind: string; href: string }) => i.kind === 'setup_sent_back' && i.href === `/projects/${setupProject.id}?tab=setup`)).toBe(true);
+    let view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.sendBacks[0]).toMatchObject({ status: 'OPEN', requestedBy: 'Fixture RL Admin', items: [{ stepKey: '2', stepName: steps[1], part: 'finding_values' }] });
+    // A confirmed Setup is not edited silently: re-open first, with a reason.
+    expect((await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: view.revision, content: view.content })).statusCode).toBe(409);
+    const reopened = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/reopen`, { expectedRevision: view.revision, reason: 'The RL Gym asked for step 2\'s values.', sendBacks: [view.sendBacks[0].id] });
+    expect(reopened.statusCode, reopened.body).toBe(200);
+    view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.confirmed).toBeNull();
+    expect(view.reopened).toMatchObject({ reason: 'The RL Gym asked for step 2\'s values.', fromRevision: view.revision - 1 });
+    // While re-opened: tasks keep the last confirmed Setup, and the project can't be exported.
+    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toContain('Setup is re-opened for correction. Confirm it again before exporting.');
+    const content = structuredClone(view.content);
+    content.steps[steps[1]!].findingValues = [...content.steps[steps[1]!].findingValues, 'Insufficient (items needed)'];
+    const saved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: view.revision, content });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const confirmed = await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: saved.json().revision });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    view = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect(view.sendBacks[0]).toMatchObject({ status: 'ADDRESSED', addressedRevision: confirmed.json().revision });
+    // The SME sees the new values, and the step they had rules on is flagged, not changed.
+    const ctx = (await app.inject({ method: 'GET', url: `/api/v1/me/tasks/${taskId}/v4/authoring`, headers: { cookie } })).json();
+    expect(ctx.setup.steps[1].findingValues).toContain('Insufficient (items needed)');
+    expect(ctx.setupFlags).toEqual([{ step: steps[1], parts: ['finding_values'] }]);
+    const review = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${taskId}`)).json();
+    expect((review.v4 ?? review).setupFlags).toEqual([{ step: steps[1], parts: ['finding_values'] }]);
+    // Re-export through the normal path: the new Setup revision and the send-back it answers travel with it.
+    const again = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
+    expect(again.statusCode, again.body).toBe(201);
+    const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: again.json().export_sha256 } });
+    const b = row.body as Record<string, any>;
+    expect(b.setup_brief.revision).toBe(confirmed.json().revision);
+    expect(b.setup_brief.addresses_send_backs).toEqual([body.send_back_id]);
+    expect(b.setup_brief.content.correction).toMatchObject({ reason: 'The RL Gym asked for step 2\'s values.', sendBacks: [body.send_back_id] });
+    evidence.sendBack = { sendBackId: body.send_back_id, reopenedFrom: view.reopened, addressedRevision: confirmed.json().revision, flags: ctx.setupFlags, reExportSha256: row.sha256 };
   }, 120_000);
 });

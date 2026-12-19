@@ -49,7 +49,12 @@ export type SetupBriefView = {
   libraries: Library[];
   documentKinds: { value: string; label: string }[];
   proposal: { id: string; model: string; items: Item[]; notes: string | null; at: string } | null;
+  reopened?: { reason: string; by: string; at: string; sendBacks: string[]; fromRevision: number; lastConfirmedRevision: number } | null;
+  sendBacks?: SendBack[];
 };
+export type SendBack = { id: string; sendBackId: string; requestedBy: string; role: string; reason: string; items: { stepKey: string; stepName: string | null; part: string; note: string | null }[]; status: string; addressedRevision: number | null; at: string };
+const ROLE_WORDS: Record<string, string> = { rl_admin: 'RL Admin', rl_engineer: 'RL Engineer' };
+const PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citation' };
 
 const TABS = [
   ['documents', 'Bank documents', 'Upload the bank’s own documents and say what kind each is. Each step cites the SOP.'],
@@ -123,6 +128,10 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
   const [proposal, setProposal] = useState(view.proposal);
   const [judgements, setJudgements] = useState<Record<string, Judgement & { words?: string }>>({});
   const [note, setNote] = useState<string | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
+  const openBacks = (view.sendBacks ?? []).filter((b) => b.status === 'OPEN');
+  const [answering, setAnswering] = useState<string[]>(openBacks.map((b) => b.id));
 
   const change = (f: (c: BriefContent) => BriefContent) => { setContent((c) => f(structuredClone(c))); setDirty(true); };
   const stepOf = (name: string) => content.steps[name] ?? emptyStep();
@@ -170,6 +179,14 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
     const doc = r.data.document;
     change((c) => { c.documents.push({ id: newId(), kind: 'other', note: '', ...doc }); return c; });
     setUploadOpen(false);
+  }
+  async function reopen() {
+    if (pending || !reopenReason.trim()) return;
+    setPending(true); setError(null); setProblems([]);
+    const r = await mutate<{ revision: number }>('POST', `/projects/${id}/setup/brief/reopen`, { expectedRevision: revision, reason: reopenReason, sendBacks: answering });
+    setPending(false);
+    if (!r.ok || !r.data) { setError(r.error); return; }
+    setReopening(false); router.refresh();
   }
   async function propose() {
     if (dirty) { setError('Save first: the assistant reads the saved documents.'); return; }
@@ -342,7 +359,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
     body = <section className="grid gap-3">
       {dirty && <Message kind="warning" title="Save your changes: the checks are for the saved Setup." />}
       <ReadinessCard title="Checks" lines={view.checks.map((c, i) => ({ id: `check-${i}`, label: c.text, done: c.ok, onOpen: () => setTab(c.tab as Tab) }))} />
-      <div><Button look="main" onClick={confirm} disabled={pending || dirty || failing.length > 0 || Boolean(view.confirmed)}>{view.confirmed ? 'Setup confirmed' : 'Confirm setup'}</Button></div>
+      <div><Button look="main" onClick={confirm} disabled={pending || dirty || failing.length > 0 || Boolean(view.confirmed)}>{view.confirmed ? 'Setup confirmed' : view.reopened ? 'Confirm the corrected Setup' : 'Confirm setup'}</Button></div>
     </section>;
   }
 
@@ -354,7 +371,23 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
         <Button look="main" onClick={save} disabled={pending || !dirty}>Save</Button>
       </div>
     </div>
-    {view.confirmed && !dirty && <Message kind="information" title={`Setup confirmed for template version ${view.shape.template.version}.`}>{view.confirmed.by} · {new Date(view.confirmed.at).toLocaleString()}</Message>}
+    {openBacks.map((b) => <Message key={b.id} kind="warning" title={`Sent back by the RL Gym: ${b.requestedBy} (${ROLE_WORDS[b.role] ?? b.role.replace(/_/g, ' ')}), ${new Date(b.at).toLocaleString()}`}>
+      <p>{b.reason}</p>
+      <ul>{b.items.map((i, n) => <li key={n}>Step {i.stepKey}{i.stepName ? ` · ${i.stepName}` : ''}: {PART_WORDS[i.part] ?? i.part}{i.note ? ` · ${i.note}` : ''}</li>)}</ul>
+    </Message>)}
+    {view.reopened && <Message kind="information" title={`Setup is re-opened for correction (from revision ${view.reopened.fromRevision}).`}>
+      <p>{view.reopened.reason}</p><p>{view.reopened.by} · {new Date(view.reopened.at).toLocaleString()}. Tasks keep revision {view.reopened.lastConfirmedRevision} until you confirm again.</p>
+    </Message>}
+    {view.confirmed && !dirty && <Message kind="information" title={`Setup confirmed for template version ${view.shape.template.version} (revision ${view.confirmed.revision}).`}>{view.confirmed.by} · {new Date(view.confirmed.at).toLocaleString()}
+      <div className="mt-2"><Button onClick={() => setReopening(true)}>Re-open Setup to correct it</Button></div>
+    </Message>}
+    {reopening && <SidePanel title="Re-open Setup to correct it" onClose={() => setReopening(false)}>
+      <LongTextBox id="reopen-reason" label="Why it is re-opened" required value={reopenReason} onChange={setReopenReason} limit={4000}
+        help="Tasks keep the confirmed Setup until you confirm the corrected one. Tasks with rules on a changed step are flagged for their SME." />
+      {openBacks.length > 0 && <MultiChoice id="reopen-send-backs" label="It answers these send-backs from the RL Gym"
+        choices={openBacks.map((b) => ({ value: b.id, label: `${b.requestedBy}: ${b.reason.slice(0, 120)}` }))} value={answering} onChange={setAnswering} />}
+      <Button look="main" disabled={pending || !reopenReason.trim()} onClick={reopen}>Re-open Setup</Button>
+    </SidePanel>}
     {error && <Message kind="error" title={plain(error)}>{problems.length > 0 && <ul>{problems.slice(0, 8).map((p) => <li key={p}>{p}</li>)}</ul>}</Message>}
     {note && <Message kind="information" title={note} />}
     {proposal && <Message kind="information" title={`${proposal.items.length} proposals from the documents (${proposal.model}). Nothing is kept unless you accept it.`}>

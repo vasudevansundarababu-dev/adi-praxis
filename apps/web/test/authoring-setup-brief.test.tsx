@@ -54,6 +54,24 @@ describe('new Project Setup', () => {
   });
 });
 
+describe('send back from the RL Gym and re-open (owner, 20 Dec)', () => {
+  const sendBack = { id: '00000000-0000-4000-8000-0000000000aa', sendBackId: 'sb-1', requestedBy: 'Rina Admin', role: 'rl_admin', reason: 'Step 2 needs a third finding value.', items: [{ stepKey: '2', stepName: 'Decide', part: 'finding_values', note: 'Add insufficient' }], status: 'OPEN', addressedRevision: null, at: '2026-12-20T10:00:00Z' };
+  const confirmed = { ...view, confirmed: { revision: 1, by: 'Pat Admin', at: '2026-12-20T09:00:00Z' }, sendBacks: [sendBack] } as unknown as SetupBriefView;
+  it('shows the open send-back with its items in words, and the re-open button on a confirmed Setup', () => {
+    const html = renderToStaticMarkup(<V4SetupBrief id="p" view={confirmed} isAdmin />);
+    expect(html).toContain('Sent back by the RL Gym: Rina Admin (RL Admin)');
+    expect(html).toContain('Step 2 · Decide: finding values · Add insufficient');
+    expect(html).toContain('Re-open Setup to correct it');
+    expect(html).not.toContain('finding_values');
+  });
+  it('shows the re-opened reason and the confirm-again button', () => {
+    const reopened = { ...view, revision: 2, confirmed: null, reopened: { reason: 'Answering the RL Gym', by: 'Pat Admin', at: '2026-12-20T11:00:00Z', sendBacks: [sendBack.id], fromRevision: 1, lastConfirmedRevision: 1 }, sendBacks: [sendBack] } as unknown as SetupBriefView;
+    const html = renderToStaticMarkup(<V4SetupBrief id="p" view={reopened} isAdmin />);
+    expect(html).toContain('Setup is re-opened for correction (from revision 1).');
+    expect(html).toContain('Answering the RL Gym');
+  });
+});
+
 describe('library screen and tool requests', () => {
   const lib: LibraryView = {
     rules: [{ id: 'r1', versionId: 'v1', ruleKey: 'R-ONE', title: 'One', text: 'Must do one.', version: 2, versions: 2, state: 'DRAFT', drafts: 2, contentHash: 'h', kind: 'policy', process: 'account_opening', condition: null,

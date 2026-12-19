@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { PolicyRuleBody, type ClauseCondition, type FactCatalog } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { projectFactCatalog } from '../policy/fact-catalog';
-import { confirmedBrief, latestBrief, parseBrief, sectionLabel, type BriefShape, type SetupBriefContent } from './v4-setup-brief';
+import { briefAt, confirmedBrief, latestBrief, parseBrief, sectionLabel, stepChanges, type BriefShape, type SetupBriefContent, type StepPart } from './v4-setup-brief';
 
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -72,6 +72,8 @@ export const SmeAuthoring = z.object({
   }).strict()).max(50).default([]),
   output: z.object(Object.fromEntries(OPTIONAL_PARTS.map((id) => [id, z.boolean().default(false)])) as Record<(typeof OPTIONAL_PARTS)[number], z.ZodDefault<z.ZodBoolean>>).strict().default({}),
   provenance: z.object({ sources: s(4000), reviewerNotes: s(4000), privateNotes: s(4000) }).strict().default({}),
+  /** 20 Dec 2026: the confirmed Setup revision this authoring was last saved against (set by the server on save). */
+  setupRevision: z.number().int().positive().optional(),
 }).strict();
 export type SmeAuthoring = z.infer<typeof SmeAuthoring>;
 
@@ -93,10 +95,22 @@ function factsOf(p: unknown, into: string[] = []): string[] {
 
 /** The project's Setup as the SME sees it: the confirmed brief, or the latest saved one while it is not confirmed. */
 export async function projectBrief(db: Db | Tx, project: { id: string; templateId: string }) {
+  // The last confirmed Setup counts, also while a correction is open; before any confirmation, the latest saved one.
   const confirmed = await confirmedBrief(db, project);
-  if (confirmed) return { content: confirmed.content, confirmed: true };
+  if (confirmed) return { content: confirmed.content, confirmed: true, revision: confirmed.revision };
   const row = await latestBrief(db, project.id);
-  return row && row.templateId === project.templateId ? { content: parseBrief(row.content), confirmed: false } : null;
+  return row && row.templateId === project.templateId ? { content: parseBrief(row.content), confirmed: false, revision: null as number | null } : null;
+}
+
+/**
+ * 20 Dec 2026: the steps whose Setup changed since the task was last saved, and that the task has library rules on.
+ * The task is not changed: the SME looks again, and saving clears the flag.
+ */
+export async function setupFlags(db: Db | Tx, project: { id: string; templateId: string }, authoring: SmeAuthoring | null) {
+  const brief = await projectBrief(db, project);
+  if (!authoring?.setupRevision || !brief?.revision || authoring.setupRevision === brief.revision) return [] as { step: string; parts: StepPart[] }[];
+  const changes = stepChanges(await briefAt(db, project.id, authoring.setupRevision), brief.content);
+  return Object.entries(changes).filter(([step]) => (authoring.steps[step]?.rules.length ?? 0) > 0).map(([step, parts]) => ({ step, parts }));
 }
 
 /** The approved rules of the library the project's Setup names: the latest approved version of each. */

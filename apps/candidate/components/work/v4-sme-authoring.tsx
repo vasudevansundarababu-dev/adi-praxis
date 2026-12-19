@@ -47,7 +47,11 @@ export interface AuthoringContext {
   whoChoices: readonly { value: string; label: string }[];
   toolRequests: ToolRequestView[];
   authoring: Authoring | null;
+  /** 20 Dec 2026: steps whose Setup changed since this task was last saved; flagged for the SME, never changed for them. */
+  setupFlags?: { step: string; parts: string[] }[];
 }
+const SETUP_PART_WORDS: Record<string, string> = { meaning: 'meaning', finding_values: 'finding values', values: 'named values', sop: 'SOP citations' };
+const setupPartWords = (parts: string[]) => parts.map((p) => SETUP_PART_WORDS[p] ?? p).join(', ');
 
 export interface RuleLink { ruleKey: string; version: number; appliesTo: string; rationale: string; exception: string }
 export interface Authoring {
@@ -265,6 +269,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
 
   // ── 3 Steps and rules
   const setupStep = ctx.setup.steps.find((s) => s.name === step);
+  const flagOf = (name: string) => (ctx.setupFlags ?? []).find((f) => f.step === name);
   const own = stepOf(a, step);
   const suggested = (ctx.suggestions[step] ?? []).filter((k) => rulesByKey.has(k) && !own.rules.some((r) => r.ruleKey === k));
   const setRule = (key: string, part: 'appliesTo' | 'rationale' | 'exception', v: string) => change((p) => {
@@ -282,7 +287,8 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const steps = (
     <div data-sme-tab="steps" className="flex min-w-0 flex-col gap-4">
       <PickList id="steps.current" label="Step" value={step} onChange={setStep}
-        choices={ctx.setup.steps.map((s, i) => ({ value: s.name, label: `${i + 1}. ${s.name} · ${stepOf(a, s.name).rules.length} rules` }))} />
+        choices={ctx.setup.steps.map((s, i) => ({ value: s.name, label: `${i + 1}. ${s.name} · ${stepOf(a, s.name).rules.length} rules${flagOf(s.name) ? ' · Setup changed' : ''}` }))} />
+      {flagOf(step) && <div data-setup-flag={step}><Message kind="warning" title={`Setup changed for this step: ${setupPartWords(flagOf(step)!.parts)}.`}>Check the rules associated with this step still fit. Saving the task marks it as looked at.</Message></div>}
       {setupStep && (
         <FormGroup heading="From Setup (locked)" help="The PM or Admin set these for the project. They can't be changed here.">
           <dl data-setup-locked className="grid grid-cols-1 gap-2 font-sans text-base sm:grid-cols-[12rem_1fr] sm:text-sm">
@@ -528,6 +534,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       <h1 className="text-2xl font-semibold">{task.projectName}</h1>
       {task.offline && <p data-offline-mode className="font-sans text-base text-muted sm:text-sm">Offline mode: entered on {smeName}&apos;s behalf{task.sme?.email ? ` (${task.sme.email})` : ''}.</p>}
       {!ctx.setup.confirmed && <Message kind="warning" title="Project Setup is not confirmed yet. What it shows may still change." />}
+      {(ctx.setupFlags ?? []).length > 0 && <div data-setup-flags><Message kind="warning" title="The PM or Admin corrected Project Setup since this task was saved.">
+        <ul className="list-disc pl-5">{ctx.setupFlags!.map((f) => <li key={f.step}>{f.step}: {setupPartWords(f.parts)}</li>)}</ul>
+        <p>Look at these steps on Steps and rules. Nothing in the task was changed for you.</p></Message></div>}
       {submitted && <Message kind="information" title={`Submitted${submitted.version ? ` (version ${submitted.version})` : ''}. It now waits for approval.`} />}
       {error && <Message kind="error" title={refuseMessageText(error) ? `The server could not finish this (${error.trim() || 'no detail'}). Your work is still on this screen; try again.` : error} />}
       {bar('top')}

@@ -72,6 +72,11 @@ export const SetupBriefContent = z.object({
   steps: z.record(z.string().max(300), StepBrief).default({}),
   routing: z.object({ queues: z.array(Queue).max(50).default([]), roles: z.array(Role).max(50).default([]), timeZone: zone.default('') }).strict().default({}),
   accepted: z.array(Accepted).max(200).default([]),
+  /** 20 Dec 2026: set when a confirmed Setup is re-opened for correction: why, by whom, and the send-backs it answers. */
+  correction: z.object({
+    reason: z.string().trim().min(1).max(4000), by: short, at: z.string().max(40),
+    sendBacks: z.array(z.string().max(200)).max(50).default([]), fromRevision: z.number().int().positive(),
+  }).strict().optional(),
 }).strict();
 export type SetupBriefContent = z.infer<typeof SetupBriefContent>;
 
@@ -195,9 +200,46 @@ export async function latestBrief(db: Db | Tx, projectId: string) {
   return db.v4ProjectSetupBrief.findFirst({ where: { projectId }, orderBy: { revision: 'desc' } });
 }
 
-/** The confirmed brief for the project's current template, or null. */
+/**
+ * The confirmed brief for the project's current template, or null: the latest confirmed revision. While a confirmed
+ * Setup is re-opened for correction, the last confirmed one still counts (tasks keep working); the corrected one counts
+ * once it is confirmed again.
+ */
 export async function confirmedBrief(db: Db | Tx, project: { id: string; templateId: string }) {
-  const row = await latestBrief(db, project.id);
-  if (!row?.confirmed || row.templateId !== project.templateId) return null;
+  const row = await db.v4ProjectSetupBrief.findFirst({ where: { projectId: project.id, templateId: project.templateId, confirmed: true }, orderBy: { revision: 'desc' } });
+  if (!row) return null;
   return { revision: row.revision, by: row.actorName, at: row.createdAt.toISOString(), content: SetupBriefContent.parse(row.content) };
+}
+
+/** Whether the project's Setup is re-opened for correction: confirmed before, and the latest revision is not. */
+export async function reopenedBrief(db: Db | Tx, project: { id: string; templateId: string }) {
+  const latest = await latestBrief(db, project.id);
+  if (!latest || latest.confirmed || latest.templateId !== project.templateId) return null;
+  const content = SetupBriefContent.parse(latest.content);
+  return content.correction ? { revision: latest.revision, correction: content.correction } : null;
+}
+
+export async function briefAt(db: Db | Tx, projectId: string, revision: number) {
+  const row = await db.v4ProjectSetupBrief.findUnique({ where: { projectId_revision: { projectId, revision } } });
+  return row ? SetupBriefContent.parse(row.content) : null;
+}
+
+export type StepPart = 'meaning' | 'finding_values' | 'values' | 'sop';
+/** Which parts of each step changed between two Setup revisions (the SME sees these flagged on their task). */
+export function stepChanges(before: SetupBriefContent | null, after: SetupBriefContent | null): Record<string, StepPart[]> {
+  const out: Record<string, StepPart[]> = {};
+  if (!before || !after) return out;
+  const names = new Set([...Object.keys(before.steps), ...Object.keys(after.steps)]);
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const name of names) {
+    const a = before.steps[name];
+    const b = after.steps[name];
+    const parts: StepPart[] = [];
+    if (!same(a?.meaning?.trim(), b?.meaning?.trim())) parts.push('meaning');
+    if (!same(a?.findingValues, b?.findingValues)) parts.push('finding_values');
+    if (!same(a?.values, b?.values)) parts.push('values');
+    if (!same(a?.sop, b?.sop) || !same(a?.notInSop, b?.notInSop)) parts.push('sop');
+    if (parts.length) out[name] = parts;
+  }
+  return out;
 }

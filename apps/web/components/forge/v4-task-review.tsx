@@ -8,6 +8,7 @@ import { plainWords } from '@praxis/shared';
 
 /** I8: a submitted Studio V4 task as the Admin or PM reads it, and their decision: Approve, or Return with a reason. */
 export type V4ReviewView = {
+  setupFlags?: { step: string; parts: string[] }[];
   template: { key: string; version: number };
   version: number | null;
   submittedAt: string | null;
@@ -89,6 +90,9 @@ export function V4TaskReview({ projectId, taskId, view }: { projectId: string; t
         Template version {view.template.version} · submitted {when(view.submittedAt)}
       </Message>
       {groups.length > 0 && <RecordView title="What the SME entered" sections={groups} />}
+      {(view.setupFlags ?? []).length > 0 && <Message kind="warning" title="Project Setup was corrected after this task was saved. These steps have associated rules and changed:">
+        <ul className="list-disc pl-5">{view.setupFlags!.map((f) => <li key={f.step}>{f.step}: {f.parts.map((p) => p.replace(/_/g, ' ')).join(', ')}</li>)}</ul>
+        <p>Return the task if the SME should look at them.</p></Message>}
       {view.authoring && <RecordView title="The task as the SME authored it" sections={authoringSections(view.authoring, view.authoringLabels ?? null)} />}
       {view.procedure.length > 0 && <RecordView title="The procedure the SME confirms" sections={[{
         heading: 'Rule, recognition and review at the bank',

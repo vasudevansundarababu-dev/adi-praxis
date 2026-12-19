@@ -11,8 +11,8 @@ import { setupView } from './v4-project-setup';
 import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
-import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, WHO_CHOICES } from './v4-sme-authoring';
-import { confirmedBrief } from './v4-setup-brief';
+import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
+import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
 export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
@@ -102,6 +102,8 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
     // 20 Dec 2026: the new authoring tabs as submitted (rules per step, tools, rights, coverage, output, provenance).
     authoring: record(out.authoring) ? out.authoring : null,
     authoringLabels: record(out.authoring) ? await authoringLabels(db, pin, t) : null,
+    // 20 Dec 2026: steps whose Setup changed after this version was written (the PM may return it to the SME).
+    setupFlags: record(out.authoring) ? await setupFlags(db, { id: t.projectId, templateId: pin.templateId }, SmeAuthoring.parse(out.authoring)) : [],
     check: checks ? { problems: checks } : null,
     signOff: record(out.signOff) ? out.signOff : null,
     signedSheet: record(out.signedSheet) ? out.signedSheet : null,
@@ -191,6 +193,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   // 20 Dec 2026: the new Setup names one library; its latest published revision travels with the export.
   const brief = await confirmedBrief(db, project);
   if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  if (brief && await reopenedBrief(db, project)) reasons.push('Setup is re-opened for correction. Confirm it again before exporting.');
   const library = brief?.content.library
     ? await db.policyLibraryExport.findFirst({ where: { projectId: brief.content.library.projectId, clientId: project.clientId }, orderBy: { revision: 'desc' } })
     : null;
@@ -220,9 +223,16 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
     // 20 Dec 2026: the new Setup as confirmed, the named library as published (v1.4 carries each graded rule's
     // requirement check), and the SME's coverage situations as data requests for the RL Gym's Data Studio, where the
     // RL Admin or RL Engineer makes the cases (principle 11). Present only when the project uses the new Setup.
-    ...(brief ? {
-      setup_brief: { revision: brief.revision, confirmed: { by: brief.by, at: brief.at }, content_sha256: jcsSha256(brief.content), content: brief.content },
-    } : {}),
+    ...(brief ? await (async () => {
+      // 20 Dec 2026: the RL Gym's send-backs this Setup answers, and the correction's own list, both by the RL Gym's ids.
+      const answered = await db.setupSendBack.findMany({ where: { projectId: project.id, status: 'ADDRESSED', addressedRevision: { lte: brief.revision } }, orderBy: { createdAt: 'asc' }, select: { id: true, sendBackId: true } });
+      const gymId = new Map(answered.map((r) => [r.id, r.sendBackId]));
+      const content = brief.content.correction
+        ? { ...brief.content, correction: { ...brief.content.correction, sendBacks: brief.content.correction.sendBacks.map((id) => gymId.get(id) ?? id) } }
+        : brief.content;
+      return { setup_brief: { revision: brief.revision, confirmed: { by: brief.by, at: brief.at }, content_sha256: jcsSha256(content), content,
+        addresses_send_backs: answered.map((r) => r.sendBackId) } };
+    })() : {}),
     ...(library ? {
       rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
     } : {}),

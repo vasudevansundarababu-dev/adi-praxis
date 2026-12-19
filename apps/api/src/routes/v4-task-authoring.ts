@@ -200,8 +200,8 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
         const parsed = SmeAuthoring.safeParse(req.body.authoring);
         if (!parsed.success) problems.push(...parsed.error.issues.slice(0, 5).map((i) => `authoring.${i.path.join('.')}: ${i.message}`));
         else {
-          authoring = parsed.data;
           const brief = await projectBrief(tx, t.project);
+          authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
           const lib = await libraryContext(tx, t.clientId, brief?.content ?? null);
           const shape = briefShape(pin);
           problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts }));

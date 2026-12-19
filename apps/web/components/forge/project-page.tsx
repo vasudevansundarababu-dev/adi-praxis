@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { V4ProjectSetup, type V4SetupView } from '@/components/projects/setup/v4-project-setup';
 import { V4SetupBrief, type SetupBriefView } from '@/components/projects/setup/v4-setup-brief';
 import { ToolRequestsPanel, type ToolRequestsState } from '@/components/projects/tool-requests';
+import type { SendBack } from '@/components/projects/setup/v4-setup-brief';
 import { V4ScreenWording, type WordingView } from '@/components/projects/setup/v4-screen-wording';
 import { Message } from '@praxis/screen-parts';
 import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectDemographicsView, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
@@ -50,6 +51,11 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
   const counts = { people: `${smesOf(people).length} / ${requiredWorkers ?? '—'}`, tasks: String(tasks.length), policies: ruleSet ? `${ruleSet.ruleCount} rules` : undefined, benchmark: benchmarkTabCount(waitingRes.data?.items ?? [], id), ...(project.studioV4 ? { setup: '' } : project.template ? { setup: project.values?.state ?? 'missing' } : setup ? { setup: `${setup.sections.filter((s) => s.done).length}/${setup.sections.length}` } : {}) };
   const failed = !peopleRes.data || !tasksRes.data;
 
+  // 20 Dec 2026: the RL Gym sent Setup back; shown on every tab of the project until a confirmed Setup answers it.
+  const openBacks = project.studioV4 ? ((await apiGet<{ sendBacks: SendBack[] }>(`/projects/${id}/setup/send-backs`)).data?.sendBacks ?? []).filter((b) => b.status === 'OPEN') : [];
+  const sendBackBanner = openBacks.length > 0 && tab !== 'setup'
+    ? <div className="mb-4"><Message kind="warning" title={`The RL Gym sent Setup back (${openBacks.length}).`}>{openBacks[0]!.requestedBy}: {openBacks[0]!.reason} <Link className="underline" href={`/projects/${id}?tab=setup`}>Open Setup</Link></Message></div>
+    : null;
   let body: React.ReactNode;
   if (project.studioV4 && tab === 'policies') redirect(`/projects/${id}?tab=setup`);
   if (tab === 'wording' && project.studioV4) {
@@ -195,7 +201,7 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
           Some of this project could not be loaded. Reload the page to try again.
         </p>
       )}
-      {body}
+      {sendBackBanner}{body}
     </ForgeProjectShell>
   );
 }

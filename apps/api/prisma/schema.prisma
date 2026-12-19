@@ -4930,3 +4930,28 @@ model ToolRequest {
   @@index([taskInstanceId])
   @@map("tool_requests")
 }
+
+/// 20 Dec 2026 (owner: "yes, build both"): the RL Gym's "Send back to Setup", pushed by the RL Admin over the trusted
+/// link, tied to an export Authoring sent. Shown to the project's PM/Admin; addressed when Setup is re-confirmed.
+model SetupSendBack {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId          String    @map("client_id") @db.Uuid
+  projectId         String    @map("project_id") @db.Uuid
+  /// The RL Gym's own id; the same id sent again is the same send-back.
+  sendBackId        String    @map("send_back_id")
+  exportSha256      String    @map("export_sha256")
+  requestedByName   String    @map("requested_by_name")
+  requestedByRole   String    @map("requested_by_role")
+  reason            String
+  /// [{ stepKey, stepName, part, note }]
+  items             Json
+  /// OPEN until a re-confirmed Setup addresses it.
+  status            String    @default("OPEN")
+  addressedRevision Int?      @map("addressed_revision")
+  addressedAt       DateTime? @map("addressed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@unique([clientId, sendBackId])
+  @@index([projectId, status])
+  @@map("setup_send_backs")
+}

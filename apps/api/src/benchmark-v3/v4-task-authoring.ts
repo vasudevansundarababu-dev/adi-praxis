@@ -93,9 +93,11 @@ export function procedureItems(template: Row, opts: { rulesFromLibrary?: boolean
   const asked = capturedKinds(template.capture);
   // 20 Dec 2026: when the project names a rule library, the SME associates library rules with each step instead of
   // naming the rule in words, so the per-step rule item is not asked.
+  // The new authoring also replaces the other two: the case's own records say its kind, and the Decision rights and
+  // reviews tab says where a person reviews. So none of the three is asked there.
   const steps = asked.has('step') || opts.rulesFromLibrary ? [] : rows(template.steps).map((s) => text(s.name)).filter(Boolean);
-  const kinds = asked.has('case_kind') ? [] : rows(template.case_kinds).map((k) => text(k.name)).filter(Boolean);
-  const reviews = asked.has('review') ? [] : rows(template.reviews).map((r) => ({ name: text(r.name), before: target(r.before) })).filter((r) => r.name);
+  const kinds = asked.has('case_kind') || opts.rulesFromLibrary ? [] : rows(template.case_kinds).map((k) => text(k.name)).filter(Boolean);
+  const reviews = asked.has('review') || opts.rulesFromLibrary ? [] : rows(template.reviews).map((r) => ({ name: text(r.name), before: target(r.before) })).filter((r) => r.name);
   return [
     ...steps.map((name) => ({
       id: `step:${name}`, kind: 'step_rule' as const, subject: name, label: `The rule "${name}" relies on at your bank`,

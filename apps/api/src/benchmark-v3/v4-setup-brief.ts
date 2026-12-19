@@ -1,6 +1,6 @@
 /**
- * 20 Dec 2026: the new Project Setup, done by the PM or Admin as the senior SME (owner, 17 and 19 Dec; mockup
- * project-setup-k1, agreed). Six tabs: bank documents with their kind; the one rule library the project names; each
+ * 20 Dec 2026: the new Project Setup, done by the PM or Admin as the senior SME (owner, 17 and 19 Dec; the agreed
+ * Setup mockup). Six tabs: bank documents with their kind; the one rule library the project names; each
  * step's SOP citations, finding values and named bank values; routing and people; accepted documents per case kind;
  * review and confirm.
  *

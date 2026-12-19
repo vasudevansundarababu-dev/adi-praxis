@@ -1,0 +1,77 @@
+import { readFileSync } from 'node:fs';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { applyKept, V4SetupBrief, type SetupBriefView } from '@/components/projects/setup/v4-setup-brief';
+import { LibraryScreen, said, type LibraryView } from '@/components/policy/library-screen';
+import { ToolRequestsPanel } from '@/components/projects/tool-requests';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
+/** 20 Dec 2026: the new Project Setup, the library screen and the tool requests panel (neutral fixture, no use case). */
+const view: SetupBriefView = {
+  model: 'setup-brief',
+  shape: {
+    template: { key: 'neutral-procedure', version: 2 },
+    steps: [{ name: 'Confirm the requester', goal: 'Whether the requester is the party the record names', labels: ['Value: limit amount (number)'] }, { name: 'Decide', goal: 'The decision on the request', labels: [] }],
+    caseKinds: [{ name: 'standard request', documents: ['request form'], labels: [] }],
+    documentLabels: ['Document: standard operating procedure'], routingLabels: ['Queue: handoff queue'], needsQueues: true, needsRoles: false, decisions: ['approve'], reviews: [],
+  },
+  revision: 1,
+  content: { documents: [{ id: 'doc-00000001', name: 'procedure.txt', kind: 'sop', note: '', sections: [{ number: '1', text: 'Confirm the requester first.' }] }], library: null, steps: {}, routing: { queues: [], roles: [], timeZone: '' }, accepted: [] },
+  confirmed: null,
+  checks: [{ ok: true, text: 'A procedure (SOP) is uploaded', tab: 'documents' }, { ok: false, text: 'A rule library is named', tab: 'library' }],
+  libraries: [{ projectId: '00000000-0000-4000-8000-000000000001', projectName: 'Library', libraryId: 'bank.library', rules: 3, approved: 2, draft: 1, excluded: 0, revision: null }],
+  documentKinds: [{ value: 'sop', label: 'Procedure (SOP)' }, { value: 'other', label: 'Other' }],
+  proposal: null,
+};
+
+describe('new Project Setup', () => {
+  it('has the six tabs in order, the template goal locked, and no rule association', () => {
+    const html = renderToStaticMarkup(<V4SetupBrief id="p" view={view} isAdmin />);
+    expect([...html.matchAll(/data-tab="([a-z]+)"/g)].map((m) => m[1])).toEqual(['documents', 'library', 'steps', 'routing', 'accepted', 'confirm']);
+    for (const t of ['Bank documents', 'Rule library', 'Steps', 'Routing and people', 'Accepted documents', 'Review and confirm']) expect(html).toContain(t);
+    expect(html).toContain('Propose from the documents');
+    expect(html).toContain('procedure.txt');
+    expect(html).not.toMatch(/Associate/);
+  });
+  it('keeps judged proposals into the Setup: SOP sections, values, queues and time zone', () => {
+    const out = applyKept(view.content, [
+      { id: 'p1', target: 'step.sop', step: 'Decide', label: 'SOP: 1', value: '1', source: { document: 'doc-00000001', section: '1', quote: 'x' } },
+      { id: 'p2', target: 'step.values', step: 'Decide', label: 'v', value: { name: 'Limit', value: '30', unit: 'days', source: 'SOP 1' }, source: { document: 'doc-00000001', section: '1', quote: 'x' } },
+      { id: 'p3', target: 'routing.queues', label: 'q', value: { name: 'Q-1', usedFor: '', acknowledgement: '30 minutes', source: 'SOP 1' }, source: { document: 'doc-00000001', section: '1', quote: 'x' } },
+      { id: 'p4', target: 'routing.timeZone', label: 'tz', value: 'America/New_York', source: { document: 'doc-00000001', section: '1', quote: 'x' } },
+    ]);
+    expect(out.steps.Decide).toMatchObject({ sop: [{ document: 'doc-00000001', section: '1' }], values: [{ name: 'Limit', value: '30' }] });
+    expect(out.routing).toMatchObject({ queues: [{ name: 'Q-1' }], timeZone: 'America/New_York' });
+    expect(view.content.steps).toEqual({});
+  });
+  it('uses only standard screen-parts widgets and names no template, bank or use case', () => {
+    for (const f of ['../components/projects/setup/v4-setup-brief.tsx', '../components/policy/library-screen.tsx', '../components/projects/tool-requests.tsx']) {
+      const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+      expect(src).not.toMatch(/\bK[1-4]\b|\bUC[1-4]\b|kyc-k|aml-uc|nb-us/i);
+      expect(src).not.toMatch(/<select|<input|<textarea/);
+    }
+  });
+});
+
+describe('library screen and tool requests', () => {
+  const lib: LibraryView = {
+    rules: [{ id: 'r1', versionId: 'v1', ruleKey: 'R-ONE', title: 'One', text: 'Must do one.', version: 2, versions: 2, state: 'DRAFT', drafts: 2, contentHash: 'h', kind: 'policy', process: 'account_opening', condition: null,
+      requirementCheck: { kind: 'case', met: { fact: 'age_days', op: 'lte', value: 60 } }, source: { document: 'Doc', quote: 'one', locator: null } }],
+    counts: { rules: 1, approved: 0, draft: 1, excluded: 0, graded: 1 }, imports: [], latestExport: null,
+  };
+  it('shows drafts and lets only the Admin import, approve and publish', () => {
+    const admin = renderToStaticMarkup(<LibraryScreen projectId="p" view={lib} isAdmin />);
+    expect(admin).toContain('Approve all 1 draft rules');
+    expect(admin).toContain('Import a library file');
+    expect(admin).toContain('Not published');
+    const pm = renderToStaticMarkup(<LibraryScreen projectId="p" view={lib} isAdmin={false} />);
+    expect(pm).not.toContain('Approve all');
+    expect(said({ all: [{ fact: 'age_days', op: 'lte', value: 60 }, { any: [{ fact: 'a', op: 'eq', value: true }, { fact: 'b', op: 'in', value: ['x', 'y'] }] }] })).toBe('age days ≤ 60 AND (a = true OR b is one of x, y)');
+  });
+  it('a pending tool request offers Approve and send, or Decline', () => {
+    const html = renderToStaticMarkup(<ToolRequestsPanel projectId="p" state={{ studioConnected: true, requests: [{ id: 't', taskId: 'k', need: 'Read a letter image', environment: null, status: 'PENDING', requestedBy: 'SME', decidedBy: null, decidedAt: null, declineReason: null, push: null, at: new Date(0).toISOString() }] }} />);
+    expect(html).toContain('Approve and send to Studio');
+    expect(html).toContain('Decline');
+  });
+});

@@ -77,7 +77,8 @@ export const FactCatalog = z
     catalog_id: z.string().regex(/^[a-z][a-z0-9_.:-]{1,199}$/),
     version: z.number().int().min(1),
     owner: z.object({ kind: z.enum(['project_scope', 'environment_version']), id: z.string().min(1) }).strict(),
-    facts: z.array(FactDef).max(500),
+    /** 20 Dec 2026: raised from 500 for a bank's common library catalog (558 facts on 20 Dec); a size guard only. */
+    facts: z.array(FactDef).max(2000),
   })
   .strict();
 export type FactCatalog = z.infer<typeof FactCatalog>;

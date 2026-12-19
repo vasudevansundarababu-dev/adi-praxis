@@ -10,7 +10,7 @@ export type V4ExportState = {
   canExport: boolean;
   reasons: string[];
   template: { key: string; version: number };
-  setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null };
+  setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null; library?: { libraryId: string; revision: number } | null };
   workspace: string;
   fitWarning?: string | null;
   gymReadiness?: {
@@ -51,6 +51,7 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
         items: [
           { label: 'Template version', value: String(state.template.version) },
           { label: 'Project Setup', value: state.setup.confirmed ? `Confirmed for version ${state.setup.confirmed.templateVersion} by ${state.setup.confirmed.by}` : 'Not confirmed' },
+          ...(state.setup.library ? [{ label: 'Rule library', value: `${state.setup.library.libraryId} · revision ${state.setup.library.revision}` }] : []),
           { label: 'Approved tasks', value: `${approved} of ${state.tasks.length}` },
           { label: 'RL Gym workspace', value: state.workspace || 'Not set' },
         ],

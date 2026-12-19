@@ -51,7 +51,11 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       canExport: !ready.reasons.length,
       reasons: ready.reasons,
       template: { key: ready.pin.templateKey, version: ready.pin.version },
-      setup: { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
+      // 20 Dec 2026: the new Setup's confirmation counts as well as the old one; the named library is shown with it.
+      setup: ready.brief
+        ? { revision: ready.brief.revision, confirmed: { by: ready.brief.by, at: ready.brief.at, templateVersion: ready.pin.version },
+          library: ready.library ? { libraryId: ready.brief.content.library?.libraryId ?? '', revision: ready.library.revision } : null }
+        : { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
       workspace,
       fitWarning,
       gymReadiness,

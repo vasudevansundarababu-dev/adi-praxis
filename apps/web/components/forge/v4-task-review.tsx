@@ -18,7 +18,47 @@ export type V4ReviewView = {
   signedSheet: { fileName?: string; sizeBytes?: number; sha256?: string; verification?: { by?: string; note?: string; at?: string } } | null;
   submittedOnBehalf: boolean;
   approved: boolean;
+  /** 20 Dec 2026: the new authoring tabs as submitted (present when the project names a rule library). */
+  authoring?: Authoring | null;
 };
+
+type Authoring = {
+  assignment?: { title?: string; trigger?: string; businessContext?: string; deliverable?: string; caseKinds?: string[]; scope?: string; language?: string };
+  inputs?: { inputContract?: string; environment?: string; failure?: string };
+  steps?: Record<string, { rules?: { ruleKey: string; version: number; appliesTo?: string; rationale?: string; exception?: string }[]; duties?: { action?: string; tool?: string; failure?: string }[] }>;
+  rights?: { action?: string; who?: string; approval?: string; irreversible?: boolean; escalateWhen?: string; escalateTo?: string }[];
+  reviews?: { name?: string; who?: string; where?: string }[];
+  situations?: { facts?: { fact: string; value: unknown }[]; cases?: number; note?: string }[];
+  output?: Record<string, boolean>;
+  provenance?: { sources?: string; reviewerNotes?: string };
+};
+
+/** The new authoring as the reviewer reads it: every tab, plain words, nothing editable. */
+export function authoringSections(a: Authoring) {
+  const pre = (t: string) => <span className="whitespace-pre-wrap">{t || 'Not entered'}</span>;
+  return [
+    { heading: 'Assignment', items: [
+      { label: 'Title', value: pre(a.assignment?.title ?? '') }, { label: 'Trigger', value: pre(a.assignment?.trigger ?? '') },
+      { label: 'Case kinds', value: pre((a.assignment?.caseKinds ?? []).join(', ')) }, { label: 'Scope', value: pre(a.assignment?.scope ?? '') },
+    ] },
+    { heading: 'Inputs and tools', items: [
+      { label: 'Input contract', value: pre(a.inputs?.inputContract ?? '') }, { label: 'Environment version', value: pre(a.inputs?.environment ?? '') },
+      { label: 'When a tool fails', value: pre((a.inputs?.failure ?? '').replace(/_/g, ' ')) },
+    ] },
+    { heading: 'Library rules per step', items: Object.entries(a.steps ?? {}).map(([step, s]) => ({
+      label: step, value: pre((s.rules ?? []).map((r) => `${r.ruleKey} v${r.version}${r.rationale ? ` · ${r.rationale}` : ''}`).join('\n')),
+    })) },
+    { heading: 'Decision rights and reviews', items: [
+      ...(a.rights ?? []).map((r, i) => ({ label: `Right ${i + 1}`, value: pre(`${r.action ?? ''} · ${r.who ?? ''}${r.approval ? ` · approval: ${r.approval}` : ''}${r.irreversible ? ' · irreversible' : ''}`) })),
+      ...(a.reviews ?? []).map((r, i) => ({ label: `Review ${i + 1}`, value: pre(`${r.name ?? ''} · ${r.who ?? ''} · ${r.where ?? ''}`) })),
+    ] },
+    { heading: 'Coverage (data requests for the RL Gym)', items: (a.situations ?? []).map((s, i) => ({
+      label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${f.fact.replace(/_/g, ' ')} = ${String(f.value)}`).join('\n')),
+    })) },
+    { heading: 'Output parts', items: [{ label: 'Chosen', value: pre(Object.entries(a.output ?? {}).filter(([, on]) => on).map(([k]) => k.replace(/_/g, ' ')).join(', ')) }] },
+    { heading: 'Provenance', items: [{ label: 'Sources', value: pre(a.provenance?.sources ?? '') }, { label: 'Notes for the reviewer', value: pre(a.provenance?.reviewerNotes ?? '') }] },
+  ].filter((sec) => sec.items.length);
+}
 
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '');
 
@@ -44,10 +84,11 @@ export function V4TaskReview({ projectId, taskId, view }: { projectId: string; t
         Template version {view.template.version} · submitted {when(view.submittedAt)}
       </Message>
       {groups.length > 0 && <RecordView title="What the SME entered" sections={groups} />}
-      <RecordView title="The procedure the SME confirms" sections={[{
+      {view.authoring && <RecordView title="The task as the SME authored it" sections={authoringSections(view.authoring)} />}
+      {view.procedure.length > 0 && <RecordView title="The procedure the SME confirms" sections={[{
         heading: 'Rule, recognition and review at the bank',
         items: view.procedure.map((p) => ({ label: p.label, value: <span className="whitespace-pre-wrap">{p.value || 'Not entered'}</span> })),
-      }]} />
+      }]} />}
       <RecordView title="Check and sign-off" sections={[
         { heading: 'Check', items: [{ label: 'Result at submission', value: view.check ? (view.check.problems.length ? view.check.problems.join('; ') : <StatusPill look="good">Nothing to fix</StatusPill>) : 'Not recorded' }] },
         { heading: 'Procedure sign-off', items: view.signOff ? [

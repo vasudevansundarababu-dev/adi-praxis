@@ -1,6 +1,8 @@
 import { ProjectDemographicsEditor } from '@/components/projects/project-demographics';
 import Link from 'next/link';
 import { V4ProjectSetup, type V4SetupView } from '@/components/projects/setup/v4-project-setup';
+import { V4SetupBrief, type SetupBriefView } from '@/components/projects/setup/v4-setup-brief';
+import { ToolRequestsPanel, type ToolRequestsState } from '@/components/projects/tool-requests';
 import { V4ScreenWording, type WordingView } from '@/components/projects/setup/v4-screen-wording';
 import { Message } from '@praxis/screen-parts';
 import type { BatchSummaryDto, NeedDto, DemographicAttributeDto, ForgeTaskRow, JobDescriptionDto, ProjectDto, ProjectDemographicsView, ProjectPersonDto, StudioProjectPin } from '@praxis/shared';
@@ -61,9 +63,19 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
       </nav>
       {wording.data ? <V4ScreenWording key={screen} id={id} view={wording.data} /> : <Message kind="error" title="Screen wording could not be loaded." />}
     </section>;
-  } else if (tab === 'setup' && project.studioV4) {
+  } else if (tab === 'setup' && project.studioV4 && searchParams.entries === '1') {
+    // The earlier per-need entries, kept readable for projects set up before 20 Dec 2026.
     body = setupRes.data?.model === 'v4'
       ? <V4ProjectSetup key={setupRes.data.templateId} id={id} view={setupRes.data} />
+      : <Message kind="error" title="Project Setup could not be loaded. Reload this page to try again." />;
+  } else if (tab === 'setup' && project.studioV4) {
+    // 20 Dec 2026: the new Project Setup (documents, library, steps, routing, accepted documents, confirm).
+    const [brief, me] = await Promise.all([apiGet<SetupBriefView>(`/projects/${id}/setup/brief`), getCurrentUser()]);
+    body = brief.data
+      ? <>
+        <V4SetupBrief key={`${brief.data.revision}`} id={id} view={brief.data} isAdmin={me?.roles.includes('ADMIN') ?? false} />
+        {setupRes.data?.model === 'v4' && setupRes.data.confirmed && <p className="mt-4 text-sm"><Link className="underline" href={`/projects/${id}?tab=setup&entries=1`}>Earlier setup entries</Link></p>}
+      </>
       : <Message kind="error" title="Project Setup could not be loaded. Reload this page to try again." />;
   } else if (tab === 'setup' && project.template) {
     const [values, requirements, policy, moves, me] = await Promise.all([
@@ -90,7 +102,11 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
       : <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
     const exportState = project.template ? null : (await apiGet<ExportState>(`/projects/${id}/export`)).data;
-    body = <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} assignmentReadiness={peopleRes.data?.readiness} />;
+    const toolRequests = project.studioV4 ? (await apiGet<ToolRequestsState>(`/projects/${id}/tool-requests`)).data : null;
+    body = <>
+      {toolRequests && <ToolRequestsPanel projectId={id} state={toolRequests} />}
+      <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} assignmentReadiness={peopleRes.data?.readiness} />
+    </>;
   } else if (tab === 'benchmark') {
     if (project.studioV4) {
       const v4 = await apiGet<V4ExportState>(`/projects/${id}/v4-export`);

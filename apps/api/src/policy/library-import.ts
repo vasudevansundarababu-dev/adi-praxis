@@ -388,7 +388,7 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     const body = PolicyRuleBody.parse(latest.body);
     const cite = latest.citations[0];
     return {
-      id: r.id, ruleKey: r.ruleKey, title: body.title, text: body.requirement, version: latest.version, versions: r.versions.length,
+      id: r.id, versionId: latest.id, ruleKey: r.ruleKey, title: body.title, text: body.requirement, version: latest.version, versions: r.versions.length,
       state: latest.state, drafts: r.versions.filter((v) => v.state === 'DRAFT').length, contentHash: latest.contentHash,
       kind: body.library?.kind ?? null, process: body.library?.scope?.process ?? null, condition: body.condition ?? null,
       requirementCheck: body.library?.requirementCheck ?? null,

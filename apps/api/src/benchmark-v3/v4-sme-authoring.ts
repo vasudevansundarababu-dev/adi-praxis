@@ -1,5 +1,5 @@
 /**
- * 20 Dec 2026: the new SME task authoring (mockup sme-task-authoring-k1, agreed). Eight tabs: Assignment; Inputs and
+ * 20 Dec 2026: the new SME task authoring (the agreed SME authoring mockup). Eight tabs: Assignment; Inputs and
  * tools; Steps and rules; Decision rights and human reviews; Coverage; Output; How it is scored; Provenance and submit.
  *
  * - Setup's values are shown locked on each step; the SME associates and disassociates EXISTING library rules per step
@@ -137,9 +137,9 @@ export function suggestions(shape: BriefShape, brief: SetupBriefContent | null, 
   for (const step of shape.steps) {
     const b = brief?.steps[step.name];
     const cited = (b?.sop ?? []).map((c) => brief?.documents.find((d) => d.id === c.document)?.sections.find((x) => sectionLabel(x) === c.section)?.text ?? '').join(' ');
-    const key = wordsOf([step.name, step.goal, b?.meaning ?? '', (b?.findingValues ?? []).join(' '), (b?.values ?? []).map((v) => v.name).join(' '), cited].join(' '));
+    const key = wordsOf([step.name, step.goal, ...step.labels, b?.meaning ?? '', (b?.findingValues ?? []).join(' '), (b?.values ?? []).map((v) => v.name).join(' '), cited].join(' '));
     out[step.name] = ruleWords.map(({ r, w }) => ({ r, hits: [...w].filter((x) => key.has(x)).length }))
-      .filter((x) => x.hits >= 3).sort((a, b) => b.hits - a.hits || a.r.ruleKey.localeCompare(b.r.ruleKey)).slice(0, max).map((x) => x.r.ruleKey);
+      .filter((x) => x.hits >= 2).sort((a, b) => b.hits - a.hits || a.r.ruleKey.localeCompare(b.r.ruleKey)).slice(0, max).map((x) => x.r.ruleKey);
   }
   return out;
 }

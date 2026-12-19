@@ -26,6 +26,7 @@ const LIB_DIR = process.env.AUTHORING_SETUP_SME_LIBRARY_DIR ?? '';
 const TEMPLATE_FILE = process.env.AUTHORING_SETUP_SME_TEMPLATE ?? '';
 const SOP_FILE = process.env.AUTHORING_SETUP_SME_SOP ?? '';
 const OUT = process.env.AUTHORING_SETUP_SME_OUT ?? '';
+const EXPORT_OUT = process.env.AUTHORING_SETUP_SME_EXPORT_OUT ?? '';
 const clientId = randomUUID();
 const tenant = randomUUID();
 const credential = 'studio-v4-release-' + 'e'.repeat(64);
@@ -198,7 +199,8 @@ describe('new Project Setup', () => {
     const view0 = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
     const steps = (template.steps as { name: string; establishes: string }[]);
     expect(view0.shape.steps.map((s: { name: string }) => s.name)).toEqual(steps.map((s) => s.name));
-    expect(view0.shape.steps[0].goal).toBe(steps[0]!.establishes);
+    expect(view0.shape.steps[0].goalKey).toBe(steps[0]!.establishes);
+    expect(view0.shape.steps[0].goal).not.toMatch(/^[a-z0-9]+(-[a-z0-9]+)+$/);
     expect(view0.libraries.map((l: { projectId: string }) => l.projectId)).toContain(libraryProject.id);
     // Confirm is refused before anything is saved.
     expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: 0 })).statusCode).toBe(409);
@@ -344,6 +346,9 @@ describe('new SME task authoring', () => {
     // The PM approves; the export carries the Setup, the library (v1.4) and the situations as data requests.
     const review = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${task.id}`)).json();
     expect(review.v4?.authoring ?? review.authoring ?? null).not.toBeNull();
+    const labels = review.v4?.authoringLabels ?? review.authoringLabels;
+    expect(labels.failure.retry_once_could_not_complete).toMatch(/^Retry once/);
+    expect(labels.environments[ctx.environments[0].id]).toContain('version');
     const decided = await call(pm, 'POST', `/projects/${setupProject.id}/tasks/${task.id}/decision`, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: review.expectedRevision, comments: [] });
     expect(decided.statusCode, decided.body).toBe(200);
     const state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
@@ -352,6 +357,7 @@ describe('new SME task authoring', () => {
     expect(exported.statusCode, exported.body).toBe(201);
     const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: exported.json().export_sha256 } });
     const body = row.body as Record<string, any>;
+    if (EXPORT_OUT) writeFileSync(EXPORT_OUT, JSON.stringify(body, null, 1));
     expect(body.setup_brief.content.library.projectId).toBe(libraryProject.id);
     expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
     expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3, note: 'From the description.' }]);

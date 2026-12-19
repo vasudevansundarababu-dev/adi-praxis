@@ -13,6 +13,7 @@ import { z } from 'zod';
 import type { StudioV4Release } from '@prisma/client';
 import type { Db, Tx } from '../db';
 import { badRequest } from '../lib/errors';
+import { plainWords } from '@praxis/shared';
 import { librariesOf } from '../policy/library-import';
 import { isHandoff } from './v4-release-contract';
 
@@ -77,8 +78,9 @@ export type SetupBriefContent = z.infer<typeof SetupBriefContent>;
 /** What the template asks of Setup, read from the published template. The goals are locked. */
 export interface BriefShape {
   template: { key: string; version: number };
-  steps: { name: string; goal: string; labels: string[] }[];
-  caseKinds: { name: string; documents: string[]; labels: string[] }[];
+  /** goal: the template's goal in words; goalKey: as the template writes it. */
+  steps: { name: string; goal: string; goalKey: string; labels: string[] }[];
+  caseKinds: { name: string; label: string; documents: string[]; labels: string[] }[];
   documentLabels: string[];
   routingLabels: string[];
   needsQueues: boolean;
@@ -108,12 +110,12 @@ export function briefShape(pin: Pick<StudioV4Release, 'handoff' | 'templateKey' 
     || (kind === 'step' && Array.isArray(n.covers_steps) && n.covers_steps.includes(name));
   const steps = rows(template.steps).map((s) => {
     const name = text(s.name);
-    return { name, goal: text(s.establishes), labels: needs.filter((n) => n.kind !== 'document' && traces(n, 'step', name)).map(needLabel) };
+    return { name, goal: plainWords(text(s.establishes)), goalKey: text(s.establishes), labels: needs.filter((n) => n.kind !== 'document' && traces(n, 'step', name)).map(needLabel) };
   });
   const caseKinds = rows(template.case_kinds).map((k) => {
     const documents = Array.isArray(k.required_documents) ? k.required_documents.map(text).filter(Boolean) : [];
     return {
-      name: text(k.name), documents,
+      name: text(k.name), label: plainWords(text(k.name)), documents,
       labels: needs.filter((n) => n.kind === 'accepted_document' && documents.includes(text(n.required_document))).map(needLabel),
     };
   });

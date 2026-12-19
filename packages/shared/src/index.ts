@@ -58,3 +58,4 @@ export * from './design-import-merge';
 export * from './sop-split';
 
 export * from './legacy-project-export';
+export * from './plain-words';

@@ -74,7 +74,8 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
           }),
         };
       }),
-      caseKinds: shape.caseKinds.map((k) => k.name), decisions: shape.decisions, reviews: shape.reviews,
+      caseKinds: shape.caseKinds.map((k) => k.name), caseKindLabels: Object.fromEntries(shape.caseKinds.map((k) => [k.name, k.label])),
+      decisions: shape.decisions, reviews: shape.reviews,
     },
     library: { libraryId: lib.libraryId, rules: lib.rules },
     facts,

@@ -75,3 +75,22 @@ describe('library screen and tool requests', () => {
     expect(html).toContain('Decline');
   });
 });
+
+import { plainWords } from '@praxis/shared';
+import { authoringSections } from '@/components/forge/v4-task-review';
+
+describe('codes read as words', () => {
+  it('turns a code-like template value into words and keeps text that already reads as words', () => {
+    expect(plainWords('scope-confirmed')).toBe('Scope confirmed');
+    expect(plainWords('enhanced-review')).toBe('Enhanced review');
+    expect(plainWords('retry_once_could_not_complete')).toBe('Retry once could not complete');
+    expect(plainWords('Verify availability of decisive evidence')).toBe('Verify availability of decisive evidence');
+  });
+  it('the review page shows labels, not stored codes', () => {
+    const sections = authoringSections({ inputs: { failure: 'retry_once_could_not_complete', environment: 'env-1' }, assignment: { caseKinds: ['enhanced-review'] }, output: { items_to_ask: true }, situations: [{ facts: [{ fact: 'risk_tier', value: 'high' }], cases: 2 }] },
+      { failure: { retry_once_could_not_complete: 'Retry once; then could not complete' }, output: { items_to_ask: 'Items to ask for' }, who: {}, environments: { 'env-1': 'fixture-env · version 2' }, facts: { risk_tier: 'Risk tier' }, caseKinds: { 'enhanced-review': 'Enhanced review' } });
+    const html = renderToStaticMarkup(<div>{sections.flatMap((x) => x.items.map((i, n) => <div key={`${x.heading}${n}`}>{i.value}</div>))}</div>);
+    for (const words of ['Retry once; then could not complete', 'fixture-env · version 2', 'Enhanced review', 'Items to ask for', 'Risk tier = high']) expect(html).toContain(words);
+    for (const code of ['retry_once', 'env-1', 'enhanced-review', 'items_to_ask', 'risk_tier']) expect(html).not.toContain(code);
+  });
+});

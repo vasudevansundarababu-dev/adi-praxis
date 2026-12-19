@@ -7,6 +7,7 @@ import {
   type FormState, type HelpContext, type Judgement, type TabItem,
 } from '@praxis/screen-parts';
 import { refuseMessageText } from '@praxis/screen-parts';
+import { plainWords } from '@praxis/shared';
 import { call } from '@/lib/client';
 import { AuthorFromDocument, CheckAndSubmit, ScoringPanel, type SignedSheet, type SignOff } from './v4-task-parts';
 import { helpRequest, saveFailure, type V4TaskView } from './v4-task-screen';
@@ -36,7 +37,7 @@ export interface SetupStep {
 }
 export interface AuthoringContext {
   usesLibrary: boolean;
-  setup: { confirmed: boolean; steps: SetupStep[]; caseKinds: string[]; decisions: string[]; reviews: string[] };
+  setup: { confirmed: boolean; steps: SetupStep[]; caseKinds: string[]; caseKindLabels?: Record<string, string>; decisions: string[]; reviews: string[] };
   library: { libraryId: string | null; rules: LibraryRule[] };
   facts: CatalogFact[];
   suggestions: Record<string, string[]>;
@@ -236,7 +237,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {text('assignment.trigger', 'Trigger', a.assignment.trigger, (v) => setPart('assignment', { ...a.assignment, trigger: v }), { help: 'What starts the work.', limit: 1000 })}
       {text('assignment.businessContext', 'Business context', a.assignment.businessContext, (v) => setPart('assignment', { ...a.assignment, businessContext: v }), { long: true, help: 'Why this work matters, in two or three sentences.' })}
       {text('assignment.deliverable', 'Deliverable', a.assignment.deliverable, (v) => setPart('assignment', { ...a.assignment, deliverable: v }), { long: true, help: 'What is handed over at the end.' })}
-      <MultiChoice id="assignment.caseKinds" label="Case kinds covered" help="From the template. The case's own records say which kind it is." choices={ctx.setup.caseKinds.map((k) => ({ value: k, label: k }))} value={a.assignment.caseKinds} onChange={(v) => setPart('assignment', { ...a.assignment, caseKinds: v })} readOnly={readOnly} offReason={off} />
+      <MultiChoice id="assignment.caseKinds" label="Case kinds covered" help="From the template. The case's own records say which kind it is." choices={ctx.setup.caseKinds.map((k) => ({ value: k, label: ctx.setup.caseKindLabels?.[k] ?? plainWords(k) }))} value={a.assignment.caseKinds} onChange={(v) => setPart('assignment', { ...a.assignment, caseKinds: v })} readOnly={readOnly} offReason={off} />
       {text('assignment.scope', 'Scope (say what is out of scope)', a.assignment.scope, (v) => setPart('assignment', { ...a.assignment, scope: v }), { long: true })}
       {text('assignment.language', 'Language', a.assignment.language, (v) => setPart('assignment', { ...a.assignment, language: v }), { limit: 60 })}
     </div>

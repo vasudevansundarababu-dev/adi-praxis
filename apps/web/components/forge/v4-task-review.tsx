@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, LongTextBox, Message, RecordView, StatusPill } from '@praxis/screen-parts';
 import { mutate } from '@/lib/client-api';
+import { plainWords } from '@praxis/shared';
 
 /** I8: a submitted Studio V4 task as the Admin or PM reads it, and their decision: Approve, or Return with a reason. */
 export type V4ReviewView = {
@@ -20,7 +21,10 @@ export type V4ReviewView = {
   approved: boolean;
   /** 20 Dec 2026: the new authoring tabs as submitted (present when the project names a rule library). */
   authoring?: Authoring | null;
+  authoringLabels?: Labels | null;
 };
+
+type Labels = { failure: Record<string, string>; output: Record<string, string>; who: Record<string, string>; environments: Record<string, string>; facts: Record<string, string>; caseKinds: Record<string, string> };
 
 type Authoring = {
   assignment?: { title?: string; trigger?: string; businessContext?: string; deliverable?: string; caseKinds?: string[]; scope?: string; language?: string };
@@ -34,28 +38,29 @@ type Authoring = {
 };
 
 /** The new authoring as the reviewer reads it: every tab, plain words, nothing editable. */
-export function authoringSections(a: Authoring) {
+export function authoringSections(a: Authoring, l: Labels | null = null) {
+  const say = (map: keyof Labels, v: string) => l?.[map]?.[v] ?? plainWords(v);
   const pre = (t: string) => <span className="whitespace-pre-wrap">{t || 'Not entered'}</span>;
   return [
     { heading: 'Assignment', items: [
       { label: 'Title', value: pre(a.assignment?.title ?? '') }, { label: 'Trigger', value: pre(a.assignment?.trigger ?? '') },
-      { label: 'Case kinds', value: pre((a.assignment?.caseKinds ?? []).join(', ')) }, { label: 'Scope', value: pre(a.assignment?.scope ?? '') },
+      { label: 'Case kinds', value: pre((a.assignment?.caseKinds ?? []).map((k) => say('caseKinds', k)).join(', ')) }, { label: 'Scope', value: pre(a.assignment?.scope ?? '') },
     ] },
     { heading: 'Inputs and tools', items: [
-      { label: 'Input contract', value: pre(a.inputs?.inputContract ?? '') }, { label: 'Environment version', value: pre(a.inputs?.environment ?? '') },
-      { label: 'When a tool fails', value: pre((a.inputs?.failure ?? '').replace(/_/g, ' ')) },
+      { label: 'Input contract', value: pre(a.inputs?.inputContract ?? '') }, { label: 'Environment version', value: pre(a.inputs?.environment ? say('environments', a.inputs.environment) : '') },
+      { label: 'When a tool fails', value: pre(a.inputs?.failure ? say('failure', a.inputs.failure) : '') },
     ] },
     { heading: 'Library rules per step', items: Object.entries(a.steps ?? {}).map(([step, s]) => ({
       label: step, value: pre((s.rules ?? []).map((r) => `${r.ruleKey} v${r.version}${r.rationale ? ` · ${r.rationale}` : ''}`).join('\n')),
     })) },
     { heading: 'Decision rights and reviews', items: [
-      ...(a.rights ?? []).map((r, i) => ({ label: `Right ${i + 1}`, value: pre(`${r.action ?? ''} · ${r.who ?? ''}${r.approval ? ` · approval: ${r.approval}` : ''}${r.irreversible ? ' · irreversible' : ''}`) })),
+      ...(a.rights ?? []).map((r, i) => ({ label: `Right ${i + 1}`, value: pre(`${r.action ?? ''} · ${r.who ? say('who', r.who) : ''}${r.approval ? ` · approval: ${r.approval}` : ''}${r.irreversible ? ' · irreversible' : ''}`) })),
       ...(a.reviews ?? []).map((r, i) => ({ label: `Review ${i + 1}`, value: pre(`${r.name ?? ''} · ${r.who ?? ''} · ${r.where ?? ''}`) })),
     ] },
     { heading: 'Coverage (data requests for the RL Gym)', items: (a.situations ?? []).map((s, i) => ({
-      label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${f.fact.replace(/_/g, ' ')} = ${String(f.value)}`).join('\n')),
+      label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${say('facts', f.fact)} = ${typeof f.value === 'string' ? plainWords(f.value) : f.value === true ? 'yes' : f.value === false ? 'no' : String(f.value)}`).join('\n')),
     })) },
-    { heading: 'Output parts', items: [{ label: 'Chosen', value: pre(Object.entries(a.output ?? {}).filter(([, on]) => on).map(([k]) => k.replace(/_/g, ' ')).join(', ')) }] },
+    { heading: 'Output parts', items: [{ label: 'Chosen', value: pre(Object.entries(a.output ?? {}).filter(([, on]) => on).map(([k]) => say('output', k)).join(', ')) }] },
     { heading: 'Provenance', items: [{ label: 'Sources', value: pre(a.provenance?.sources ?? '') }, { label: 'Notes for the reviewer', value: pre(a.provenance?.reviewerNotes ?? '') }] },
   ].filter((sec) => sec.items.length);
 }
@@ -84,7 +89,7 @@ export function V4TaskReview({ projectId, taskId, view }: { projectId: string; t
         Template version {view.template.version} · submitted {when(view.submittedAt)}
       </Message>
       {groups.length > 0 && <RecordView title="What the SME entered" sections={groups} />}
-      {view.authoring && <RecordView title="The task as the SME authored it" sections={authoringSections(view.authoring)} />}
+      {view.authoring && <RecordView title="The task as the SME authored it" sections={authoringSections(view.authoring, view.authoringLabels ?? null)} />}
       {view.procedure.length > 0 && <RecordView title="The procedure the SME confirms" sections={[{
         heading: 'Rule, recognition and review at the bank',
         items: view.procedure.map((p) => ({ label: p.label, value: <span className="whitespace-pre-wrap">{p.value || 'Not entered'}</span> })),

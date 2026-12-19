@@ -38,8 +38,8 @@ export type SetupBriefView = {
   model: 'setup-brief';
   shape: {
     template: { key: string; version: number };
-    steps: { name: string; goal: string; labels: string[] }[];
-    caseKinds: { name: string; documents: string[]; labels: string[] }[];
+    steps: { name: string; goal: string; goalKey?: string; labels: string[] }[];
+    caseKinds: { name: string; label?: string; documents: string[]; labels: string[] }[];
     documentLabels: string[]; routingLabels: string[]; needsQueues: boolean; needsRoles: boolean; decisions: string[]; reviews: string[];
   };
   revision: number;
@@ -319,9 +319,9 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
       {proposalsFor((i) => i.target === 'routing.timeZone')}
     </section>;
   } else if (tab === 'accepted') {
-    const pairs = view.shape.caseKinds.flatMap((k) => k.documents.map((d) => ({ kind: k.name, doc: d })));
+    const pairs = view.shape.caseKinds.flatMap((k) => k.documents.map((d) => ({ kind: k.name, kindLabel: k.label ?? k.name, doc: d })));
     body = <section className="grid gap-3">
-      {pairs.map(({ kind, doc }) => {
+      {pairs.map(({ kind, kindLabel, doc }) => {
         const at = content.accepted.findIndex((a) => a.caseKind === kind && a.document === doc);
         const row = at >= 0 ? content.accepted[at]! : { caseKind: kind, document: doc, accepted: '', source: '' };
         const set = (k: 'accepted' | 'source', v: string) => change((c) => {
@@ -330,7 +330,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
           return c;
         });
         return <div key={`${kind}/${doc}`} className="grid gap-2 rounded-lg border border-line p-3 sm:grid-cols-3">
-          <div className="text-sm"><strong>{kind}</strong><div>{doc}</div></div>
+          <div className="text-sm"><strong>{kindLabel}</strong><div>{doc}</div></div>
           <TextBox id={`accepted-${kind}-${doc}`} label="Accepted" value={row.accepted} onChange={(v) => set('accepted', v)} />
           <TextBox id={`accepted-source-${kind}-${doc}`} label="Source" help="The document and section" value={row.source} onChange={(v) => set('source', v)} />
         </div>;

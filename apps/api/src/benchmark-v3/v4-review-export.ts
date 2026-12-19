@@ -10,6 +10,8 @@ import { EXPERT_TASK_TYPES } from '../tasks/task-service';
 import { setupView } from './v4-project-setup';
 import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
+import { plainWords } from '@praxis/shared';
+import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief } from './v4-setup-brief';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
@@ -99,11 +101,29 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
     procedure: items,
     // 20 Dec 2026: the new authoring tabs as submitted (rules per step, tools, rights, coverage, output, provenance).
     authoring: record(out.authoring) ? out.authoring : null,
+    authoringLabels: record(out.authoring) ? await authoringLabels(db, pin, t) : null,
     check: checks ? { problems: checks } : null,
     signOff: record(out.signOff) ? out.signOff : null,
     signedSheet: record(out.signedSheet) ? out.signedSheet : null,
     submittedOnBehalf: out.submittedOnBehalf === true,
     approved: Boolean(heldApproval(t)),
+  };
+}
+
+/** Words for what the authored task stores as codes: failure choices, output parts, who, environments, facts, case kinds. */
+async function authoringLabels(db: Db | Tx, pin: StudioV4Release, t: { projectId: string }) {
+  const project = await db.project.findUnique({ where: { id: t.projectId }, select: { id: true, templateId: true, clientId: true } });
+  const brief = project ? await projectBrief(db, project) : null;
+  const lib = project ? await libraryContext(db, project.clientId, brief?.content ?? null) : { facts: [] as { id: string; label: string }[] };
+  const fits = record(pin.handoff) && Array.isArray(pin.handoff.fits) ? (pin.handoff.fits as Row[]) : [];
+  const template = record(pin.handoff) && record(pin.handoff.compiled) && record((pin.handoff.compiled as Row).template) ? (pin.handoff.compiled as Row).template as Row : {};
+  return {
+    failure: Object.fromEntries(FAILURE_CHOICES.map((c) => [c.value, c.label])),
+    output: Object.fromEntries(OUTPUT_PARTS.map((p) => [p.id, p.label])),
+    who: Object.fromEntries(WHO_CHOICES.map((w) => [w.value, w.label])),
+    environments: Object.fromEntries(fits.filter(record).map((f) => [String(f.id), `${String(f.key)} · version ${String(f.version)}`])),
+    facts: Object.fromEntries(lib.facts.map((f) => [f.id, f.label])),
+    caseKinds: Object.fromEntries((Array.isArray(template.case_kinds) ? template.case_kinds as Row[] : []).map((k) => [String(k.name), plainWords(String(k.name))])),
   };
 }
 

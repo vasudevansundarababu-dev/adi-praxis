@@ -116,3 +116,12 @@ it('draws a template\'s own capture fields in a "Template fields" tab, with the 
   const fieldsPart = html.slice(html.indexOf('data-sme-tab="fields"'));
   expect(fieldsPart.slice(0, fieldsPart.indexOf('</div></div></div>'))).not.toContain('data-save-submit');
 });
+
+it('shows the senior SME\'s meaning from Setup as the step\'s goal, with the template\'s tag beside it', () => {
+  const withMeaning: AuthoringContext = { ...ctx, setup: { ...ctx.setup, steps: [{ ...ctx.setup.steps[0]!, goal: 'Scope confirmed', meaning: 'Is the request complete for its kind, under the bank\'s SOP?' }] } };
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={withMeaning} startTab="steps" />);
+  const goal = html.slice(html.indexOf('data-step-goal'));
+  expect(goal).toMatch(/^data-step-goal="true">Is the request complete for its kind, under the bank&#x27;s SOP\?/);
+  expect(goal).toContain('data-template-goal="true"');
+  expect(goal).toMatch(/Template: (<!-- -->)?Scope confirmed/);
+});

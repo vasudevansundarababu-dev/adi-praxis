@@ -286,8 +286,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {setupStep && (
         <FormGroup heading="From Setup (locked)" help="The PM or Admin set these for the project. They can't be changed here.">
           <dl data-setup-locked className="grid grid-cols-1 gap-2 font-sans text-base sm:grid-cols-[12rem_1fr] sm:text-sm">
-            <dt className="font-semibold">Goal</dt><dd>{setupStep.goal || '—'}</dd>
-            {setupStep.meaning && <><dt className="font-semibold">Meaning at the bank</dt><dd>{setupStep.meaning}</dd></>}
+            {/* Owner, 17 and 19 Dec: the step's goal is the senior SME's meaning from Setup; the template's tag sits beside it. */}
+            <dt className="font-semibold">Goal</dt>
+            <dd data-step-goal>{setupStep.meaning || setupStep.goal || '—'}{setupStep.meaning && setupStep.goal ? <span data-template-goal className="ml-2 text-xs text-muted">Template: {setupStep.goal}</span> : null}</dd>
             <dt className="font-semibold">Finding values</dt><dd>{setupStep.findingValues.join(' · ') || '—'}</dd>
             <dt className="font-semibold">Bank&apos;s values</dt><dd>{setupStep.values.map((v) => `${v.name} = ${v.value}${v.unit ? ` ${v.unit}` : ''}`).join(' · ') || '—'}</dd>
             <dt className="font-semibold">How the bank does it (SOP)</dt>

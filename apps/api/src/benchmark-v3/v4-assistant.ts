@@ -111,6 +111,10 @@ export class MockV4Assistant implements V4Assistant {
       for (const { d, s } of scored) {
         const source = { document: d.id, section: sectionLabel(s), quote: s.text.trim().slice(0, 300) };
         proposals.push({ target: 'step.sop', step: step.name, value: sectionLabel(s), source });
+        if (!proposals.some((p) => p.target === 'step.meaning' && p.step === step.name)) {
+          const first = s.text.trim().split(/(?<=[.;])\s/)[0]!.slice(0, 400);
+          proposals.push({ target: 'step.meaning', step: step.name, value: first, source: { ...source, quote: first.slice(0, 300) } });
+        }
         for (const m of s.text.matchAll(UNIT)) {
           const before = s.text.slice(Math.max(0, (m.index ?? 0) - 60), m.index).split(/[.;:\n]/).at(-1)!.trim().split(/\s+/).slice(-5).join(' ');
           proposals.push({ target: 'step.values', step: step.name, value: { name: before || 'Value', value: m[1], unit: m[2] }, source: { ...source, quote: s.text.slice(Math.max(0, (m.index ?? 0) - 80), (m.index ?? 0) + m[0].length).trim() } });

@@ -172,8 +172,9 @@ export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefSha
   }
   for (const s of shape.steps) {
     const b = content.steps[s.name];
-    const ok = Boolean(b && b.findingValues.length > 0 && (b.sop.length > 0 || b.notInSop));
-    checks.push({ ok, text: `${s.name}: finding values, and SOP cited or marked not covered`, tab: 'steps' });
+    // Owner, 17 and 19 Dec: the senior SME gives each step's meaning at the bank; it is the step's goal for the SME.
+    const ok = Boolean(b && b.meaning.trim() && b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop));
+    checks.push({ ok, text: `${s.name}: meaning, finding values, and SOP cited or marked not covered`, tab: 'steps' });
   }
   if (shape.needsQueues) checks.push({ ok: content.routing.queues.length > 0, text: 'Queues named', tab: 'routing' });
   if (shape.needsRoles) checks.push({ ok: content.routing.roles.length > 0, text: 'Roles named', tab: 'routing' });

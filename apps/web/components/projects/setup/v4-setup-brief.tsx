@@ -251,7 +251,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
       <nav aria-label="Steps" className="grid content-start gap-1">
         {view.shape.steps.map((s, n) => {
           const b = stepOf(s.name);
-          const ready = b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop);
+          const ready = Boolean(b.meaning.trim()) && b.findingValues.some((v) => v.trim()) && (b.sop.length > 0 || b.notInSop);
           return <button key={s.name} type="button" aria-current={s.name === step ? 'step' : undefined} onClick={() => setStep(s.name)}
             className={`rounded-lg border p-2 text-left text-sm ${s.name === step ? 'border-action' : 'border-line'}`}>
             <strong>{n + 1}.</strong> {s.name}
@@ -262,8 +262,13 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
       <div className="grid content-start gap-4">
         <section className="rounded-lg border border-line p-3">
           <h3 className="font-semibold">{current.name}</h3>
-          <p className="text-sm"><strong>Goal (template, locked):</strong> {current.goal}</p>
+          <p className="text-sm"><strong>Template&apos;s goal (locked):</strong> {current.goal}{current.goalKey && current.goalKey !== current.goal ? <span className="text-fg-muted"> ({current.goalKey})</span> : null}</p>
           {current.labels.length > 0 && <p className="text-sm">The template names: {current.labels.map((l) => <StatusPill key={l} look="neutral">{l}</StatusPill>)}</p>}
+        </section>
+        <section className="grid gap-2 rounded-lg border border-line p-3">
+          <h3 className="font-semibold">Meaning of this step at the bank</h3>
+          <LongTextBox id="meaning" label="Meaning of this step" required help="In your words, as senior SME: what this step must establish at this bank, and its possible findings. Cite the SOP below where it covers the step. The SME sees this as the step’s goal." value={sb.meaning} limit={4000} onChange={(v) => setStepBrief(current.name, (s) => { s.meaning = v; })} />
+          {proposalsFor((i) => i.step === current.name && i.target === 'step.meaning')}
         </section>
         <section className="grid gap-2 rounded-lg border border-line p-3">
           <h3 className="font-semibold">How the bank does this step (SOP)</h3>
@@ -276,11 +281,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
             offReason={sb.sop.length ? 'Remove the SOP citations first.' : undefined} onChange={(v) => setStepBrief(current.name, (s) => { s.notInSop = v; })} />
           <div><Button onClick={() => setCiting(true)} disabled={!sops.length}>Cite SOP sections</Button>{!sops.length && <span className="ml-2 text-sm text-fg-muted">Upload a document of kind Procedure (SOP) first.</span>}</div>
         </section>
-        <section className="grid gap-2 rounded-lg border border-line p-3">
-          <h3 className="font-semibold">What it means at the bank</h3>
-          <LongTextBox id="meaning" label="Meaning (optional)" help="In your words, as senior SME: what this step decides at this bank." value={sb.meaning} limit={4000} onChange={(v) => setStepBrief(current.name, (s) => { s.meaning = v; })} />
-          {proposalsFor((i) => i.step === current.name && i.target === 'step.meaning')}
-        </section>
+
         <section className="grid gap-2 rounded-lg border border-line p-3">
           <h3 className="font-semibold">Finding values</h3>
           <p className="text-sm text-fg-muted">What the agent may conclude for this step at this bank.</p>

@@ -232,12 +232,14 @@ describe('new Project Setup', () => {
     for (const k of kept) {
       if (k.target === 'step.sop') stepContent[k.step!]!.sop.push({ document: doc.id, section: String(k.value) });
       if (k.target === 'step.values') stepContent[k.step!]!.values.push(k.value);
+      if (k.target === 'step.meaning') stepContent[k.step!]!.meaning = String(k.value);
     }
     for (const s of steps) {
       const b = stepContent[s.name]!;
       b.sop = [...new Map(b.sop.map((c) => [c.section, c])).values()];
       if (!b.sop.length) b.notInSop = true;
       b.findingValues = ['Met', 'Not met', 'Not applicable'];
+      if (!b.meaning) b.meaning = `What ${s.name.toLowerCase()} decides at this bank.`;
     }
     const accepted = (template.case_kinds as { name: string; required_documents: string[] }[]).flatMap((k) => k.required_documents.map((d) => ({ caseKind: k.name, document: d, accepted: `Bank-accepted ${d}`, source: 'Fixture SOP' })));
     content = { ...content, steps: stepContent, routing: { queues: [{ name: 'Fixture review queue', usedFor: 'Referrals', acknowledgement: '30 minutes', source: 'SOP' }], roles: [{ role: 'Analyst', who: 'Fixture analyst', mayDecide: 'Prepares', source: 'SOP' }], timeZone: 'America/Los_Angeles' }, accepted };
@@ -271,6 +273,8 @@ describe('new SME task authoring', () => {
     const ctx = (await me('GET', '/v4/authoring')).json();
     expect(ctx.usesLibrary).toBe(true);
     expect(ctx.setup.confirmed).toBe(true);
+    // The step's goal for the SME is the senior SME's meaning from Setup; the template's tag travels beside it.
+    expect(ctx.setup.steps.every((st: { meaning: string }) => st.meaning.trim().length > 0)).toBe(true);
     expect(ctx.library.rules.length).toBeGreaterThan(0);
     expect(ctx.environments[0].tools).toContain('policy.read');
     const steps: string[] = ctx.setup.steps.map((s: { name: string }) => s.name);

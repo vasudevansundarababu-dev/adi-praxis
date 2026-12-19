@@ -125,3 +125,9 @@ it('shows the senior SME\'s meaning from Setup as the step\'s goal, with the tem
   expect(goal).toContain('data-template-goal="true"');
   expect(goal).toMatch(/Template: (<!-- -->)?Scope confirmed/);
 });
+
+it('shows every finding value Setup gives for the step, in order', () => {
+  const three: AuthoringContext = { ...ctx, setup: { ...ctx.setup, steps: [{ ...ctx.setup.steps[0]!, findingValues: ['Decisive for', 'Decisive against', 'Insufficient (items needed)'] }] } };
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={three} startTab="steps" />);
+  expect(html).toContain('Decisive for · Decisive against · Insufficient (items needed)');
+});

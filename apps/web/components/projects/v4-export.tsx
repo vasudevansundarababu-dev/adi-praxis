@@ -9,6 +9,9 @@ import { mutate } from '@/lib/client-api';
 export type V4ExportState = {
   canExport: boolean;
   reasons: string[];
+  /** 20 Dec 2026: what the export goes without (not blocking), e.g. no fact map serves the template's case kinds. */
+  notices?: string[];
+  factMap?: { version: number; sha256: string; caseKinds: string[] } | null;
   template: { key: string; version: number };
   setup: { revision: number; confirmed: { by: string; at: string; templateVersion: number } | null; library?: { libraryId: string; revision: number } | null; brief?: boolean; answersSendBacks?: number };
   workspace: string;
@@ -62,11 +65,13 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
             ? `${state.setup.brief ? `Revision ${state.setup.revision}, c` : 'C'}onfirmed for version ${state.setup.confirmed.templateVersion} by ${state.setup.confirmed.by}${state.setup.answersSendBacks ? ` · answers ${state.setup.answersSendBacks} send-back${state.setup.answersSendBacks === 1 ? '' : 's'} from the RL Gym` : ''}`
             : 'Not confirmed' },
           ...(state.setup.library ? [{ label: 'Rule library', value: `${state.setup.library.libraryId} · revision ${state.setup.library.revision}` }] : []),
+          ...(state.setup.library ? [{ label: 'Fact map', value: state.factMap ? `Version ${state.factMap.version}, for the case kinds ${state.factMap.caseKinds.join(', ')}` : 'None' }] : []),
           { label: 'Approved tasks', value: `${approved} of ${state.tasks.length}` },
           { label: 'RL Gym workspace', value: state.workspace || 'Not set' },
         ],
       }]} />
       {state.reasons.length > 0 && <Message kind="warning" title="Not ready to export">{state.reasons.join(' ')}</Message>}
+      {(state.notices ?? []).map((n) => <div key={n} data-export-notice><Message kind="warning" title={n} /></div>)}
       {state.fitWarning && <Message kind="warning" title={state.fitWarning} />}
       {state.gymReadiness ? <RecordView title="RL Gym readiness" sections={[
         { heading: 'Fitted environments', items: state.gymReadiness.environments.length

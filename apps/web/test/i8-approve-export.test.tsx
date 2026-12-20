@@ -98,3 +98,18 @@ it('the export screen says the RL Gym refused the latest export, with its reason
   expect(received).not.toContain('The RL Gym refused this export');
   expect(received).toContain('Received: imported');
 });
+
+it('the export panel names the fact map going out, or says plainly that none serves the case kinds (owner, 20 Dec)', () => {
+  const base: V4ExportState = {
+    canExport: true, reasons: [], template: { key: 'fixture', version: 2 },
+    setup: { revision: 9, confirmed: { by: 'Fixture PM', at: '2026-12-20T10:00:00.000Z', templateVersion: 2 }, brief: true, library: { libraryId: 'bank.library', revision: 3 } },
+    workspace: 'fixture', linkError: null, tasks: [], exports: [],
+  };
+  const withMap = text(renderToStaticMarkup(<V4Export projectId="p" state={{ ...base, factMap: { version: 1, sha256: 'a'.repeat(64), caseKinds: ['joint', 'single'] }, notices: [] }} />));
+  expect(withMap).toContain('Version 1, for the case kinds joint, single');
+  const notice = 'No fact map for the case kinds review in library revision 3. The export goes without a fact map, and the RL Gym shows the facts as unmapped.';
+  const html = renderToStaticMarkup(<V4Export projectId="p" state={{ ...base, factMap: null, notices: [notice] }} />);
+  expect(html).toContain('data-export-notice');
+  expect(text(html)).toContain(notice);
+  expect(text(html)).not.toContain('Not ready to export');
+});

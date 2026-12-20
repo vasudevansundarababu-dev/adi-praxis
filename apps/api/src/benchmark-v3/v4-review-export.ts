@@ -14,6 +14,7 @@ import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
 import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
+import { pickFactMap, publishedFactMaps, revisionCatalogAndMap, templateCaseKinds } from '../policy/fact-map';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
 export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
@@ -259,11 +260,15 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
     const flags = parsed.success ? await setupFlags(db, project, parsed.data) : [];
     if (flags.length) reasons.push(`${name}: Setup changed on ${flags.map((f) => f.step).join(', ')} after it was authored. Return the task so its SME can look at those steps and save it again.`);
   }
-  return { pin, setup, brief, library, rows, reasons };
+  // 20 Dec 2026 (owner): the fact map is picked from the template's case kinds; when none (or more than one) serves
+  // them, the export still goes, without a map, and this says so.
+  const factMap = library ? pickFactMap(publishedFactMaps(library.factMaps), templateCaseKinds(pin.handoff), library.revision) : { map: null, notice: null };
+  const notices = factMap.notice ? [factMap.notice] : [];
+  return { pin, setup, brief, library, rows, reasons, factMap: factMap.map, notices };
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
-export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
+export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string, exportedBy: { id: string; name: string; role: string }) {
   const { pin, setup, rows, brief, library } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
@@ -296,9 +301,13 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
         addresses_send_backs: answered.map((r) => r.sendBackId) } };
     })() : {}),
     ...(library ? {
-      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
+      // 20 Dec 2026: with the catalog and fact map themselves, so the RL Gym needs no upload (agreed with its intake).
+      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown, ...await revisionCatalogAndMap(db, library, ready.factMap) },
     } : {}),
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
+    // 20 Dec 2026 (agreed with the RL Gym's intake): the person who pressed Export; the RL Gym records the arrival
+    // under them.
+    exported_by: exportedBy,
     tasks: rows.map(({ t, held }) => ({
       task_id: t.id,
       // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's

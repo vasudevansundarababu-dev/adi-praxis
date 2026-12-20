@@ -4067,6 +4067,28 @@ model TutorialSpend {
 }
 
 /// E-002 §4.1: the project scope's fact catalog (fact-catalog.v1), versioned; clause conditions use its facts. Append-only.
+/// 20 Dec 2026: a library's fact map (where each catalog fact's value comes from), imported by the Admin with the
+/// library or later, in the one format agreed by Studio and the RL Gym. A library holds one current map per set of
+/// case kinds (the map's own `case_kinds`); a new version for the same kinds replaces it. Append-only; the next
+/// publication carries the current maps, and the V4 export ships the one serving the project's template.
+model PolicyFactMap {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId    String   @map("client_id") @db.Uuid
+  projectId   String   @map("project_id") @db.Uuid
+  version     Int
+  map         Json
+  /// The case kinds the map serves, as the map lists them (sorted).
+  caseKinds   String[] @map("case_kinds")
+  /// jcs SHA-256 of `map`.
+  sha256      String
+  facts       Int
+  createdById String   @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@unique([projectId, version])
+  @@map("policy_fact_maps")
+}
+
 model ProjectFactCatalog {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId    String   @map("client_id") @db.Uuid
@@ -4186,6 +4208,10 @@ model PolicyLibraryExport {
   /// The publisher's role when they published (PM or ADMIN), for the content API's approval (D-153). Null before it was recorded.
   publishedRole String?  @map("published_role")
   approvalProvenance Json? @map("approval_provenance")
+  /// 20 Dec 2026: the fact maps published with this revision, one per set of case kinds:
+  /// [{id, version, sha256, caseKinds}] (PolicyFactMap). The V4 export ships the one that serves the template's case
+  /// kinds. Null before any map.
+  factMaps      Json?    @map("fact_maps")
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@unique([projectId, revision])

@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { currentFactMaps, factMapView, pickFactMap, publishedFactMaps, templateCaseKinds } from './fact-map';
+import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import type { Prisma } from '@prisma/client';
 import {
   ClauseCondition, conditionProblems, derivedAsFact, DerivedFactDef, FactCatalog, PolicyRuleBody, RequirementCheck,
@@ -397,8 +399,22 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
   const [rules, imports, exports] = await Promise.all([
     db.policyRule.findMany({ where: { clientId, projectId }, orderBy: { ruleKey: 'asc' }, include: { versions: { orderBy: { version: 'asc' }, include: { citations: { select: { quote: true, locator: true, documentVersion: { select: { document: { select: { title: true } } } } } } } } } }),
     db.policyLibraryImport.findMany({ where: { clientId, projectId }, orderBy: { createdAt: 'desc' }, take: 10 }),
-    db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true } }),
+    db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true, factMaps: true } }),
   ]);
+  const maps = await currentFactMaps(db, projectId);
+  const shipped = publishedFactMaps(exports?.factMaps);
+  // The projects whose confirmed Setup names this library, each with its template's case kinds and the map its export
+  // takes from the latest revision (or why none).
+  const briefs = await db.v4ProjectSetupBrief.findMany({ where: { confirmed: true, content: { path: ['library', 'projectId'], equals: projectId } }, orderBy: { revision: 'desc' }, select: { projectId: true, templateId: true } });
+  const named = [...new Map(briefs.map((b) => [b.projectId, b])).values()];
+  const projects = named.length ? await db.project.findMany({ where: { clientId, id: { in: named.map((b) => b.projectId) } }, select: { id: true, name: true, templateId: true } }) : [];
+  const uses = await Promise.all(projects.map(async (p) => {
+    // The same release the project's Benchmark tab exports (review of PR #170).
+    const pin = await publishedScreenPin(db, p.templateId, clientId);
+    const kinds = templateCaseKinds(pin?.handoff);
+    const pick = exports ? pickFactMap(shipped, kinds, exports.revision) : { map: null, notice: null };
+    return { projectId: p.id, projectName: p.name, template: pin ? `${pin.templateKey} · version ${pin.version}` : null, caseKinds: kinds, mapVersion: pick.map?.version ?? null, notice: pick.notice };
+  }));
   // Which import made each draft (review of PR #163): the Admin approves the drafts of one import at a time.
   const madeBy = new Map<string, string>();
   for (const i of await db.policyLibraryImport.findMany({ where: { clientId, projectId }, select: { id: true, report: true } })) {
@@ -426,6 +442,10 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     },
     imports: imports.map((i) => ({ id: i.id, libraryId: i.libraryId, schemaVersion: i.schemaVersion, rules: i.rules, versions: i.versions, requirements: i.requirements, documents: i.documents, report: i.report, at: i.createdAt.toISOString() })),
     latestExport: exports ? { revision: exports.revision, exportId: exports.exportId, sha256: exports.bytesSha256, rules: exports.rules, at: exports.createdAt.toISOString() } : null,
+    // 20 Dec 2026: the library's current fact maps (one per set of case kinds), whether the latest revision carries
+    // each, and which map each project naming the library gets.
+    factMaps: maps.map((m) => ({ ...factMapView(m), published: shipped.some((x) => x.sha256 === m.sha256) })),
+    factMapUses: uses,
   };
 }
 

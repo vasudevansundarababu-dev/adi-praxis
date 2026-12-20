@@ -22,6 +22,8 @@ import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
 import { publishedLibrary } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
+import { currentFactMaps, factMapsKey, mapsOffCatalog, publishedFactMaps } from '../policy/fact-map';
+import { projectFactCatalog } from '../policy/fact-catalog';
 import type { ObjectStorage } from '../candidate/storage';
 
 /**
@@ -413,7 +415,15 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
   const contentSha256 = jcsSha256(built.content);
   const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
-  if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256) {
+  // 20 Dec 2026: the library's current fact maps (one per set of case kinds) travel with the revision; a new map alone
+  // makes a new revision.
+  const current = await currentFactMaps(tx, p.id);
+  // The catalog the build is written over (the project's stored catalog, as buildPolicyLibrary reads it): every map
+  // published with the revision must have been made for it.
+  const off = mapsOffCatalog(current, await projectFactCatalog(tx, p.id));
+  if (off.length) throw new AppError(422, 'FACT_MAP_OFF_CATALOG', off.join(' '), { problems: off });
+  const maps = current.map((m) => ({ id: m.id, version: m.version, sha256: m.sha256, caseKinds: m.caseKinds }));
+  if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256 && factMapsKey(publishedFactMaps(latest.factMaps)) === factMapsKey(maps)) {
     await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
     return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
   }
@@ -422,7 +432,7 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   const library = { ...built.content, export: { export_id: exportId, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
   const bytes = jcs(library);
   const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
-  const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM' } });
-  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions } });
+  const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM', factMaps: maps.length ? maps : undefined } });
+  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions, factMaps: maps.map((m) => ({ version: m.version, sha256: m.sha256, caseKinds: m.caseKinds })) } });
   return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
 }

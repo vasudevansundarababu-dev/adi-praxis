@@ -26,7 +26,7 @@ const isRange = (v: unknown): v is DateRange => Boolean(v) && typeof v === 'obje
 type Cond = Record<string, unknown> | null;
 export interface LibraryRule {
   ruleKey: string; version: number; title: string; text: string; process: string | null;
-  graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null;
+  graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null; critical?: boolean;
   condition: Cond; when: Cond; met: Cond; facts: string[];
   source: { document: string; quote: string; locator: string | null } | null;
 }
@@ -312,6 +312,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     <span className="flex flex-wrap items-center gap-2">
       <strong>{r.title}</strong>
       <StatusPill look={r.graded ? 'good' : 'neutral'}>{r.graded ? `Graded · ${KIND_WORDS[r.kind ?? ''] ?? r.kind}` : 'Not graded'}</StatusPill>
+      {r.critical && <span data-critical><StatusPill look="problem">Critical</StatusPill></span>}
       <span className="font-mono text-sm text-muted">{r.ruleKey} · version {r.version} · id, version and source come from the library</span>
     </span>
   );

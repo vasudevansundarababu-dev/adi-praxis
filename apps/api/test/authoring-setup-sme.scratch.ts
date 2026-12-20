@@ -129,7 +129,16 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-const files = () => ({ library: j('nb-us-kyc-aml.policy-library.draft.json'), requirements: j('nb-us-kyc-aml.requirements.draft.json'), factCatalog: j('nb-us-kyc-aml.fact-catalog.draft.json') });
+// Owner, 20 Dec 2026: critical failures come from library rules. The test marks the file's first requirement critical
+// and its second explicitly not critical (a false is dropped on import).
+const files = () => {
+  const requirements = j('nb-us-kyc-aml.requirements.draft.json');
+  const [first, second] = Object.keys(requirements.requirements);
+  requirements.requirements[first!] = { ...requirements.requirements[first!], critical: true };
+  requirements.requirements[second!] = { ...requirements.requirements[second!], critical: false };
+  return { library: j('nb-us-kyc-aml.policy-library.draft.json'), requirements, factCatalog: j('nb-us-kyc-aml.fact-catalog.draft.json') };
+};
+const criticalKey = () => Object.keys(files().requirements.requirements)[0]!.split('@') as [string, string];
 let libraryProject: { id: string };
 let lastExport: { sha256: string; taskId: string; cookie: string; steps: string[] } | null = null;
 let setupProject: { id: string };
@@ -167,6 +176,16 @@ describe('policy library import with requirements', () => {
     const view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
     expect(view.counts).toMatchObject({ rules: f.library.rules.length, approved: 0, draft: f.library.rules.length });
     expect(view.counts.graded).toBeGreaterThan(0);
+    // The critical flag is stored on the version that has it, and only there.
+    expect(view.counts.critical).toBe(1);
+    const [critRule, critVersion] = criticalKey();
+    const stored = await db.policyRuleVersion.findFirstOrThrow({ where: { rule: { projectId: libraryProject.id, ruleKey: critRule }, version: Number(critVersion) } });
+    expect((stored.body as any).library.requirementCheck.critical).toBe(true);
+    const [secondKey] = Object.keys(f.requirements.requirements).slice(1);
+    const [secRule, secVersion] = secondKey!.split('@');
+    const notCritical = await db.policyRuleVersion.findFirstOrThrow({ where: { rule: { projectId: libraryProject.id, ruleKey: secRule }, version: Number(secVersion) } });
+    expect((notCritical.body as any).library.requirementCheck).not.toHaveProperty('critical');
+    expect(view.rules.find((r: { ruleKey: string }) => r.ruleKey === critRule).requirementCheck.critical).toBe(true);
     evidence.import = { file_rules: f.library.rules.length, file_versions: versions, requirements: out.requirements, documents: out.documents, warnings: out.report.warnings.length, notes: out.report.notes.map((n: string) => n.slice(0, 300)), counts: view.counts };
   }, 120_000);
 
@@ -232,6 +251,12 @@ describe('policy library import with requirements', () => {
     const checks = lib.rules.flatMap((r: { versions: { requirement_check?: unknown }[] }) => r.versions.filter((v) => v.requirement_check));
     expect(checks.length).toBeGreaterThan(0);
     for (const r of lib.rules) for (const v of r.versions) expect(v.approval.state).toBe('approved');
+    // The export carries the critical flag on the version's requirement check.
+    const [critRule, critVersion] = criticalKey();
+    const shipped = lib.rules.find((r: { rule_id: string }) => r.rule_id === critRule)?.versions.find((v: { version: number }) => v.version === Number(critVersion));
+    if (shipped) expect(shipped.requirement_check.critical).toBe(true);
+    expect(lib.rules.flatMap((r: { versions: { requirement_check?: { critical?: unknown } }[] }) => r.versions).filter((v: { requirement_check?: { critical?: unknown } }) => v.requirement_check?.critical !== undefined).every((v: { requirement_check?: { critical?: unknown } }) => v.requirement_check!.critical === true)).toBe(true);
+    evidence.critical = { rule: critRule, version: Number(critVersion), shipped: Boolean(shipped) };
     evidence.published = { revision: row.revision, rules: lib.rules.length, versions_with_requirement_check: checks.length, excluded_for_export: blocked, sha256: row.bytesSha256 };
   }, 300_000);
 });
@@ -319,6 +344,10 @@ describe('new SME task authoring', () => {
     // The step's goal for the SME is the senior SME's meaning from Setup; the template's tag travels beside it.
     expect(ctx.setup.steps.every((st: { meaning: string }) => st.meaning.trim().length > 0)).toBe(true);
     expect(ctx.library.rules.length).toBeGreaterThan(0);
+    // The SME's rule list says which rules are critical.
+    const crit = (ctx.library.rules as { ruleKey: string; critical: boolean }[]).find((r) => r.ruleKey === criticalKey()[0]);
+    if (crit) expect(crit.critical).toBe(true);
+    expect((ctx.library.rules as { critical: boolean }[]).filter((r) => r.critical).length).toBeLessThanOrEqual(1);
     expect(ctx.environments[0].tools).toContain('policy.read');
     const steps: string[] = ctx.setup.steps.map((s: { name: string }) => s.name);
     // The per-step rule item of the old procedure is gone: rules are associated instead.

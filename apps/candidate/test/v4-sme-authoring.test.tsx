@@ -179,3 +179,12 @@ it('puts the parts kept from a document into the Assignment and Inputs tabs, and
   expect(html).toContain('Review a new account');
   expect(html).toContain('data-author-from-document');
 });
+
+it('marks a critical library rule as critical (owner, 20 Dec: critical failures come from library rules)', () => {
+  const crit: AuthoringContext = { ...ctx, library: { ...ctx.library, rules: [{ ...ctx.library.rules[0]!, critical: true }, ...ctx.library.rules.slice(1)] } };
+  const a = associate(emptyAuthoring(crit), 'Check the request', crit.library.rules[0]!);
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...crit, authoring: a }} startTab="steps" />);
+  expect(html).toContain('data-critical');
+  expect(html).toContain('Critical');
+  expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...ctx, authoring: associate(emptyAuthoring(ctx), 'Check the request', ctx.library.rules[0]!) }} startTab="steps" />)).not.toContain('data-critical');
+});

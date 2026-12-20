@@ -20,7 +20,8 @@ v1.4 = v1.3 plus one optional member on each rule version:
   "kind": "case | record | action",
   "met": { "<clause-condition.v1 predicate>": "..." },
   "when": { "<clause-condition.v1 predicate, optional>": "..." },
-  "judged": "<optional: the part a predicate cannot settle; it goes to the LLM judge>"
+  "judged": "<optional: the part a predicate cannot settle; it goes to the LLM judge>",
+  "critical": true
 }
 ```
 
@@ -29,6 +30,8 @@ v1.4 = v1.3 plus one optional member on each rule version:
 - `met`: when the rule is met. Every fact it names is in the library's fact catalog.
 - `when`: optional; narrows when the rule applies, beyond the version's `condition` (the rule applies when both hold).
 - `judged`: optional words; the deterministic part still grades.
+- `critical`: optional, `true` only (owner, 20 Dec 2026: critical failures come from library rules). Failing this
+  requirement is a critical failure. Absent means not critical; Authoring drops a `false` on import.
 
 A version without `requirement_check` is not graded. Everything else is as in v1.3.
 

@@ -656,3 +656,21 @@ describe('Author from a document with nothing to fill (20 Dec)', () => {
     } else expect(r.statusCode).toBe(404);
   });
 });
+
+describe('Reading an environment version\'s tools from Studio (20 Dec)', () => {
+  it('asks Studio by version_id and reads each operation\'s tool_id', async () => {
+    const { StudioEnvironmentReader } = await import('../src/anvil/studio-environment');
+    const asked: string[] = [];
+    const id = randomUUID();
+    const reader = new StudioEnvironmentReader('http://127.0.0.1:19180', 'scratch-key', (async (url: string) => {
+      asked.push(url);
+      const ok = url === `http://127.0.0.1:19180/api/v1/registry/v4/environment-versions?version_id=${id}`;
+      return { status: ok ? 200 : 404, text: async () => JSON.stringify(ok ? { environment: { id, key: 'env', version: 5, operations: [
+        { kind: 'read', tool_id: 'account.read', entity: 'account' }, { kind: 'write', tool_id: 'case.note' }, { tool_id: 'account.read' },
+      ] } } : { error: 'not found' }) };
+    }) as never);
+    expect(await reader.tools(id)).toEqual({ ok: true, tools: ['account.read', 'case.note'] });
+    expect(asked).toHaveLength(1);
+    expect((await reader.tools(randomUUID())).ok).toBe(false);
+  });
+});

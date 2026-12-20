@@ -23,6 +23,7 @@ import { publishedLibrary } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
 import type { ObjectStorage } from '../candidate/storage';
+import { refuseWritesToMovedLibraries } from '../policy/rule-libraries';
 
 /**
  * KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1 policy-library.v1): a policy document's library details (kind,
@@ -61,6 +62,8 @@ function calendarDay(s: string): Date | null {
 }
 
 export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; requirements?: ProjectValuesRequirementsSource }> = async (app, { db, storage, requirements }) => {
+  // 20 Dec 2026: a project's library that moved into a rule library under Admin is changed there, never here.
+  refuseWritesToMovedLibraries(app, db);
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
   app.put('/projects/:projectId/policy/documents/:documentId/library', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params: ProjectParams.extend({ documentId: z.string().uuid() }), body: DocumentLibrary } }, async (req, reply) => {
     await runCommand<unknown>(db, req, reply, async ({ tx, actor, audit }) => {

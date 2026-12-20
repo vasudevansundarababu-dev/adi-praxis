@@ -42,7 +42,12 @@ export function said(p: Predicate): string {
 
 const KIND_WORDS: Record<string, string> = { case: 'Case requirement', record: 'Step record', action: 'Expected action' };
 
-export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string; view: LibraryView | null; isAdmin: boolean }) {
+export function LibraryScreen({ projectId, libraryId, view, isAdmin }: { projectId: string; libraryId?: string; view: LibraryView | null; isAdmin: boolean }) {
+  // 20 Dec 2026 (owner): the same screen acts on a rule library under Admin (`libraryId`) or, for older projects, on
+  // a project's own library. Only the addresses differ.
+  const at = libraryId
+    ? { imports: `/rule-libraries/${libraryId}/imports`, approvals: `/rule-libraries/${libraryId}/approvals`, publications: `/rule-libraries/${libraryId}/publications` }
+    : { imports: `/projects/${projectId}/policy/library-imports`, approvals: `/projects/${projectId}/policy/library/approvals`, publications: `/projects/${projectId}/policy/library/publications` };
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +80,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     }
     let said = 'Imported.';
     const ok = await run(async () => {
-      const r = await mutate<{ rules: number; versions: number; requirements: number; report: { warnings: string[] } }>('POST', `/projects/${projectId}/policy/library-imports`, body);
+      const r = await mutate<{ rules: number; versions: number; requirements: number; report: { warnings: string[] } }>('POST', at.imports, body);
       if (r.ok && r.data) said = `Imported ${r.data.rules} rules (${r.data.versions} versions, ${r.data.requirements} with a requirement). Every one is a draft until you approve it.${r.data.report.warnings.length ? ` ${r.data.report.warnings.length} values are not in the fact catalog: see the import notes.` : ''}`;
       return r;
     }, () => said);
@@ -96,7 +101,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       for (const [importId, versions] of byImport) batches.push({ importId, versions });
     }
     for (const batch of batches) {
-      const r = await mutate<{ approved: string[]; refused: { ruleKey: string; reasons: string[] }[] }>('POST', `/projects/${projectId}/policy/library/approvals`, batch);
+      const r = await mutate<{ approved: string[]; refused: { ruleKey: string; reasons: string[] }[] }>('POST', at.approvals, batch);
       if (!r.ok || !r.data) { setPending(false); setError(r.error); return; }
       approved += r.data.approved.length;
       refused.push(...r.data.refused.map((x) => `${x.ruleKey}: ${x.reasons.join(' ')}`));
@@ -109,7 +114,9 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   async function exclude() {
     if (!excluding || !reason.trim()) return;
     // An approved rule is first set back to a draft (its approved version never changes), then the draft is excluded.
-    if (excluding.state === 'REVIEWED') {
+    if (libraryId) {
+      await run(() => mutate('POST', `/rule-libraries/${libraryId}/exclusions`, { ruleId: excluding.id, expectedContentHash: excluding.contentHash, reason }), `${excluding.ruleKey} excluded.`);
+    } else if (excluding.state === 'REVIEWED') {
       const back = await mutate<{ versionId: string; contentHash: string }>('PUT', `/projects/${projectId}/policy/rules/${excluding.id}/applied`, { applied: false, expectedContentHash: excluding.contentHash });
       if (!back.ok || !back.data) { setError(back.error); return; }
       await run(() => mutate('POST', `/projects/${projectId}/policy/rule-versions/${back.data!.versionId}/exclude`, { expectedContentHash: back.data!.contentHash, reason }), `${excluding.ruleKey} excluded.`);
@@ -141,7 +148,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     {isAdmin && <div className="flex flex-wrap gap-2">
       <Button onClick={() => setImporting(true)}>Import a library file</Button>
       <Button look="main" disabled={pending || !drafts.length} onClick={() => approve(drafts.map((r) => r.id))}>Approve all {drafts.length} draft rules</Button>
-      <Button disabled={pending || !view.counts.approved} onClick={() => run(() => mutate('POST', `/projects/${projectId}/policy/library/publications`, {}), 'Published.')}>Publish the library</Button>
+      <Button disabled={pending || !view.counts.approved} onClick={() => run(() => mutate('POST', at.publications, {}), 'Published.')}>Publish the library</Button>
     </div>}
     {!isAdmin && <Message kind="information" title="The Admin imports, approves and publishes the library. You can read it here." />}
     {last && <details className="rounded-lg border border-line p-3 text-sm"><summary>Last import: {last.libraryId} · {last.schemaVersion} · {last.rules} rules · {new Date(last.at).toLocaleString()}</summary>

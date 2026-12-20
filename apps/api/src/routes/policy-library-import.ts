@@ -7,6 +7,7 @@ import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { approveImportedRules, importLibrary, librariesOf, libraryView } from '../policy/library-import';
 import { loadVersionText } from '../policy/documents';
 import { publishLibrary } from './policy-library';
+import { recordForScope, refuseWritesToMovedLibraries } from '../policy/rule-libraries';
 
 /**
  * 20 Dec 2026: the Admin's policy library in Authoring. Import a library file (its rules arrive as drafts), read the
@@ -28,6 +29,8 @@ const ApproveBody = z.object({
 export const LIBRARY_IMPORT_MAX_BYTES = 20 * 1024 * 1024;
 
 export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage }> = async (app, { db, storage }) => {
+  // 20 Dec 2026: a project's library that moved into a rule library under Admin is changed there, never here.
+  refuseWritesToMovedLibraries(app, db);
   app.post('/projects/:projectId/policy/library-imports', {
     config: { access: ['ADMIN'], rateLimit: { max: 10, timeWindow: '1 minute' } }, bodyLimit: LIBRARY_IMPORT_MAX_BYTES,
     schema: { tags: ['policy'], params, body: ImportBody },
@@ -54,7 +57,9 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
 
   app.get('/projects/:projectId/policy/library', { config: { access: POLICY_ACCESS }, schema: { tags: ['policy'], params } }, async (req) => {
     const p = await policyProject(db, req.actor!, req.params.projectId);
-    return libraryView(db, req.actor!.clientId, p.id);
+    // 20 Dec 2026: once moved into a rule library under Admin, this page reads it and points there.
+    const moved = await recordForScope(db, req.actor!.clientId, p.id);
+    return { ...(await libraryView(db, req.actor!.clientId, p.id)), movedTo: moved ? { id: moved.id, name: moved.name, by: moved.createdByName, at: moved.createdAt.toISOString() } : null };
   });
 
   app.post('/projects/:projectId/policy/library/approvals', {

@@ -4170,6 +4170,26 @@ model PolicyCoverageResult {
 /// KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1): one policy library export (policy-library.v1), its exact bytes
 /// (RFC 8785 JSON) and their SHA-256. The revision increases only when the library's content changes; the same library
 /// returns the stored export. Append-only.
+/// 20 Dec 2026 (owner): a client's rule library under Admin, a first-class record (name, description). Its rules,
+/// versions, documents, imports, fact catalogs and published revisions live under `scopeId` (the `projectId` column of
+/// those tables, which has no foreign key to projects): a new library's own id, or the project it was moved out of, so
+/// a move copies nothing and changes no rule row. Append-only: a trigger refuses UPDATE and DELETE.
+model RuleLibrary {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId             String   @map("client_id") @db.Uuid
+  name                 String
+  description          String   @default("")
+  scopeId              String   @unique @map("scope_id") @db.Uuid
+  movedFromProjectId   String?  @map("moved_from_project_id") @db.Uuid
+  movedFromProjectName String?  @map("moved_from_project_name")
+  createdById          String   @map("created_by_id") @db.Uuid
+  createdByName        String   @map("created_by_name")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  @@index([clientId])
+  @@map("rule_libraries")
+}
+
 model PolicyLibraryExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid

@@ -3,14 +3,13 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { type SetupProposalItem, setupProposalItems, type V4Assistant } from '../benchmark-v3/v4-assistant';
 import { lockSetup, requireV4Project } from '../benchmark-v3/v4-project-setup';
-import { briefChecks, briefProblems, briefShape, confirmedBrief, DOCUMENT_KINDS, latestBrief, parseBrief, type SetupBriefContent } from '../benchmark-v3/v4-setup-brief';
+import { briefChecks, briefProblems, briefShape, confirmedBrief, DOCUMENT_KINDS, latestBrief, libraryNameProblems, parseBrief, setupLibraries, type SetupBriefContent } from '../benchmark-v3/v4-setup-brief';
 import { verifySetupDocument } from '../benchmark-v3/v4-setup-documents';
 import type { ObjectStorage } from '../candidate/storage';
 import type { Db, Tx } from '../db';
 import { AppError, conflict, notFound } from '../lib/errors';
 import { runCommand } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
-import { librariesOf } from '../policy/library-import';
 
 /**
  * 20 Dec 2026: the new Project Setup's routes, for the PM or Admin (the project's own PM, or an Admin). Save keeps a
@@ -47,7 +46,7 @@ export async function briefView(db: Db | Tx, project: { id: string; clientId: st
   const content = parseBrief(row && row.templateId === project.templateId ? row.content : {});
   const [checks, libraries, proposal, sendBacks, lastConfirmed] = await Promise.all([
     briefChecks(db, project.clientId, shape, content),
-    librariesOf(db, project.clientId),
+    setupLibraries(db, project.clientId, content.library),
     db.v4SetupProposal.findFirst({ where: { projectId: project.id, judgedAt: null }, orderBy: { createdAt: 'desc' } }),
     sendBacksOf(db, project.id),
     confirmedBrief(db, project),
@@ -113,6 +112,10 @@ export const v4SetupBriefRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Object
     await runCommand(db, req, reply, async (ctx) => {
       const content = parseBrief(req.body.content);
       for (const d of content.documents) if (d.source) await verifySetupDocument(storage, req.params.projectId, d);
+      // 20 Dec 2026: only a rule library under Admin (and one of its published revisions) can be named.
+      const prior = await latestBrief(ctx.tx, req.params.projectId);
+      const named = await libraryNameProblems(ctx.tx, ctx.actor.clientId, content.library, prior ? parseBrief(prior.content).library : null);
+      if (named.length) throw new AppError(422, 'LIBRARY_NOT_NAMEABLE', named.join(' '), { problems: named });
       const { project, next } = await write(ctx, req.params.projectId, req.body.expectedRevision, content, false);
       await ctx.audit({ entityType: 'Project', entityId: project.id, action: 'project.setup_brief.saved', after: {
         revision: next.revision, documents: content.documents.length, library: content.library?.libraryId ?? null, steps: Object.keys(content.steps).length,

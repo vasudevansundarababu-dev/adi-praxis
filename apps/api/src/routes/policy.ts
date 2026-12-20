@@ -56,6 +56,7 @@ import { answersFor, ruleAids } from './policy-answers';
 export const WORKER_PICKUP_MS = 60_000;
 const NO_WORKER_MESSAGE = 'No worker is running, so this job has not started. Ask whoever runs this deployment to start the policy worker; the job starts as soon as it runs.';
 import { POLICY_AI_ACTIONS } from '../policy/ai-cap';
+import { refuseWritesToMovedLibraries } from '../policy/rule-libraries';
 
 const ProjectParams = z.object({ projectId: z.string().uuid() });
 /** Per signed-in session rather than per IP, so colleagues behind one office address do not share a limit. */
@@ -170,6 +171,8 @@ async function assertImplementsRegulation(tx: Db | Tx, clientId: string, project
 }
 
 export const policyRoutes: FastifyPluginAsyncZod<{ db: Db; config: Config; storage: ObjectStorage; scanner: MalwareScanner; adapters: Adapters; assistant: PolicyRuleAssistant }> = async (app, { db, config, storage, scanner, adapters, assistant }) => {
+  // 20 Dec 2026: a project's library that moved into a rule library under Admin is changed there, never here.
+  refuseWritesToMovedLibraries(app, db);
   const policy = config.policy;
   const loadText = (v: { textStorageKey: string }) => loadVersionText(storage, v);
 

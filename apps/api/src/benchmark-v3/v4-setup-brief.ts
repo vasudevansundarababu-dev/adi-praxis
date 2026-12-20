@@ -15,6 +15,7 @@ import type { Db, Tx } from '../db';
 import { badRequest } from '../lib/errors';
 import { plainWords } from '@praxis/shared';
 import { librariesOf } from '../policy/library-import';
+import { libraryList } from '../policy/rule-libraries';
 import { isHandoff } from './v4-release-contract';
 
 type Row = Record<string, unknown>;
@@ -68,7 +69,15 @@ const zone = z.string().max(80).refine((name) => {
 
 export const SetupBriefContent = z.object({
   documents: z.array(BriefDocument).max(30).default([]),
-  library: z.object({ projectId: z.string().uuid(), libraryId: z.string().max(200) }).strict().nullable().default(null),
+  /**
+   * The one rule library the project names. 20 Dec 2026 (owner): a library record under Admin (`recordId`) and the
+   * published revision the PM or Admin confirmed (`revision`). `projectId` is where the library's rows live (the
+   * record's scope), so every reader of the library keeps working unchanged; Setups saved before carry only it.
+   */
+  library: z.object({
+    projectId: z.string().uuid(), libraryId: z.string().max(200),
+    recordId: z.string().uuid().optional(), revision: z.number().int().positive().optional(),
+  }).strict().nullable().default(null),
   steps: z.record(z.string().max(300), StepBrief).default({}),
   routing: z.object({ queues: z.array(Queue).max(50).default([]), roles: z.array(Role).max(50).default([]), timeZone: zone.default('') }).strict().default({}),
   accepted: z.array(Accepted).max(200).default([]),
@@ -165,13 +174,67 @@ export function briefProblems(shape: BriefShape, content: SetupBriefContent): st
 
 export interface Check { ok: boolean; text: string; tab: string }
 
+/**
+ * 20 Dec 2026: what Setup may name. A library record of this client, its scope as stored, and (when given) one of its
+ * published revisions; or the library a project still holds, only when the Setup already named it before.
+ */
+export async function libraryNameProblems(db: Db | Tx, clientId: string, library: SetupBriefContent['library'], before: SetupBriefContent['library'] | null): Promise<string[]> {
+  if (!library) return [];
+  if (library.recordId) {
+    const rec = await db.ruleLibrary.findFirst({ where: { id: library.recordId, clientId } });
+    if (!rec) return ['That rule library is not one of this client\'s libraries.'];
+    if (rec.scopeId !== library.projectId) return [`The rule library "${rec.name}" was named with the wrong place for its rules. Choose it again.`];
+    if (library.revision && !(await db.policyLibraryExport.findFirst({ where: { clientId, projectId: rec.scopeId, revision: library.revision }, select: { id: true } }))) {
+      return [`Revision ${library.revision} of "${rec.name}" is not published.`];
+    }
+    return [];
+  }
+  if (before?.projectId === library.projectId) return [];
+  if (await db.ruleLibrary.findFirst({ where: { clientId, scopeId: library.projectId }, select: { id: true } })) return ['Choose the library again from the list: it is now a rule library under Admin.'];
+  return ['Name a rule library from Admin → Rule libraries.'];
+}
+
+
+export interface SetupLibrary {
+  recordId: string | null; name: string; description: string; projectId: string; libraryId: string;
+  rules: number; approved: number; draft: number; excluded: number; revision: number | null; revisions: number[];
+  /** Set for a library still held by a project (named before libraries had their own records). */
+  heldBy: string | null;
+}
+
+/**
+ * The libraries Setup can name: the client's library records under Admin. A Setup saved before, naming a library a
+ * project still holds, keeps it as its one extra entry (marked held), so nothing it named disappears.
+ */
+export async function setupLibraries(db: Db | Tx, clientId: string, named: SetupBriefContent['library']): Promise<SetupLibrary[]> {
+  const records: SetupLibrary[] = (await libraryList(db, clientId)).map((r) => ({
+    recordId: r.id, name: r.name, description: r.description, projectId: r.scopeId, libraryId: r.lastImport?.fileLibraryId ?? r.name,
+    ...r.counts, revision: r.published?.revision ?? null, revisions: r.revisions, heldBy: null,
+  }));
+  if (named && !records.some((r) => r.projectId === named.projectId)) {
+    const held = (await librariesOf(db, clientId)).find((l) => l.projectId === named.projectId);
+    if (held) {
+      const revisions = (await db.policyLibraryExport.findMany({ where: { clientId, projectId: held.projectId }, select: { revision: true }, orderBy: { revision: 'desc' } })).map((e) => e.revision);
+      records.push({ recordId: null, name: held.libraryId, description: '', projectId: held.projectId, libraryId: held.libraryId, rules: held.rules, approved: held.approved, draft: held.draft, excluded: held.excluded, revision: held.revision, revisions, heldBy: held.projectName });
+    }
+  }
+  return records;
+}
+
+
 /** What must hold before Setup is confirmed: every line shown on Review and confirm, passed or not. */
 export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefShape, content: SetupBriefContent): Promise<Check[]> {
   const checks: Check[] = [];
   checks.push({ ok: content.documents.some((d) => d.kind === 'sop'), text: 'A procedure (SOP) is uploaded', tab: 'documents' });
-  const library = content.library ? (await librariesOf(db, clientId)).find((l) => l.projectId === content.library!.projectId) : null;
+  const library = content.library ? (await setupLibraries(db, clientId, content.library)).find((l) => l.projectId === content.library!.projectId) : null;
   checks.push({ ok: Boolean(library), text: 'A rule library is named', tab: 'library' });
-  if (library) {
+  if (library && library.recordId) {
+    // 20 Dec 2026 (owner): a library under Admin is shared, so Setup confirms one published revision of it; only
+    // approved rules are ever in a revision, and later drafts or revisions change nothing here until Setup names them.
+    const named = content.library?.revision ?? null;
+    const ok = named !== null && library.revisions.includes(named);
+    checks.push({ ok, text: ok ? `Revision ${named} of the library "${library.name}" is named, and it is published` : library.revision === null ? 'The library is published by the Admin, and its revision named here' : 'A published revision of the library is named', tab: 'library' });
+  } else if (library) {
     checks.push({ ok: library.draft === 0 && library.approved > 0, text: `Every rule in the library is approved (${library.approved} approved, ${library.draft} draft)`, tab: 'library' });
     checks.push({ ok: library.revision !== null, text: library.revision !== null ? `The library is published (revision ${library.revision})` : 'The library is published by the Admin', tab: 'library' });
   }

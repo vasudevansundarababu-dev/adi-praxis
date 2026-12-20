@@ -13,6 +13,7 @@ import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
 import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
+import { namedRevision, recordForScope } from '../policy/rule-libraries';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
 export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
@@ -236,10 +237,11 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   const brief = await confirmedBrief(db, project);
   if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
   if (brief && await reopenedBrief(db, project)) reasons.push('Setup is re-opened for correction. Confirm it again before exporting.');
-  const library = brief?.content.library
-    ? await db.policyLibraryExport.findFirst({ where: { projectId: brief.content.library.projectId, clientId: project.clientId }, orderBy: { revision: 'desc' } })
-    : null;
-  if (brief?.content.library && !library) reasons.push('The rule library the Setup names is not published yet: the Admin publishes it on the library screen.');
+  // 20 Dec 2026 (libraries under Admin): the revision Setup confirmed ships; a Setup saved before names none, and its
+  // library's latest published revision ships, as before.
+  const library = brief?.content.library ? await namedRevision(db, project.clientId, brief.content.library) : null;
+  const libraryRecord = brief?.content.library ? await recordForScope(db, project.clientId, brief.content.library.projectId) : null;
+  if (brief?.content.library && !library) reasons.push(brief.content.library.revision ? `Revision ${brief.content.library.revision} of the rule library the Setup names is not published.` : 'The rule library the Setup names is not published yet: the Admin publishes it on the library screen.');
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
@@ -258,12 +260,12 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
     const flags = parsed.success ? await setupFlags(db, project, parsed.data) : [];
     if (flags.length) reasons.push(`${name}: Setup changed on ${flags.map((f) => f.step).join(', ')} after it was authored. Return the task so its SME can look at those steps and save it again.`);
   }
-  return { pin, setup, brief, library, rows, reasons };
+  return { pin, setup, brief, library, libraryRecord, rows, reasons };
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
 export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
-  const { pin, setup, rows, brief, library } = ready;
+  const { pin, setup, rows, brief, library, libraryRecord } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
   const entries = Object.fromEntries(Object.entries(setup.entries).map(([id, entry]) => [id, {
@@ -291,7 +293,7 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
         addresses_send_backs: answered.map((r) => r.sendBackId) } };
     })() : {}),
     ...(library ? {
-      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
+      rule_library: { source_project_id: library.projectId, ...(libraryRecord ? { library_record_id: libraryRecord.id, library_name: libraryRecord.name } : {}), revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
     } : {}),
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     tasks: rows.map(({ t, held }) => ({

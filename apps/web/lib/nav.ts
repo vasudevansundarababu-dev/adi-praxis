@@ -67,6 +67,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Taxonomy', href: '/taxonomy', roles: ['ADMIN'] },
       { label: 'Terms', href: '/terms', roles: ['ADMIN'] },
       { label: 'Failure codes', href: '/failure-codes', roles: ['ADMIN'] },
+      // Owner, 20 Dec 2026: the client's rule libraries. Admins act; PMs read (with the new flow on).
+      { label: 'Rule libraries', href: '/rule-libraries', roles: ['ADMIN'], newFlowRoles: ['PM'] },
       { label: 'API clients', href: '/api-clients', roles: ['ADMIN'] },
       // MVP1 (owner, 15 Nov): the new flow switch and the candidate app sign-in mode. PMs read it with the new flow on.
       { label: 'Candidate app sign-in', href: '/admin/candidate-sign-in', roles: ['ADMIN'], newFlowRoles: ['PM'] },

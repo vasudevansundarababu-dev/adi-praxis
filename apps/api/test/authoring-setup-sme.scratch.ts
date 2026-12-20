@@ -839,6 +839,25 @@ describe('The submit check matches the SME task screen (readiness gap 6, owner 2
       expect(noRecord.body).toContain('has no step.record tool');
     } finally { withoutStepRecord.delete(env.id); }
 
+    // Review of PR #171: the cited document is checked at Submit too. Setup confirmed again without it: the citation
+    // no longer counts, and with no words either, Submit is refused.
+    const brief = await db.v4ProjectSetupBrief.findFirstOrThrow({ where: { projectId: setupProject.id, confirmed: true }, orderBy: { revision: 'desc' } });
+    const content = brief.content as { documents: { id: string }[]; steps: Record<string, { sop?: { document: string }[] }> };
+    const latestRev = (await db.v4ProjectSetupBrief.findFirstOrThrow({ where: { projectId: setupProject.id }, orderBy: { revision: 'desc' } })).revision;
+    const dropped = { ...content, documents: content.documents.filter((x) => x.id !== docs[0]!.id),
+      steps: Object.fromEntries(Object.entries(content.steps).map(([k, v]) => [k, { ...v, sop: (v.sop ?? []).filter((c) => c.document !== docs[0]!.id) }])) };
+    await db.v4ProjectSetupBrief.create({ data: { projectId: setupProject.id, revision: latestRev + 1, templateId: brief.templateId, content: dropped as object, confirmed: true, actorId: brief.actorId, actorName: brief.actorName } });
+    try {
+      expect(await problems()).toEqual([
+        { where: 'Provenance and submit', text: 'A cited document is no longer in Project Setup. Choose again from Setup\'s documents.' },
+        { where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' },
+      ]);
+      expect((await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true })).statusCode).toBe(422);
+    } finally {
+      // Setup revisions are append-only: the PM confirms Setup again with the document back.
+      await db.v4ProjectSetupBrief.create({ data: { projectId: setupProject.id, revision: latestRev + 2, templateId: brief.templateId, content: content as object, confirmed: true, actorId: brief.actorId, actorName: brief.actorName } });
+    }
+
     // 4. Fitted, with step.record, a Setup document cited, the procedure and screen entries empty: it submits.
     const done = await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true });
     expect(done.statusCode, done.body).toBe(200);

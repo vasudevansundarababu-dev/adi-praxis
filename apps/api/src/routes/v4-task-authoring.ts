@@ -170,7 +170,8 @@ export async function v4CheckProblems(db: Db | Tx, t: Task, pin: { templateId: s
     const chosen = authoring?.inputs.environment ?? '';
     const fits = await templateFits(db, pin);
     const environment = { fits, tools: chosen && fits.some((f) => f.id === chosen) ? await environments.tools(chosen) : null };
-    out.push(...authoringCheck(authoring, { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0, environment }));
+    const documents = ((await projectBrief(db, t.project))?.content.documents ?? []).map((x) => ({ id: x.id, name: x.name }));
+    out.push(...authoringCheck(authoring, { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0, environment, documents }));
   }
   if (!d.signOff) out.push({ where: submitTab, text: 'The procedure is not signed off yet.' });
   else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t)))) out.push({ where: submitTab, text: 'The procedure changed after it was signed off. Sign it off again.' });

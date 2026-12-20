@@ -228,7 +228,7 @@ export function environmentCheck(chosen: string, env: EnvironmentCheck): string[
 }
 
 /** What stops Submit on the new tabs, in plain words, with the tab it is on. */
-export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; reviewsNeeded: boolean; environment?: EnvironmentCheck }): { where: string; text: string }[] {
+export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; reviewsNeeded: boolean; environment?: EnvironmentCheck; documents?: { id: string; name: string }[] }): { where: string; text: string }[] {
   const out: { where: string; text: string }[] = [];
   if (!a) return [{ where: 'Assignment', text: 'Nothing is saved on the task tabs yet.' }];
   if (!a.assignment.title.trim() || !a.assignment.trigger.trim()) out.push({ where: 'Assignment', text: 'Write the title and the trigger.' });
@@ -239,8 +239,13 @@ export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; r
   for (const name of ctx.steps) if (!(a.steps[name]?.rules.length)) out.push({ where: 'Steps and rules', text: `${name}: associate at least one library rule.` });
   if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
   if (ctx.reviewsNeeded && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
-  // At least one source: a Setup document the SME relied on, or the source in words. Notes stay optional.
-  if (!a.provenance.sources.trim() && !(a.provenance.documents ?? []).length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
+  // At least one source: a Setup document the SME relied on, or the source in words. Notes stay optional. A cited
+  // document counts only while it is still in the project's Setup (review of PR #171: checked at Submit, not only on
+  // save, since the PM may correct Setup after the task was saved).
+  const cited = a.provenance.documents ?? [];
+  const still = ctx.documents ? cited.filter((d) => ctx.documents!.some((x) => x.id === d)) : cited;
+  if (ctx.documents && still.length < cited.length) out.push({ where: 'Provenance and submit', text: `${cited.length - still.length === 1 ? 'A cited document is' : `${cited.length - still.length} cited documents are`} no longer in Project Setup. Choose again from Setup's documents.` });
+  if (!a.provenance.sources.trim() && !still.length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
   return out;
 }
 

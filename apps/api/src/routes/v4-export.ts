@@ -56,6 +56,9 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
     return {
       canExport: !ready.reasons.length,
       reasons: ready.reasons,
+      // 20 Dec 2026: what the export goes without (e.g. no fact map serves the template's case kinds). Not blocking.
+      notices: ready.notices,
+      factMap: ready.factMap ? { version: ready.factMap.version, sha256: ready.factMap.sha256, caseKinds: ready.factMap.caseKinds } : null,
       template: { key: ready.pin.templateKey, version: ready.pin.version },
       // 20 Dec 2026: the new Setup's confirmation counts as well as the old one; the named library is shown with it.
       setup: ready.brief

@@ -87,19 +87,28 @@ describe('library screen and tool requests', () => {
     expect(pm).not.toContain('Approve all');
     expect(said({ all: [{ fact: 'age_days', op: 'lte', value: 60 }, { any: [{ fact: 'a', op: 'eq', value: true }, { fact: 'b', op: 'in', value: ['x', 'y'] }] }] })).toBe('age days ≤ 60 AND (a = true OR b is one of x, y)');
   });
-  it('shows the fact map\'s hash and fact count, and whether the published revision carries it (20 Dec)', () => {
+  it('shows each fact map with its case kinds and hash, and which map each project naming the library gets (20 Dec)', () => {
     const none = renderToStaticMarkup(<LibraryScreen projectId="p" view={lib} isAdmin />);
     expect(none).toContain('No fact map yet.');
     expect(none).toContain('Import a fact map');
     const sha = 'a'.repeat(64);
-    const map = { version: 2, sha256: sha, facts: 227, notMapped: 5, model: 'model@4', catalogFactsSha256: null, at: '2026-12-20T10:00:00Z', published: false };
-    const waiting = renderToStaticMarkup(<LibraryScreen projectId="p" view={{ ...lib, factMap: map, latestExport: { revision: 3, exportId: 'x', sha256: 'b', rules: 1, at: '2026-12-20T09:00:00Z', factMapSha256: null } }} isAdmin />);
-    expect(waiting).toContain('Fact map version 2: 227 facts mapped, 5 listed as not mapped.');
-    expect(waiting).toContain(`SHA-256 ${sha}`);
-    expect(waiting).toContain('Not published yet: publish the library, and the next revision carries it.');
-    const shipped = renderToStaticMarkup(<LibraryScreen projectId="p" view={{ ...lib, factMap: { ...map, published: true }, latestExport: { revision: 4, exportId: 'x', sha256: 'b', rules: 1, at: '2026-12-20T09:00:00Z', factMapSha256: sha } }} isAdmin={false} />);
-    expect(shipped).toContain('Published with revision 4: the export carries it.');
-    expect(shipped).not.toContain('Import a fact map');
+    const maps = [
+      { version: 2, sha256: 'c'.repeat(64), facts: 141, notMapped: 0, caseKinds: ['review'], model: 'model-b@5', at: '2026-12-20T10:00:00Z', published: false },
+      { version: 1, sha256: sha, facts: 227, notMapped: 5, caseKinds: ['joint', 'single'], model: 'model-a@4', at: '2026-12-20T10:00:00Z', published: true },
+    ];
+    const uses = [
+      { projectId: 'p1', projectName: 'Project one', template: 'tpl-a · version 2', caseKinds: ['joint', 'single'], mapVersion: 1, notice: null },
+      { projectId: 'p2', projectName: 'Project two', template: 'tpl-b · version 2', caseKinds: ['review'], mapVersion: null, notice: 'No fact map for the case kinds review in library revision 4. The export goes without a fact map, and the RL Gym shows the facts as unmapped.' },
+    ];
+    const html = renderToStaticMarkup(<LibraryScreen projectId="p" view={{ ...lib, factMaps: maps, factMapUses: uses, latestExport: { revision: 4, exportId: 'x', sha256: 'b', rules: 1, at: '2026-12-20T09:00:00Z' } }} isAdmin={false} />);
+    expect(html).toContain('2 fact maps, one per set of case kinds.');
+    expect(html).toContain('Version 1 · case kinds joint, single · 227 facts mapped, 5 listed as not mapped · case model model-a@4');
+    expect(html).toContain(`SHA-256 ${sha}`);
+    expect(html).toContain('Published with revision 4.');
+    expect(html).toContain('Not published yet: publish the library, and the next revision carries it.');
+    expect(html).toContain('Project one (tpl-a · version 2): the export takes fact map version 1, which serves its case kinds joint, single.');
+    expect(html).toContain('Project two (tpl-b · version 2): No fact map for the case kinds review in library revision 4.');
+    expect(html).not.toContain('Import a fact map');
   });
   it('shows which rules are critical, and how many (owner, 20 Dec)', () => {
     const crit: LibraryView = { ...lib, rules: [{ ...lib.rules[0]!, requirementCheck: { ...lib.rules[0]!.requirementCheck!, critical: true } }], counts: { ...lib.counts, critical: 1 } };

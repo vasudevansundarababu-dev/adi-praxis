@@ -22,7 +22,7 @@ import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
 import { publishedLibrary } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
-import { latestFactMap } from '../policy/fact-map';
+import { currentFactMaps, factMapsKey, publishedFactMaps } from '../policy/fact-map';
 import type { ObjectStorage } from '../candidate/storage';
 
 /**
@@ -414,9 +414,10 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
   const contentSha256 = jcsSha256(built.content);
   const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
-  // 20 Dec 2026: the library's latest fact map travels with the revision; a new map alone makes a new revision.
-  const map = await latestFactMap(tx, p.id);
-  if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256 && (latest.factMapSha256 ?? null) === (map?.sha256 ?? null)) {
+  // 20 Dec 2026: the library's current fact maps (one per set of case kinds) travel with the revision; a new map alone
+  // makes a new revision.
+  const maps = (await currentFactMaps(tx, p.id)).map((m) => ({ id: m.id, version: m.version, sha256: m.sha256, caseKinds: m.caseKinds }));
+  if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256 && factMapsKey(publishedFactMaps(latest.factMaps)) === factMapsKey(maps)) {
     await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
     return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
   }
@@ -425,7 +426,7 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   const library = { ...built.content, export: { export_id: exportId, project_id: p.id, library_revision: revision, exported_at: new Date().toISOString(), exported_by: actor.userId } };
   const bytes = jcs(library);
   const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
-  const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM', factMapId: map?.id ?? null, factMapSha256: map?.sha256 ?? null } });
-  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions, factMapSha256: map?.sha256 ?? null } });
+  const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM', factMaps: maps.length ? maps : undefined } });
+  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions, factMaps: maps.map((m) => ({ version: m.version, sha256: m.sha256, caseKinds: m.caseKinds })) } });
   return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
 }

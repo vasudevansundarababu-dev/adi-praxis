@@ -567,54 +567,82 @@ describe('Send back to Setup, re-open, correct, re-confirm (owner, 20 Dec)', () 
   }, 120_000);
 });
 
-describe('The export carries the library\'s fact catalog and fact map (owner, 20 Dec)', () => {
-  it('the Admin imports a fact map (checked against the catalog), publishing makes a new revision with it, and the V4 export ships catalog and map', async () => {
-    const mapFile = `${LIB_DIR}/${process.env.AUTHORING_SETUP_SME_FACT_MAP ?? 'rlgym-fact-map.kyc4-application-file.draft.json'}`;
-    const map = JSON.parse(readFileSync(mapFile, 'utf8')) as { facts: Record<string, unknown> };
+describe('The export carries the library\'s fact catalog and the fact map for the template\'s case kinds (owner, 20 Dec)', () => {
+  it('the Admin imports one map per set of case kinds; publishing carries them; the export ships the one covering the template, or says why none', async () => {
+    const read = (f: string) => JSON.parse(readFileSync(`${LIB_DIR}/${f}`, 'utf8')) as { facts: Record<string, unknown>; case_kinds: string[]; catalog?: object };
+    const kyc = read(process.env.AUTHORING_SETUP_SME_FACT_MAP ?? 'rlgym-fact-map.kyc4-application-file.draft.json');
+    const aml = read(process.env.AUTHORING_SETUP_SME_OTHER_FACT_MAP ?? 'rlgym-fact-map.aml5-alert.draft.json');
+    const kinds = ((template.case_kinds as { name: string }[]).map((k) => k.name)).sort();
+    expect(kinds.every((k) => kyc.case_kinds.includes(k))).toBe(true);
+    expect(kinds.some((k) => aml.case_kinds.includes(k))).toBe(false);
     const url = `/projects/${libraryProject.id}/policy/library/fact-maps`;
-    // Only the Admin imports; a map that names a fact the catalog lacks is refused and nothing is stored.
-    expect((await call(pm, 'POST', url, { factMap: map })).statusCode).toBe(403);
-    const bad = await call(admin, 'POST', url, { factMap: { ...map, facts: { ...map.facts, not_a_catalog_fact: { from: 'field', path: 'x.y' } } } });
+    // Only the Admin imports. Refused, with nothing stored: a fact the catalog lacks, no case_kinds, a map made for
+    // another catalog version.
+    expect((await call(pm, 'POST', url, { factMap: kyc })).statusCode).toBe(403);
+    const bad = await call(admin, 'POST', url, { factMap: { ...kyc, facts: { ...kyc.facts, not_a_catalog_fact: { from: 'field', path: 'x.y' } } } });
     expect(bad.statusCode).toBe(422);
     expect(bad.body).toContain('not_a_catalog_fact');
-    expect((await call(admin, 'POST', url, { factMap: { facts: map.facts } })).statusCode).toBe(422);
-    // A map made for another version of the catalog (its catalog.facts_sha256 doesn't match) is refused at import.
-    const stale = await call(admin, 'POST', url, { factMap: { ...map, catalog: { ...(map as { catalog?: object }).catalog, facts_sha256: 'f'.repeat(64) } } });
+    const { case_kinds: _k, ...noKinds } = kyc;
+    expect((await call(admin, 'POST', url, { factMap: noKinds })).statusCode).toBe(422);
+    const stale = await call(admin, 'POST', url, { factMap: { ...kyc, catalog: { ...kyc.catalog, facts_sha256: 'f'.repeat(64) } } });
     expect(stale.statusCode).toBe(422);
     expect(stale.body).toContain('made for a different version of the fact catalog');
     expect(await db.policyFactMap.count({ where: { projectId: libraryProject.id } })).toBe(0);
+
+    // Before any map: the Benchmark tab says the export goes without one, naming the template's case kinds.
     const before = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
-    const imported = await call(admin, 'POST', url, { factMap: map });
-    expect(imported.statusCode, imported.body).toBe(201);
-    expect(imported.json()).toMatchObject({ version: 1, sha256: jcsSha256(map), facts: Object.keys(map.facts).length, unchanged: false });
-    expect((await call(admin, 'POST', url, { factMap: map })).json()).toMatchObject({ version: 1, unchanged: true });
-    // The library screen shows its hash and fact count, not yet published.
+    let state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
+    expect(state.reasons).toEqual([]);
+    expect(state.factMap).toBeNull();
+    expect(state.notices).toEqual([`No fact map for the case kinds ${kinds.join(', ')} in library revision ${before.revision}. The export goes without a fact map, and the RL Gym shows the facts as unmapped.`]);
+
+    // Two maps, for different case kinds, live side by side; a map sharing case kinds with another is refused.
+    const one = await call(admin, 'POST', url, { factMap: kyc });
+    expect(one.statusCode, one.body).toBe(201);
+    expect(one.json()).toMatchObject({ version: 1, sha256: jcsSha256(kyc), facts: Object.keys(kyc.facts).length, caseKinds: [...kyc.case_kinds].sort(), unchanged: false });
+    const two = await call(admin, 'POST', url, { factMap: aml });
+    expect(two.statusCode, two.body).toBe(201);
+    expect((await call(admin, 'POST', url, { factMap: kyc })).json()).toMatchObject({ version: 1, unchanged: true });
+    const clash = await call(admin, 'POST', url, { factMap: { ...aml, case_kinds: [...aml.case_kinds, kinds[0]!] } });
+    expect(clash.statusCode).toBe(422);
+    expect(clash.body).toContain(`Fact map version 1 already serves ${kinds[0]}`);
     let view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
-    expect(view.factMap).toMatchObject({ version: 1, sha256: jcsSha256(map), facts: Object.keys(map.facts).length, published: false });
-    // Publishing with no rule changed makes a new revision only because the map is new; again, nothing changes.
+    expect(view.factMaps.map((m: { version: number; published: boolean }) => [m.version, m.published])).toEqual([[2, false], [1, false]]);
+    expect(view.factMapUses).toEqual([expect.objectContaining({ projectId: setupProject.id, caseKinds: kinds, mapVersion: null, notice: expect.stringContaining(`No fact map for the case kinds ${kinds.join(', ')}`) })]);
+
+    // Publishing with no rule changed makes a new revision only because the maps are new; again, nothing changes.
     const published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
     expect(published.statusCode, published.body.slice(0, 300)).toBe(201);
     expect(published.json().revision).toBe(before.revision + 1);
     expect((await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {})).json()).toMatchObject({ unchanged: true, revision: before.revision + 1 });
     const row = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
-    expect(row.factMapSha256).toBe(jcsSha256(map));
     expect(row.contentSha256).toBe(before.contentSha256);
+    expect((row.factMaps as { sha256: string }[]).map((m) => m.sha256).sort()).toEqual([jcsSha256(kyc), jcsSha256(aml)].sort());
     view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
-    expect(view.factMap.published).toBe(true);
-    // The V4 export: rule_library.catalog {name, sha256, facts} and rule_library.fact_map {sha256, map}.
-    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toEqual([]);
+    expect(view.factMaps.every((m: { published: boolean }) => m.published)).toBe(true);
+    expect(view.factMapUses[0]).toMatchObject({ mapVersion: 1, notice: null });
+
+    // The export picks the map covering the template's case kinds, and ships it with the catalog and who exported.
+    state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
+    expect(state.notices).toEqual([]);
+    expect(state.factMap).toMatchObject({ version: 1, sha256: jcsSha256(kyc) });
     const exported = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
     expect([200, 201], exported.body.slice(0, 300)).toContain(exported.statusCode);
     const body = (await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: exported.json().export_sha256 } })).body as Record<string, any>;
     const catalog = files().factCatalog as { catalog_id: string; version: number };
     expect(body.rule_library.revision).toBe(row.revision);
     expect(body.rule_library.library.fact_catalog).toBe(`${catalog.catalog_id}@${catalog.version}`);
-    expect(body.rule_library.catalog.name).toBe(body.rule_library.library.fact_catalog);
-    expect(body.rule_library.catalog.document).toEqual(catalog);
+    expect(body.rule_library.catalog).toEqual({ name: body.rule_library.library.fact_catalog, sha256: jcsSha256(catalog), document: catalog });
+    expect(body.rule_library.fact_map).toEqual({ sha256: jcsSha256(kyc), map: kyc });
     expect(body.exported_by).toEqual({ id: pm.user.id, name: 'Fixture PM' });
-    expect(body.rule_library.catalog.sha256).toBe(jcsSha256(catalog));
-    expect(body.rule_library.fact_map).toEqual({ sha256: jcsSha256(map), map });
-    evidence.exportCatalog = { revision: row.revision, catalog: body.rule_library.catalog.name, catalog_sha256: body.rule_library.catalog.sha256, fact_map_sha256: body.rule_library.fact_map.sha256, facts: Object.keys(map.facts).length };
+
+    // None, or more than one, serving the case kinds: no map, and the reason names them.
+    const { pickFactMap } = await import('../src/policy/fact-map');
+    const m = (version: number, caseKinds: string[]) => ({ id: randomUUID(), version, sha256: String(version).repeat(64).slice(0, 64), caseKinds });
+    expect(pickFactMap([m(1, ['a', 'b']), m(2, ['c'])], ['a', 'b'], 3).map?.version).toBe(1);
+    expect(pickFactMap([m(1, ['a']), m(2, ['b'])], ['a', 'b'], 3)).toEqual({ map: null, notice: 'No fact map for the case kinds a, b in library revision 3. The export goes without a fact map, and the RL Gym shows the facts as unmapped.' });
+    expect(pickFactMap([m(1, ['a', 'b']), m(2, ['a', 'b', 'c'])], ['a', 'b'], 3).notice).toBe('More than one fact map in library revision 3 serves the case kinds a, b (versions 1, 2). The export goes without a fact map, and the RL Gym shows the facts as unmapped.');
+    evidence.exportCatalog = { revision: row.revision, catalog: body.rule_library.catalog.name, catalog_sha256: body.rule_library.catalog.sha256, fact_map_sha256: body.rule_library.fact_map.sha256, template_case_kinds: kinds, maps: view.factMaps.map((x: { version: number; caseKinds: string[]; sha256: string }) => ({ version: x.version, caseKinds: x.caseKinds, sha256: x.sha256 })) };
   }, 120_000);
 });
 

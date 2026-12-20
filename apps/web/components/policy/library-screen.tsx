@@ -26,22 +26,27 @@ export type LibraryView = {
   rules: LibraryRuleRow[];
   counts: { rules: number; approved: number; draft: number; excluded: number; graded: number; critical?: number };
   imports: { id: string; libraryId: string; schemaVersion: string; rules: number; versions: number; requirements: number; documents: number; report: { notes?: string[]; warnings?: string[] }; at: string }[];
-  latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string; factMapSha256?: string | null } | null;
-  /** 20 Dec 2026: the latest imported fact map, and whether the latest published revision carries it. */
-  factMap?: { version: number; sha256: string; facts: number; notMapped: number; model: string | null; catalogFactsSha256: string | null; at: string; published: boolean } | null;
+  latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string } | null;
+  /** 20 Dec 2026: the library's current fact maps (one per set of case kinds), and whether the latest revision carries each. */
+  factMaps?: { version: number; sha256: string; facts: number; notMapped: number; caseKinds: string[]; model: string | null; at: string; published: boolean }[];
+  /** Each project whose Setup names this library: its template's case kinds and the map its export takes (or why none). */
+  factMapUses?: { projectId: string; projectName: string; template: string | null; caseKinds: string[]; mapVersion: number | null; notice: string | null }[];
 };
 
-/** The fact map in words for the library screen: its hash and fact count, and whether a revision carries it yet. */
-export function factMapWords(view: Pick<LibraryView, 'factMap' | 'latestExport'>): { title: string; lines: string[] } {
-  const m = view.factMap;
-  if (!m) return { title: 'No fact map yet. The RL Gym needs one to read each fact from the case; import it with the library or on its own.', lines: [] };
+/** The fact maps in words for the library screen: each map's case kinds, hash and fact count, and what each project gets. */
+export function factMapWords(view: Pick<LibraryView, 'factMaps' | 'factMapUses' | 'latestExport'>): { title: string; maps: string[][]; uses: string[]; waiting: boolean } {
+  const maps = view.factMaps ?? [];
+  const uses = (view.factMapUses ?? []).map((u) => `${u.projectName}${u.template ? ` (${u.template})` : ''}: ${u.mapVersion !== null
+    ? `the export takes fact map version ${u.mapVersion}, which serves its case kinds ${u.caseKinds.join(', ')}.` : u.notice ?? 'no published revision yet.'}`);
+  if (!maps.length) return { title: 'No fact map yet. The RL Gym needs one to read each fact from the case; import one per set of case kinds, with the library or on its own.', maps: [], uses, waiting: false };
   return {
-    title: `Fact map version ${m.version}: ${m.facts} facts mapped${m.notMapped ? `, ${m.notMapped} listed as not mapped` : ''}.`,
-    lines: [
+    title: `${maps.length} fact map${maps.length === 1 ? '' : 's'}, one per set of case kinds. A project's export takes the one serving its template's case kinds.`,
+    maps: maps.map((m) => [
+      `Version ${m.version} · case kinds ${m.caseKinds.join(', ')} · ${m.facts} facts mapped${m.notMapped ? `, ${m.notMapped} listed as not mapped` : ''}${m.model ? ` · case model ${m.model}` : ''}`,
       `SHA-256 ${m.sha256}`,
-      ...(m.model ? [`Reads the case model ${m.model}.`] : []),
-      m.published ? `Published with revision ${view.latestExport!.revision}: the export carries it.` : 'Not published yet: publish the library, and the next revision carries it.',
-    ],
+      m.published ? `Published with revision ${view.latestExport!.revision}.` : 'Not published yet: publish the library, and the next revision carries it.',
+    ]),
+    uses, waiting: maps.some((m) => !m.published),
   };
 }
 
@@ -170,8 +175,9 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <Button onClick={() => setMapOnly(true)}>Import a fact map</Button>
       <Button disabled={pending || !view.counts.approved} onClick={() => run(() => mutate('POST', `/projects/${projectId}/policy/library/publications`, {}), 'Published.')}>Publish the library</Button>
     </div>}
-    <div data-fact-map><Message kind={view.factMap && !view.factMap.published ? 'warning' : 'information'} title={map.title}>
-      {map.lines.length > 0 && <ul>{map.lines.map((l) => <li key={l} className={l.startsWith('SHA-256') ? 'font-mono break-all' : undefined}>{l}</li>)}</ul>}
+    <div data-fact-map><Message kind={map.waiting || (view.factMapUses ?? []).some((u) => u.notice) ? 'warning' : 'information'} title={map.title}>
+      {map.maps.map((lines) => <ul key={lines[1]} data-fact-map-version>{lines.map((l) => <li key={l} className={l.startsWith('SHA-256') ? 'font-mono break-all' : undefined}>{l}</li>)}</ul>)}
+      {map.uses.length > 0 && <><p className="font-semibold">Projects that name this library</p><ul data-fact-map-uses>{map.uses.map((u) => <li key={u}>{u}</li>)}</ul></>}
     </Message></div>
     {!isAdmin && <Message kind="information" title="The Admin imports, approves and publishes the library. You can read it here." />}
     {last && <details className="rounded-lg border border-line p-3 text-sm"><summary>Last import: {last.libraryId} · {last.schemaVersion} · {last.rules} rules · {new Date(last.at).toLocaleString()}</summary>
@@ -216,7 +222,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <Button look="main" disabled={!files.library || pending} onClick={importFiles}>Import</Button>
     </SidePanel>}
     {mapOnly && <SidePanel title="Import a fact map" onClose={() => setMapOnly(false)}>
-      <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share. It is checked against the fact catalog. The library&apos;s next published revision carries it, even when no rule changed.</p>
+      <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share, with the template case kinds it serves (<code>case_kinds</code>). It is checked against the fact catalog. A map for the same case kinds replaces the current one. The library&apos;s next published revision carries it, even when no rule changed.</p>
       <FileUpload id="import-fact-map" label="Fact map (JSON)" kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024}
         value={files.factMap ? { name: files.factMap.name, bytes: files.factMap.size } : null}
         onChoose={(f) => setFiles((x) => ({ ...x, factMap: f }))} onRemove={() => setFiles((x) => ({ ...x, factMap: undefined }))} />

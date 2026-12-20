@@ -615,3 +615,29 @@ describe('Judge disagreements as judged-point items of an SME review batch (20 D
     }
   }, 120_000);
 });
+
+describe('Environments the release fits later (owner, 20 Dec)', () => {
+  it('the SME sees the frozen fits plus Studio\'s later_covered, once each, with tools; a later one is accepted for a tool request', async () => {
+    const { taskId, cookie } = lastExport!;
+    const url = `/api/v1/me/tasks/${taskId}/v4/authoring`;
+    const before = (await app.inject({ method: 'GET', url, headers: { cookie } })).json().environments as { id: string; key: string; version: number }[];
+    const later = { id: randomUUID(), key: 'later-environment', version: 3, model_ref: 'm', catalog_version: 1 };
+    const dup = before[0] ? { id: before[0].id, key: before[0].key, version: before[0].version, model_ref: 'm', catalog_version: 1 } : null;
+    await db.studioV4FitStatus.create({ data: { templateId, seq: BigInt(Date.now()), sha256: 'f'.repeat(64), fitted: [], laterCovered: [later, ...(dup ? [dup] : [])] } });
+    const after = (await app.inject({ method: 'GET', url, headers: { cookie } })).json().environments as { id: string; key: string; version: number; tools: string[] | null }[];
+    expect(after.map((e) => e.id)).toEqual([...before.map((e) => e.id), later.id]);
+    expect(after.find((e) => e.id === later.id)).toMatchObject({ key: 'later-environment', version: 3, tools: expect.arrayContaining(['policy.read']) });
+    // A release with no frozen fits (as all releases made before D-81): later_covered alone lists the environments.
+    const release = await db.studioV4Release.findUniqueOrThrow({ where: { templateId } });
+    const { environmentsOf } = await import('../src/routes/v4-sme-authoring');
+    const only = await environmentsOf(db, { templateId, handoff: { ...(release.handoff as object), fits: [] } }, environments);
+    expect(only.map((e) => e.id)).toEqual([later.id, ...(dup ? [dup.id] : [])]);
+    expect(only.every((e) => Array.isArray(e.tools) && e.tools.length > 0)).toBe(true);
+    const done = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
+    const open = await db.taskInstance.create({ data: { clientId, projectId: done.projectId, taskType: 'AUTHORING', assignedToId: done.assignedToId, status: 'ASSIGNED' } });
+    const ask = (environment: string) => app.inject({ method: 'POST', url: `/api/v1/me/tasks/${open.id}/v4/tool-requests`, headers: { cookie, ...key() }, payload: { need: 'Read a scanned tax notice', environment } });
+    const asked = await ask(later.id);
+    expect(asked.statusCode, asked.body).toBe(201);
+    expect((await ask(randomUUID())).statusCode).toBe(422);
+  });
+});

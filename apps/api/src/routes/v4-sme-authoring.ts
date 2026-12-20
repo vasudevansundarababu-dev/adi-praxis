@@ -1,4 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { templateFits } from '../benchmark-v3/v4-template-fits';
 import { z } from 'zod';
 import type { EnvironmentReader } from '../anvil/studio-environment';
 import type { InboxItemBody, StudioClient, StudioResult } from '../anvil/studio-client';
@@ -40,20 +41,18 @@ const toolRequestView = (r: { id: string; need: string; environment: string | nu
   push: record(r.push) ? r.push : null, at: r.createdAt.toISOString(),
 });
 
-const fitIds = (pin: { handoff: unknown }) => (isHandoff(pin.handoff) && Array.isArray((pin.handoff as unknown as Row).fits) ? ((pin.handoff as unknown as Row).fits as Row[]) : []).filter(record).map((f) => String(f.id ?? ''));
+const fitIds = async (db: Db | Tx, pin: { templateId: string; handoff: unknown }) => (await templateFits(db, pin)).map((f) => f.id);
 
-/** The environment versions the template is fitted to, each with its tools as Studio holds them. */
-export async function environmentsOf(pin: { handoff: unknown }, reader: EnvironmentReader) {
-  const fits = isHandoff(pin.handoff) && Array.isArray((pin.handoff as unknown as Row).fits) ? ((pin.handoff as unknown as Row).fits as Row[]) : [];
-  return Promise.all(fits.filter(record).map(async (f) => {
-    const id = String(f.id ?? '');
-    const r = await reader.tools(id);
-    return { id, key: String(f.key ?? ''), version: Number(f.version ?? 0), tools: r.ok ? r.tools : null, note: r.ok ? null : r.message };
+/** The environment versions the template fits (frozen and later covered), each with its tools as Studio holds them. */
+export async function environmentsOf(db: Db | Tx, pin: { templateId: string; handoff: unknown }, reader: EnvironmentReader) {
+  return Promise.all((await templateFits(db, pin)).map(async (f) => {
+    const r = await reader.tools(f.id);
+    return { ...f, tools: r.ok ? r.tools : null, note: r.ok ? null : r.message };
   }));
 }
 
 /** What the new SME tabs read: Setup's values, the library's approved rules, the catalog's facts, the tools. */
-export async function authoringContext(db: Db | Tx, t: { id: string; clientId: string; project: { id: string; templateId: string } ; drafting: unknown }, pin: { handoff: unknown; templateKey: string; version: number }, reader: EnvironmentReader) {
+export async function authoringContext(db: Db | Tx, t: { id: string; clientId: string; project: { id: string; templateId: string } ; drafting: unknown }, pin: { templateId: string; handoff: unknown; templateKey: string; version: number }, reader: EnvironmentReader) {
   const shape = briefShape(pin as never);
   const brief = await projectBrief(db, t.project);
   const lib = await libraryContext(db, t.clientId, brief?.content ?? null);
@@ -82,7 +81,7 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
     library: { libraryId: lib.libraryId, rules: lib.rules },
     facts,
     suggestions: suggestions(shape, brief?.content ?? null, lib.rules),
-    environments: await environmentsOf(pin, reader),
+    environments: await environmentsOf(db, pin, reader),
     failureChoices: FAILURE_CHOICES, outputParts: OUTPUT_PARTS, whoChoices: WHO_CHOICES,
     toolRequests: requests.map(toolRequestView),
     authoring: record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null,
@@ -138,7 +137,7 @@ export const v4SmeAuthoringRoutes: FastifyPluginAsyncZod<{
       const { t, pin } = await v4Task(tx, req.params.id, actor.smeUserId, true);
       if (conversationInputProblems(req.body.need).length) throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts from the request.');
       // Review of PR #163: only an environment version the template is fitted to.
-      if (req.body.environment && !fitIds(pin).includes(req.body.environment)) throw new AppError(422, 'VALIDATION_FAILED', 'Choose an environment version the template is fitted to.');
+      if (req.body.environment && !(await fitIds(tx, pin)).includes(req.body.environment)) throw new AppError(422, 'VALIDATION_FAILED', 'Choose an environment version the template is fitted to.');
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true } });
       const row = await tx.toolRequest.create({ data: {
         clientId: t.clientId, projectId: t.projectId, taskInstanceId: t.id, smeUserId: actor.smeUserId, smeName: me?.displayName ?? null,

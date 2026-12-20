@@ -72,7 +72,12 @@ export const SmeAuthoring = z.object({
     note: s(4000),
   }).strict()).max(50).default([]),
   output: z.object(Object.fromEntries(OPTIONAL_PARTS.map((id) => [id, z.boolean().default(false)])) as Record<(typeof OPTIONAL_PARTS)[number], z.ZodDefault<z.ZodBoolean>>).strict().default({}),
-  provenance: z.object({ sources: s(4000), reviewerNotes: s(4000), privateNotes: s(4000) }).strict().default({}),
+  // 20 Dec 2026 (readiness gap 6): `documents` are the Setup documents the SME relied on, by id. Optional and without a
+  // default, so a task saved before it keeps the same signed content.
+  provenance: z.object({
+    sources: s(4000), reviewerNotes: s(4000), privateNotes: s(4000),
+    documents: z.array(z.string().min(1).max(200)).max(30).optional(),
+  }).strict().default({}),
   /** 20 Dec 2026: the confirmed Setup revision this authoring was last saved against (set by the server on save). */
   setupRevision: z.number().int().positive().optional(),
 }).strict();
@@ -171,7 +176,7 @@ export function suggestions(shape: BriefShape, brief: SetupBriefContent | null, 
 }
 
 /** Problems with what the SME saved: only the template's steps, only approved library rules, only catalog facts and values. */
-export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseKinds: string[]; rules: LibraryRule[]; facts: CatalogFactView[] }): string[] {
+export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseKinds: string[]; rules: LibraryRule[]; facts: CatalogFactView[]; documents?: string[] }): string[] {
   const out: string[] = [];
   const steps = new Set(ctx.steps);
   const rules = new Map(ctx.rules.map((r) => [r.ruleKey, r]));
@@ -197,20 +202,45 @@ export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseK
       if (!factValueFits(def, f.value)) out.push(`Situation ${i + 1}: ${JSON.stringify(f.value)} is not a value the case model allows for ${def.label}.`);
     }
   }
+  if (ctx.documents) for (const d of a.provenance.documents ?? []) if (!ctx.documents.includes(d)) out.push(`Provenance: "${d}" is not a document of the project's Setup.`);
   return out;
 }
 
+/** The tool a library task's grading reads its step records from (principle 19: the step results are graded). */
+export const STEP_RECORD_TOOL = 'step.record';
+export interface EnvironmentCheck {
+  /** The environment versions the template is fitted to (the same list the SME picks from). */
+  fits: { id: string; key: string; version: number }[];
+  /** The tools of the chosen version as Studio holds them, or why they could not be read; null when none is chosen. */
+  tools: { ok: true; tools: string[] } | { ok: false; message: string } | null;
+}
+const envName = (e: { key: string; version: number }) => `${e.key} version ${e.version}`;
+
+/** What stops Submit about the chosen environment version: it must be fitted to the template and have step.record. */
+export function environmentCheck(chosen: string, env: EnvironmentCheck): string[] {
+  if (!chosen) return [];
+  const fit = env.fits.find((f) => f.id === chosen);
+  if (!fit) return [`The environment version ${chosen} is not one this template is fitted to. Choose one from the list.`];
+  if (!env.tools) return [];
+  if (!env.tools.ok) return [`The tools of ${envName(fit)} could not be read (${env.tools.message}), so it can't be checked for ${STEP_RECORD_TOOL}. Try again later.`];
+  if (!env.tools.tools.includes(STEP_RECORD_TOOL)) return [`${envName(fit)} has no ${STEP_RECORD_TOOL} tool, so the agent's step records can't be graded. Choose a version that has it, or request the tool.`];
+  return [];
+}
+
 /** What stops Submit on the new tabs, in plain words, with the tab it is on. */
-export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; reviewsNeeded: boolean }): { where: string; text: string }[] {
+export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; reviewsNeeded: boolean; environment?: EnvironmentCheck }): { where: string; text: string }[] {
   const out: { where: string; text: string }[] = [];
   if (!a) return [{ where: 'Assignment', text: 'Nothing is saved on the task tabs yet.' }];
   if (!a.assignment.title.trim() || !a.assignment.trigger.trim()) out.push({ where: 'Assignment', text: 'Write the title and the trigger.' });
   if (!a.assignment.caseKinds.length) out.push({ where: 'Assignment', text: 'Choose at least one case kind.' });
   if (!a.inputs.inputContract.trim()) out.push({ where: 'Inputs and tools', text: 'Write the input contract.' });
   if (!a.inputs.environment) out.push({ where: 'Inputs and tools', text: 'Choose the environment version.' });
+  else if (ctx.environment) for (const text of environmentCheck(a.inputs.environment, ctx.environment)) out.push({ where: 'Inputs and tools', text });
   for (const name of ctx.steps) if (!(a.steps[name]?.rules.length)) out.push({ where: 'Steps and rules', text: `${name}: associate at least one library rule.` });
   if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
   if (ctx.reviewsNeeded && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
+  // At least one source: a Setup document the SME relied on, or the source in words. Notes stay optional.
+  if (!a.provenance.sources.trim() && !(a.provenance.documents ?? []).length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
   return out;
 }
 

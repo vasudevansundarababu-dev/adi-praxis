@@ -3,6 +3,7 @@ import { asJson, publishedScreenPin, screenTemplate } from '../benchmark-v3/v4-s
 import { entryProblems, taskScreenEntries } from '../benchmark-v3/v4-screen-entries';
 import { isHandoff } from '../benchmark-v3/v4-release-contract';
 import { submitV4Task, v4TaskExtras } from './v4-task-authoring';
+import { NoEnvironmentReader, type EnvironmentReader } from '../anvil/studio-environment';
 import { checkStudioDraft, readStudioCoverage } from '../benchmark-v3/studio-draft-check';
 import { persistedDelegatedTaskDraft } from '../benchmark-v3/delegated-task-draft';
 import { readDelegatedTaskEvidence } from '../benchmark-v3/delegated-task-signoff';
@@ -135,7 +136,7 @@ const taskSummary = (t: { id: string; status: string; taskType: string; input: u
 });
 
 /** FLOW 3 for candidates: invite, project task list, pull, autosave, check and submit. */
-export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: SelectionGate; embeddings: EmbeddingProvider; rubricEnabled?: boolean; suggestionsEnabled?: boolean; studioAuthoring?: StudioTaskAuthoring }> = async (app, { db, selectionGate, embeddings, rubricEnabled = false, suggestionsEnabled = false, studioAuthoring }) => {
+export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: SelectionGate; embeddings: EmbeddingProvider; rubricEnabled?: boolean; suggestionsEnabled?: boolean; studioAuthoring?: StudioTaskAuthoring; environments?: EnvironmentReader }> = async (app, { db, selectionGate, embeddings, rubricEnabled = false, suggestionsEnabled = false, studioAuthoring, environments = new NoEnvironmentReader() }) => {
   const studioContext = async (client: Db | Tx, task: Awaited<ReturnType<typeof ownTask>>, actor: CandidateActor) => {
     const scope = await studioTaskScope(client, task, actor);
     if (!scope.reviewOnly && !scope.readOnly) {
@@ -511,7 +512,7 @@ export const workRoutes: FastifyPluginAsyncZod<{ db: Db; selectionGate: Selectio
     // The embedding (a model call) is computed before the transaction; the revision check keeps it consistent.
     const pre = await ownTask(db, req.params.id, req.candidate!.smeUserId);
     if (await publishedScreenPin(db, pre.project.templateId, pre.clientId)) {
-      await submitV4Task(db, req, reply, selectionGate);
+      await submitV4Task(db, req, reply, selectionGate, environments);
       return reply;
     }
     if (isStudioTemplateV3(pre.project.template)) {

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import {
-  associate, disassociate, emptyAuthoring, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
+  associate, disassociate, emptyAuthoring, environmentProblem, whatIsLeft, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
   type AuthoringContext,
 } from '../components/work/v4-sme-authoring';
 import type { V4TaskView } from '../components/work/v4-task-screen';
@@ -187,4 +187,38 @@ it('marks a critical library rule as critical (owner, 20 Dec: critical failures 
   expect(html).toContain('data-critical');
   expect(html).toContain('Critical');
   expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...ctx, authoring: associate(emptyAuthoring(ctx), 'Check the request', ctx.library.rules[0]!) }} startTab="steps" />)).not.toContain('data-critical');
+});
+
+it('lists what is left on the Provenance and submit tab, tab by tab; a source is needed, notes are not (readiness gap 6)', () => {
+  const withDocs: AuthoringContext = { ...ctx, setup: { ...ctx.setup, documents: [{ id: 'doc-sop-0001', name: 'Fixture SOP', kind: 'sop' }] }, environments: [{ ...ctx.environments[0]!, tools: ['record.read', 'step.record'] }] };
+  let a = emptyAuthoring(withDocs);
+  const where = (x: ReturnType<typeof whatIsLeft>) => [...new Set(x.map((p) => p.where))];
+  expect(where(whatIsLeft(a, withDocs))).toEqual(['Assignment', 'Inputs and tools', 'Steps and rules', 'Coverage', 'Provenance and submit']);
+  let html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withDocs, authoring: a }} startTab="submit" />);
+  const left = html.slice(html.indexOf('data-what-is-left'));
+  expect(left).toContain('What is left before you can submit');
+  expect(left).toContain('Cite at least one source: a Setup document you relied on, or the source in words.');
+  expect(html).toContain('id="provenance.documents"');
+  expect(html).toContain('Fixture SOP');
+  a = {
+    ...associate(a, 'Check the request', ctx.library.rules[0]!),
+    assignment: { ...a.assignment, title: 'T', trigger: 'A request', caseKinds: ['standard request'] },
+    inputs: { ...a.inputs, inputContract: 'The request id.' },
+    situations: [{ facts: [{ fact: 'channel', value: 'remote' }], cases: 3, note: '' }],
+  };
+  expect(whatIsLeft(a, withDocs).map((p) => p.where)).toEqual(['Provenance and submit']);
+  // A Setup document is enough; so is the source in words. Private and reviewer notes are never needed.
+  expect(whatIsLeft({ ...a, provenance: { ...a.provenance, documents: ['doc-sop-0001'] } }, withDocs)).toEqual([]);
+  expect(whatIsLeft({ ...a, provenance: { ...a.provenance, sources: 'SOP section 2' } }, withDocs)).toEqual([]);
+  html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withDocs, authoring: { ...a, provenance: { ...a.provenance, sources: 'SOP section 2' } } }} startTab="submit" />);
+  expect(html).toContain('Nothing is left on the tabs.');
+});
+
+it('says when the chosen environment version has no step.record, or is not fitted (readiness gap 6)', () => {
+  const a = emptyAuthoring(ctx);
+  expect(environmentProblem(a, ctx)).toBe('fixture-env version 1 has no step.record tool, so the agent\'s step records can\'t be graded. Choose a version that has it, or request the tool.');
+  expect(environmentProblem({ ...a, inputs: { ...a.inputs, environment: 'env-other' } }, ctx)).toMatch(/^The environment version env-other is not one this template is fitted to/);
+  expect(environmentProblem(a, { environments: [{ ...ctx.environments[0]!, tools: ['step.record'] }] })).toBeNull();
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} startTab="inputs" />);
+  expect(html).toContain('data-no-step-record');
 });

@@ -77,6 +77,8 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
       }),
       caseKinds: shape.caseKinds.map((k) => k.name), caseKindLabels: Object.fromEntries(shape.caseKinds.map((k) => [k.name, k.label])),
       decisions: shape.decisions, reviews: shape.reviews,
+      // The Setup documents the SME may cite on Provenance (readiness gap 6).
+      documents: (brief?.content.documents ?? []).map((x) => ({ id: x.id, name: x.name, kind: x.kind })),
     },
     library: { libraryId: lib.libraryId, rules: lib.rules },
     facts,

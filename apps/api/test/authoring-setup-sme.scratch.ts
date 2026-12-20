@@ -58,7 +58,10 @@ const storage = new MemoryStorage();
 const draftJobs: Promise<void>[] = [];
 const studioSent: { body: Record<string, unknown>; key: string }[] = [];
 const fakeStudio = { sendInboxItem: async (body: Record<string, unknown>, idem: string) => { studioSent.push({ body, key: idem }); return { ok: true, httpStatus: 202, data: { id: `inb-${String(studioSent.length).padStart(4, '0')}` } }; } } as unknown as StudioClient;
-const environments: EnvironmentReader = { tools: async () => ({ ok: true, tools: ['application.read', 'document.read', 'policy.read', 'case.note', 'decision.record'] }) };
+// Readiness gap 6: a library task's environment version must have step.record. A version id put in this set answers
+// without it, as a version Studio made without the tool would.
+const withoutStepRecord = new Set<string>();
+const environments: EnvironmentReader = { tools: async (id) => ({ ok: true, tools: ['application.read', 'document.read', 'policy.read', 'case.note', 'decision.record', ...(withoutStepRecord.has(id) ? [] : ['step.record'])] }) };
 
 let app: FastifyInstance;
 let body0Revision = -1;
@@ -763,4 +766,87 @@ describe('Reading an environment version\'s tools from Studio (20 Dec)', () => {
     expect(asked).toHaveLength(1);
     expect((await reader.tools(randomUUID())).ok).toBe(false);
   });
+});
+
+describe('The submit check matches the SME task screen (readiness gap 6, owner 20 Dec)', () => {
+  it('a library task with the tabs filled and an empty procedure submits; an unfitted environment, one without step.record, or no source is refused, tab by tab', async () => {
+    const sme = await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME Two', contactEmail: `${randomUUID()}@example.test`, identityStatus: 'VERIFIED' } });
+    const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
+    await db.projectAssignment.create({ data: { clientId, projectId: setupProject.id, candidateId: candidate.id } });
+    const { token } = await createCandidateSession(db, { clientId, smeUserId: sme.id, ttlHours: 1 });
+    const cookie = `${CANDIDATE_SESSION_COOKIE}=${token}`;
+    const task = await db.taskInstance.create({ data: { clientId, projectId: setupProject.id, taskType: 'AUTHORING', assignedToId: candidate.id, status: 'ASSIGNED' } });
+    const base = `/api/v1/me/tasks/${task.id}`;
+    const me = (method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url: `${base}${url}`, headers: { cookie, ...(method === 'GET' ? {} : key()) }, ...(payload === undefined ? {} : { payload: payload as object }) });
+    const ctx = (await me('GET', '/v4/authoring')).json();
+    const env = ctx.environments[0] as { id: string; key: string; version: number; tools: string[] };
+    expect(env.tools).toContain('step.record');
+    const docs = ctx.setup.documents as { id: string; name: string }[];
+    expect(docs.length).toBeGreaterThan(0);
+    const steps: string[] = ctx.setup.steps.map((x: { name: string }) => x.name);
+    const rules = ctx.library.rules as { ruleKey: string; version: number }[];
+    const fact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'boolean') ?? ctx.facts[0];
+    const authoring = {
+      assignment: { title: 'Review a new application', trigger: 'A customer submits an application', businessContext: '', deliverable: '', caseKinds: [ctx.setup.caseKinds[0]], scope: '', language: '' },
+      inputs: { inputContract: 'The application id.', environment: env.id, failure: 'retry_once_could_not_complete' },
+      steps: Object.fromEntries(steps.map((x, i) => [x, { rules: [{ ruleKey: rules[i % rules.length]!.ruleKey, version: rules[i % rules.length]!.version, appliesTo: '', rationale: '', exception: '' }], duties: [] }])),
+      rights: [], reviews: [{ name: 'Approval before opening', who: 'An officer', where: 'Approval record' }],
+      situations: [{ facts: [{ fact: fact.id, value: fact.type === 'boolean' ? true : fact.allowed[0] }], cases: 3, note: '' }],
+      output: {}, provenance: { sources: '', reviewerNotes: '', privateNotes: '' },
+    };
+    // The procedure has no items on a library project: it is saved empty, as on the SME screen.
+    const v = (await me('GET', '')).json();
+    expect(v.procedure.items).toEqual([]);
+    let rev = v.revision as number;
+    const save = async (a: unknown) => { const r = await me('PUT', '/v4', { expectedRevision: rev, output: {}, procedure: {}, authoring: a }); if (r.statusCode === 200) rev = r.json().revision; return r; };
+    const signAndSheet = async () => {
+      const signed = await me('POST', '/v4/sign-off', { expectedRevision: rev, confirm: true });
+      expect(signed.statusCode, signed.body).toBe(200);
+      rev = signed.json().revision;
+      const boundary = `----sheet${randomUUID()}`;
+      const sheet = await app.inject({ method: 'POST', url: `${base}/v4/signed-sheet`, headers: { cookie, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="verifiedBy"\r\n\r\nFixture Verifier\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), Buffer.from('%PDF-1.4 fixture'), Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]) });
+      expect(sheet.statusCode, sheet.body).toBe(201);
+      rev = sheet.json().revision;
+    };
+    const problems = async () => (await me('POST', '/v4/check')).json().problems as { where: string; text: string }[];
+
+    // 1. No source: refused on "Provenance and submit". Notes stay optional.
+    expect((await save(authoring)).statusCode).toBe(200);
+    await signAndSheet();
+    expect(await problems()).toEqual([{ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' }]);
+    const refused = await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.body).toContain('Cite at least one source');
+
+    // A document not in the project's Setup can't be cited.
+    expect((await save({ ...authoring, provenance: { ...authoring.provenance, documents: ['not-a-setup-document'] } })).statusCode).toBe(422);
+
+    // 2. An environment version the template isn't fitted to: refused on "Inputs and tools", naming the version.
+    const unfitted = randomUUID();
+    expect((await save({ ...authoring, inputs: { ...authoring.inputs, environment: unfitted } })).statusCode).toBe(200);
+    expect((await problems()).filter((p) => p.where === 'Inputs and tools')).toEqual([{ where: 'Inputs and tools', text: `The environment version ${unfitted} is not one this template is fitted to. Choose one from the list.` }]);
+
+    // 3. A fitted version without step.record: refused, naming it.
+    withoutStepRecord.add(env.id);
+    try {
+      expect((await save({ ...authoring, provenance: { ...authoring.provenance, documents: [docs[0]!.id] } })).statusCode).toBe(200);
+      await signAndSheet();
+      expect(await problems()).toEqual([{ where: 'Inputs and tools', text: `${env.key} version ${env.version} has no step.record tool, so the agent's step records can't be graded. Choose a version that has it, or request the tool.` }]);
+      const noRecord = await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true });
+      expect(noRecord.statusCode).toBe(422);
+      expect(noRecord.body).toContain('has no step.record tool');
+    } finally { withoutStepRecord.delete(env.id); }
+
+    // 4. Fitted, with step.record, a Setup document cited, the procedure and screen entries empty: it submits.
+    const done = await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true });
+    expect(done.statusCode, done.body).toBe(200);
+    const kept = await db.taskSubmission.findFirstOrThrow({ where: { taskInstanceId: task.id }, orderBy: { version: 'desc' } });
+    const out = kept.output as { procedure: unknown; screenEntries: unknown; authoring: { provenance: { documents: string[] } } };
+    expect(out.procedure).toEqual({});
+    expect(out.screenEntries).toEqual({});
+    expect(out.authoring.provenance.documents).toEqual([docs[0]!.id]);
+    evidence.submitCheck = { refused: ['no source', 'unfitted environment', 'no step.record'], submitted: task.id };
+  }, 120_000);
 });

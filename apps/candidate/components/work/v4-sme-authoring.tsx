@@ -39,7 +39,7 @@ export interface SetupStep {
 }
 export interface AuthoringContext {
   usesLibrary: boolean;
-  setup: { confirmed: boolean; steps: SetupStep[]; caseKinds: string[]; caseKindLabels?: Record<string, string>; decisions: string[]; reviews: string[] };
+  setup: { confirmed: boolean; steps: SetupStep[]; caseKinds: string[]; caseKindLabels?: Record<string, string>; decisions: string[]; reviews: string[]; documents?: { id: string; name: string; kind: string }[] };
   library: { libraryId: string | null; rules: LibraryRule[] };
   facts: CatalogFact[];
   suggestions: Record<string, string[]>;
@@ -64,7 +64,7 @@ export interface Authoring {
   reviews: { name: string; who: string; where: string }[];
   situations: { facts: { fact: string; value: Value }[]; cases: number; note: string }[];
   output: Record<string, boolean>;
-  provenance: { sources: string; reviewerNotes: string; privateNotes: string };
+  provenance: { sources: string; reviewerNotes: string; privateNotes: string; documents?: string[] };
 }
 
 export const SME_TABS = [
@@ -102,6 +102,36 @@ export function emptyAuthoring(ctx: AuthoringContext): Authoring {
 }
 
 const stepOf = (a: Authoring, step: string) => a.steps[step] ?? { rules: [], duties: [] };
+
+/** The tool the grading reads the agent's step records from; the chosen environment version must have it. */
+export const STEP_RECORD_TOOL = 'step.record';
+
+/** Why the chosen environment version can't be used, in plain words, or null (the API's check says the same). */
+export function environmentProblem(a: Authoring, ctx: Pick<AuthoringContext, 'environments'>): string | null {
+  if (!a.inputs.environment) return 'Choose the environment version.';
+  const env = ctx.environments.find((e) => e.id === a.inputs.environment);
+  if (!env) return `The environment version ${a.inputs.environment} is not one this template is fitted to. Choose one from the list.`;
+  if (env.tools && !env.tools.includes(STEP_RECORD_TOOL)) return `${env.key} version ${env.version} has no ${STEP_RECORD_TOOL} tool, so the agent's step records can't be graded. Choose a version that has it, or request the tool.`;
+  return null;
+}
+
+/**
+ * What is left before Submit, tab by tab, from what is on the screen now (readiness gap 6). The same rules as the API's
+ * check; the check, run on the saved task, is still the one that decides.
+ */
+export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environments' | 'setup'>): { where: string; text: string }[] {
+  const out: { where: string; text: string }[] = [];
+  if (!a.assignment.title.trim() || !a.assignment.trigger.trim()) out.push({ where: 'Assignment', text: 'Write the title and the trigger.' });
+  if (!a.assignment.caseKinds.length) out.push({ where: 'Assignment', text: 'Choose at least one case kind.' });
+  if (!a.inputs.inputContract.trim()) out.push({ where: 'Inputs and tools', text: 'Write the input contract.' });
+  const env = environmentProblem(a, ctx);
+  if (env) out.push({ where: 'Inputs and tools', text: env });
+  for (const s of ctx.setup.steps) if (!stepOf(a, s.name).rules.length) out.push({ where: 'Steps and rules', text: `${s.name}: associate at least one library rule.` });
+  if (ctx.setup.reviews.length && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
+  if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
+  if (!a.provenance.sources.trim() && !(a.provenance.documents ?? []).length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
+  return out;
+}
 
 /** Associate an existing library rule with a step (once). */
 export function associate(a: Authoring, step: string, rule: Pick<LibraryRule, 'ruleKey' | 'version'>): Authoring {
@@ -209,6 +239,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const off = readOnly ? (submitted ? 'This task is submitted.' : 'This task is read-only.') : saving ? 'Saving the draft.' : undefined;
   const rulesByKey = new Map(ctx.library.rules.map((r) => [r.ruleKey, r]));
   const env = ctx.environments.find((e) => e.id === a.inputs.environment) ?? null;
+  const left = whatIsLeft(a, ctx);
   const factById = new Map(ctx.facts.map((f) => [f.id, f]));
   const smeName = task.sme?.name ?? task.sme?.email ?? 'the SME';
 
@@ -287,6 +318,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         {env?.tools
           ? <div data-tools-locked className="flex flex-col">{env.tools.map((t) => <YesNo key={t} id={`tool.${t}`} label={t} value onChange={() => undefined} offReason="Locked: every tool of the environment version is given." />)}</div>
           : <Message kind="information" title={env?.note ?? 'Choose an environment version to see its tools.'} />}
+        {env?.tools && !env.tools.includes(STEP_RECORD_TOOL) && <div data-no-step-record><Message kind="warning" title={environmentProblem(a, ctx)!} /></div>}
         {!readOnly && <div><Button onClick={() => setPanel({ kind: 'tool' })}>Request a new tool</Button></div>}
         {toolRequests.length > 0 && (
           <Table title="Your tool requests" emptyText="None." columns={[{ id: 'need', label: 'What the agent needs' }, { id: 'status', label: 'Where it is' }, { id: 'at', label: 'Asked on' }]}
@@ -524,7 +556,19 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   // ── 8 Provenance and submit
   const provenance = (
     <div data-sme-tab="submit" className="flex min-w-0 flex-col gap-4">
-      {text('provenance.sources', 'Sources used', a.provenance.sources, (v) => setPart('provenance', { ...a.provenance, sources: v }), { long: true, limit: 4000 })}
+      {left.length > 0
+        ? <div data-what-is-left><Message kind="warning" title="What is left before you can submit">
+          {[...new Set(left.map((x) => x.where))].map((where) => (
+            <div key={where}><p className="font-semibold">{where}</p><ul className="list-disc pl-5">{left.filter((x) => x.where === where).map((x) => <li key={x.text}>{x.text}</li>)}</ul></div>
+          ))}
+        </Message></div>
+        : <div data-what-is-left><Message kind="information" title="Nothing is left on the tabs. Save, run the check and sign off." /></div>}
+      {(ctx.setup.documents ?? []).length > 0 && (
+        <MultiChoice id="provenance.documents" label="Setup documents relied on" help="The project's documents from Setup that this task comes from. Cite at least one source: here, or in words below."
+          choices={(ctx.setup.documents ?? []).map((d) => ({ value: d.id, label: d.name }))} value={a.provenance.documents ?? []}
+          onChange={(v) => setPart('provenance', { ...a.provenance, documents: v })} readOnly={readOnly} offReason={off} />
+      )}
+      {text('provenance.sources', 'Sources used', a.provenance.sources, (v) => setPart('provenance', { ...a.provenance, sources: v }), { long: true, limit: 4000, help: (ctx.setup.documents ?? []).length ? 'Any other source, in words: a document not in Setup, a section, a person.' : 'Where this task comes from: the bank document, its section, or a person. At least one source is needed.' })}
       {text('provenance.reviewerNotes', 'Notes for the reviewer', a.provenance.reviewerNotes, (v) => setPart('provenance', { ...a.provenance, reviewerNotes: v }), { long: true, limit: 4000 })}
       {text('provenance.privateNotes', 'Private notes', a.provenance.privateNotes, (v) => setPart('provenance', { ...a.provenance, privateNotes: v }), { long: true, limit: 4000, help: 'Never shown to the agent.' })}
       <CheckAndSubmit taskId={task.id} revision={revision} readOnly={readOnly} unsaved={state === 'unsaved'} offline={Boolean(task.offline)} smeName={smeName}
@@ -553,7 +597,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const views: Record<string, ReactNode> = { assignment, fields, inputs, steps, rights, coverage, output, scored, submit: provenance };
   const marks: Record<string, TabItem['mark']> = {
     assignment: a.assignment.title && a.assignment.trigger && a.assignment.caseKinds.length ? 'complete' : 'untouched',
-    inputs: a.inputs.inputContract && a.inputs.environment ? 'complete' : 'untouched',
+    inputs: a.inputs.inputContract && !environmentProblem(a, ctx) ? 'complete' : 'untouched',
     steps: ctx.setup.steps.every((s) => stepOf(a, s.name).rules.length) ? 'complete' : 'untouched',
     // Reviews are required when the template names one (the API's check says the same).
     rights: !ctx.setup.reviews.length || a.reviews.some((r) => r.name.trim()) ? 'complete' : 'untouched',

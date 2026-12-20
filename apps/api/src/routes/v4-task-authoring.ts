@@ -25,6 +25,8 @@ import { extractSourceText, scanSource } from '../tasks/drafting/source-text';
 import { outstanding, ownTask, workContext } from './work';
 import { authoringCheck, authoringProblems, libraryContext, projectBrief, SmeAuthoring } from '../benchmark-v3/v4-sme-authoring';
 import { briefShape } from '../benchmark-v3/v4-setup-brief';
+import { templateFits } from '../benchmark-v3/v4-template-fits';
+import { NoEnvironmentReader, type EnvironmentReader } from '../anvil/studio-environment';
 
 /**
  * I7: authoring a Studio V4 task on the SME app. Every write is the signed-in person's own action, under their session,
@@ -136,31 +138,58 @@ export async function v4TaskExtras(db: Db | Tx, t: Task, pin: { handoff: unknown
   };
 }
 
-/** Everything that stops Submit, in plain words, with where it is (REQ: run the check, then Submit). */
-export async function v4CheckProblems(db: Db | Tx, t: Task, h: Handoff): Promise<{ where: string; text: string }[]> {
+/**
+ * Everything that stops Submit, in plain words, with where it is (REQ: run the check, then Submit).
+ *
+ * 20 Dec 2026 (readiness gap 6): on a library project each problem names the tab of the SME task screen it is on, and
+ * the check asks only for what that screen shows. The procedure items are none there (`procedureItems`); the
+ * template's own capture fields are on "Template fields"; the sign-off and the signed sheet are on "Provenance and
+ * submit". It also checks the chosen environment version is fitted to the template and has step.record, and that at
+ * least one source is cited. The older screen's check is unchanged.
+ */
+export async function v4CheckProblems(db: Db | Tx, t: Task, pin: { templateId: string; handoff: unknown }, environments: EnvironmentReader): Promise<{ where: string; text: string }[]> {
+  const h = handoffOf(pin);
   const capture = screenTemplate(h).capture ?? [];
   const entries = taskScreenEntries(t.drafting);
   const procedure = procedureOf(t);
   const d = draftingOf(t);
+  const library = await usesLibrary(db, t);
+  const fieldsTab = library ? 'Template fields' : 'Author';
+  const submitTab = library ? 'Provenance and submit' : 'Check and submit';
   const out: { where: string; text: string }[] = [];
-  for (const p of entryProblems(capture, entries)) out.push({ where: 'Author', text: typeof p === 'string' ? p : JSON.stringify(p) });
+  for (const p of entryProblems(capture, entries)) out.push({ where: fieldsTab, text: typeof p === 'string' ? p : JSON.stringify(p) });
   for (const f of capture) {
     const v = entries[f.id];
-    if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length))) out.push({ where: 'Author', text: `"${f.id}" is required and not filled in.` });
+    if (f.required && (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length))) out.push({ where: fieldsTab, text: `"${f.id}" is required and not filled in.` });
   }
-  for (const item of await itemsFor(db, t, h)) if (!procedure[item.id]?.trim()) out.push({ where: 'Author', text: `${item.label}: not filled in.` });
-  if (await usesLibrary(db, t)) {
+  if (!library) for (const item of await itemsFor(db, t, h)) if (!procedure[item.id]?.trim()) out.push({ where: 'Author', text: `${item.label}: not filled in.` });
+  if (library) {
     const tpl = compiled(h);
     const steps = (Array.isArray(tpl.steps) ? tpl.steps : []).map((x) => String((x as Record<string, unknown>).name ?? '')).filter(Boolean);
-    out.push(...authoringCheck(authoringOf(t), { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0 }));
+    const authoring = authoringOf(t);
+    const chosen = authoring?.inputs.environment ?? '';
+    const fits = await templateFits(db, pin);
+    const environment = { fits, tools: chosen && fits.some((f) => f.id === chosen) ? await environments.tools(chosen) : null };
+    out.push(...authoringCheck(authoring, { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0, environment }));
   }
-  if (!d.signOff) out.push({ where: 'Check and submit', text: 'The procedure is not signed off yet.' });
-  else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t)))) out.push({ where: 'Check and submit', text: 'The procedure changed after it was signed off. Sign it off again.' });
+  if (!d.signOff) out.push({ where: submitTab, text: 'The procedure is not signed off yet.' });
+  else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t)))) out.push({ where: submitTab, text: 'The procedure changed after it was signed off. Sign it off again.' });
   if (await offline(db, t.clientId)) {
-    if (!d.signedSheet) out.push({ where: 'Check and submit', text: 'Attach the signed judgement sheet.' });
-    else if (!d.signedSheet.verification.by.trim()) out.push({ where: 'Check and submit', text: 'Record who verified the signed judgement sheet.' });
+    if (!d.signedSheet) out.push({ where: submitTab, text: 'Attach the signed judgement sheet.' });
+    else if (!d.signedSheet.verification.by.trim()) out.push({ where: submitTab, text: 'Record who verified the signed judgement sheet.' });
   }
   return out;
+}
+
+/**
+ * The environment reader for one Submit: the chosen version's tools are read from Studio before the transaction (a
+ * network call never holds the task's lock); a different version read inside it, which the revision check makes rare,
+ * goes to Studio then.
+ */
+async function prefetched(environments: EnvironmentReader, versionId: string): Promise<EnvironmentReader> {
+  if (!versionId) return environments;
+  const first = await environments.tools(versionId);
+  return { tools: async (id) => (id === versionId ? first : environments.tools(id)) };
 }
 
 const runView = (r: TaskDocumentDraft) => ({
@@ -173,8 +202,8 @@ const runView = (r: TaskDocumentDraft) => ({
 
 export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
   db: Db; storage: ObjectStorage; scanner: MalwareScanner; selectionGate: SelectionGate; author: V4TaskAuthor;
-  background?: Background; log?: (msg: string, extra: Record<string, unknown>) => void;
-}> = async (app, { db, storage, scanner, selectionGate, author, background = runInBackground, log }) => {
+  background?: Background; log?: (msg: string, extra: Record<string, unknown>) => void; environments?: EnvironmentReader;
+}> = async (app, { db, storage, scanner, selectionGate, author, background = runInBackground, log, environments = new NoEnvironmentReader() }) => {
   /** The person's own V4 task, on a published template, with the project's work open to them. */
   async function v4Task(tx: Db | Tx, taskId: string, smeUserId: string, opts: { editable: boolean }) {
     const t = await ownTask(tx, taskId, smeUserId);
@@ -205,7 +234,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
           authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
           const lib = await libraryContext(tx, t.clientId, brief?.content ?? null);
           const shape = briefShape(pin);
-          problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts }));
+          problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts, documents: (brief?.content.documents ?? []).map((x) => x.id) }));
         }
       }
       if (problems.length) throw new AppError(422, 'SCREEN_ENTRIES_INVALID', 'The draft contains invalid fields.', { problems });
@@ -419,16 +448,18 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
 
   // Run the check: what stops Submit, in plain words. It changes nothing.
   app.post('/me/tasks/:id/v4/check', { config: { access: 'candidate' }, schema: { tags: ['work'], params: IdParams } }, async (req) => {
-    const { t, h } = await v4Task(db, req.params.id, req.candidate!.smeUserId, { editable: false });
-    const problems = await v4CheckProblems(db, t, h);
+    const { t, pin } = await v4Task(db, req.params.id, req.candidate!.smeUserId, { editable: false });
+    const problems = await v4CheckProblems(db, t, pin, environments);
     return { ready: problems.length === 0, problems };
   });
 };
 
 /** Submit a V4 task: the person's own action (or the owner's on the SME's behalf in Offline mode), after a clean check. */
-export async function submitV4Task(db: Db, req: FastifyRequest, reply: FastifyReply, selectionGate: SelectionGate) {
+export async function submitV4Task(db: Db, req: FastifyRequest, reply: FastifyReply, selectionGate: SelectionGate, environments: EnvironmentReader = new NoEnvironmentReader()) {
   const { id } = IdParams.parse(req.params);
   const body = SubmitV4.parse(req.body);
+  const pre = req.candidate ? await ownTask(db, id, req.candidate.smeUserId) : null;
+  const environmentsFor = await prefetched(environments, (pre && authoringOf(pre)?.inputs.environment) || '');
   await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
     await tx.$executeRaw`SELECT 1 FROM "TaskInstance" WHERE id = ${id}::uuid FOR UPDATE`;
     const t = await ownTask(tx, id, actor.smeUserId);
@@ -440,7 +471,7 @@ export async function submitV4Task(db: Db, req: FastifyRequest, reply: FastifyRe
     if (t.project.status === 'PAUSED') throw new AppError(409, 'PROJECT_PAUSED', 'This project is paused. Your work is saved; you can submit when it resumes.');
     if (t.revision !== body.expectedRevision) throw new AppError(409, 'STALE_REVISION', 'Reload the current task revision before submitting.');
     const h = handoffOf(pin);
-    const problems = await v4CheckProblems(tx, t, h);
+    const problems = await v4CheckProblems(tx, t, pin, environmentsFor);
     if (problems.length) throw new AppError(422, 'CHECK_FAILED', 'Fix what the check found before submitting.', { problems });
     const d = draftingOf(t);
     const onBehalf = await offline(tx, t.clientId);

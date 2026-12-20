@@ -7,6 +7,8 @@ import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { approveImportedRules, importLibrary, librariesOf, libraryView } from '../policy/library-import';
 import { loadVersionText } from '../policy/documents';
 import { publishLibrary } from './policy-library';
+import { importFactMap } from '../policy/fact-map';
+import { projectFactCatalog } from '../policy/fact-catalog';
 
 /**
  * 20 Dec 2026: the Admin's policy library in Authoring. Import a library file (its rules arrive as drafts), read the
@@ -18,7 +20,10 @@ const ImportBody = z.object({
   library: z.record(z.string(), z.unknown()),
   requirements: z.record(z.string(), z.unknown()).nullable().optional(),
   factCatalog: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** 20 Dec 2026: optional; the library's fact map, in the format Studio and the RL Gym share. */
+  factMap: z.record(z.string(), z.unknown()).nullable().optional(),
 }).strict();
+const FactMapBody = z.object({ factMap: z.record(z.string(), z.unknown()) }).strict();
 // Review of PR #163: the Admin approves exactly the draft versions the screen showed, from one import, each by its id,
 // version and the hash of what was shown.
 const ApproveBody = z.object({
@@ -39,8 +44,11 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
     try {
       await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
         const p = await policyProject(tx, actor, req.params.projectId);
-        const out = await importLibrary(tx, tracked, req.body, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId }, audit);
-        return { status: 201, body: out };
+        const { factMap, ...files } = req.body;
+        const out = await importLibrary(tx, tracked, files, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId }, audit);
+        // The fact map is checked against the catalog this import leaves stored, in the same transaction.
+        const map = factMap ? await importFactMap(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: factMap, catalog: await projectFactCatalog(tx, p.id) }, audit) : null;
+        return { status: 201, body: { ...out, factMap: map } };
       });
     } finally {
       if (written.length) {
@@ -49,6 +57,20 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
         await Promise.all(written.filter((k) => !kept.has(idOf(k))).map((k) => storage.delete(k).catch(() => undefined)));
       }
     }
+    return reply;
+  });
+
+  // 20 Dec 2026: a fact map on its own, for a library already imported (or published): the next publication carries
+  // it as a new revision.
+  app.post('/projects/:projectId/policy/library/fact-maps', {
+    config: { access: ['ADMIN'], rateLimit: { max: 10, timeWindow: '1 minute' } }, bodyLimit: LIBRARY_IMPORT_MAX_BYTES,
+    schema: { tags: ['policy'], params, body: FactMapBody },
+  }, async (req, reply) => {
+    await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const p = await policyProject(tx, actor, req.params.projectId);
+      const out = await importFactMap(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: req.body.factMap, catalog: await projectFactCatalog(tx, p.id) }, audit);
+      return { status: out.unchanged ? 200 : 201, body: out };
+    });
     return reply;
   });
 

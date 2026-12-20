@@ -567,6 +567,52 @@ describe('Send back to Setup, re-open, correct, re-confirm (owner, 20 Dec)', () 
   }, 120_000);
 });
 
+describe('The export carries the library\'s fact catalog and fact map (owner, 20 Dec)', () => {
+  it('the Admin imports a fact map (checked against the catalog), publishing makes a new revision with it, and the V4 export ships catalog and map', async () => {
+    const mapFile = `${LIB_DIR}/${process.env.AUTHORING_SETUP_SME_FACT_MAP ?? 'rlgym-fact-map.kyc4-application-file.draft.json'}`;
+    const map = JSON.parse(readFileSync(mapFile, 'utf8')) as { facts: Record<string, unknown> };
+    const url = `/projects/${libraryProject.id}/policy/library/fact-maps`;
+    // Only the Admin imports; a map that names a fact the catalog lacks is refused and nothing is stored.
+    expect((await call(pm, 'POST', url, { factMap: map })).statusCode).toBe(403);
+    const bad = await call(admin, 'POST', url, { factMap: { ...map, facts: { ...map.facts, not_a_catalog_fact: { from: 'field', path: 'x.y' } } } });
+    expect(bad.statusCode).toBe(422);
+    expect(bad.body).toContain('not_a_catalog_fact');
+    expect((await call(admin, 'POST', url, { factMap: { facts: map.facts } })).statusCode).toBe(422);
+    expect(await db.policyFactMap.count({ where: { projectId: libraryProject.id } })).toBe(0);
+    const before = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
+    const imported = await call(admin, 'POST', url, { factMap: map });
+    expect(imported.statusCode, imported.body).toBe(201);
+    expect(imported.json()).toMatchObject({ version: 1, sha256: jcsSha256(map), facts: Object.keys(map.facts).length, unchanged: false });
+    expect((await call(admin, 'POST', url, { factMap: map })).json()).toMatchObject({ version: 1, unchanged: true });
+    // The library screen shows its hash and fact count, not yet published.
+    let view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
+    expect(view.factMap).toMatchObject({ version: 1, sha256: jcsSha256(map), facts: Object.keys(map.facts).length, published: false });
+    // Publishing with no rule changed makes a new revision only because the map is new; again, nothing changes.
+    const published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    expect(published.statusCode, published.body.slice(0, 300)).toBe(201);
+    expect(published.json().revision).toBe(before.revision + 1);
+    expect((await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {})).json()).toMatchObject({ unchanged: true, revision: before.revision + 1 });
+    const row = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
+    expect(row.factMapSha256).toBe(jcsSha256(map));
+    expect(row.contentSha256).toBe(before.contentSha256);
+    view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
+    expect(view.factMap.published).toBe(true);
+    // The V4 export: rule_library.catalog {name, sha256, facts} and rule_library.fact_map {sha256, map}.
+    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toEqual([]);
+    const exported = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});
+    expect([200, 201], exported.body.slice(0, 300)).toContain(exported.statusCode);
+    const body = (await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: exported.json().export_sha256 } })).body as Record<string, any>;
+    const catalog = files().factCatalog as { catalog_id: string; version: number };
+    expect(body.rule_library.revision).toBe(row.revision);
+    expect(body.rule_library.library.fact_catalog).toBe(`${catalog.catalog_id}@${catalog.version}`);
+    expect(body.rule_library.catalog.name).toBe(body.rule_library.library.fact_catalog);
+    expect(body.rule_library.catalog.facts).toEqual(catalog);
+    expect(body.rule_library.catalog.sha256).toBe(jcsSha256(catalog));
+    expect(body.rule_library.fact_map).toEqual({ sha256: jcsSha256(map), map });
+    evidence.exportCatalog = { revision: row.revision, catalog: body.rule_library.catalog.name, catalog_sha256: body.rule_library.catalog.sha256, fact_map_sha256: body.rule_library.fact_map.sha256, facts: Object.keys(map.facts).length };
+  }, 120_000);
+});
+
 describe('Review of PR #163: what the export can carry', () => {
   it('a rule excluded from the library after a task named it blocks the export; a newer draft does not hide an approved rule', async () => {
     const { taskId, cookie } = lastExport!;

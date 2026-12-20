@@ -26,8 +26,24 @@ export type LibraryView = {
   rules: LibraryRuleRow[];
   counts: { rules: number; approved: number; draft: number; excluded: number; graded: number; critical?: number };
   imports: { id: string; libraryId: string; schemaVersion: string; rules: number; versions: number; requirements: number; documents: number; report: { notes?: string[]; warnings?: string[] }; at: string }[];
-  latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string } | null;
+  latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string; factMapSha256?: string | null } | null;
+  /** 20 Dec 2026: the latest imported fact map, and whether the latest published revision carries it. */
+  factMap?: { version: number; sha256: string; facts: number; notMapped: number; model: string | null; catalogFactsSha256: string | null; at: string; published: boolean } | null;
 };
+
+/** The fact map in words for the library screen: its hash and fact count, and whether a revision carries it yet. */
+export function factMapWords(view: Pick<LibraryView, 'factMap' | 'latestExport'>): { title: string; lines: string[] } {
+  const m = view.factMap;
+  if (!m) return { title: 'No fact map yet. The RL Gym needs one to read each fact from the case; import it with the library or on its own.', lines: [] };
+  return {
+    title: `Fact map version ${m.version}: ${m.facts} facts mapped${m.notMapped ? `, ${m.notMapped} listed as not mapped` : ''}.`,
+    lines: [
+      `SHA-256 ${m.sha256}`,
+      ...(m.model ? [`Reads the case model ${m.model}.`] : []),
+      m.published ? `Published with revision ${view.latestExport!.revision}: the export carries it.` : 'Not published yet: publish the library, and the next revision carries it.',
+    ],
+  };
+}
 
 /** A predicate in plain words: "proof of address age days ≤ 60 AND …". */
 export function said(p: Predicate): string {
@@ -49,7 +65,8 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   const [problems, setProblems] = useState<string[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [files, setFiles] = useState<{ library?: File; requirements?: File; factCatalog?: File }>({});
+  const [files, setFiles] = useState<{ library?: File; requirements?: File; factCatalog?: File; factMap?: File }>({});
+  const [mapOnly, setMapOnly] = useState(false);
   const [reading, setReading] = useState<LibraryRuleRow | null>(null);
   const [excluding, setExcluding] = useState<LibraryRuleRow | null>(null);
   const [reason, setReason] = useState('');
@@ -70,7 +87,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     if (!files.library) return;
     const read = async (f?: File) => (f ? JSON.parse(await f.text()) as unknown : undefined);
     let body: Record<string, unknown>;
-    try { body = { library: await read(files.library), requirements: await read(files.requirements) ?? null, factCatalog: await read(files.factCatalog) ?? null }; } catch {
+    try { body = { library: await read(files.library), requirements: await read(files.requirements) ?? null, factCatalog: await read(files.factCatalog) ?? null, factMap: await read(files.factMap) ?? null }; } catch {
       setError('One of the files is not JSON.'); return;
     }
     let said = 'Imported.';
@@ -81,6 +98,14 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     }, () => said);
     if (ok) { setImporting(false); setFiles({}); }
   }
+  async function importMap() {
+    if (!files.factMap) return;
+    let factMap: unknown;
+    try { factMap = JSON.parse(await files.factMap.text()); } catch { setError('The fact map is not JSON.'); return; }
+    const ok = await run(() => mutate('POST', `/projects/${projectId}/policy/library/fact-maps`, { factMap }), 'Fact map imported. Publish the library for the next revision to carry it.');
+    if (ok) { setMapOnly(false); setFiles({}); }
+  }
+  const map = factMapWords(view);
   async function approve(ids: string[]) {
     let approved = 0;
     const refused: string[] = [];
@@ -142,8 +167,12 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     {isAdmin && <div className="flex flex-wrap gap-2">
       <Button onClick={() => setImporting(true)}>Import a library file</Button>
       <Button look="main" disabled={pending || !drafts.length} onClick={() => approve(drafts.map((r) => r.id))}>Approve all {drafts.length} draft rules</Button>
+      <Button onClick={() => setMapOnly(true)}>Import a fact map</Button>
       <Button disabled={pending || !view.counts.approved} onClick={() => run(() => mutate('POST', `/projects/${projectId}/policy/library/publications`, {}), 'Published.')}>Publish the library</Button>
     </div>}
+    <div data-fact-map><Message kind={view.factMap && !view.factMap.published ? 'warning' : 'information'} title={map.title}>
+      {map.lines.length > 0 && <ul>{map.lines.map((l) => <li key={l} className={l.startsWith('SHA-256') ? 'font-mono break-all' : undefined}>{l}</li>)}</ul>}
+    </Message></div>
     {!isAdmin && <Message kind="information" title="The Admin imports, approves and publishes the library. You can read it here." />}
     {last && <details className="rounded-lg border border-line p-3 text-sm"><summary>Last import: {last.libraryId} · {last.schemaVersion} · {last.rules} rules · {new Date(last.at).toLocaleString()}</summary>
       <ul>{[...(last.report.notes ?? [])].map((n) => <li key={n.slice(0, 80)}>{n.length > 600 ? `${n.slice(0, 600)}…` : n}</li>)}</ul>
@@ -180,11 +209,18 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     </SidePanel>}
     {importing && <SidePanel title="Import a library file" onClose={() => setImporting(false)}>
       <p className="text-sm">The policy library (v1 to v1.4), and, for v1 to v1.3, its requirements file. Add the fact catalog it is written over when the project has none. Every rule arrives as a draft; nothing is approved by the import.</p>
-      {(['library', 'requirements', 'factCatalog'] as const).map((k) => <FileUpload key={k} id={`import-${k}`} label={k === 'library' ? 'Policy library (JSON)' : k === 'requirements' ? 'Requirements (JSON, optional)' : 'Fact catalog (JSON, optional)'}
+      {(['library', 'requirements', 'factCatalog', 'factMap'] as const).map((k) => <FileUpload key={k} id={`import-${k}`} label={k === 'library' ? 'Policy library (JSON)' : k === 'requirements' ? 'Requirements (JSON, optional)' : k === 'factCatalog' ? 'Fact catalog (JSON, optional)' : 'Fact map (JSON, optional)'}
         kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024} value={files[k] ? { name: files[k]!.name, bytes: files[k]!.size } : null}
         onChoose={(f) => setFiles((x) => ({ ...x, [k]: f }))} onRemove={() => setFiles((x) => ({ ...x, [k]: undefined }))} />)}
       <TextBox id="import-note" label="What happens" readOnly value="Checked whole: a rule that does not check refuses the import, and nothing is written." onChange={() => undefined} />
       <Button look="main" disabled={!files.library || pending} onClick={importFiles}>Import</Button>
+    </SidePanel>}
+    {mapOnly && <SidePanel title="Import a fact map" onClose={() => setMapOnly(false)}>
+      <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share. It is checked against the fact catalog. The library&apos;s next published revision carries it, even when no rule changed.</p>
+      <FileUpload id="import-fact-map" label="Fact map (JSON)" kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024}
+        value={files.factMap ? { name: files.factMap.name, bytes: files.factMap.size } : null}
+        onChoose={(f) => setFiles((x) => ({ ...x, factMap: f }))} onRemove={() => setFiles((x) => ({ ...x, factMap: undefined }))} />
+      <Button look="main" disabled={!files.factMap || pending} onClick={importMap}>Import</Button>
     </SidePanel>}
   </section>;
 }

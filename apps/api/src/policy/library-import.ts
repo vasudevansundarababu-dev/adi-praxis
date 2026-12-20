@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { factMapView, latestFactMap } from './fact-map';
 import type { Prisma } from '@prisma/client';
 import {
   ClauseCondition, conditionProblems, derivedAsFact, DerivedFactDef, FactCatalog, PolicyRuleBody, RequirementCheck,
@@ -397,8 +398,9 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
   const [rules, imports, exports] = await Promise.all([
     db.policyRule.findMany({ where: { clientId, projectId }, orderBy: { ruleKey: 'asc' }, include: { versions: { orderBy: { version: 'asc' }, include: { citations: { select: { quote: true, locator: true, documentVersion: { select: { document: { select: { title: true } } } } } } } } } }),
     db.policyLibraryImport.findMany({ where: { clientId, projectId }, orderBy: { createdAt: 'desc' }, take: 10 }),
-    db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true } }),
+    db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true, factMapSha256: true } }),
   ]);
+  const map = await latestFactMap(db, projectId);
   // Which import made each draft (review of PR #163): the Admin approves the drafts of one import at a time.
   const madeBy = new Map<string, string>();
   for (const i of await db.policyLibraryImport.findMany({ where: { clientId, projectId }, select: { id: true, report: true } })) {
@@ -425,7 +427,9 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
       excluded: rows.filter((r) => r.state === 'EXCLUDED').length, graded: rows.filter((r) => r.requirementCheck).length, critical: rows.filter((r) => r.requirementCheck?.critical).length,
     },
     imports: imports.map((i) => ({ id: i.id, libraryId: i.libraryId, schemaVersion: i.schemaVersion, rules: i.rules, versions: i.versions, requirements: i.requirements, documents: i.documents, report: i.report, at: i.createdAt.toISOString() })),
-    latestExport: exports ? { revision: exports.revision, exportId: exports.exportId, sha256: exports.bytesSha256, rules: exports.rules, at: exports.createdAt.toISOString() } : null,
+    latestExport: exports ? { revision: exports.revision, exportId: exports.exportId, sha256: exports.bytesSha256, rules: exports.rules, at: exports.createdAt.toISOString(), factMapSha256: exports.factMapSha256 } : null,
+    // 20 Dec 2026: the latest imported fact map, and whether the latest revision carries it.
+    factMap: map ? { ...factMapView(map), published: exports?.factMapSha256 === map.sha256 } : null,
   };
 }
 

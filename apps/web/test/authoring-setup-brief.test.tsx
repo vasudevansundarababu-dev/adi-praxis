@@ -87,6 +87,20 @@ describe('library screen and tool requests', () => {
     expect(pm).not.toContain('Approve all');
     expect(said({ all: [{ fact: 'age_days', op: 'lte', value: 60 }, { any: [{ fact: 'a', op: 'eq', value: true }, { fact: 'b', op: 'in', value: ['x', 'y'] }] }] })).toBe('age days ≤ 60 AND (a = true OR b is one of x, y)');
   });
+  it('shows the fact map\'s hash and fact count, and whether the published revision carries it (20 Dec)', () => {
+    const none = renderToStaticMarkup(<LibraryScreen projectId="p" view={lib} isAdmin />);
+    expect(none).toContain('No fact map yet.');
+    expect(none).toContain('Import a fact map');
+    const sha = 'a'.repeat(64);
+    const map = { version: 2, sha256: sha, facts: 227, notMapped: 5, model: 'model@4', catalogFactsSha256: null, at: '2026-12-20T10:00:00Z', published: false };
+    const waiting = renderToStaticMarkup(<LibraryScreen projectId="p" view={{ ...lib, factMap: map, latestExport: { revision: 3, exportId: 'x', sha256: 'b', rules: 1, at: '2026-12-20T09:00:00Z', factMapSha256: null } }} isAdmin />);
+    expect(waiting).toContain('Fact map version 2: 227 facts mapped, 5 listed as not mapped.');
+    expect(waiting).toContain(`SHA-256 ${sha}`);
+    expect(waiting).toContain('Not published yet: publish the library, and the next revision carries it.');
+    const shipped = renderToStaticMarkup(<LibraryScreen projectId="p" view={{ ...lib, factMap: { ...map, published: true }, latestExport: { revision: 4, exportId: 'x', sha256: 'b', rules: 1, at: '2026-12-20T09:00:00Z', factMapSha256: sha } }} isAdmin={false} />);
+    expect(shipped).toContain('Published with revision 4: the export carries it.');
+    expect(shipped).not.toContain('Import a fact map');
+  });
   it('shows which rules are critical, and how many (owner, 20 Dec)', () => {
     const crit: LibraryView = { ...lib, rules: [{ ...lib.rules[0]!, requirementCheck: { ...lib.rules[0]!.requirementCheck!, critical: true } }], counts: { ...lib.counts, critical: 1 } };
     const html = renderToStaticMarkup(<LibraryScreen projectId="p" view={crit} isAdmin />);

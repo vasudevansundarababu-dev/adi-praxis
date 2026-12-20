@@ -14,6 +14,7 @@ import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
 import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
+import { revisionCatalogAndMap } from '../policy/fact-map';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
 export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
@@ -296,7 +297,8 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
         addresses_send_backs: answered.map((r) => r.sendBackId) } };
     })() : {}),
     ...(library ? {
-      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown },
+      // 20 Dec 2026: with the catalog and fact map themselves, so the RL Gym needs no upload (agreed with its intake).
+      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown, ...await revisionCatalogAndMap(db, library) },
     } : {}),
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     tasks: rows.map(({ t, held }) => ({

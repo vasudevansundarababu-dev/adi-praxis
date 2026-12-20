@@ -298,7 +298,9 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
   /** What "Author from a document" may fill: the template's own simple capture fields and the procedure items. */
   async function draftTargets(q: Db | Tx, t: { project: { id: string; templateId: string } }, pin: Parameters<typeof handoffOf>[0]) {
     const h = handoffOf(pin);
-    return proposalTargets(screenTemplate(h).capture ?? [], procedureItems(compiled(h), { rulesFromLibrary: await usesLibrary(q, t) }));
+    const library = await usesLibrary(q, t);
+    // 20 Dec 2026 (owner): on the new SME tabs the AI also proposes the tabs' text parts from the document.
+    return proposalTargets(screenTemplate(h).capture ?? [], procedureItems(compiled(h), { rulesFromLibrary: library }), { authoring: library });
   }
 
   async function proposeV4(runId: string) {
@@ -351,7 +353,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       await tx.taskDocumentDraft.update({ where: { id: run.id }, data: { status: 'JUDGED', judgedAt: new Date(), judgements: asJson(req.body.judgements.map((j) => ({ ...j, at: new Date().toISOString() }))) } });
       const count = (d: string) => req.body.judgements.filter((j) => j.decision === d).length;
       await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.document_draft.judged', after: { runId: run.id, correct: count('correct'), change: count('change'), exclude: count('exclude') } });
-      return { status: 200, body: { fields: kept.fields, procedure: kept.procedure } };
+      return { status: 200, body: { fields: kept.fields, procedure: kept.procedure, authoring: kept.authoring } };
     });
     return reply;
   });

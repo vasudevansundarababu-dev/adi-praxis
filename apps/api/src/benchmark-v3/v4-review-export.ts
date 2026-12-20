@@ -276,8 +276,12 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
     project_name: project.name,
     template: { template_id: pin.templateId, key: pin.templateKey, version: pin.version, release_id: pin.releaseId, release_digest: pin.digest },
     publication: { receipt_sha256: jcsSha256(publication.receipt) },
-    setup: { revision: setup.revision, declaration_sha256: setup.declaration,
-      confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion } : null, entries_sha256: jcsSha256(entries), entries },
+    // 20 Dec 2026: a project on the new Setup has no confirmed old entries; its confirmed brief is the confirmation, and
+    // its revision the Setup's revision (the RL Gym refuses a changed Setup at the same revision). Older projects as before.
+    setup: { revision: !setup.confirmed && brief ? brief.revision : setup.revision, declaration_sha256: setup.declaration,
+      confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion }
+        : brief ? { by: brief.by, at: new Date(brief.at).toISOString(), template_version: pin.version } : null,
+      entries_sha256: jcsSha256(entries), entries },
     // 20 Dec 2026: the new Setup as confirmed, the named library as published (v1.4 carries each graded rule's
     // requirement check), and the SME's coverage situations as data requests for the RL Gym's Data Studio, where the
     // RL Admin or RL Engineer makes the cases (principle 11). Present only when the project uses the new Setup.

@@ -23,6 +23,12 @@ const LINK_MISSING = 'RL Gym delivery requires RLGYM_API_URL, RLGYM_WORKSPACE an
  * once by SHA-256. Delivery starts after the command commits, and the saved row is also available for catch-up.
  */
 export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; defaultWorkspace: string | null; rlgym: RlGymClient | null }> = async (app, { db, storage, defaultWorkspace, rlgym }) => {
+  /** The RL Gym's reason when the latest receipt for an export refuses it, else null. */
+  const refusalOf = async (exportId: string) => {
+    const receipt = await db.benchmarkV3ExportReceipt.findFirst({ where: { exportId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    const body = receipt?.body as { state?: string; message?: string } | undefined;
+    return body?.state === 'refused' ? body.message ?? 'No reason was given.' : null;
+  };
   const workspaceOf = async (projectId: string) => (await projectWorkspace(db, projectId)) ?? defaultWorkspace ?? '';
 
   app.get('/projects/:id/v4-export', { config: { access: ACCESS }, schema: { tags: ['projects'], params: Params } }, async (req) => {
@@ -86,14 +92,16 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       const saved = await db.benchmarkV3Export.findFirst({
         where: { clientId: req.actor!.clientId, projectId: req.params.id, sha256: result.export_sha256 },
       });
-      if (!saved) return { ...result, delivery_error: 'The saved export is unavailable.' };
-      if (!rlgym || !saved.workspace) return { ...result, delivery_error: LINK_MISSING };
+      if (!saved) return { ...result, delivery_error: 'The saved export is unavailable.', refusal: null };
+      if (!rlgym || !saved.workspace) return { ...result, delivery_error: LINK_MISSING, refusal: null };
       const bytes = jcs(saved.body);
       if (sha256Hex(Buffer.from(bytes)) !== saved.sha256) {
-        return { ...result, delivery_error: 'The saved export did not match its SHA-256.' };
+        return { ...result, delivery_error: 'The saved export did not match its SHA-256.', refusal: null };
       }
       const delivery = await rlgym.pushV4Export(saved.projectId, bytes, saved.sha256, saved.workspace);
-      return { ...result, delivery_error: delivery.ok ? null : delivery.message };
+      // 20 Dec 2026: the RL Gym's refusal is said as a refusal: its answer to the push, else the export's latest receipt.
+      if (!delivery.ok && delivery.kind === 'rejected') return { ...result, delivery_error: null, refusal: delivery.message };
+      return { ...result, delivery_error: delivery.ok ? null : delivery.message, refusal: await refusalOf(saved.id) };
     },
   }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {

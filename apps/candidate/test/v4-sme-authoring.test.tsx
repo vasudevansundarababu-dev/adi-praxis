@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { SaveSubmit } from '@praxis/screen-parts';
 import {
   associate, disassociate, emptyAuthoring, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
   type AuthoringContext,
@@ -187,4 +188,23 @@ it('marks a critical library rule as critical (owner, 20 Dec: critical failures 
   expect(html).toContain('data-critical');
   expect(html).toContain('Critical');
   expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...ctx, authoring: associate(emptyAuthoring(ctx), 'Check the request', ctx.library.rules[0]!) }} startTab="steps" />)).not.toContain('data-critical');
+});
+
+it('Submit takes Save\'s main look once it can be pressed, and keeps the plain greyed look while it is off (owner, 20 Dec)', () => {
+  const submitButton = (html: string) => html.match(/<button[^>]*data-action="submit"[^>]*>/g) ?? [];
+  // The SME screen before the check is run: Submit is off in both bars and does not look like Save.
+  const screen = submitButton(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} />));
+  expect(screen).toHaveLength(2);
+  for (const b of screen) { expect(b).toMatch(/ disabled=""/); expect(b).not.toContain('bg-action'); }
+  // The same standard bar, ready to submit: Submit carries the same main classes as Save.
+  for (const place of ['top', 'bottom'] as const) {
+    const html = renderToStaticMarkup(<SaveSubmit place={place} state="saved" onSave={() => {}} onSubmit={() => {}} />);
+    const [ready] = submitButton(html);
+    expect(ready).not.toMatch(/ disabled=""/);
+    expect(ready).toContain('bg-action');
+    expect(ready).toContain('text-on-action');
+    const off = submitButton(renderToStaticMarkup(<SaveSubmit place={place} state="unsaved" onSave={() => {}} onSubmit={() => {}} submitOffReason="Run the check first." />))[0];
+    expect(off).toMatch(/ disabled=""/);
+    expect(off).not.toContain('bg-action');
+  }
 });

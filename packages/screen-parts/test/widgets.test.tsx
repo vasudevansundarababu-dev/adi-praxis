@@ -52,6 +52,14 @@ describe('REQ-C08 Save at top and bottom; Submit always shown, greyed with its r
     expect(button.getAttribute('aria-describedby')).toBe(s.one('[data-submit-reason]').id);
     click(button);
     expect(submit).not.toHaveBeenCalled();
+    expect(button.className).not.toContain('bg-action');
+  });
+  it('once Submit can be pressed it takes the same main look as Save', () => {
+    const s = mount(<SaveSubmit place="top" state="saved" onSave={nothing} onSubmit={nothing} />);
+    const submit = s.one<HTMLButtonElement>('[data-action="submit"]');
+    expect(submit.disabled).toBe(false);
+    expect(submit.className).toContain('bg-action');
+    expect(submit.className).toContain('text-on-action');
   });
   it('Save can be off too (a read-only record), greyed with the reason, and pressing it does nothing', () => {
     const save = vi.fn();

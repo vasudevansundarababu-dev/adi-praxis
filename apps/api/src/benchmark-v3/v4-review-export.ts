@@ -1,4 +1,5 @@
 import type { StudioV4Release } from '@prisma/client';
+import { templateFits } from './v4-template-fits';
 import { jcsSha256 } from '../anvil/jcs';
 import type { Actor } from '../auth/actor';
 import type { ObjectStorage } from '../candidate/storage';
@@ -142,13 +143,13 @@ async function authoringLabels(db: Db | Tx, pin: StudioV4Release, t: { projectId
   const project = await db.project.findUnique({ where: { id: t.projectId }, select: { id: true, templateId: true, clientId: true } });
   const brief = project ? await projectBrief(db, project) : null;
   const lib = project ? await libraryContext(db, project.clientId, brief?.content ?? null) : { facts: [] as { id: string; label: string }[] };
-  const fits = record(pin.handoff) && Array.isArray(pin.handoff.fits) ? (pin.handoff.fits as Row[]) : [];
+  const fits = await templateFits(db, pin);
   const template = record(pin.handoff) && record(pin.handoff.compiled) && record((pin.handoff.compiled as Row).template) ? (pin.handoff.compiled as Row).template as Row : {};
   return {
     failure: Object.fromEntries(FAILURE_CHOICES.map((c) => [c.value, c.label])),
     output: Object.fromEntries(OUTPUT_PARTS.map((p) => [p.id, p.label])),
     who: Object.fromEntries(WHO_CHOICES.map((w) => [w.value, w.label])),
-    environments: Object.fromEntries(fits.filter(record).map((f) => [String(f.id), `${String(f.key)} · version ${String(f.version)}`])),
+    environments: Object.fromEntries(fits.map((f) => [f.id, `${f.key} · version ${f.version}`])),
     facts: Object.fromEntries(lib.facts.map((f) => [f.id, f.label])),
     caseKinds: Object.fromEntries((Array.isArray(template.case_kinds) ? template.case_kinds as Row[] : []).map((k) => [String(k.name), plainWords(String(k.name))])),
   };

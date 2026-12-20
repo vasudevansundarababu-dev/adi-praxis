@@ -96,6 +96,7 @@ const handoffOf = (pin: { handoff: unknown }): Handoff => {
 const compiled = (h: Handoff) => h.compiled.template as Record<string, unknown>;
 
 /** Whether the project's Setup names a rule library (the new authoring), read once per request. */
+const NOTHING_TO_FILL = 'This template has no fields the AI can fill from a document. Fill the task\'s tabs by hand; on Steps and rules the suggested rules help.';
 async function usesLibrary(db: Db | Tx, t: { project: { id: string; templateId: string } }) {
   return Boolean((await projectBrief(db, t.project))?.content.library);
 }
@@ -268,7 +269,9 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
   app.post('/me/tasks/:id/v4/drafts', { config: { access: 'candidate', rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['work'], params: IdParams, body: StartV4Draft } }, async (req, reply) => {
     let started: string | null = null;
     await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      const { t } = await v4Task(tx, req.params.id, actor.smeUserId, { editable: true });
+      const { t, pin } = await v4Task(tx, req.params.id, actor.smeUserId, { editable: true });
+      // 20 Dec 2026: with nothing for the AI to fill, the model is not called, and the SME is told so plainly.
+      if (!(await draftTargets(tx, t, pin)).length) throw new AppError(409, 'NOTHING_TO_FILL', NOTHING_TO_FILL);
       const src = await tx.taskSource.findFirst({ where: { id: req.body.sourceId, taskInstanceId: t.id, deletedAt: null } });
       if (!src) throw notFound('Document not found. Upload it again.');
       if (await tx.taskDocumentDraft.findFirst({ where: { taskInstanceId: t.id, status: 'RUNNING' } })) throw new AppError(409, 'DRAFT_RUNNING', 'The AI is still reading a document for this task.');
@@ -292,6 +295,12 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
     });
   }
 
+  /** What "Author from a document" may fill: the template's own simple capture fields and the procedure items. */
+  async function draftTargets(q: Db | Tx, t: { project: { id: string; templateId: string } }, pin: Parameters<typeof handoffOf>[0]) {
+    const h = handoffOf(pin);
+    return proposalTargets(screenTemplate(h).capture ?? [], procedureItems(compiled(h), { rulesFromLibrary: await usesLibrary(q, t) }));
+  }
+
   async function proposeV4(runId: string) {
     const run = await db.taskDocumentDraft.findUnique({ where: { id: runId } });
     if (!run || run.status !== 'RUNNING') return;
@@ -306,12 +315,13 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       const scan = scanSource(doc.text);
       if (scan.flags.length) return finish(run, { status: 'NOT_A_FIT', fit: asJson({ reasons: ['The document looks like it holds real identifiers. Remove them, then upload it again.'] }) }, 'task.document_draft.not_a_fit', { reason: 'real_identifiers' });
       const tpl = compiled(h);
-      const targets = proposalTargets(screenTemplate(h).capture ?? [], procedureItems(tpl, { rulesFromLibrary: await usesLibrary(db, t) }));
+      const targets = await draftTargets(db, t, pin);
+      if (!targets.length) return finish(run, { status: 'FAILED', error: asJson({ message: NOTHING_TO_FILL }) }, 'task.document_draft.failed', { reason: 'nothing_to_fill' });
       const steps = scoringView(tpl).steps.map((s) => s.name);
       const p = await author.propose({ template: h.template.key, steps }, targets, doc);
       const result = v4ProposalItems(targets, p.raw, scan.forbidden);
       const notes = [result.notes, ...result.dropped.map((d) => `Left out: ${d}`)].filter(Boolean).join('\n') || null;
-      if (!result.items.length) return finish(run, { status: 'FAILED', model: p.use.model, inputTokens: p.use.inputTokens, outputTokens: p.use.outputTokens, notes, error: asJson({ message: 'The AI proposed nothing usable from this document. Your draft is unchanged.' }) }, 'task.document_draft.failed', { reason: 'empty' });
+      if (!result.items.length) return finish(run, { status: 'FAILED', model: p.use.model, inputTokens: p.use.inputTokens, outputTokens: p.use.outputTokens, notes, error: asJson({ message: `The AI proposed nothing usable from this document.${notes ? ` What it said: ${notes.slice(0, 600)}` : ''} Your draft is unchanged.` }) }, 'task.document_draft.failed', { reason: 'empty' });
       await finish(run, { status: 'READY', model: p.use.model, items: asJson(result.items), notes, inputTokens: p.use.inputTokens, outputTokens: p.use.outputTokens }, 'task.document_draft.proposed', { model: p.use.model, items: result.items.length, dropped: result.dropped.length, inputTokens: p.use.inputTokens, outputTokens: p.use.outputTokens });
     } catch (err) {
       log?.('v4 document draft failed', { runId, err: err instanceof Error ? err.message : String(err) });

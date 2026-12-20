@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JSON_REQUEST_LIMIT, LARGE_JSON_REQUEST_LIMIT, LARGE_MULTIPART_REQUEST_LIMIT, MULTIPART_REQUEST_LIMIT, proxyApi } from '../src/api-proxy';
+import { JSON_REQUEST_LIMIT, LARGE_JSON_REQUEST_LIMIT, LARGE_MULTIPART_REQUEST_LIMIT, LIBRARY_IMPORT_REQUEST_LIMIT, MULTIPART_REQUEST_LIMIT, proxyApi } from '../src/api-proxy';
 
 describe('tester #160: bounded same-origin proxy', () => {
   it.each([2, 10])('returns a JSON413 for a %sMB body, including without Content-Length', async (mb) => {
@@ -87,6 +87,31 @@ describe('tester #160: bounded same-origin proxy', () => {
     expect((await send('/api/v1/projects/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/tasks/0d3c7f1e-2a10-4f43-9d8e-7b0c5a526f0e/review', JSON_REQUEST_LIMIT + 1)).status).toBe(413);
     expect((await send(`${keys}/x`, JSON_REQUEST_LIMIT + 1)).status).toBe(413);
     expect(forwarded).toEqual([`${keys} ${five}`, `${keys} ${five}`]);
+  });
+
+  it('a rule library import and its fact maps take a JSON body up to the API’s own 20 MB; every other JSON route keeps 1 MB', async () => {
+    const forwarded: string[] = [];
+    const upstream: typeof fetch = async (url, init) => { forwarded.push(`${new URL(String(url)).pathname} ${(init?.body as ArrayBuffer).byteLength}`); return Response.json({ ok: true }); };
+    const send = (path: string, bytes: number, declared = true) => proxyApi(new Request(`https://web.example.test${path}`, { method: 'POST', body: new Uint8Array(bytes), headers: { 'content-type': 'application/json', ...(declared ? { 'content-length': String(bytes) } : {}) } }), 'https://api.example.test', upstream);
+    const project = '/api/v1/projects/7b0c5a52-6f0e-4f43-9d8e-0d3c7f1e2a10/policy';
+    const imports = `${project}/library-imports`;
+    const factMaps = `${project}/library/fact-maps`;
+    const oneAndHalf = 1.5 * 1024 * 1024;
+    expect(LIBRARY_IMPORT_REQUEST_LIMIT).toBe(20 * 1024 * 1024); // the API's LIBRARY_IMPORT_MAX_BYTES
+    expect((await send(imports, oneAndHalf)).status).toBe(200);
+    expect((await send(imports, oneAndHalf, false)).status).toBe(200);
+    expect((await send(factMaps, oneAndHalf)).status).toBe(200);
+    expect((await send(imports, LIBRARY_IMPORT_REQUEST_LIMIT)).status).toBe(200); // exactly the API's limit
+    expect((await send(imports, LIBRARY_IMPORT_REQUEST_LIMIT + 1)).status).toBe(413);
+    expect((await send(imports, LIBRARY_IMPORT_REQUEST_LIMIT + 1, false)).status).toBe(413);
+    expect((await send(factMaps, LIBRARY_IMPORT_REQUEST_LIMIT + 1)).status).toBe(413);
+    // The library's other routes and every other JSON route keep 1 MB.
+    for (const other of [`${project}/library`, `${project}/library/approvals`, `${project}/library/publications`,
+      `${imports}/x`, `${factMaps}/x`, '/api/v1/projects']) {
+      expect((await send(other, JSON_REQUEST_LIMIT + 1)).status, other).toBe(413);
+    }
+    expect((await send(`${project}/library/approvals`, JSON_REQUEST_LIMIT)).status).toBe(200);
+    expect(forwarded.map((f) => f.split(' ')[0])).toEqual([imports, imports, factMaps, imports, `${project}/library/approvals`]);
   });
 
   it('a slow API is a distinct timeout, not "could not reach the service" (D31)', async () => {

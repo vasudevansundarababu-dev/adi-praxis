@@ -196,10 +196,31 @@ describe('REQ-C05 each control: what it always does', () => {
     expect(s.all('[data-chip]').map((c) => c.textContent?.replace('×', '').trim())).toEqual(['Choice 3', 'Choice 9']);
     click(s.one('button[aria-label="Remove Choice 3"]'));
     expect(change).toHaveBeenCalledWith(['v9']);
-    focus(s.one('input'));
-    key(s.one('input'), 'ArrowDown');
-    key(s.one('input'), 'Enter');
+    const box = s.one('input[role="combobox"]');
+    focus(box);
+    key(box, 'ArrowDown');
+    key(box, 'Enter');
     expect(change).toHaveBeenLastCalledWith(['v3', 'v9', 'v2']);
+  });
+
+  it('searchable pick list for several: "Select all" above 5 choices chooses every choice, and unticked clears them', () => {
+    const one = markup(<SearchablePickList id="s" label="Place" choices={few(14)} value={[]} onChange={nothing} />);
+    expect(one).not.toContain('Select all'); // one choice only: nothing to select all of
+    expect(markup(<SearchablePickList id="s" several label="Tags" choices={few(5)} value={[]} onChange={nothing} />)).not.toContain('Select all');
+    const change = vi.fn();
+    const s = mount(<SearchablePickList id="s" several label="Tags" choices={few(100)} value={['v3']} onChange={change} />);
+    const all = s.one<HTMLInputElement>('[data-select-all]');
+    expect(all.checked).toBe(false);
+    expect(all.parentElement?.tagName).toBe('LABEL');
+    click(all);
+    expect(change).toHaveBeenCalledWith(few(100).map((c) => c.value)); // every choice, in the list's order
+    const full = mount(<SearchablePickList id="t" several label="Tags" choices={few(100)} value={few(100).map((c) => c.value)} onChange={change} />);
+    expect(full.one<HTMLInputElement>('[data-select-all]').checked).toBe(true);
+    expect(full.all('[data-chip]')).toHaveLength(100);
+    click(full.one('[data-select-all]'));
+    expect(change).toHaveBeenLastCalledWith([]);
+    const off = mount(<SearchablePickList id="u" several label="Tags" offReason="Closed" choices={few(8)} value={[]} onChange={change} />);
+    expect(off.one<HTMLInputElement>('[data-select-all]').disabled).toBe(true);
   });
 
   it('date picker: one box in the one format; typing a date also works; states earliest and latest; never three boxes', () => {

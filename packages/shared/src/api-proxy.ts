@@ -6,7 +6,14 @@ export const LARGE_MULTIPART_REQUEST_LIMIT = 20 * 1024 * 1024 + 64 * 1024;
 const LARGE_UPLOADS = [/^\/api\/v1\/me\/tasks\/[^/]+\/document-drafts\/sources$/];
 /** D-194: an Admin's case keys file (one row per case, every case of the job, no cap) goes as JSON text; only its route, as the API's own limit for it. */
 export const LARGE_JSON_REQUEST_LIMIT = 20_000_000;
-const LARGE_JSON = [/^\/api\/v1\/projects\/[^/]+\/tasks\/[^/]+\/case-keys$/];
+/** A project's rule library import and its fact maps (a library, its requirements, catalog and fact map) go as JSON
+ *  text; only their routes, as the API's own limit for them (LIBRARY_IMPORT_MAX_BYTES, 20 MB). */
+export const LIBRARY_IMPORT_REQUEST_LIMIT = 20 * 1024 * 1024;
+const LARGE_JSON: [RegExp, number][] = [
+  [/^\/api\/v1\/projects\/[^/]+\/tasks\/[^/]+\/case-keys$/, LARGE_JSON_REQUEST_LIMIT],
+  [/^\/api\/v1\/projects\/[^/]+\/policy\/library-imports$/, LIBRARY_IMPORT_REQUEST_LIMIT],
+  [/^\/api\/v1\/projects\/[^/]+\/policy\/library\/fact-maps$/, LIBRARY_IMPORT_REQUEST_LIMIT],
+];
 
 /** D-088: `allow` limits which API routes this proxy forwards (the SME app passes its allowlist; the console none). */
 export interface ProxyOptions {
@@ -33,7 +40,7 @@ export async function proxyApi(request: Request, apiBase: string, fetcher: typeo
   const multipart = request.headers.get('content-type')?.toLowerCase().startsWith('multipart/form-data');
   const limit = multipart
     ? (LARGE_UPLOADS.some((r) => r.test(url.pathname)) ? LARGE_MULTIPART_REQUEST_LIMIT : MULTIPART_REQUEST_LIMIT)
-    : (LARGE_JSON.some((r) => r.test(url.pathname)) ? LARGE_JSON_REQUEST_LIMIT : JSON_REQUEST_LIMIT);
+    : (LARGE_JSON.find(([r]) => r.test(url.pathname))?.[1] ?? JSON_REQUEST_LIMIT);
   if (Number(request.headers.get('content-length') || 0) > limit) return error(413, 'REQUEST_TOO_LARGE', 'This request is too large. Reduce its size and try again.');
   let body: ArrayBuffer | undefined;
   if (request.body && !['GET', 'HEAD'].includes(request.method)) {

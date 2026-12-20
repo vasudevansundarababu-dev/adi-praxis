@@ -80,7 +80,7 @@ function ControlsSection() {
           <YesNo id="c-yes" label="I have read the reference material" help="Yes or no: a statement that is true when ticked." value={v.yes} onChange={set('yes')} />
           <PickList id="c-pick" label="Pick list" help="One of 6 to 10." choices={CHOICES_7} value={v.pick} onChange={set('pick')} />
           <SearchablePickList id="c-one" label="Searchable pick list" help="One of more than 10. Type to search." choices={CHOICES_14} value={v.one} onChange={set('one')} />
-          <SearchablePickList id="c-many" several label="Searchable pick list, several" help="What is chosen is shown as chips you can remove." choices={CHOICES_14} value={v.many} onChange={set('many')} />
+          <SearchablePickList id="c-many" several label="Searchable pick list, several" help="What is chosen is shown as chips you can remove. Select all appears above 5 choices." choices={CHOICES_14} value={v.many} onChange={set('many')} />
           <DatePicker id="c-date" label="Date picker" help="Type a date or open the calendar." earliest="2026-01-01" latest="2027-12-31" value={v.date} onChange={set('date')} />
           <TimeField id="c-time" label="Time" help="Always shown with its time zone." zone={ZONE} value={v.time} onChange={set('time')} />
           <FileUpload id="c-file" label="File upload" help="One document." kinds={[{ name: 'Word', endings: ['.docx'] }, { name: 'PDF', endings: ['.pdf'] }]} maxBytes={20 * 1024 * 1024} value={file} onChoose={(f) => setFile({ name: f.name, bytes: f.size })} onRemove={() => setFile(null)} />

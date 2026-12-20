@@ -87,6 +87,12 @@ describe('library screen and tool requests', () => {
     expect(pm).not.toContain('Approve all');
     expect(said({ all: [{ fact: 'age_days', op: 'lte', value: 60 }, { any: [{ fact: 'a', op: 'eq', value: true }, { fact: 'b', op: 'in', value: ['x', 'y'] }] }] })).toBe('age days ≤ 60 AND (a = true OR b is one of x, y)');
   });
+  it('shows which rules are critical, and how many (owner, 20 Dec)', () => {
+    const crit: LibraryView = { ...lib, rules: [{ ...lib.rules[0]!, requirementCheck: { ...lib.rules[0]!.requirementCheck!, critical: true } }], counts: { ...lib.counts, critical: 1 } };
+    const html = renderToStaticMarkup(<LibraryScreen projectId="p" view={crit} isAdmin />);
+    expect(html).toContain('1 critical');
+    expect(html).toMatch(/Case requirement · critical|· critical/);
+  });
   it('a pending tool request offers Approve and send, or Decline', () => {
     const html = renderToStaticMarkup(<ToolRequestsPanel projectId="p" state={{ studioConnected: true, requests: [{ id: 't', taskId: 'k', need: 'Read a letter image', environment: null, status: 'PENDING', requestedBy: 'SME', decidedBy: null, decidedAt: null, declineReason: null, push: null, at: new Date(0).toISOString() }] }} />);
     expect(html).toContain('Approve and send to Studio');

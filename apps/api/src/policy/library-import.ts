@@ -20,7 +20,7 @@ import { contentHash, reviewProblems, ruleVersionFull } from './rules';
  *
  * Formats read (the same two the RL Gym reads, so neither side forks the contract):
  * - policy-library v1, v1.1, v1.2 or v1.3, with the companion requirements file keyed `rule_id@version`;
- * - policy-library v1.4, where a version may carry its own `requirement_check` {kind, met, when?, judged?}.
+ * - policy-library v1.4, where a version may carry its own `requirement_check` {kind, met, when?, judged?, critical?}.
  * (`requirement` is already the version's text in v1.1, which is why the check has its own name.)
  *
  * Every imported version arrives as a DRAFT. An approval in the file is kept in the import report as history only;
@@ -154,7 +154,8 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
       const rawCheck = inline ? v.requirement_check : companion[at];
       let check: Check | null = null;
       if (rawCheck !== undefined && rawCheck !== null) {
-        const c = record(rawCheck) ? Object.fromEntries(['kind', 'met', 'when', 'judged'].filter((k) => rawCheck[k] !== undefined && rawCheck[k] !== null).map((k) => [k, rawCheck[k]])) : rawCheck;
+        // `critical` is kept only when true (owner, 20 Dec 2026: critical failures come from library rules).
+        const c = record(rawCheck) ? Object.fromEntries(['kind', 'met', 'when', 'judged', 'critical'].filter((k) => rawCheck[k] !== undefined && rawCheck[k] !== null && !(k === 'critical' && rawCheck[k] === false)).map((k) => [k, rawCheck[k]])) : rawCheck;
         const parsed = RequirementCheck.safeParse(c);
         if (!parsed.success) problems.push(`${at}: the requirement check does not check (${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}).`);
         else {
@@ -421,7 +422,7 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     rules: rows,
     counts: {
       rules: rows.length, approved: rows.filter((r) => r.state === 'REVIEWED').length, draft: rows.filter((r) => r.state === 'DRAFT').length,
-      excluded: rows.filter((r) => r.state === 'EXCLUDED').length, graded: rows.filter((r) => r.requirementCheck).length,
+      excluded: rows.filter((r) => r.state === 'EXCLUDED').length, graded: rows.filter((r) => r.requirementCheck).length, critical: rows.filter((r) => r.requirementCheck?.critical).length,
     },
     imports: imports.map((i) => ({ id: i.id, libraryId: i.libraryId, schemaVersion: i.schemaVersion, rules: i.rules, versions: i.versions, requirements: i.requirements, documents: i.documents, report: i.report, at: i.createdAt.toISOString() })),
     latestExport: exports ? { revision: exports.revision, exportId: exports.exportId, sha256: exports.bytesSha256, rules: exports.rules, at: exports.createdAt.toISOString() } : null,

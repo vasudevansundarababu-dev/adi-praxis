@@ -117,6 +117,8 @@ export const RequirementCheck = z
     met: ConditionPredicate,
     when: ConditionPredicate.optional(),
     judged: z.string().trim().min(1).max(2000).optional(),
+    /** Owner, 20 Dec 2026: critical failures come from library rules. True when failing this requirement is critical. */
+    critical: z.literal(true).optional(),
   })
   .strict();
 export type RequirementCheck = z.infer<typeof RequirementCheck>;

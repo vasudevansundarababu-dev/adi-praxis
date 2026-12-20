@@ -16,7 +16,7 @@ type LibraryRuleRow = {
   id: string; versionId: string; ruleKey: string; title: string; text: string; version: number; versions: number; state: string; drafts: number; contentHash: string;
   draftVersions?: { versionId: string; version: number; contentHash: string; importId: string | null }[];
   kind: string | null; process: string | null; condition: Predicate;
-  requirementCheck: { kind: string; met: Predicate; when?: Predicate; judged?: string } | null;
+  requirementCheck: { kind: string; met: Predicate; when?: Predicate; judged?: string; critical?: true } | null;
   source: { document: string; quote: string; locator: string | null } | null;
 };
 /** A server error in words the Message widget accepts: never a bare code or "Something went wrong". */
@@ -24,7 +24,7 @@ const plain = (e: string) => (refuseMessageText(e) ? `The server could not finis
 
 export type LibraryView = {
   rules: LibraryRuleRow[];
-  counts: { rules: number; approved: number; draft: number; excluded: number; graded: number };
+  counts: { rules: number; approved: number; draft: number; excluded: number; graded: number; critical?: number };
   imports: { id: string; libraryId: string; schemaVersion: string; rules: number; versions: number; requirements: number; documents: number; report: { notes?: string[]; warnings?: string[] }; at: string }[];
   latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string } | null;
 };
@@ -122,7 +122,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   const rows: Row[] = view.rules.filter((r) => !filter || r.state === filter).map((r) => ({
     id: r.id,
     values: { rule: r.ruleKey, title: r.title, state: r.state === 'REVIEWED' ? 'Approved' : r.state === 'DRAFT' ? 'Draft' : r.state === 'EXCLUDED' ? 'Excluded' : r.state,
-      graded: r.requirementCheck ? KIND_WORDS[r.requirementCheck.kind] ?? r.requirementCheck.kind : 'Not graded', version: r.version, process: (r.process ?? '').replace(/_/g, ' ') },
+      graded: r.requirementCheck ? `${KIND_WORDS[r.requirementCheck.kind] ?? r.requirementCheck.kind}${r.requirementCheck.critical ? ' · critical' : ''}` : 'Not graded', version: r.version, process: (r.process ?? '').replace(/_/g, ' ') },
   }));
   const byId = new Map(view.rules.map((r) => [r.id, r]));
   const last = view.imports[0];
@@ -134,6 +134,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <StatusPill look={view.counts.draft ? 'attention' : 'neutral'}>{view.counts.draft} draft</StatusPill>
       <StatusPill look="neutral">{view.counts.excluded} excluded</StatusPill>
       <StatusPill look="neutral">{view.counts.graded} graded (with a requirement)</StatusPill>
+      <StatusPill look="neutral">{view.counts.critical ?? 0} critical</StatusPill>
       {view.latestExport ? <StatusPill look="good">Published revision {view.latestExport.revision}</StatusPill> : <StatusPill look="attention">Not published</StatusPill>}
     </div>
     {error && <Message kind="error" title={plain(error)}>{problems.length > 0 && <ul>{problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}</ul>}</Message>}
@@ -170,6 +171,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
         <p><strong>Applies when:</strong> {said(reading.condition)}{reading.requirementCheck?.when ? ` AND ${said(reading.requirementCheck.when)}` : ''}</p>
         <p><strong>Met when:</strong> {reading.requirementCheck ? said(reading.requirementCheck.met) : 'not graded'}</p>
         {reading.requirementCheck && <p><strong>Read from:</strong> {KIND_WORDS[reading.requirementCheck.kind]}{reading.requirementCheck.judged ? ` · judged part: ${reading.requirementCheck.judged}` : ''}</p>}
+        {reading.requirementCheck?.critical && <p data-critical><strong>Critical:</strong> failing this requirement is a critical failure.</p>}
       </div>
     </SidePanel>}
     {excluding && <SidePanel title={`Exclude ${excluding.ruleKey}`} onClose={() => setExcluding(null)}>

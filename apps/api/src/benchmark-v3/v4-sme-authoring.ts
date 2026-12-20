@@ -80,7 +80,7 @@ export type SmeAuthoring = z.infer<typeof SmeAuthoring>;
 
 export interface LibraryRule {
   ruleKey: string; version: number; title: string; text: string; process: string | null;
-  graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null;
+  graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null; critical: boolean;
   condition: ClauseCondition; when: ClauseCondition; met: ClauseCondition; facts: string[];
   source: { document: string; quote: string; locator: string | null } | null;
 }
@@ -139,7 +139,7 @@ export async function libraryRules(db: Db | Tx, clientId: string, libraryProject
     const cite = v.citations[0];
     return [{
       ruleKey: r.ruleKey, version: v.version, title: body.title, text: body.requirement, process: body.library?.scope?.process ?? null,
-      graded: Boolean(check), kind: check?.kind ?? null, judged: check?.judged ?? null,
+      graded: Boolean(check), kind: check?.kind ?? null, judged: check?.judged ?? null, critical: check?.critical === true,
       condition: body.condition ?? null, when: check?.when ?? null, met: check?.met ?? null,
       facts: [...new Set([...factsOf(body.condition), ...factsOf(check?.when), ...factsOf(check?.met)])],
       source: cite ? { document: cite.documentVersion.document.title, quote: cite.quote, locator: (cite.locator as { section?: string | null })?.section ?? null } : null,

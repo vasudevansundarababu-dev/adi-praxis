@@ -79,3 +79,22 @@ it('the export panel says which Setup revision goes out, and the send-backs it a
   expect(words).toContain('Revision 9, confirmed for version 2 by Fixture PM · answers 2 send-backs from the RL Gym');
   expect(words).toContain('bank.library · revision 3');
 });
+
+it('the export screen says the RL Gym refused the latest export, with its reason (20 Dec 2026)', () => {
+  const exportRow = { number: 1, sha256: 'c'.repeat(64), at: '2026-12-20T11:00:00.000Z', by: 'Fixture PM', tasks: 1, received: 'refused', receiptId: 'r-1', refusal: 'The V4 export does not match the Authoring wire format' };
+  const state: V4ExportState = {
+    canExport: true, reasons: [], template: { key: 'fixture', version: 2 },
+    setup: { revision: 1, confirmed: { by: 'Fixture PM', at: '2026-12-20T10:00:00.000Z', templateVersion: 2 }, brief: true },
+    workspace: 'fixture', linkError: null, tasks: [], exports: [exportRow],
+  };
+  const html = renderToStaticMarkup(<V4Export projectId="p" state={state} />);
+  const words = text(html);
+  const sentence = 'The RL Gym refused this export: The V4 export does not match the Authoring wire format.';
+  expect(words.split(sentence).length - 1).toBe(2); // the error message and the export's own row
+  expect(html).toContain('data-kind="error" role="alert"');
+  expect(a11yProblems(html)).toEqual([]);
+  // A later receipt that was received clears the message.
+  const received = text(renderToStaticMarkup(<V4Export projectId="p" state={{ ...state, exports: [{ ...exportRow, received: 'imported', refusal: null }] }} />));
+  expect(received).not.toContain('The RL Gym refused this export');
+  expect(received).toContain('Received: imported');
+});

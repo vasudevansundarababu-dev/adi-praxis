@@ -59,6 +59,20 @@ const fakeStudio = { sendInboxItem: async (body: Record<string, unknown>, idem: 
 const environments: EnvironmentReader = { tools: async () => ({ ok: true, tools: ['application.read', 'document.read', 'policy.read', 'case.note', 'decision.record'] }) };
 
 let app: FastifyInstance;
+let body0Revision = -1;
+/** The RL Gym's Setup shape (export_v4.Setup): revision int >= 0, digests, a confirmation with by/at/template_version. */
+function expectGymSetup(body: Record<string, any>) {
+  const hex = /^[a-f0-9]{64}$/;
+  expect(Number.isInteger(body.setup.revision) && body.setup.revision >= 0, String(body.setup.revision)).toBe(true);
+  expect(body.setup.declaration_sha256).toMatch(hex);
+  expect(body.setup.entries_sha256).toMatch(hex);
+  expect(body.setup.entries_sha256).toBe(jcsSha256(body.setup.entries));
+  expect(typeof body.setup.entries === 'object' && body.setup.entries !== null && !Array.isArray(body.setup.entries)).toBe(true);
+  expect(typeof body.setup.confirmed?.by === 'string' && body.setup.confirmed.by.length > 0).toBe(true);
+  expect(body.setup.confirmed.at).toMatch(/(Z|[+-]\d{2}:\d{2})$/);
+  expect(Number.isNaN(Date.parse(body.setup.confirmed.at))).toBe(false);
+  expect(body.setup.confirmed.template_version).toBe(body.template.version);
+}
 let templateId: string;
 let template: Record<string, unknown>;
 const evidence: Record<string, unknown> = {};
@@ -414,7 +428,12 @@ describe('new SME task authoring', () => {
     const body = row.body as Record<string, any>;
     if (EXPORT_OUT) writeFileSync(EXPORT_OUT, JSON.stringify(body, null, 1));
     lastExport = { sha256: row.sha256, taskId: task.id, cookie, steps };
+    body0Revision = body.setup.revision;
     expect(body.setup_brief.content.library.projectId).toBe(libraryProject.id);
+    // The RL Gym needs setup.confirmed: on the new Setup it comes from the confirmed brief, at its revision.
+    expect(body.setup.confirmed).toEqual({ by: body.setup_brief.confirmed.by, at: new Date(body.setup_brief.confirmed.at).toISOString(), template_version: body.template.version });
+    expect(body.setup.revision).toBe(body.setup_brief.revision);
+    expectGymSetup(body);
     expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
     // Review of PR #163: the SME's own words stay in Authoring; the RL Gym gets only the structured situation.
     expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3 }]);
@@ -506,6 +525,10 @@ describe('Send back to Setup, re-open, correct, re-confirm (owner, 20 Dec)', () 
     const row = await db.benchmarkV3Export.findFirstOrThrow({ where: { clientId, sha256: again.json().export_sha256 } });
     const b = row.body as Record<string, any>;
     expect(b.setup_brief.revision).toBe(confirmed.json().revision);
+    // The RL Gym refuses a changed Setup at the same revision: the re-export's Setup revision moves on with the brief.
+    expectGymSetup(b);
+    expect(b.setup.revision).toBe(confirmed.json().revision);
+    expect(b.setup.revision).toBeGreaterThan(body0Revision);
     expect(b.setup_brief.addresses_send_backs).toEqual([body.send_back_id]);
     expect(b.setup_brief.content.correction).toMatchObject({ reason: 'The RL Gym asked for step 2\'s values.', sendBacks: [body.send_back_id] });
     evidence.sendBack = { sendBackId: body.send_back_id, reopenedFrom: view.reopened, addressedRevision: confirmed.json().revision, flags: ctx.setupFlags, reExportSha256: row.sha256 };

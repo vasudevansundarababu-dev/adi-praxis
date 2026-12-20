@@ -47,6 +47,7 @@ const key = () => ({ 'idempotency-key': randomUUID() });
 let app: FastifyInstance;
 let templateId: string;
 const pushes: { path: string; bytes: string; digest: string }[] = [];
+let gymRefuses: string | null = null;
 const gymFetch: FetchLike = async (path, init) => {
   expect(init.method).toBe('POST');
   expect(init.headers.Authorization).toBe(`Bearer ${forgeCredential}`);
@@ -55,6 +56,7 @@ const gymFetch: FetchLike = async (path, init) => {
   const saved = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: digest } } });
   expect(init.body).toBe(jcs(saved.body));
   pushes.push({ path, bytes: init.body!, digest });
+  if (gymRefuses) return { status: 422, text: async () => JSON.stringify({ error: { code: 'VALIDATION_FAILED', message: gymRefuses } }) };
   return { status: 202, text: async () => '{"data":{"state":"receiving"}}' };
 };
 const SME_EMAIL = `fixture.sme.${clientId}@example.test`;
@@ -280,6 +282,12 @@ describe('I8 export to the RL Gym', () => {
     expect((await receiptPost(refused, refused.receipt_id, jcs(refused) + ' ')).statusCode).toBe(409);
     expect((await receiptPost(refused, refused.receipt_id)).statusCode).toBe(201);
     expect((await exportState(project)).json().exports[0]).toMatchObject({ received: 'refused', refusal: refused.message, receiptId: refused.receipt_id });
+    // 20 Dec 2026: Export again says the RL Gym's refusal, from its answer to the push or the export's latest receipt.
+    const again = await exportNow(project);
+    expect(again.json()).toMatchObject({ unchanged: true, delivery_error: null, refusal: refused.message });
+    gymRefuses = 'The V4 export does not match the Authoring wire format';
+    expect((await exportNow(project)).json()).toMatchObject({ unchanged: true, delivery_error: null, refusal: gymRefuses });
+    gymRefuses = null;
     const receipt = { export_sha256: row.sha256, receipt_id: randomUUID(), state: 'imported' };
     expect((await receiptPost(receipt, receipt.receipt_id)).statusCode).toBe(201);
     expect((await receiptPost(receipt, receipt.receipt_id)).statusCode).toBe(201);

@@ -22,11 +22,17 @@ export type V4ExportState = {
   exports: { number: number; sha256: string; at: string; by: string | null; tasks: number; received: string | null; receiptId: string | null; refusal: string | null }[];
 };
 
+const refusedSentence = (message: string) => `The RL Gym refused this export: ${message.replace(/\.?\s*$/, '')}.`;
+
 export function V4Export({ projectId, state }: { projectId: string; state: V4ExportState }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  // 20 Dec 2026: the latest export's latest receipt refuses it: say so, with the RL Gym's reason.
+  const latestRefusal = state.exports[0]?.received === 'refused' ? state.exports[0].refusal ?? 'No reason was given.' : null;
+  const shownRefusal = refused ?? latestRefusal;
   const approved = state.tasks.filter((t) => t.approved).length;
   const watching = state.exports.some((e) => !e.received || e.received === 'refused');
   useEffect(() => {
@@ -37,11 +43,13 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
   async function exportNow() {
     setPending(true);
     setError(null);
-    const res = await mutate<{ export_sha256: string; tasks: number; unchanged: boolean; delivery_error: string | null }>('POST', `/projects/${projectId}/v4-exports`, {});
+    setRefused(null);
+    const res = await mutate<{ export_sha256: string; tasks: number; unchanged: boolean; delivery_error: string | null; refusal?: string | null }>('POST', `/projects/${projectId}/v4-exports`, {});
     setPending(false);
     if (!res.ok || !res.data) return setError(res.error);
     setDone(res.data.unchanged ? 'Nothing changed since the last export: it is the same export.' : `Exported ${res.data.tasks} task${res.data.tasks === 1 ? '' : 's'}.`);
     if (res.data.delivery_error) setError(res.data.delivery_error);
+    if (res.data.refusal) setRefused(res.data.refusal);
     router.refresh();
   }
   return (
@@ -74,6 +82,7 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
       {state.linkError && <Message kind="warning" title={state.linkError} />}
       {error && <Message kind="error" title={error} />}
       {done && <Message kind="information" title={done} />}
+      {shownRefusal && <Message kind="error" title={refusedSentence(shownRefusal)} />}
       <div><Button look="main" disabled={pending || !state.canExport} onClick={() => void exportNow()}>Export</Button></div>
       {state.exports.length > 0 && <RecordView title="Exports" sections={state.exports.map((e) => ({
         heading: `Export ${e.number}`,
@@ -82,7 +91,7 @@ export function V4Export({ projectId, state }: { projectId: string; state: V4Exp
           { label: 'By', value: e.by ?? '' },
           { label: 'Tasks', value: String(e.tasks) },
           { label: 'SHA-256', value: <span className="font-mono text-xs [overflow-wrap:anywhere]">{e.sha256}</span> },
-          { label: 'RL Gym', value: e.received === 'refused' ? `Refused: ${e.refusal}` : e.received ? `Received: ${e.received}` : 'Not received yet' },
+          { label: 'RL Gym', value: e.received === 'refused' ? refusedSentence(e.refusal ?? 'No reason was given.') : e.received ? `Received: ${e.received}` : 'Not received yet' },
           ...(e.receiptId ? [{ label: 'Receipt ID', value: e.receiptId }] : []),
         ],
       }))} />}

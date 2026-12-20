@@ -150,6 +150,20 @@ export function keptSituation(facts: ScenarioFact[], judgements: Record<string, 
   return { facts: facts.flatMap((f) => { const j = judgements[f.fact]!; return j.choice === 'exclude' ? [] : [{ fact: f.fact, value: j.choice === 'change' ? j.value! : f.value }]; }), cases, note };
 }
 
+/**
+ * Owner, 20 Dec 2026: the text parts the SME kept from "Author from a document" go into the tabs, unsaved; the SME
+ * saves them. Only the parts the AI may propose are taken; anything else is ignored.
+ */
+const KEPT_PARTS = { 'assignment.title': 1, 'assignment.trigger': 1, 'assignment.businessContext': 1, 'assignment.deliverable': 1, 'assignment.scope': 1, 'inputs.inputContract': 1 } as const;
+export function withKept(a: Authoring, kept: Record<string, string>): Authoring {
+  let out = a;
+  for (const [path, value] of Object.entries(kept)) {
+    if (!(path in KEPT_PARTS) || typeof value !== 'string') continue;
+    const [part, name] = path.split('.') as ['assignment' | 'inputs', string];
+    out = { ...out, [part]: { ...out[part], [name]: value } };
+  }
+  return out;
+}
 const valueText = (v: Value) => (isRange(v) ? `${v.from || '…'} to ${v.to || '…'}` : typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v).replace(/_/g, ' '));
 function predicateText(p: Cond): string {
   if (!p) return 'Always, within its process';
@@ -253,7 +267,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const assignment = (
     <div data-sme-tab="assignment" className="flex min-w-0 flex-col gap-4">
       <AuthorFromDocument taskId={task.id} readOnly={readOnly} initial={task.draftRun ?? null}
-        onKeep={(kept) => { setProcedure((all) => ({ ...all, ...kept.procedure })); setState('unsaved'); }} />
+        onKeep={(kept) => { setProcedure((all) => ({ ...all, ...kept.procedure })); change((prev) => withKept(prev, kept.authoring ?? {})); setState('unsaved'); }} />
       {text('assignment.title', 'Title', a.assignment.title, (v) => setPart('assignment', { ...a.assignment, title: v }), { help: 'A short name for the task.' })}
       {text('assignment.trigger', 'Trigger', a.assignment.trigger, (v) => setPart('assignment', { ...a.assignment, trigger: v }), { help: 'What starts the work.', limit: 1000 })}
       {text('assignment.businessContext', 'Business context', a.assignment.businessContext, (v) => setPart('assignment', { ...a.assignment, businessContext: v }), { long: true, help: 'Why this work matters, in two or three sentences.' })}

@@ -19,7 +19,7 @@ export interface ScoringView {
 export interface ProcedureItem { id: string; kind: string; subject: string; label: string; help: string }
 export interface SignOff { name: string | null; email: string | null; at: string; onBehalf: boolean }
 export interface SignedSheet { fileName: string; sizeBytes: number; uploadedAt: string; verification: { by: string; note: string; at: string } }
-export interface ProposalItem { itemId: string; target: 'field' | 'procedure'; label: string; value: unknown; source: { ref: string; quote: string }; proposed: true }
+export interface ProposalItem { itemId: string; target: 'field' | 'procedure' | 'authoring'; label: string; value: unknown; source: { ref: string; quote: string }; proposed: true }
 export interface DraftRun { id: string; status: string; reasons: string[]; items: ProposalItem[]; notes: string | null; error: string | null }
 
 const asText = (v: unknown) => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v ?? ''));
@@ -85,7 +85,7 @@ const MAX = 20 * 1024 * 1024;
  * Exclude, nothing by default). The kept values go into the person's own draft, unsaved: the AI never saves, submits or
  * signs. The person can ignore it and fill the form by hand.
  */
-export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initial: DraftRun | null; labels?: Record<string, string>; onKeep: (kept: { fields: Record<string, unknown>; procedure: Record<string, string> }) => void }) {
+export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initial: DraftRun | null; labels?: Record<string, string>; onKeep: (kept: { fields: Record<string, unknown>; procedure: Record<string, string>; authoring?: Record<string, string> }) => void }) {
   const [file, setFile] = useState<ChosenFile | null>(null);
   const [declared, setDeclared] = useState(false);
   const [run, setRun] = useState<DraftRun | null>(p.initial);
@@ -125,7 +125,7 @@ export function AuthorFromDocument(p: { taskId: string; readOnly: boolean; initi
     if (!ready || !judgedAll) return;
     setBusy(true); setError(null);
     const body = { judgements: ready.items.map((i) => { const j = judgements[i.itemId]!; return { itemId: i.itemId, decision: j.choice, ...(j.choice === 'change' ? { value: j.value } : {}), ...(j.choice === 'exclude' ? { reason: j.reason } : {}) }; }) };
-    const r = await call<{ fields: Record<string, unknown>; procedure: Record<string, string> }>('POST', `/me/tasks/${p.taskId}/v4/drafts/${ready.id}/judgements`, body);
+    const r = await call<{ fields: Record<string, unknown>; procedure: Record<string, string>; authoring?: Record<string, string> }>('POST', `/me/tasks/${p.taskId}/v4/drafts/${ready.id}/judgements`, body);
     setBusy(false);
     if (!r.data) { setError(r.error ?? 'Your judgements could not be recorded.'); return; }
     p.onKeep(r.data);

@@ -14,6 +14,7 @@ import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
 import { withForge } from '../src/forge/settings';
 import { sha256 } from '../src/lib/crypto';
+import { docxWithText } from './documents';
 
 /**
  * 20 Dec 2026: the policy library import with requirements, the new Project Setup and the new SME task authoring, end
@@ -54,6 +55,7 @@ const key = () => ({ 'idempotency-key': randomUUID() });
 const j = (f: string) => JSON.parse(readFileSync(`${LIB_DIR}/${f}`, 'utf8'));
 
 const storage = new MemoryStorage();
+const draftJobs: Promise<void>[] = [];
 const studioSent: { body: Record<string, unknown>; key: string }[] = [];
 const fakeStudio = { sendInboxItem: async (body: Record<string, unknown>, idem: string) => { studioSent.push({ body, key: idem }); return { ok: true, httpStatus: 202, data: { id: `inb-${String(studioSent.length).padStart(4, '0')}` } }; } } as unknown as StudioClient;
 const environments: EnvironmentReader = { tools: async () => ({ ok: true, tools: ['application.read', 'document.read', 'policy.read', 'case.note', 'decision.record'] }) };
@@ -101,6 +103,7 @@ beforeAll(async () => {
     config, db, logger: process.env.DEBUG_LOG === '1', pingRedis: async () => true, storage,
     selectionGate: { check: async () => ({ ok: true, enrollmentId: null, snapshot: {} }) },
     v4Assistant: new MockV4Assistant(), environmentReader: environments, toolRequestStudio: fakeStudio,
+    documentDraftBackground: (job) => { draftJobs.push(job()); },
   });
   await app.ready();
   const { digest: _d, ...body } = structuredClone(fixture);
@@ -665,19 +668,54 @@ describe('Environments the release fits later (owner, 20 Dec)', () => {
   });
 });
 
-describe('Author from a document with nothing to fill (20 Dec)', () => {
-  it('a library project whose template has no capture fields says so at once, and never calls the model', async () => {
+describe('Author from a document fills the new tabs (owner, 20 Dec)', () => {
+  it('on a library project the AI proposes the tabs\' text parts with sources; the SME judges; kept values come back for the tabs, unsaved', async () => {
     const { taskId, cookie } = lastExport!;
     const done = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
     const open = await db.taskInstance.create({ data: { clientId, projectId: done.projectId, taskType: 'AUTHORING', assignedToId: done.assignedToId, status: 'ASSIGNED' } });
-    const fields = ((template.capture as unknown[]) ?? []).length;
-    const r = await app.inject({ method: 'POST', url: `/api/v1/me/tasks/${open.id}/v4/drafts`, headers: { cookie, ...key() }, payload: { sourceId: randomUUID() } });
-    if (fields === 0) {
-      expect(r.statusCode).toBe(409);
-      expect(r.json()).toMatchObject({ error: 'NOTHING_TO_FILL', message: expect.stringContaining('no fields the AI can fill from a document') });
-      expect(await db.taskDocumentDraft.count({ where: { taskInstanceId: open.id } })).toBe(0);
-    } else expect(r.statusCode).toBe(404);
-  });
+    const base = `/api/v1/me/tasks/${open.id}`;
+    const text = [
+      'Short name for the task: review of a new account application.',
+      'What starts the work: an alert or request event arrives in the onboarding queue.',
+      'Business context: this work matters because onboarding risk sits with the bank, in two or three sentences.',
+      'Deliverable handed over at the end of the work: a recommendation with the audit trail.',
+      'Scope covers individual accounts; business accounts are out of scope for this work.',
+      'Input contract: the agent is given the application identifiers and the records it starts from.',
+    ].join('\n');
+    const boundary = `----doc${randomUUID()}`;
+    const payload = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="declaration"\r\n\r\ntrue\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="procedure.docx"\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n`),
+      await docxWithText(text), Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const up = await app.inject({ method: 'POST', url: `${base}/v4/documents`, headers: { cookie, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
+    expect(up.statusCode, up.body).toBe(201);
+    const started = await app.inject({ method: 'POST', url: `${base}/v4/drafts`, headers: { cookie, ...key() }, payload: { sourceId: up.json().id } });
+    expect(started.statusCode, started.body).toBe(202);
+    await Promise.all(draftJobs.splice(0));
+    const run = (await app.inject({ method: 'GET', url: `${base}/v4/drafts/latest`, headers: { cookie } })).json().run;
+    expect(run.status, JSON.stringify(run)).toBe('READY');
+    const tabs = (run.items as { itemId: string; target: string; label: string; source: { ref: string } }[]).filter((i) => i.target === 'authoring');
+    expect(tabs.length).toBeGreaterThan(0);
+    for (const i of tabs) {
+      expect(i.itemId).toMatch(/^authoring:(assignment\.(title|trigger|businessContext|deliverable|scope)|inputs\.inputContract)$/);
+      expect(i.label).toMatch(/^(Assignment|Inputs and tools) · /);
+      expect(i.source.ref).toContain('procedure.docx');
+    }
+    const judge = (over: Record<string, unknown>) => app.inject({ method: 'POST', url: `${base}/v4/drafts/${run.id}/judgements`, headers: { cookie, ...key() }, payload: { judgements: (run.items as { itemId: string }[]).map((i) => over[i.itemId] ?? { itemId: i.itemId, decision: 'correct' }) } });
+    // A changed value longer than its part allows is refused.
+    const first = tabs[0]!;
+    const tooLong = await judge({ [first.itemId]: { itemId: first.itemId, decision: 'change', value: 'x'.repeat(2001) } });
+    expect(tooLong.statusCode).toBe(422);
+    const kept = await judge({ [first.itemId]: { itemId: first.itemId, decision: 'change', value: 'The SME\'s own words.' } });
+    expect(kept.statusCode, kept.body).toBe(200);
+    const authoring = kept.json().authoring as Record<string, string>;
+    expect(authoring[first.itemId.slice('authoring:'.length)]).toBe('The SME\'s own words.');
+    expect(Object.keys(authoring).length).toBe(tabs.length);
+    // Nothing is saved for the SME: the task's draft is unchanged until the SME saves.
+    const after = await db.taskInstance.findUniqueOrThrow({ where: { id: open.id } });
+    expect(JSON.stringify(after.drafting ?? null)).not.toContain('The SME\'s own words.');
+    evidence.docToTabs = { items: run.items.length, tabs: tabs.map((i) => i.itemId) };
+  }, 120_000);
 });
 
 describe('Reading an environment version\'s tools from Studio (20 Dec)', () => {

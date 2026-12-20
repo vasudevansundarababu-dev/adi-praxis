@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import {
-  associate, disassociate, emptyAuthoring, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
+  associate, disassociate, emptyAuthoring, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
   type AuthoringContext,
 } from '../components/work/v4-sme-authoring';
 import type { V4TaskView } from '../components/work/v4-task-screen';
@@ -163,4 +163,19 @@ it('coverage takes typed values only: a fact with no type or values is named and
   expect(html).toContain('only the facts go to the RL Gym');
   const ro = renderToStaticMarkup(<SmeAuthoringScreen task={{ ...task, readOnly: true }} ctx={ctx} />);
   expect(ro).toMatch(/<button[^>]*data-action="save"[^>]*disabled/);
+});
+
+it('puts the parts kept from a document into the Assignment and Inputs tabs, and nothing else (owner, 20 Dec)', () => {
+  const a = emptyAuthoring(ctx);
+  const out = withKept(a, {
+    'assignment.title': 'Review a new account', 'assignment.trigger': 'An application arrives', 'assignment.businessContext': 'Why it matters.',
+    'assignment.deliverable': 'A recommendation.', 'assignment.scope': 'Individuals only.', 'inputs.inputContract': 'The application id.',
+    'assignment.caseKinds': 'not a text part', 'steps.x': 'ignored',
+  });
+  expect(out.assignment).toMatchObject({ title: 'Review a new account', trigger: 'An application arrives', businessContext: 'Why it matters.', deliverable: 'A recommendation.', scope: 'Individuals only.', caseKinds: a.assignment.caseKinds });
+  expect(out.inputs.inputContract).toBe('The application id.');
+  expect(out.steps).toEqual(a.steps);
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...ctx, authoring: out }} startTab="assignment" />);
+  expect(html).toContain('Review a new account');
+  expect(html).toContain('data-author-from-document');
 });

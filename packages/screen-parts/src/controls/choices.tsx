@@ -44,17 +44,32 @@ interface SeveralProps extends FieldProps {
 }
 
 /** Multi-choice (checkboxes): several of up to 10. All visible, one per line; "Select all" when there are more than 5. */
+/** Above this many choices, a several-choice control starts with "Select all" (checkboxes and the searchable multi-pick). */
+export const SELECT_ALL_ABOVE = 5;
+
+/** "Select all": ticked when every choice is chosen; ticking chooses them all, unticking clears them all. */
+export function SelectAll({ choices, value, onChange, disabled }: {
+  choices: Choice[];
+  value: string[];
+  onChange: (value: string[]) => void;
+  disabled?: boolean;
+}) {
+  const all = choices.length > 0 && choices.every((c) => value.includes(c.value));
+  return (
+    <label className={cx(line, 'font-semibold')}>
+      <input type="checkbox" className={mark} data-select-all checked={all} disabled={disabled} onChange={() => onChange(all ? [] : choices.map((c) => c.value))} />
+      Select all
+    </label>
+  );
+}
+
 export function MultiChoice(p: SeveralProps) {
-  const all = p.choices.length > 0 && p.choices.every((c) => p.value.includes(c.value));
   const toggle = (v: string) => p.onChange(p.value.includes(v) ? p.value.filter((x) => x !== v) : p.choices.map((c) => c.value).filter((x) => x === v || p.value.includes(x)));
   return (
     <FieldShell {...p} group readOnlyText={p.choices.filter((c) => p.value.includes(c.value)).map((c) => c.label).join(', ')}>
       <div data-control="multi_choice" className="flex flex-col">
-        {p.choices.length > 5 ? (
-          <label className={cx(line, 'font-semibold')}>
-            <input type="checkbox" className={mark} data-select-all checked={all} disabled={Boolean(p.offReason)} onChange={() => p.onChange(all ? [] : p.choices.map((c) => c.value))} />
-            Select all
-          </label>
+        {p.choices.length > SELECT_ALL_ABOVE ? (
+          <SelectAll choices={p.choices} value={p.value} onChange={p.onChange} disabled={Boolean(p.offReason)} />
         ) : null}
         {p.choices.map((c) => (
           <label key={c.value} className={line}>

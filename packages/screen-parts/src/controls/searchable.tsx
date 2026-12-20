@@ -3,7 +3,7 @@
 import { useId, useState, type KeyboardEvent } from 'react';
 import { controlBox, cx, focusRing } from '../ui';
 import { describedBy, FieldShell, widthClass, type FieldProps } from './field-shell';
-import type { Choice } from './choices';
+import { SELECT_ALL_ABOVE, SelectAll, type Choice } from './choices';
 
 interface Props extends FieldProps {
   choices: Choice[];
@@ -23,6 +23,7 @@ export function matchChoices(choices: Choice[], typed: string): Choice[] {
  * Searchable pick list: one or several of more than 10. Type to search; what is chosen is shown as removable chips
  * when several may be chosen. Works from the keyboard (arrows move, Enter chooses, Escape closes), by touch, by mouse
  * and for assistive technology: a choice is chosen by an ordinary press on it. The list closes when focus leaves the control.
+ * When several may be chosen and there are more than 5 choices, "Select all" comes first, as on the checkboxes.
  */
 export function SearchablePickList(p: Props) {
   const listId = useId();
@@ -50,6 +51,9 @@ export function SearchablePickList(p: Props) {
   return (
     <FieldShell {...p} readOnlyText={chosen.map((c) => c.label).join(', ')}>
       <div data-control={p.several ? 'searchable_multi_pick' : 'searchable_pick_list'} className={cx('relative flex flex-col gap-2', widthClass(p.width))} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOpen(false); setTyped(''); } }}>
+        {p.several && p.choices.length > SELECT_ALL_ABOVE ? (
+          <SelectAll choices={p.choices} value={p.value} onChange={p.onChange} disabled={off} />
+        ) : null}
         {p.several && chosen.length ? (
           <ul className="m-0 flex list-none flex-wrap gap-2 p-0" aria-label={`Chosen for ${p.label}`}>
             {chosen.map((c) => (

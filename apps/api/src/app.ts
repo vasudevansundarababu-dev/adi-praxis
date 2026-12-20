@@ -535,10 +535,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         compile: (bundle, input) => studio.validateV3Procedure(bundle, input),
         coverageRows: (bundle) => studio.readV3CoverageRows(bundle),
       } : undefined);
+      // The tools of an environment version, from Studio: shown on the SME task screen and checked before Submit.
+      const environmentReader = deps.environmentReader ?? (deps.config.STUDIO_API_URL && deps.config.STUDIO_INBOX_KEY
+        ? new StudioEnvironmentReader(deps.config.STUDIO_API_URL, deps.config.STUDIO_INBOX_KEY, deps.studioFetch ?? deps.outboundFetch) : new NoEnvironmentReader());
       await v1.register(workRoutes, {
         db: deps.db, selectionGate, embeddings: deps.embeddings ?? defaultEmbeddings(deps.config),
         rubricEnabled: deps.config.RUBRIC_RECOMMENDATIONS_ENABLED, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED,
-        studioAuthoring,
+        studioAuthoring, environments: environmentReader,
       });
       await v1.register(fieldCoachRoutes, { db: deps.db, coach: deps.fieldCoach !== undefined ? deps.fieldCoach : defaultFieldCoach(deps.config) });
       await v1.register(stepTranslateRoutes, { db: deps.db, translator: deps.stepTranslator ?? defaultStepTranslator(deps.config) });
@@ -550,7 +553,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(conversationRoutes, { db: deps.db, selectionGate, dailyModelCallCap: deps.config.AUTHORING_DAILY_CALL_CAP, suggestionsEnabled: deps.config.FIELD_SUGGESTIONS_ENABLED });
       await v1.register(draftingRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate });
       await v1.register(documentDraftRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.documentAuthor ?? defaultDocumentAuthor(deps.config), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
-      await v1.register(v4TaskAuthoringRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.v4TaskAuthor ?? defaultV4TaskAuthor(deps.config, policyAiModel(deps.config)), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
+      await v1.register(v4TaskAuthoringRoutes, { db: deps.db, environments: environmentReader, storage, scanner: deps.scanner ?? stubScanner, selectionGate, author: deps.v4TaskAuthor ?? defaultV4TaskAuthor(deps.config, policyAiModel(deps.config)), background: deps.documentDraftBackground, log: (msg, extra) => v1.log.warn(extra, msg) });
       // M4: labelling narratives for the RL Gym's wording judge (pushed and read back over the RL Gym link).
       await v1.register(calibrationLabellingRoutes, { db: deps.db });
       await v1.register(calibrationWriterRoutes, { db: deps.db, config: deps.config });
@@ -560,8 +563,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(policyLibraryImportRoutes, { db: deps.db, storage });
       const v4Assistant = deps.v4Assistant ?? defaultV4Assistant(deps.config, policyAiModel(deps.config));
       await v1.register(v4SetupBriefRoutes, { db: deps.db, storage, assistant: v4Assistant, log: (msg, extra) => v1.log.warn(extra, msg) });
-      const environmentReader = deps.environmentReader ?? (deps.config.STUDIO_API_URL && deps.config.STUDIO_INBOX_KEY
-        ? new StudioEnvironmentReader(deps.config.STUDIO_API_URL, deps.config.STUDIO_INBOX_KEY, deps.studioFetch ?? deps.outboundFetch) : new NoEnvironmentReader());
       const toolStudioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
       await v1.register(v4SmeAuthoringRoutes, { db: deps.db, selectionGate, assistant: v4Assistant, environments: environmentReader, studio: deps.toolRequestStudio !== undefined ? deps.toolRequestStudio : studioConnected(toolStudioSettings) ? new StudioClient(toolStudioSettings, deps.outboundFetch) : null });
       await v1.register(v4ProjectSetupRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, maxPages: deps.config.policy.maxPages });

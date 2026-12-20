@@ -72,7 +72,8 @@ interface SaveSubmitProps {
 
 /**
  * Standard inclusion (section 6): Save and Submit, side by side, at the top and again at the bottom. Submit is
- * always shown. On a phone the bottom bar is fixed to the bottom of the screen, always in view.
+ * always shown. On a phone the bottom bar is fixed to the bottom of the screen, always in view. While Submit is off
+ * it has the plain look; once it can be pressed it takes Save's main look, so ready-to-submit is plain to see.
  */
 export function SaveSubmit(p: SaveSubmitProps) {
   const [asking, setAsking] = useState(false);
@@ -101,7 +102,7 @@ export function SaveSubmit(p: SaveSubmitProps) {
             {p.notReached ? 'Not saved yet: the save did not reach the server. What you typed is kept here. Press Save to try again.' : formStateText(p.state, p.savedAt, p.savedBy, p.errorCount)}
           </span>
           <Button look="main" data-action="save" className="flex-1 sm:flex-none" disabled={Boolean(p.saveOffReason)} aria-describedby={p.saveOffReason ? (off ? reasonId : `save-reason-${p.place}`) : undefined} onClick={p.onSave}>Save</Button>
-          <Button data-action="submit" className="flex-1 sm:flex-none" disabled={off} aria-describedby={off ? reasonId : undefined} onClick={() => (p.submitWillDo ? setAsking(true) : p.onSubmit())}>{word}</Button>
+          <Button look={off ? 'plain' : 'main'} data-action="submit" className="flex-1 sm:flex-none" disabled={off} aria-describedby={off ? reasonId : undefined} onClick={() => (p.submitWillDo ? setAsking(true) : p.onSubmit())}>{word}</Button>
           {p.saveOffReason && !off ? <span id={`save-reason-${p.place}`} data-save-reason className="w-full text-right text-sm text-muted sm:w-auto">Save is off: {p.saveOffReason}</span> : null}
           {off ? <span id={reasonId} data-submit-reason className="w-full text-right text-sm text-muted sm:w-auto">{word} is off: {p.submitOffReason}</span> : null}
         </>

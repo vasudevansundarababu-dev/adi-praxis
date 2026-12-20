@@ -110,7 +110,8 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       const ready = await v4ExportReadiness(tx, actor, p);
       if (ready.reasons.length) throw new AppError(409, 'NOT_EXPORTABLE', ready.reasons.join(' '), { reasons: ready.reasons });
       const workspace = (await projectWorkspace(tx, p.id)) ?? defaultWorkspace ?? '';
-      const body = await v4ExportBody(tx, ready, p, workspace);
+      const me = await tx.user.findFirst({ where: { id: actor.userId, clientId: actor.clientId }, select: { name: true } });
+      const body = await v4ExportBody(tx, ready, p, workspace, { id: actor.userId, name: me?.name ?? '' });
       const sha256 = jcsSha256(body);
       const prior = await tx.benchmarkV3Export.findUnique({ where: { clientId_sha256: { clientId: actor.clientId, sha256 } } });
       const row = prior ?? await tx.benchmarkV3Export.create({

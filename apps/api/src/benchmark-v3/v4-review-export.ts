@@ -264,7 +264,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
-export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string) {
+export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string, exportedBy: { id: string; name: string }) {
   const { pin, setup, rows, brief, library } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
@@ -301,6 +301,9 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown, ...await revisionCatalogAndMap(db, library) },
     } : {}),
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
+    // 20 Dec 2026 (agreed with the RL Gym's intake): the person who pressed Export; the RL Gym records the arrival
+    // under them.
+    exported_by: exportedBy,
     tasks: rows.map(({ t, held }) => ({
       task_id: t.id,
       // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's

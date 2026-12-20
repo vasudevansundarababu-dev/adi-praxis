@@ -39,6 +39,14 @@ export function factMapProblems(raw: unknown, catalog: FactCatalog | null): { ma
     const ids = new Set(catalog.facts.map((f) => f.id));
     const unknown = [...Object.keys(map.facts), ...notMappedIds(map)].filter((f) => !ids.has(f));
     if (unknown.length) problems.push(`The fact map names ${unknown.length} fact${unknown.length === 1 ? '' : 's'} that the fact catalog ${catalog.catalog_id}@${catalog.version} doesn't have: ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ', …' : ''}.`);
+    // The same check the RL Gym makes on the export (agreed 20 Dec): the map's `catalog.facts_sha256` is the jcs hash
+    // of {fact id: catalog entry} over the facts it maps. A map made for an earlier catalog is caught here, at import.
+    const said = map.catalog?.facts_sha256;
+    if (!unknown.length && typeof said === 'string') {
+      const byId = new Map(catalog.facts.map((f) => [f.id, f]));
+      const actual = jcsSha256(Object.fromEntries(Object.keys(map.facts).map((k) => [k, byId.get(k)])));
+      if (actual !== said) problems.push(`The fact map was made for a different version of the fact catalog: its catalog.facts_sha256 is ${said}, but the facts it maps hash to ${actual} in ${catalog.catalog_id}@${catalog.version}. Make the map again from the current catalog.`);
+    }
   }
   return { map, problems };
 }
@@ -81,7 +89,7 @@ export async function importFactMap(tx: Tx, input: { clientId: string; projectId
 
 /**
  * What a V4 export carries beside a published library revision (agreed with the RL Gym's intake, 20 Dec 2026): the
- * fact catalog the revision is written over (`name` is its pin, catalog_id@version; `facts` the fact-catalog.v1
+ * fact catalog the revision is written over (`name` is its pin, catalog_id@version; `document` the fact-catalog.v1
  * document; `sha256` its jcs hash), and the fact map published with the revision, if any (`map` as imported,
  * `sha256` its jcs hash). The catalog is the stored one whose pin the revision names; none is sent when it can't be
  * found, and no map when the revision has none.
@@ -92,7 +100,7 @@ export async function revisionCatalogAndMap(db: Db | Tx, revision: { projectId: 
   const catalog = rows.map((r) => FactCatalog.safeParse(r.catalog)).find((c) => c.success && `${c.data.catalog_id}@${c.data.version}` === pin);
   const map = revision.factMapId ? await db.policyFactMap.findUnique({ where: { id: revision.factMapId } }) : null;
   return {
-    ...(catalog?.success ? { catalog: { name: pin as string, sha256: jcsSha256(catalog.data), facts: catalog.data } } : {}),
+    ...(catalog?.success ? { catalog: { name: pin as string, sha256: jcsSha256(catalog.data), document: catalog.data } } : {}),
     ...(map ? { fact_map: { sha256: map.sha256, map: map.map } } : {}),
   };
 }

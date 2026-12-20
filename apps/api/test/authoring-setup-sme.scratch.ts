@@ -578,6 +578,10 @@ describe('The export carries the library\'s fact catalog and fact map (owner, 20
     expect(bad.statusCode).toBe(422);
     expect(bad.body).toContain('not_a_catalog_fact');
     expect((await call(admin, 'POST', url, { factMap: { facts: map.facts } })).statusCode).toBe(422);
+    // A map made for another version of the catalog (its catalog.facts_sha256 doesn't match) is refused at import.
+    const stale = await call(admin, 'POST', url, { factMap: { ...map, catalog: { ...(map as { catalog?: object }).catalog, facts_sha256: 'f'.repeat(64) } } });
+    expect(stale.statusCode).toBe(422);
+    expect(stale.body).toContain('made for a different version of the fact catalog');
     expect(await db.policyFactMap.count({ where: { projectId: libraryProject.id } })).toBe(0);
     const before = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
     const imported = await call(admin, 'POST', url, { factMap: map });
@@ -606,7 +610,8 @@ describe('The export carries the library\'s fact catalog and fact map (owner, 20
     expect(body.rule_library.revision).toBe(row.revision);
     expect(body.rule_library.library.fact_catalog).toBe(`${catalog.catalog_id}@${catalog.version}`);
     expect(body.rule_library.catalog.name).toBe(body.rule_library.library.fact_catalog);
-    expect(body.rule_library.catalog.facts).toEqual(catalog);
+    expect(body.rule_library.catalog.document).toEqual(catalog);
+    expect(body.exported_by).toEqual({ id: pm.user.id, name: 'Fixture PM' });
     expect(body.rule_library.catalog.sha256).toBe(jcsSha256(catalog));
     expect(body.rule_library.fact_map).toEqual({ sha256: jcsSha256(map), map });
     evidence.exportCatalog = { revision: row.revision, catalog: body.rule_library.catalog.name, catalog_sha256: body.rule_library.catalog.sha256, fact_map_sha256: body.rule_library.fact_map.sha256, facts: Object.keys(map.facts).length };

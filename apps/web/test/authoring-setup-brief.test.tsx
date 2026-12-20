@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { applyKept, V4SetupBrief, type SetupBriefView } from '@/components/projects/setup/v4-setup-brief';
-import { LibraryScreen, said, type LibraryView } from '@/components/policy/library-screen';
+import { LibraryScreen, publishedWords, said, type LibraryView } from '@/components/policy/library-screen';
 import { ToolRequestsPanel } from '@/components/projects/tool-requests';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -109,6 +109,11 @@ describe('library screen and tool requests', () => {
     expect(html).toContain('Project one (tpl-a · version 2): the export takes fact map version 1, which serves its case kinds joint, single.');
     expect(html).toContain('Project two (tpl-b · version 2): No fact map for the case kinds review in library revision 4.');
     expect(html).not.toContain('Import a fact map');
+  });
+  it('says what Publish did, and how many superseded-version warnings it listed (owner, 20 Dec)', () => {
+    expect(publishedWords(2, false, 0)).toBe('Published revision 2.');
+    expect(publishedWords(2, false, 7)).toBe('Published revision 2. 7 warnings: a value the fact catalog doesn\'t list, in a version a later approved version supersedes. Those versions ship as they were approved; the latest version of each rule is checked in full.');
+    expect(publishedWords(2, true, 1)).toMatch(/^Nothing changed: revision 2 is still the published one\. 1 warning:/);
   });
   it('shows which rules are critical, and how many (owner, 20 Dec)', () => {
     const crit: LibraryView = { ...lib, rules: [{ ...lib.rules[0]!, requirementCheck: { ...lib.rules[0]!.requirementCheck!, critical: true } }], counts: { ...lib.counts, critical: 1 } };

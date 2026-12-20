@@ -55,7 +55,7 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       setup: ready.brief
         ? { revision: ready.brief.revision, confirmed: { by: ready.brief.by, at: ready.brief.at, templateVersion: ready.pin.version }, brief: true,
           answersSendBacks: await db.setupSendBack.count({ where: { projectId: p.id, status: 'ADDRESSED', addressedRevision: { lte: ready.brief.revision } } }),
-          library: ready.library ? { libraryId: ready.brief.content.library?.libraryId ?? '', revision: ready.library.revision } : null }
+          library: ready.library ? { libraryId: ready.libraryRecord?.name ?? ready.brief.content.library?.libraryId ?? '', revision: ready.library.revision } : null }
         : { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
       workspace,
       fitWarning,

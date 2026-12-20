@@ -18,6 +18,7 @@ import { PolicyRuleBody, type ClauseCondition, type FactCatalog } from '@praxis/
 import type { Db, Tx } from '../db';
 import { projectFactCatalog } from '../policy/fact-catalog';
 import { briefAt, confirmedBrief, latestBrief, parseBrief, sectionLabel, stepChanges, type BriefShape, type SetupBriefContent, type StepPart } from './v4-setup-brief';
+import { namedRevision, revisionRuleSet } from '../policy/rule-libraries';
 
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -119,8 +120,12 @@ export async function setupFlags(db: Db | Tx, project: { id: string; templateId:
   return Object.entries(changes).filter(([step]) => (authoring.steps[step]?.rules.length ?? 0) > 0).map(([step, parts]) => ({ step, parts }));
 }
 
-/** The approved rules of the library the project's Setup names: the latest approved version of each. */
-export async function libraryRules(db: Db | Tx, clientId: string, libraryProjectId: string): Promise<LibraryRule[]> {
+/**
+ * The approved rules of the library the project's Setup names: the latest approved version of each. When Setup names
+ * a published revision (20 Dec 2026, libraries under Admin), only the versions that revision ships are offered: the
+ * latest of each rule within it.
+ */
+export async function libraryRules(db: Db | Tx, clientId: string, libraryProjectId: string, only?: ReadonlySet<string>): Promise<LibraryRule[]> {
   const rules = await db.policyRule.findMany({
     where: { clientId, projectId: libraryProjectId }, orderBy: { ruleKey: 'asc' },
     include: { versions: { orderBy: { version: 'asc' }, include: { citations: { take: 1, select: { quote: true, locator: true, documentVersion: { select: { document: { select: { title: true } } } } } } } } },
@@ -129,10 +134,14 @@ export async function libraryRules(db: Db | Tx, clientId: string, libraryProject
     // The same choice the library export makes (review of PR #163): a rule whose latest version is excluded, or an
     // unapplied draft, is not offered; otherwise the latest approved version is, and a newer draft doesn't hide it.
     const latest = r.versions.at(-1);
-    if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) return [];
-    const chain: typeof r.versions = [];
-    for (const x of r.versions.filter((y) => y.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== x.contentHash) chain.push(x);
-    const v = chain.at(-1);
+    let v: (typeof r.versions)[number] | undefined;
+    if (only) v = r.versions.filter((y) => only.has(`${r.ruleKey}@${y.version}`)).at(-1);
+    else {
+      if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) return [];
+      const chain: typeof r.versions = [];
+      for (const x of r.versions.filter((y) => y.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== x.contentHash) chain.push(x);
+      v = chain.at(-1);
+    }
     if (!v) return [];
     const body = PolicyRuleBody.parse(v.body);
     const check = body.library?.requirementCheck;
@@ -216,6 +225,8 @@ export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; r
 
 export async function libraryContext(db: Db | Tx, clientId: string, brief: SetupBriefContent | null) {
   if (!brief?.library) return { libraryId: null, rules: [] as LibraryRule[], facts: [] as CatalogFactView[] };
-  const [rules, catalog] = await Promise.all([libraryRules(db, clientId, brief.library.projectId), projectFactCatalog(db, brief.library.projectId)]);
+  const named = brief.library.revision ? await namedRevision(db, clientId, brief.library) : null;
+  const only = brief.library.revision ? (named ? revisionRuleSet(named.bytes) : new Set<string>()) : undefined;
+  const [rules, catalog] = await Promise.all([libraryRules(db, clientId, brief.library.projectId, only), projectFactCatalog(db, brief.library.projectId)]);
   return { libraryId: brief.library.libraryId, rules, facts: catalogView(catalog) };
 }

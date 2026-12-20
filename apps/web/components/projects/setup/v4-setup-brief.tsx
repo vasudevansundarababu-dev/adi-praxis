@@ -27,12 +27,16 @@ const plain = (e: string) => (refuseMessageText(e) ? `The server could not finis
 
 export type BriefContent = {
   documents: BriefDocument[];
-  library: { projectId: string; libraryId: string } | null;
+  library: { projectId: string; libraryId: string; recordId?: string; revision?: number } | null;
   steps: Record<string, StepBrief>;
   routing: { queues: Queue[]; roles: Role[]; timeZone: string };
   accepted: Accepted[];
 };
-type Library = { projectId: string; projectName: string; libraryId: string; rules: number; approved: number; draft: number; excluded: number; revision: number | null };
+/** 20 Dec 2026: a rule library under Admin (recordId), or, for a Setup saved before, a library a project still holds (heldBy). */
+type Library = {
+  recordId: string | null; name: string; description: string; projectId: string; libraryId: string;
+  rules: number; approved: number; draft: number; excluded: number; revision: number | null; revisions: number[]; heldBy: string | null;
+};
 type Item = { id: string; target: string; step?: string; label: string; value: unknown; source: { document: string; section: string; quote: string } };
 export type SetupBriefView = {
   model: 'setup-brief';
@@ -251,17 +255,35 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
     </section>;
   } else if (tab === 'library') {
     body = <section className="grid gap-3">
-      <PickList id="library" label="Library" help="Rules are added and approved in the library (Admin), never here."
-        choices={[{ value: '', label: 'Choose a library' }, ...view.libraries.map((l) => ({ value: l.projectId, label: `${l.libraryId} · ${l.revision ? `revision ${l.revision}` : 'not published'} · ${l.rules} rules` }))]}
-        value={content.library?.projectId ?? ''}
-        onChange={(v) => change((c) => { const l = view.libraries.find((x) => x.projectId === v); c.library = l ? { projectId: l.projectId, libraryId: l.libraryId } : null; return c; })} />
+      {/* 20 Dec 2026 (owner): Setup names a rule library under Admin and the published revision it confirms. The
+          library's rules are read here, never changed: the Admin imports, approves and publishes in Admin → Rule libraries. */}
+      <PickList id="library" label="Library" help="Rules are imported, approved and published in Admin → Rule libraries, never here."
+        choices={[{ value: '', label: 'Choose a library' }, ...view.libraries.map((l) => ({
+          value: l.recordId ?? `held:${l.projectId}`,
+          label: `${l.name} · ${l.revision ? `revision ${l.revision}` : 'not published'} · ${l.rules} rules${l.heldBy ? ` · held by the project ${l.heldBy}` : ''}`,
+        }))]}
+        value={library ? library.recordId ?? `held:${library.projectId}` : ''}
+        onChange={(v) => change((c) => {
+          const l = view.libraries.find((x) => (x.recordId ?? `held:${x.projectId}`) === v);
+          c.library = !l ? null : l.recordId
+            ? { projectId: l.projectId, libraryId: l.libraryId, recordId: l.recordId, ...(l.revision ? { revision: l.revision } : {}) }
+            : { projectId: l.projectId, libraryId: l.libraryId };
+          return c;
+        })} />
+      {library?.recordId && <PickList id="library-revision" label="Published revision" required help="The revision this project's tasks and export use. A later revision is used only once it is named here."
+        choices={[{ value: '', label: library.revisions.length ? 'Choose a revision' : 'Not published yet' }, ...library.revisions.map((r) => ({ value: String(r), label: `Revision ${r}${r === library.revision ? ' (latest)' : ''}` }))]}
+        value={content.library?.revision ? String(content.library.revision) : ''}
+        onChange={(v) => change((c) => { if (c.library) { if (v) c.library.revision = Number(v); else delete c.library.revision; } return c; })} />}
       {library && <div className="grid gap-2 text-sm">
+        {library.description && <p>{library.description}</p>}
         <p><StatusPill look="good">{library.approved} approved</StatusPill> <StatusPill look={library.draft ? 'attention' : 'neutral'}>{library.draft} draft</StatusPill> <StatusPill look="neutral">{library.excluded} excluded</StatusPill></p>
-        {library.draft > 0 && <Message kind="warning" title="Every rule must be approved in the library before this Setup can be confirmed." />}
-        <p><a className="underline" href={`/projects/${library.projectId}/policy/library`}>Open the library</a></p>
+        {library.recordId && !library.revisions.length && <Message kind="warning" title="The Admin has not published this library yet. Setup can be confirmed once a revision is published and named here." />}
+        {library.recordId && content.library?.revision && library.revision && library.revision > content.library.revision && <Message kind="information" title={`Revision ${library.revision} is published; this Setup names revision ${content.library.revision}. Choose revision ${library.revision} to use it.`} />}
+        {library.heldBy && <Message kind="warning" title={`This library is still held by the project ${library.heldBy}. The Admin can move it into Admin → Rule libraries; it then shows here as a rule library with the same rules.`} />}
+        {!library.recordId && library.draft > 0 && <Message kind="warning" title="Every rule must be approved in the library before this Setup can be confirmed." />}
+        <p><a className="underline" href={library.recordId ? `/rule-libraries/${library.recordId}` : `/projects/${library.projectId}/policy/library`}>Open the library</a></p>
       </div>}
-      {!view.libraries.length && <Message kind="information" title="No library has been imported yet.">{isAdmin ? <a className="underline" href={`/projects/${id}/policy/library`}>Import a library file</a> : 'An Admin imports the library.'}</Message>}
-      {isAdmin && view.libraries.length > 0 && <p className="text-sm"><a className="underline" href={`/projects/${id}/policy/library`}>Import a library into this project</a></p>}
+      {!view.libraries.length && <Message kind="information" title="No rule library yet.">{isAdmin ? <a className="underline" href="/rule-libraries">Create one in Admin → Rule libraries</a> : 'An Admin creates and publishes rule libraries.'}</Message>}
     </section>;
   } else if (tab === 'steps' && current && sb) {
     body = <div className="grid gap-4 lg:grid-cols-[18rem_1fr]">

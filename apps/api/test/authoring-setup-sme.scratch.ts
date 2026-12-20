@@ -116,6 +116,8 @@ const files = () => ({ library: j('nb-us-kyc-aml.policy-library.draft.json'), re
 let libraryProject: { id: string };
 let lastExport: { sha256: string; taskId: string; cookie: string; steps: string[] } | null = null;
 let setupProject: { id: string };
+// 20 Dec 2026 (owner): the library under Admin that the project-held library moved into, and the revision Setup names.
+let libraryRecord: { id: string; revision: number };
 
 describe('policy library import with requirements', () => {
   it('imports every rule as a draft, with its requirement check; the same file again changes nothing; a PM may not import', async () => {
@@ -227,15 +229,22 @@ describe('new Project Setup', () => {
     expect(view0.shape.steps.map((s: { name: string }) => s.name)).toEqual(steps.map((s) => s.name));
     expect(view0.shape.steps[0].goalKey).toBe(steps[0]!.establishes);
     expect(view0.shape.steps[0].goal).not.toMatch(/^[a-z0-9]+(-[a-z0-9]+)+$/);
-    expect(view0.libraries.map((l: { projectId: string }) => l.projectId)).toContain(libraryProject.id);
+    // 20 Dec 2026 (owner): Setup offers only rule libraries under Admin, never a library a project holds.
+    expect(view0.libraries.map((l: { projectId: string }) => l.projectId)).not.toContain(libraryProject.id);
     // Confirm is refused before anything is saved.
     expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: 0 })).statusCode).toBe(409);
     const { boundary, payload } = multipart(basename(SOP_FILE), readFileSync(SOP_FILE));
     const up = await app.inject({ method: 'POST', url: `/api/v1/projects/${setupProject.id}/setup/documents`, headers: { ...pm.headers, ...key(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload });
     expect(up.statusCode, up.body).toBe(201);
     const doc = { id: 'sop-0001', kind: 'sop', note: '', ...up.json().document };
-    const lib = view0.libraries.find((l: { projectId: string }) => l.projectId === libraryProject.id);
-    let content: Record<string, unknown> = { documents: [doc], library: { projectId: lib.projectId, libraryId: lib.libraryId } };
+    // 20 Dec 2026 (owner): Setup names a rule library under Admin. The library imported into a project above moves
+    // into one (the stopgap's path: same rows, nothing copied), then Setup names it and its published revision.
+    const moved = await call(admin, 'POST', '/rule-libraries/moves', { projectId: libraryProject.id, name: 'Common library', description: 'Moved from the project that held it.' });
+    expect(moved.statusCode, moved.body).toBe(201);
+    const lib = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json().libraries.find((l: { projectId: string }) => l.projectId === libraryProject.id);
+    expect(lib.recordId).toBe(moved.json().id);
+    libraryRecord = { id: lib.recordId, revision: lib.revision };
+    let content: Record<string, unknown> = { documents: [doc], library: { projectId: lib.projectId, libraryId: lib.libraryId, recordId: lib.recordId, revision: lib.revision } };
     let saved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: 0, content });
     expect(saved.statusCode, saved.body).toBe(200);
     // Propose from the documents (the mock), then judge every item: nothing is kept without a judgement.
@@ -528,10 +537,18 @@ describe('Review of PR #163: what the export can carry', () => {
     expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toEqual([]);
     // The Admin excludes the rule and publishes the library again: the task names a rule the export no longer ships.
     const draft = await db.policyRuleVersion.findFirstOrThrow({ where: { ruleId: rule.id }, orderBy: { version: 'desc' } });
-    const ex = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/rule-versions/${draft.id}/exclude`, { expectedContentHash: draft.contentHash, reason: 'Withdrawn by the bank.' });
+    const ex = await call(admin, 'POST', `/rule-libraries/${libraryRecord.id}/exclusions`, { ruleId: rule.id, expectedContentHash: draft.contentHash, reason: 'Withdrawn by the bank.' });
     expect(ex.statusCode, ex.body).toBe(200);
-    const published = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    const published = await call(admin, 'POST', `/rule-libraries/${libraryRecord.id}/publications`, {});
     expect(published.statusCode, published.body.slice(0, 500)).toBe(201);
+    // 20 Dec 2026: the project keeps the revision its Setup confirmed until the PM names the new one.
+    expect((await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json().reasons).toEqual([]);
+    const now = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/reopen`, { expectedRevision: now.revision, reason: 'Use the library\'s new revision.', sendBacks: [] })).statusCode).toBe(200);
+    const reopened = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
+    const resaved = await call(pm, 'PUT', `/projects/${setupProject.id}/setup/brief`, { expectedRevision: reopened.revision, content: { ...reopened.content, library: { ...reopened.content.library, revision: published.json().revision } } });
+    expect(resaved.statusCode, resaved.body).toBe(200);
+    expect((await call(pm, 'POST', `/projects/${setupProject.id}/setup/brief/confirm`, { expectedRevision: resaved.json().revision })).statusCode).toBe(200);
     const state = (await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`)).json();
     expect(state.reasons.join(' ')).toContain(`names ${named.ruleKey} version ${named.version}, which is not in library revision`);
     const refused = await call(pm, 'POST', `/projects/${setupProject.id}/v4-exports`, {});

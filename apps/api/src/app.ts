@@ -90,6 +90,7 @@ import { defaultFieldCoach, type FieldCoachModel } from './tasks/coach/field-coa
 import { coverageFromConfig, HttpCoverageClient, type StudioCoverageClient } from './anvil/coverage-client';
 import { policyLibraryRoutes } from './routes/policy-library';
 import { policyLibraryImportRoutes } from './routes/policy-library-import';
+import { ruleLibraryRoutes } from './routes/rule-libraries';
 import { v4SetupBriefRoutes } from './routes/v4-setup-brief';
 import { v4SmeAuthoringRoutes } from './routes/v4-sme-authoring';
 import { NoEnvironmentReader, StudioEnvironmentReader, type EnvironmentReader } from './anvil/studio-environment';
@@ -558,6 +559,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         db: deps.db, storage, requirements: studio ? (bundleSha256) => studio.readProjectValueRequirements(bundleSha256) : undefined,
       });
       await v1.register(policyLibraryImportRoutes, { db: deps.db, storage });
+      await v1.register(ruleLibraryRoutes, { db: deps.db, storage });
       const v4Assistant = deps.v4Assistant ?? defaultV4Assistant(deps.config, policyAiModel(deps.config));
       await v1.register(v4SetupBriefRoutes, { db: deps.db, storage, assistant: v4Assistant, log: (msg, extra) => v1.log.warn(extra, msg) });
       const environmentReader = deps.environmentReader ?? (deps.config.STUDIO_API_URL && deps.config.STUDIO_INBOX_KEY

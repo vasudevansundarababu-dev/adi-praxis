@@ -20,7 +20,7 @@ const view: SetupBriefView = {
   content: { documents: [{ id: 'doc-00000001', name: 'procedure.txt', kind: 'sop', note: '', sections: [{ number: '1', text: 'Confirm the requester first.' }] }], library: null, steps: {}, routing: { queues: [], roles: [], timeZone: '' }, accepted: [] },
   confirmed: null,
   checks: [{ ok: true, text: 'A procedure (SOP) is uploaded', tab: 'documents' }, { ok: false, text: 'A rule library is named', tab: 'library' }],
-  libraries: [{ projectId: '00000000-0000-4000-8000-000000000001', projectName: 'Library', libraryId: 'bank.library', rules: 3, approved: 2, draft: 1, excluded: 0, revision: null }],
+  libraries: [{ recordId: '00000000-0000-4000-8000-000000000001', name: 'Bank library', description: '', projectId: '00000000-0000-4000-8000-000000000001', libraryId: 'bank.library', rules: 3, approved: 2, draft: 1, excluded: 0, revision: null, revisions: [], heldBy: null }],
   documentKinds: [{ value: 'sop', label: 'Procedure (SOP)' }, { value: 'other', label: 'Other' }],
   proposal: null,
 };

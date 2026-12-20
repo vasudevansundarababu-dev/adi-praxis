@@ -459,10 +459,10 @@ describe('Menus and Admin → Candidate app sign-in', () => {
     // Owner, 15 Nov: Certification, Partners and Payments are hidden from the menu with the flow on or off.
     expect(keys(navGroupsFor(['ADMIN'], true, false))).toEqual(['home', 'projects', 'templates', 'sourcing', 'reviews', 'admin', 'tutorials']);
     for (const flow of [true, false]) for (const k of ['certification', 'partners', 'payments']) expect(keys(navGroupsFor(['FINANCE', 'ADMIN', 'PM', 'REVIEWER'], true, flow))).not.toContain(k);
-    expect(navGroupsFor(['ADMIN'], false, false).find((g) => g.key === 'admin')!.items.map((i) => i.label)).toEqual(['Users', 'Taxonomy', 'Terms', 'Failure codes', 'API clients', 'Candidate app sign-in']);
+    expect(navGroupsFor(['ADMIN'], false, false).find((g) => g.key === 'admin')!.items.map((i) => i.label)).toEqual(['Users', 'Taxonomy', 'Terms', 'Failure codes', 'Rule libraries', 'API clients', 'Candidate app sign-in']);
     // PMs read the setting only with the new flow on; Reviewers lose the Reviews menu with it.
     expect(keys(navGroupsFor(['PM'], false, false))).not.toContain('admin');
-    expect(navGroupsFor(['PM'], false, true).find((g) => g.key === 'admin')!.items.map((i) => i.href)).toEqual(['/admin/candidate-sign-in']);
+    expect(navGroupsFor(['PM'], false, true).find((g) => g.key === 'admin')!.items.map((i) => i.href)).toEqual(['/rule-libraries', '/admin/candidate-sign-in']);
     expect(keys(navGroupsFor(['REVIEWER'], false, true))).toEqual(['home', 'tutorials']);
     vi.unstubAllEnvs();
   });

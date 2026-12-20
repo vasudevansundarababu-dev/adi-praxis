@@ -425,7 +425,7 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   const maps = current.map((m) => ({ id: m.id, version: m.version, sha256: m.sha256, caseKinds: m.caseKinds }));
   if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256 && factMapsKey(publishedFactMaps(latest.factMaps)) === factMapsKey(maps)) {
     await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
-    return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };
+    return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, warnings: built.warnings, library: JSON.parse(latest.bytes) as unknown } };
   }
   const revision = (latest?.revision ?? 0) + 1;
   const exportId = `plx-${contentSha256.slice(0, 16)}-r${revision}`;
@@ -433,6 +433,6 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   const bytes = jcs(library);
   const sha256 = createHash('sha256').update(Buffer.from(bytes, 'utf8')).digest('hex');
   const row = await tx.policyLibraryExport.create({ data: { clientId: actor.clientId, projectId: p.id, revision, exportId, contentSha256, bytes, bytesSha256: sha256, rules: built.counts.rules, versions: built.counts.versions, createdById: actor.userId, publishedRole: actor.roles.includes('ADMIN') ? 'ADMIN' : 'PM', factMaps: maps.length ? maps : undefined } });
-  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions, factMaps: maps.map((m) => ({ version: m.version, sha256: m.sha256, caseKinds: m.caseKinds })) } });
-  return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, library: JSON.parse(bytes) as unknown } };
+  await audit({ entityType: 'PolicyLibraryExport', entityId: row.id, action: 'policy.library_exported', after: { revision, exportId, sha256, rules: built.counts.rules, versions: built.counts.versions, warnings: built.warnings.length, factMaps: maps.map((m) => ({ version: m.version, sha256: m.sha256, caseKinds: m.caseKinds })) } });
+  return { status: 201, body: { revision, exportId, sha256, unchanged: false, rules: built.counts.rules, versions: built.counts.versions, warnings: built.warnings, library: JSON.parse(bytes) as unknown } };
 }

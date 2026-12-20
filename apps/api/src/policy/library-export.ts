@@ -39,6 +39,9 @@ export type LoadText = (dv: { textStorageKey: string }) => Promise<{ text: strin
 type FixtureDraft = { versionId: string; contentHash: string; sourceSha256: string };
 type FixtureReview = { approver: 'g3-r-fixture-admin'; at: Date; simulationEpoch?: string; rules: Map<string, FixtureDraft> };
 
+/** A value the fact catalog does not list (`conditionProblems`' wording): a gap in the catalog, not a broken rule. */
+export const VALUE_GAP = /is not a valid value for/;
+
 export async function buildPolicyLibrary(
   tx: Db | Tx, clientId: string, projectId: string, deps: {
     loadText?: LoadText;
@@ -54,6 +57,8 @@ export async function buildPolicyLibrary(
     return texts.get(dv.id)!;
   };
   const problems: string[] = [];
+  // Owner, 20 Dec 2026: what the Admin is told but that does not stop the export (a superseded version's value gap).
+  const warnings: string[] = [];
   const catalog = await projectFactCatalog(tx, projectId);
   if (!catalog) problems.push('The project has no fact catalog, so the conditions can’t be checked.');
   const rules = await tx.policyRule.findMany({
@@ -135,7 +140,13 @@ export async function buildPolicyLibrary(
         }
       }
       if (body.condition === undefined) problems.push(`${at}: the condition is not set (set one, or null for "always within its process").`);
-      else for (const p of conditionProblems(body.condition, checkCatalog, `${at} condition`)) problems.push(p);
+      else for (const p of conditionProblems(body.condition, checkCatalog, `${at} condition`)) {
+        // Owner, 20 Dec 2026: the latest approved version is checked strictly. A value the catalog doesn't list in a
+        // version a later approved version supersedes is a warning, as the import treats every value gap: the
+        // version ships as it was approved (history is never rewritten) and the RL Gym reads the latest.
+        if (i < chain.length - 1 && VALUE_GAP.test(p)) warnings.push(`${p} (superseded by version ${chain.at(-1)!.version})`);
+        else problems.push(p);
+      }
       let effective: Record<string, unknown>;
       if (meta.effectiveMode === 'scenario_only') {
         effective = { mode: 'scenario_only' };
@@ -226,5 +237,5 @@ export async function buildPolicyLibrary(
     ...(regulations.length ? { regulations } : {}),
     ...(tables.length ? { tables } : {}),
   };
-  return { content, problems, counts: { rules: out.length, versions: versionCount, sops: sops.length, regulations: regulations.length, tables: tables.length } };
+  return { content, problems, warnings, counts: { rules: out.length, versions: versionCount, sops: sops.length, regulations: regulations.length, tables: tables.length } };
 }

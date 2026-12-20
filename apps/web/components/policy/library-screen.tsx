@@ -33,6 +33,12 @@ export type LibraryView = {
   factMapUses?: { projectId: string; projectName: string; template: string | null; caseKinds: string[]; mapVersion: number | null; notice: string | null }[];
 };
 
+/** What Publish did, in words: the revision, and how many warnings (each listed under it). */
+export function publishedWords(revision: number, unchanged: boolean, warnings: number): string {
+  const head = unchanged ? `Nothing changed: revision ${revision} is still the published one.` : `Published revision ${revision}.`;
+  return warnings ? `${head} ${warnings} warning${warnings === 1 ? '' : 's'}: a value the fact catalog doesn't list, in a version a later approved version supersedes. Those versions ship as they were approved; the latest version of each rule is checked in full.` : head;
+}
+
 /** The fact maps in words for the library screen: each map's case kinds, hash and fact count, and what each project gets. */
 export function factMapWords(view: Pick<LibraryView, 'factMaps' | 'factMapUses' | 'latestExport'>): { title: string; maps: string[][]; uses: string[]; waiting: boolean } {
   const maps = view.factMaps ?? [];
@@ -111,6 +117,17 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     if (ok) { setMapOnly(false); setFiles({}); }
   }
   const map = factMapWords(view);
+  // Owner, 20 Dec 2026: a superseded version's value gap doesn't stop the publication; it is listed under the result.
+  async function publish() {
+    let said = 'Published.';
+    let warned: string[] = [];
+    const ok = await run(async () => {
+      const r = await mutate<{ revision: number; unchanged: boolean; warnings?: string[] }>('POST', `/projects/${projectId}/policy/library/publications`, {});
+      if (r.ok && r.data) { warned = r.data.warnings ?? []; said = publishedWords(r.data.revision, r.data.unchanged, warned.length); }
+      return r;
+    }, () => said);
+    if (ok) setProblems(warned);
+  }
   async function approve(ids: string[]) {
     let approved = 0;
     const refused: string[] = [];
@@ -173,7 +190,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <Button onClick={() => setImporting(true)}>Import a library file</Button>
       <Button look="main" disabled={pending || !drafts.length} onClick={() => approve(drafts.map((r) => r.id))}>Approve all {drafts.length} draft rules</Button>
       <Button onClick={() => setMapOnly(true)}>Import a fact map</Button>
-      <Button disabled={pending || !view.counts.approved} onClick={() => run(() => mutate('POST', `/projects/${projectId}/policy/library/publications`, {}), 'Published.')}>Publish the library</Button>
+      <Button disabled={pending || !view.counts.approved} onClick={publish}>Publish the library</Button>
     </div>}
     <div data-fact-map><Message kind={map.waiting || (view.factMapUses ?? []).some((u) => u.notice) ? 'warning' : 'information'} title={map.title}>
       {map.maps.map((lines) => <ul key={lines[1]} data-fact-map-version>{lines.map((l) => <li key={l} className={l.startsWith('SHA-256') ? 'font-mono break-all' : undefined}>{l}</li>)}</ul>)}

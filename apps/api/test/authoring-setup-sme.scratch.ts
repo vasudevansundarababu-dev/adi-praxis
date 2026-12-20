@@ -967,3 +967,44 @@ describe('The submit check matches the SME task screen (readiness gap 6, owner 2
     evidence.submitCheck = { refused: ['no source', 'unfitted environment', 'no step.record'], submitted: task.id };
   }, 120_000);
 });
+
+describe('Publish: a superseded version\'s value gap is a warning; the latest is checked in full (owner, 20 Dec)', () => {
+  it('a rule whose version 1 uses a value the catalog no longer lists, superseded by an approved version 2, publishes with a warning; with version 1 alone it is refused', async () => {
+    const { library, requirements, factCatalog } = files();
+    const gs = (factCatalog.facts as { id: string; allowed_values?: unknown[] }[]).find((f) => f.id === 'governing_state');
+    // Find a rule whose version 1 names a governing_state value the catalog doesn't list and whose later version does.
+    const listed = new Set(gs?.allowed_values ?? []);
+    const valuesOf = (c: unknown): unknown[] => (!c || typeof c !== 'object' ? [] : Array.isArray(c) ? c.flatMap(valuesOf)
+      : (c as { fact?: string; value?: unknown }).fact === 'governing_state' ? [(c as { value?: unknown }).value].flat() : Object.values(c as object).flatMap(valuesOf));
+    const rule = (library.rules as { rule_id: string; versions: { version: number; condition: unknown }[] }[]).find((r) => r.versions.length > 1
+      && valuesOf(r.versions[0]!.condition).some((v) => !listed.has(v)) && valuesOf(r.versions.at(-1)!.condition).every((v) => listed.has(v)) && valuesOf(r.versions.at(-1)!.condition).length);
+    expect(rule, 'the library has a rule whose version 1 names an unlisted governing_state value').toBeTruthy();
+    const keep = (r: typeof rule) => Object.fromEntries(Object.entries(requirements.requirements ?? requirements).filter(([k]) => r!.versions.some((v) => k === `${r!.rule_id}@${v.version}`)));
+    const publishOne = async (name: string, r: NonNullable<typeof rule>) => {
+      const project = await db.project.create({ data: { clientId, ownerId: admin.user.id, templateId, templateVersion: 1, name, status: 'IN_PROGRESS' } });
+      const imp = await call(admin, 'POST', `/projects/${project.id}/policy/library-imports`, { library: { ...library, rules: [r] }, requirements: { requirements: keep(r) }, factCatalog });
+      expect(imp.statusCode, imp.body.slice(0, 400)).toBe(201);
+      expect(imp.json().report.warnings.join(' ')).toContain('is not a valid value for');
+      const view = (await call(admin, 'GET', `/projects/${project.id}/policy/library`)).json();
+      const shown = view.rules.flatMap((x: { draftVersions: { versionId: string; version: number; contentHash: string; importId: string }[] }) => x.draftVersions);
+      const ok = await call(admin, 'POST', `/projects/${project.id}/policy/library/approvals`, { importId: shown[0].importId, versions: shown.map(({ importId: _i, ...d }: { importId: string }) => d) });
+      expect(ok.json().approved.length).toBe(1);
+      return call(admin, 'POST', `/projects/${project.id}/policy/library/publications`, {});
+    };
+    // Both versions approved: version 1's gap is a warning, naming the version that supersedes it; nothing is rewritten.
+    const both = await publishOne('Superseded value gap', rule!);
+    expect(both.statusCode, both.body.slice(0, 400)).toBe(201);
+    const warnings = both.json().warnings as string[];
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(new RegExp(`^${rule!.rule_id} v1 condition.*is not a valid value for Governing state\\. \\(superseded by version ${rule!.versions.at(-1)!.version}\\)$`));
+    const row = await db.policyLibraryExport.findFirstOrThrow({ where: { clientId, exportId: both.json().exportId } });
+    const shipped = (JSON.parse(row.bytes) as { rules: { rule_id: string; versions: { version: number; condition: unknown }[] }[] }).rules[0]!;
+    expect(shipped.versions.map((v) => v.version)).toEqual(rule!.versions.map((v) => v.version));
+    expect(shipped.versions[0]!.condition).toEqual(rule!.versions[0]!.condition);
+    // Version 1 alone is the latest: it is checked in full, and publish is refused.
+    const alone = await publishOne('Latest value gap', { ...rule!, versions: [rule!.versions[0]!] });
+    expect(alone.statusCode).toBe(422);
+    expect(alone.body).toContain(`${rule!.rule_id} v1 condition`);
+    evidence.superseded = { rule: rule!.rule_id, warning: warnings[0] };
+  }, 120_000);
+});

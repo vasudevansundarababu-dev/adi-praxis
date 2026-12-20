@@ -113,10 +113,18 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       const ready = await v4ExportReadiness(tx, actor, p);
       if (ready.reasons.length) throw new AppError(409, 'NOT_EXPORTABLE', ready.reasons.join(' '), { reasons: ready.reasons });
       const workspace = (await projectWorkspace(tx, p.id)) ?? defaultWorkspace ?? '';
-      const me = await tx.user.findFirst({ where: { id: actor.userId, clientId: actor.clientId }, select: { name: true } });
-      const body = await v4ExportBody(tx, ready, p, workspace, { id: actor.userId, name: me?.name ?? '' });
-      const sha256 = jcsSha256(body);
-      const prior = await tx.benchmarkV3Export.findUnique({ where: { clientId_sha256: { clientId: actor.clientId, sha256 } } });
+      // 20 Dec 2026 (agreed with the RL Gym's intake): who pressed Export, with their Authoring role, and when. The
+      // name is the person's name, else their sign-in email, so the RL Gym can record the arrival under them.
+      const me = await tx.user.findFirst({ where: { id: actor.userId, clientId: actor.clientId }, select: { name: true, email: true } });
+      const role = actor.roles.includes('ADMIN') ? 'ADMIN' : actor.roles.includes('PM') ? 'PM' : (actor.roles[0] ?? '');
+      const content = await v4ExportBody(tx, ready, p, workspace, { id: actor.userId, name: me?.name.trim() || me?.email || actor.userId, role });
+      // The same export pressed again is the same export: an earlier one of this project with the same content (all
+      // but its exported_at) is reused, with its own time.
+      const contentSha = jcsSha256(content);
+      const recent = await tx.benchmarkV3Export.findMany({ where: { clientId: actor.clientId, projectId: p.id }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, sha256: true, body: true } });
+      const prior = recent.find((r) => { const { exported_at: _at, ...rest } = r.body as Record<string, unknown>; return jcsSha256(rest) === contentSha; }) ?? null;
+      const body = prior ? prior.body as typeof content & { exported_at: string } : { ...content, exported_at: new Date().toISOString() };
+      const sha256 = prior ? prior.sha256 : jcsSha256(body);
       const row = prior ?? await tx.benchmarkV3Export.create({
         data: { clientId: actor.clientId, projectId: p.id, gymProjectId: rlgymProjectId(p.id), workspace, sha256, body: asJson(body), requestedById: actor.userId },
       });

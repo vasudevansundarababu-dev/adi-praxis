@@ -268,7 +268,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
-export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string, exportedBy: { id: string; name: string }) {
+export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string, exportedBy: { id: string; name: string; role: string }) {
   const { pin, setup, rows, brief, library } = ready;
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');

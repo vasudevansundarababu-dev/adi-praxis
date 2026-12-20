@@ -634,7 +634,9 @@ describe('The export carries the library\'s fact catalog and the fact map for th
     expect(body.rule_library.library.fact_catalog).toBe(`${catalog.catalog_id}@${catalog.version}`);
     expect(body.rule_library.catalog).toEqual({ name: body.rule_library.library.fact_catalog, sha256: jcsSha256(catalog), document: catalog });
     expect(body.rule_library.fact_map).toEqual({ sha256: jcsSha256(kyc), map: kyc });
-    expect(body.exported_by).toEqual({ id: pm.user.id, name: 'Fixture PM' });
+    expect(body.exported_by).toEqual({ id: pm.user.id, name: 'Fixture PM', role: 'PM' });
+    expect(Number.isNaN(Date.parse(body.exported_at))).toBe(false);
+    expect(body.exported_at).toMatch(/Z$/);
 
     // None, or more than one, serving the case kinds: no map, and the reason names them.
     const { pickFactMap } = await import('../src/policy/fact-map');

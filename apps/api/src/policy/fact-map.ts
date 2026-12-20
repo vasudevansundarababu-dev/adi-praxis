@@ -48,7 +48,8 @@ export function factMapProblems(raw: unknown, catalog: FactCatalog | null): { ma
     // The same check the RL Gym makes on the export (agreed 20 Dec): the map's `catalog.facts_sha256` is the jcs hash
     // of {fact id: catalog entry} over the facts it maps. A map made for an earlier catalog is caught here, at import.
     const said = map.catalog?.facts_sha256;
-    if (!unknown.length && typeof said === 'string') {
+    if (typeof said !== 'string' || !/^[0-9a-f]{64}$/.test(said)) problems.push('The fact map doesn\'t say which fact catalog it was made for: add catalog.facts_sha256, the jcs SHA-256 of {fact id: catalog entry} over the facts it maps.');
+    else if (!unknown.length) {
       const byId = new Map(catalog.facts.map((f) => [f.id, f]));
       const actual = jcsSha256(Object.fromEntries(Object.keys(map.facts).map((k) => [k, byId.get(k)])));
       if (actual !== said) problems.push(`The fact map was made for a different version of the fact catalog: its catalog.facts_sha256 is ${said}, but the facts it maps hash to ${actual} in ${catalog.catalog_id}@${catalog.version}. Make the map again from the current catalog.`);
@@ -110,6 +111,17 @@ export async function importFactMap(tx: Tx, input: { clientId: string; projectId
   } });
   await audit({ entityType: 'PolicyFactMap', entityId: row.id, action: 'policy.fact_map_imported', after: { version: row.version, sha256, facts: row.facts, caseKinds: kinds, replaces: replaced?.version ?? null } });
   return { ...factMapView(row), unchanged: false, replaces: replaced?.version ?? null };
+}
+
+/**
+ * The current maps that don't fit the catalog a publication is written over (review of PR #170): a revision never
+ * pairs a catalog with a map made for another version of it. Each in plain words, naming the map.
+ */
+export function mapsOffCatalog(maps: { version: number; map: unknown }[], catalog: FactCatalog | null): string[] {
+  return maps.flatMap((m) => {
+    const { problems } = factMapProblems(m.map, catalog);
+    return problems.length ? [`Fact map version ${m.version} does not fit the fact catalog this revision is written over${catalog ? ` (${catalog.catalog_id}@${catalog.version})` : ''}: ${problems.join(' ')} Import the map again, made from this catalog.`] : [];
+  });
 }
 
 /** What a published revision records of its fact maps. */

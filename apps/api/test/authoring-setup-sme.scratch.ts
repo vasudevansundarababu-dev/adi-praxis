@@ -587,6 +587,11 @@ describe('The export carries the library\'s fact catalog and the fact map for th
     const stale = await call(admin, 'POST', url, { factMap: { ...kyc, catalog: { ...kyc.catalog, facts_sha256: 'f'.repeat(64) } } });
     expect(stale.statusCode).toBe(422);
     expect(stale.body).toContain('made for a different version of the fact catalog');
+    // Review of PR #170: a map that doesn't say which catalog it was made for is refused too.
+    const { facts_sha256: _f, ...catalogBlock } = (kyc.catalog ?? {}) as Record<string, unknown>;
+    const unsaid = await call(admin, 'POST', url, { factMap: { ...kyc, catalog: catalogBlock } });
+    expect(unsaid.statusCode).toBe(422);
+    expect(unsaid.body).toContain('doesn\'t say which fact catalog it was made for');
     expect(await db.policyFactMap.count({ where: { projectId: libraryProject.id } })).toBe(0);
 
     // Before any map: the Benchmark tab says the export goes without one, naming the template's case kinds.
@@ -615,6 +620,18 @@ describe('The export carries the library\'s fact catalog and the fact map for th
     expect(published.statusCode, published.body.slice(0, 300)).toBe(201);
     expect(published.json().revision).toBe(before.revision + 1);
     expect((await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {})).json()).toMatchObject({ unchanged: true, revision: before.revision + 1 });
+    // Review of PR #170: a revision never pairs a catalog with a map made for another version of it. A newer catalog
+    // (one fact's entry changed) stored after the map was imported: publishing is refused, naming the map.
+    const stored = await db.projectFactCatalog.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { version: 'desc' } });
+    const cat = stored.catalog as { version: number; facts: { id: string; label?: string }[] };
+    const mapped = Object.keys(kyc.facts)[0]!;
+    const newer = await db.projectFactCatalog.create({ data: { clientId, projectId: libraryProject.id, version: stored.version + 1, createdById: admin.user.id,
+      catalog: { ...cat, version: cat.version + 1, facts: cat.facts.map((f) => (f.id === mapped ? { ...f, label: `${f.label ?? f.id} (changed)` } : f)) } } });
+    const offCatalog = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library/publications`, {});
+    expect(offCatalog.statusCode).toBe(422);
+    expect(offCatalog.body).toContain('Fact map version 1 does not fit the fact catalog this revision is written over');
+    // The catalog tables are append-only: the original catalog is stored again as the newest, as the Admin would.
+    await db.projectFactCatalog.create({ data: { clientId, projectId: libraryProject.id, version: newer.version + 1, createdById: admin.user.id, catalog: stored.catalog as object } });
     const row = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId: libraryProject.id }, orderBy: { revision: 'desc' } });
     expect(row.contentSha256).toBe(before.contentSha256);
     expect((row.factMaps as { sha256: string }[]).map((m) => m.sha256).sort()).toEqual([jcsSha256(kyc), jcsSha256(aml)].sort());

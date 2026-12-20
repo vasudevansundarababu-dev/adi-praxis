@@ -22,7 +22,8 @@ import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
 import { publishedLibrary } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
-import { currentFactMaps, factMapsKey, publishedFactMaps } from '../policy/fact-map';
+import { currentFactMaps, factMapsKey, mapsOffCatalog, publishedFactMaps } from '../policy/fact-map';
+import { projectFactCatalog } from '../policy/fact-catalog';
 import type { ObjectStorage } from '../candidate/storage';
 
 /**
@@ -416,7 +417,12 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });
   // 20 Dec 2026: the library's current fact maps (one per set of case kinds) travel with the revision; a new map alone
   // makes a new revision.
-  const maps = (await currentFactMaps(tx, p.id)).map((m) => ({ id: m.id, version: m.version, sha256: m.sha256, caseKinds: m.caseKinds }));
+  const current = await currentFactMaps(tx, p.id);
+  // The catalog the build is written over (the project's stored catalog, as buildPolicyLibrary reads it): every map
+  // published with the revision must have been made for it.
+  const off = mapsOffCatalog(current, await projectFactCatalog(tx, p.id));
+  if (off.length) throw new AppError(422, 'FACT_MAP_OFF_CATALOG', off.join(' '), { problems: off });
+  const maps = current.map((m) => ({ id: m.id, version: m.version, sha256: m.sha256, caseKinds: m.caseKinds }));
   if (latest && (latest.publishedRole === null || ['ADMIN', 'PM'].includes(latest.publishedRole)) && latest.contentSha256 === contentSha256 && factMapsKey(publishedFactMaps(latest.factMaps)) === factMapsKey(maps)) {
     await audit({ entityType: 'PolicyLibraryExport', entityId: latest.id, action: 'policy.library_export_unchanged', after: { revision: latest.revision } });
     return { status: 200, body: { revision: latest.revision, exportId: latest.exportId, sha256: latest.bytesSha256, unchanged: true, rules: latest.rules, versions: latest.versions, library: JSON.parse(latest.bytes) as unknown } };

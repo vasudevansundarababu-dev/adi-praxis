@@ -641,3 +641,18 @@ describe('Environments the release fits later (owner, 20 Dec)', () => {
     expect((await ask(randomUUID())).statusCode).toBe(422);
   });
 });
+
+describe('Author from a document with nothing to fill (20 Dec)', () => {
+  it('a library project whose template has no capture fields says so at once, and never calls the model', async () => {
+    const { taskId, cookie } = lastExport!;
+    const done = await db.taskInstance.findUniqueOrThrow({ where: { id: taskId } });
+    const open = await db.taskInstance.create({ data: { clientId, projectId: done.projectId, taskType: 'AUTHORING', assignedToId: done.assignedToId, status: 'ASSIGNED' } });
+    const fields = ((template.capture as unknown[]) ?? []).length;
+    const r = await app.inject({ method: 'POST', url: `/api/v1/me/tasks/${open.id}/v4/drafts`, headers: { cookie, ...key() }, payload: { sourceId: randomUUID() } });
+    if (fields === 0) {
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({ error: 'NOTHING_TO_FILL', message: expect.stringContaining('no fields the AI can fill from a document') });
+      expect(await db.taskDocumentDraft.count({ where: { taskInstanceId: open.id } })).toBe(0);
+    } else expect(r.statusCode).toBe(404);
+  });
+});

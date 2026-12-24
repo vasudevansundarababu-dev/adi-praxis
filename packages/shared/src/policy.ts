@@ -114,13 +114,17 @@ export const REQUIREMENT_CHECK_KINDS = ['case', 'record', 'action'] as const;
 export const RequirementCheck = z
   .object({
     kind: z.enum(REQUIREMENT_CHECK_KINDS),
-    met: ConditionPredicate,
+    /** D31 (owner, 23 Dec 2026): a judged-only rule has no `met`; its judged part carries the whole test. */
+    met: ConditionPredicate.optional(),
     when: ConditionPredicate.optional(),
     judged: z.string().trim().min(1).max(2000).optional(),
     /** Owner, 20 Dec 2026: critical failures come from library rules. True when failing this requirement is critical. */
     critical: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((c, ctx) => {
+    if (c.met === undefined && !c.judged) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['met'], message: 'needs a met predicate, or a judged part for a judged-only rule' });
+  });
 export type RequirementCheck = z.infer<typeof RequirementCheck>;
 
 export const RuleLibraryMeta = z

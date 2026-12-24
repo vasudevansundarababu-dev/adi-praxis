@@ -116,6 +116,7 @@ export function ProjectWizard(props: {
   attributes: DemographicAttributeDto[];
   jobDescriptions: JobDescriptionDto[];
   project: ProjectDto | null;
+  currentTemplate?: TemplateDto;
   studioPins?: Record<string, NonNullable<ProjectDto['template']>>;
 }) {
   const { templates, attributes, project } = props;
@@ -136,7 +137,9 @@ export function ProjectWizard(props: {
     setState((s) => ({ ...s, ...patch }));
     setMessage(null);
   };
-  const template = templates.find((t) => t.id === state.templateId);
+  const template = templates.find((t) => t.id === state.templateId) ??
+    (props.currentTemplate?.id === state.templateId ? props.currentTemplate : undefined);
+  const currentOnly = template && !templates.some((t) => t.id === template.id);
   const pin = props.studioPins?.[state.templateId] ?? project?.template;
   const currentPin = project?.template ?? (projectId ? pin : undefined);
   const [projectJds, setProjectJds] = useState<ProjectJds | null>(null);
@@ -326,7 +329,7 @@ export function ProjectWizard(props: {
 
           {step === 0 && (
             <div className="mt-4 space-y-4">
-              {templates.length === 0 ? (
+              {templates.length === 0 && !currentOnly ? (
                 <p className="text-fg-muted">No templates are available for a new project.</p>
               ) : (
                 <>
@@ -351,6 +354,7 @@ export function ProjectWizard(props: {
                     }}
                     className={input}
                   >
+                    {currentOnly && <option value={template.id} disabled>{template.workflowName} (current version)</option>}
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
                         {props.studioPins?.[t.id] ? `${props.studioPins[t.id]!.key} · ${props.studioPins[t.id]!.version}` : `${t.domainName} — ${t.workflowName} (v${t.version})`}

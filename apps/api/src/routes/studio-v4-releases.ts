@@ -18,10 +18,11 @@ export const studioFitStatus = z.object({
   release_digest: z.string().regex(/^[a-f0-9]{64}$/),
   fitted: z.array(z.object({
     environment, fit: z.record(z.string(), z.unknown()), outcomes: z.record(z.string(), z.number()),
-    covered: z.boolean(), frozen: z.boolean(),
+    covered: z.boolean(), frozen: z.boolean(), retired: z.boolean().optional(),
     tool_requests: z.array(z.object({ tool: z.string(), field: z.string() })),
   })),
   later_covered: z.array(environment),
+  retired: z.boolean().optional(),
 }).strict();
 
 export const studioV4ReleaseRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
@@ -98,11 +99,11 @@ export const studioV4ReleaseRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (a
       const previous = await tx.studioV4FitStatus.findUnique({ where: { templateId_seq: key } });
       if (previous && previous.sha256 !== sha256) throw conflict('Studio already sent different fit data at this sequence.');
       if (!previous) await tx.studioV4FitStatus.create({
-        data: { ...key, sha256, fitted: body.fitted as Prisma.InputJsonArray, laterCovered: body.later_covered },
+        data: { ...key, sha256, fitted: body.fitted as Prisma.InputJsonArray, laterCovered: body.later_covered, retired: body.retired },
       });
       await audit({
         entityType: 'Template', entityId: mapping.templateId, action: 'template.studio_fit_received',
-        after: { sha256, seq: body.seq },
+        after: { sha256, seq: body.seq, ...(body.retired === undefined ? {} : { retired: body.retired }) },
       });
       return { status: previous ? 200 : 201, body: { sha256 } };
     });

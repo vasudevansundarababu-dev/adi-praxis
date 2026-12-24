@@ -1,5 +1,6 @@
 import { asJson, readScreenPreview, screens, storeDefaultScreens } from '../benchmark-v3/v4-screen-store';
 import { screenFit, type ScreenRevision } from '../benchmark-v3/v4-screens';
+import { latestRetirement } from '../benchmark-v3/v4-selection';
 import { jcsSha256 } from '../anvil/jcs';
 import type { StudioPublicationClient } from '../anvil/studio-client';
 import { isHandoff, isReceipt, type Receipt } from '../benchmark-v3/v4-release-contract';
@@ -211,17 +212,24 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
     },
     async (req) => {
       // PMs only ever see what FLOW 1 may offer; Admins default to one row per workflow.
-      const view = req.query.view === 'archived' ? 'archived' : isAdmin(req.actor) ? (req.query.view ?? 'latest') : 'offerable';
+      const view = req.query.view === 'archived' ? 'archived' : isAdmin(req.actor) ? (req.query.view ?? 'latest') : req.query.view === 'offerable' ? 'offerable' : 'latest';
       const rows = await db.template.findMany({
         where: {
           clientId: req.actor!.clientId,
           ...(req.query.domainId ? { domainId: req.query.domainId } : {}),
-          ...(view === 'offerable' ? { status: 'PUBLISHED', domain: { status: 'ACTIVE' } } : { status: view === 'archived' ? 'ARCHIVED' : { not: 'ARCHIVED' } }),
+          ...(view === 'offerable' ? { status: 'PUBLISHED', domain: { status: 'ACTIVE' }, studioV4Release: { publication: { isNot: null } } } : { status: view === 'archived' ? 'ARCHIVED' : { not: 'ARCHIVED' } }),
         },
-        include: includePublication,
+        include: {
+          ...includePublication,
+          studioV4Release: { include: { ...includePublication.studioV4Release.include, fitStatuses: latestRetirement } },
+        },
         orderBy: [{ domain: { name: 'asc' } }, { workflowName: 'asc' }, { version: 'desc' }],
       });
-      return { items: (view === 'archived' ? rows : selectView(rows, view)).map(toTemplateDto) };
+      const visible = view === 'offerable'
+        ? rows.filter((row) => !row.studioV4Release?.fitStatuses[0]?.retired)
+        : view === 'latest' && !isAdmin(req.actor) ? rows.filter((row) => row.status === 'PUBLISHED' && row.domain.status === 'ACTIVE') : rows;
+      // The project picker offers each eligible V4 release, including a restored version.
+      return { items: (view === 'offerable' || view === 'archived' ? visible : selectView(visible, view)).map(toTemplateDto) };
     },
   );
 

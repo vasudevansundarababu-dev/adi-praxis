@@ -15,6 +15,8 @@ import { plainWords } from '@praxis/shared';
 import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
 import { pickFactMap, publishedFactMaps, revisionCatalogAndMap, templateCaseKinds } from '../policy/fact-map';
+import { publishedLibrary } from '../policy/library-publication';
+import { sha256 } from '../lib/crypto';
 
 /** The SME's step associations, in template step order: {key, name, rules: [{rule_id, version, notes}]}. */
 export function stepAssociations(pin: { handoff: unknown }, authoring: Row) {
@@ -224,8 +226,7 @@ const TASK_INCLUDE = {
 };
 
 /**
- * Whether the project can be exported, and why not: the setup is confirmed for the current template version (F7.2) and
- * every task of the project is approved on its latest submitted version. Nothing else is asked.
+ * Export needs confirmed setup, a published library belonging to the project, and approval of every latest submission.
  */
 export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id: string; clientId: string; templateId: string; status: string }) {
   const pin = await v4ReleaseOf(db, project);
@@ -235,20 +236,25 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   const rows = tasks.map((t) => ({ t, held: heldApproval(t) }));
   const reasons: string[] = [];
   if (['DRAFT', 'ARCHIVED', 'CANCELLED'].includes(project.status)) reasons.push('The project is not active.');
-  // 20 Dec 2026: the new Setup names one library; its latest published revision travels with the export.
   const brief = await confirmedBrief(db, project);
   if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
   if (brief && await reopenedBrief(db, project)) reasons.push('Setup is re-opened for correction. Confirm it again before exporting.');
-  const library = brief?.content.library
-    ? await db.policyLibraryExport.findFirst({ where: { projectId: brief.content.library.projectId, clientId: project.clientId }, orderBy: { revision: 'desc' } })
-    : null;
-  if (brief?.content.library && !library) reasons.push('The rule library the Setup names is not published yet: the Admin publishes it on the library screen.');
+  const library = await db.policyLibraryExport.findFirst({
+    where: { ...publishedLibrary, clientId: project.clientId, projectId: project.id },
+    orderBy: { revision: 'desc' },
+  });
+  const libraryDocument = library ? readPublishedLibrary(library) : null;
+  if (!library) reasons.push('Publish this project’s own rule library before exporting.');
+  else if (!libraryDocument) reasons.push('The published rule library does not match this project or its recorded revision.');
+  if (brief?.content.library && brief.content.library.projectId !== project.id) {
+    reasons.push('Re-open Setup, select this project’s own rule library, and confirm Setup before exporting.');
+  }
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);
   // 20 Dec 2026 (review of PR #163): every rule an approved task names, at its version, must be in the library
   // revision that ships; and a task authored on an earlier Setup whose ruled steps changed waits for its SME.
-  const shipped = library ? shippedRules(library.bytes) : null;
+  const shipped = libraryDocument && library ? shippedRules(library.bytes) : null;
   for (const [i, { held }] of rows.entries()) {
     const output = held ? held.submission.output : null;
     const authoring = record(output) && record(output.authoring) ? output.authoring : null;
@@ -263,14 +269,28 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   }
   // 20 Dec 2026 (owner): the fact map is picked from the template's case kinds; when none (or more than one) serves
   // them, the export still goes, without a map, and this says so.
-  const factMap = library ? pickFactMap(publishedFactMaps(library.factMaps), templateCaseKinds(pin.handoff), library.revision) : { map: null, notice: null };
+  const factMap = libraryDocument && library ? pickFactMap(publishedFactMaps(library.factMaps), templateCaseKinds(pin.handoff), library.revision) : { map: null, notice: null };
   const notices = factMap.notice ? [factMap.notice] : [];
-  return { pin, setup, brief, library, rows, reasons, factMap: factMap.map, notices };
+  return { pin, setup, brief, library, libraryDocument, rows, reasons, factMap: factMap.map, notices };
+}
+
+function readPublishedLibrary(library: { bytes: string; bytesSha256: string; projectId: string; revision: number; exportId: string }): Row | null {
+  if (sha256(library.bytes) !== library.bytesSha256) return null;
+  let document: unknown;
+  try {
+    document = JSON.parse(library.bytes);
+  } catch {
+    return null;
+  }
+  if (!record(document) || !record(document.export)) return null;
+  const pin = document.export;
+  return pin.project_id === library.projectId && pin.library_revision === library.revision && pin.export_id === library.exportId ? document : null;
 }
 
 /** The export body: the project, the template publication, the confirmed setup and the approved tasks, as submitted. */
 export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof v4ExportReadiness>>, project: { id: string; name: string }, workspace: string, exportedBy: { id: string; name: string; role: string }) {
-  const { pin, setup, rows, brief, library } = ready;
+  const { pin, setup, rows, brief, library, libraryDocument } = ready;
+  if (!library || !libraryDocument) throw conflict('Publish this project’s own rule library before exporting.');
   const publication = await db.studioV4Publication.findUnique({ where: { templateId: pin.templateId } });
   if (!publication) throw conflict('The template has no publication receipt.');
   const entries = Object.fromEntries(Object.entries(setup.entries).map(([id, entry]) => [id, {
@@ -288,9 +308,7 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion }
         : brief ? { by: brief.by, at: new Date(brief.at).toISOString(), template_version: pin.version } : null,
       entries_sha256: jcsSha256(entries), entries },
-    // 20 Dec 2026: the new Setup as confirmed, the named library as published (v1.4 carries each graded rule's
-    // requirement check), and the SME's coverage situations as data requests for the RL Gym's Data Studio, where the
-    // RL Admin or RL Engineer makes the cases (principle 11). Present only when the project uses the new Setup.
+    // The confirmed Setup brief and its coverage situations travel for projects using the new Setup.
     ...(brief ? await (async () => {
       // 20 Dec 2026: the RL Gym's send-backs this Setup answers, and the correction's own list, both by the RL Gym's ids.
       const answered = await db.setupSendBack.findMany({ where: { projectId: project.id, status: 'ADDRESSED', addressedRevision: { lte: brief.revision } }, orderBy: { createdAt: 'asc' }, select: { id: true, sendBackId: true } });
@@ -301,10 +319,10 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       return { setup_brief: { revision: brief.revision, confirmed: { by: brief.by, at: brief.at }, content_sha256: jcsSha256(content), content,
         addresses_send_backs: answered.map((r) => r.sendBackId) } };
     })() : {}),
-    ...(library ? {
-      // 20 Dec 2026: with the catalog and fact map themselves, so the RL Gym needs no upload (agreed with its intake).
-      rule_library: { source_project_id: library.projectId, revision: library.revision, export_id: library.exportId, sha256: library.bytesSha256, library: JSON.parse(library.bytes) as unknown, ...await revisionCatalogAndMap(db, library, ready.factMap) },
-    } : {}),
+    rule_library: {
+      source_project_id: library.projectId, revision: library.revision, export_id: library.exportId,
+      sha256: library.bytesSha256, library: libraryDocument, ...await revisionCatalogAndMap(db, library, ready.factMap),
+    },
     ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
     // 20 Dec 2026 (agreed with the RL Gym's intake): the person who pressed Export; the RL Gym records the arrival
     // under them.

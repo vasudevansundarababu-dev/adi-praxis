@@ -11,7 +11,7 @@ import { MemoryStorage } from '../src/candidate/storage';
 import { loadConfig } from '../src/config';
 import { createDb } from '../src/db';
 import { withForge } from '../src/forge/settings';
-import { sha256 } from '../src/lib/crypto';
+import { sha256, stableStringify } from '../src/lib/crypto';
 
 /**
  * I8 approve and export, on a disposable scratch database. The template is the neutral release fixture
@@ -158,6 +158,18 @@ async function confirmSetup(p: { id: string }) {
   expect(confirmed.statusCode, confirmed.body).toBe(200);
 }
 
+async function libraryRevision(projectId: string, revision: number, publishedRole: 'ADMIN' | 'DRAFT') {
+  const exportId = `fixture-library-${revision}`;
+  const bytes = jcs({
+    library_id: `project-${projectId}.library`, rules: [],
+    export: { project_id: projectId, library_revision: revision, export_id: exportId },
+  });
+  return db.policyLibraryExport.create({ data: {
+    clientId, projectId, revision, exportId, contentSha256: sha256(bytes), bytes, bytesSha256: sha256(bytes),
+    rules: 0, versions: 0, publishedRole, createdById: admin.user.id,
+  } });
+}
+
 describe('I8 approve or return a submitted V4 task', () => {
   it('shows the task as submitted, refuses its own SME and other projects, returns with a reason, and approves', async () => {
     const { project, task, submit } = await submittedTask();
@@ -224,10 +236,37 @@ describe('I8 export to the RL Gym', () => {
     expect(noSetup.json().message).toMatch(/Confirm Project Setup/);
     await confirmSetup(project);
     expect((await exportNow(project, otherPm)).statusCode).toBe(404);
+
+    const other = await db.project.create({ data: {
+      clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: 'Other fixture project', status: 'IN_PROGRESS',
+    } });
+    await libraryRevision(other.id, 2, 'ADMIN');
+    await libraryRevision(project.id, 2, 'DRAFT');
+    const setBrief = (revision: number, libraryProjectId: string) => db.v4ProjectSetupBrief.create({ data: {
+      projectId: project.id, revision, templateId, confirmed: true, actorId: pm.user.id, actorName: 'Fixture PM',
+      content: { library: { projectId: libraryProjectId, libraryId: `project-${libraryProjectId}.library` } },
+    } });
+    await setBrief(1, other.id);
+    const pushCount = pushes.length;
+    expect((await exportState(project)).json()).toMatchObject({
+      canExport: false, reasons: expect.arrayContaining(['Publish this project’s own rule library before exporting.']),
+    });
+    const noLibrary = await exportNow(project);
+    expect(noLibrary.statusCode, noLibrary.body).toBe(409);
+    expect(noLibrary.json().message).toMatch(/Publish this project’s own rule library/);
+
+    const own = await libraryRevision(project.id, 1, 'ADMIN');
+    const wrongSetup = await exportNow(project);
+    expect(wrongSetup.statusCode, wrongSetup.body).toBe(409);
+    expect(wrongSetup.json().message).toMatch(/Re-open Setup, select this project’s own rule library/);
+    expect(pushes).toHaveLength(pushCount);
+    expect(await db.benchmarkV3Export.count({ where: { projectId: project.id } })).toBe(0);
+    await setBrief(2, project.id);
     const exported = await exportNow(project);
     expect(exported.statusCode, exported.body).toBe(201);
     const row = await db.benchmarkV3Export.findUniqueOrThrow({ where: { clientId_sha256: { clientId, sha256: exported.json().export_sha256 } } });
     expect(jcsSha256(row.body)).toBe(row.sha256);
+    expect(row.body).toMatchObject({ rule_library: { source_project_id: project.id, revision: own.revision, sha256: own.bytesSha256 } });
     expect(pushes).toContainEqual({
       path: `http://127.0.0.1:8212/api/v1/workspaces/${gymWorkspace}/v4-export-arrivals/${project.id}/${row.sha256}`,
       bytes: jcs(row.body), digest: row.sha256,
@@ -303,6 +342,7 @@ describe('I8 export to the RL Gym', () => {
     const v = (await view(project, task.id, admin)).json();
     await decide(project, task.id, admin, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] });
     await confirmSetup(project);
+    await libraryRevision(project.id, 1, 'ADMIN');
     expect((await exportState(project)).json().canExport).toBe(true);
     const setup = (await app.inject({ method: 'GET', url: url(project, '/setup'), headers: pm.headers })).json();
     const changed = await app.inject({ method: 'PUT', url: url(project, '/setup/draft'), headers: { ...pm.headers, ...key() }, payload: { expectedRevision: setup.revision, declaration: setup.declaration, templateId: setup.templateId, entries: { reviewer_role: 'Senior review officer' } } });
@@ -310,11 +350,35 @@ describe('I8 export to the RL Gym', () => {
     expect((await exportNow(project)).statusCode).toBe(409);
   });
 
+  it('does not resend an old cross-project export on a command replay', async () => {
+    const { project } = await submittedTask();
+    const body = { schema_version: 'adi.forge.project-export.v4', rule_library: { source_project_id: randomUUID() } };
+    const digest = jcsSha256(body);
+    const saved = await db.benchmarkV3Export.create({ data: {
+      clientId, projectId: project.id, gymProjectId: `prj_${project.id.replaceAll('-', '')}`,
+      workspace: gymWorkspace, sha256: digest, body, requestedById: pm.user.id,
+    } });
+    const target = url(project, '/v4-exports');
+    const headers = key();
+    await db.idempotencyKey.create({ data: {
+      clientId, actorId: pm.user.id, key: headers['idempotency-key'], method: 'POST', path: '/projects/:id/v4-exports',
+      requestHash: sha256(stableStringify({ method: 'POST', url: target, body: {} })),
+      responseStatus: 201, responseBody: { export_sha256: digest }, expiresAt: new Date(Date.now() + 60_000),
+    } });
+    const pushCount = pushes.length;
+    const result = await app.inject({ method: 'POST', url: target, headers: { ...pm.headers, ...headers }, payload: {} });
+    expect(result.statusCode, result.body).toBe(409);
+    expect(result.json().message).toMatch(/Create a fresh export with this project’s own published rule library/);
+    expect(pushes).toHaveLength(pushCount);
+    expect(await db.benchmarkV3Export.findUnique({ where: { id: saved.id } })).toEqual(saved);
+  });
+
   it('REQ-A06 explains missing peer settings while preserving the saved Export', async () => {
     const { project, task } = await submittedTask();
     const v = (await view(project, task.id, admin)).json();
     await decide(project, task.id, admin, { decision: 'APPROVE', expectedVersion: 1, expectedRevision: v.expectedRevision, comments: [] });
     await confirmSetup(project);
+    await libraryRevision(project.id, 1, 'ADMIN');
     const disconnected = await buildApp({
       config: loadConfig({ ...env, RLGYM_FORGE_CLIENT_KEY: '', C4_ANVIL_EXPORT_PEER_SHA256: '', C4_ANVIL_EXPORT_PEER_CLIENT_ID: '' }),
       db, logger: false, pingRedis: async () => true, storage: new MemoryStorage(),

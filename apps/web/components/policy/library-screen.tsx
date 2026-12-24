@@ -16,7 +16,10 @@ type LibraryRuleRow = {
   id: string; versionId: string; ruleKey: string; title: string; text: string; version: number; versions: number; state: string; drafts: number; contentHash: string;
   draftVersions?: { versionId: string; version: number; contentHash: string; importId: string | null }[];
   kind: string | null; process: string | null; condition: Predicate;
-  requirementCheck: { kind: string; met: Predicate; when?: Predicate; judged?: string; critical?: true } | null;
+  /** D31: a judged-only rule has no met; its judged part carries the test. */
+  requirementCheck: { kind: string; met?: Predicate; when?: Predicate; judged?: string; critical?: true } | null;
+  /** TASK-NB Phase E (D22): the owner's marks on the rule. */
+  marks?: ('universal' | 'guidance')[];
   source: { document: string; quote: string; locator: string | null } | null;
 };
 /** A server error in words the Message widget accepts: never a bare code or "Something went wrong". */
@@ -25,18 +28,35 @@ const plain = (e: string) => (refuseMessageText(e) ? `The server could not finis
 export type LibraryView = {
   rules: LibraryRuleRow[];
   counts: { rules: number; approved: number; draft: number; excluded: number; graded: number; critical?: number };
-  imports: { id: string; libraryId: string; schemaVersion: string; rules: number; versions: number; requirements: number; documents: number; report: { notes?: string[]; warnings?: string[] }; at: string }[];
+  imports: { id: string; libraryId: string; schemaVersion: string; rules: number; versions: number; requirements: number; documents: number; report: { notes?: string[]; warnings?: string[]; draftRevision?: { author: string | null; madeAt: string | null } }; at: string }[];
   latestExport: { revision: number; exportId: string; sha256: string; rules: number; at: string } | null;
   /** 20 Dec 2026: the library's current fact maps (one per set of case kinds), and whether the latest revision carries each. */
   factMaps?: { version: number; sha256: string; facts: number; notMapped: number; caseKinds: string[]; model: string | null; at: string; published: boolean }[];
   /** Each project whose Setup names this library: its template's case kinds and the map its export takes (or why none). */
   factMapUses?: { projectId: string; projectName: string; template: string | null; caseKinds: string[]; mapVersion: number | null; notice: string | null }[];
+  /** TASK-NB Phase E (D22): the owner's marks the library holds (from the latest import that carried them). */
+  marks?: { universal: number; guidance: number; sources: { form: string; by: string | null; on: string | null; words: string | null }[] } | null;
 };
 
+/** The owner's marks on a rule, in words. */
+export function marksWords(marks: ('universal' | 'guidance')[] | undefined): string {
+  const words = { universal: 'Universal (applies to every case in scope)', guidance: 'Guidance (not graded)' };
+  return (marks ?? []).map((m) => words[m]).join(' · ');
+}
+
+/** When a graded rule is met, in words; a judged-only rule (D31) says so. */
+export function metWords(check: LibraryRuleRow['requirementCheck']): string {
+  if (!check) return 'not graded';
+  if (!check.met) return `judged only: ${check.judged ?? ''}`;
+  return said(check.met);
+}
+
 /** What Publish did, in words: the revision, and how many warnings (each listed under it). */
-export function publishedWords(revision: number, unchanged: boolean, warnings: number): string {
+export function publishedWords(revision: number, unchanged: boolean, warnings: number, markWarnings = 0): string {
   const head = unchanged ? `Nothing changed: revision ${revision} is still the published one.` : `Published revision ${revision}.`;
-  return warnings ? `${head} ${warnings} warning${warnings === 1 ? '' : 's'}: a value the fact catalog doesn't list, in a version a later approved version supersedes. Those versions ship as they were approved; the latest version of each rule is checked in full.` : head;
+  const gaps = warnings ? ` ${warnings} warning${warnings === 1 ? '' : 's'}: a value the fact catalog doesn't list, in a version a later approved version supersedes. Those versions ship as they were approved; the latest version of each rule is checked in full.` : '';
+  const marks = markWarnings ? ` ${markWarnings} warning${markWarnings === 1 ? '' : 's'} about the owner's rule marks, listed below.` : '';
+  return `${head}${gaps}${marks}`;
 }
 
 /** The fact maps in words for the library screen: each map's case kinds, hash and fact count, and what each project gets. */
@@ -76,7 +96,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   const [problems, setProblems] = useState<string[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
-  const [files, setFiles] = useState<{ library?: File; requirements?: File; factCatalog?: File; factMap?: File }>({});
+  const [files, setFiles] = useState<{ library?: File; requirements?: File; factCatalog?: File; factMap?: File; ruleMarks?: File }>({});
   const [mapOnly, setMapOnly] = useState(false);
   const [reading, setReading] = useState<LibraryRuleRow | null>(null);
   const [excluding, setExcluding] = useState<LibraryRuleRow | null>(null);
@@ -98,13 +118,13 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     if (!files.library) return;
     const read = async (f?: File) => (f ? JSON.parse(await f.text()) as unknown : undefined);
     let body: Record<string, unknown>;
-    try { body = { library: await read(files.library), requirements: await read(files.requirements) ?? null, factCatalog: await read(files.factCatalog) ?? null, factMap: await read(files.factMap) ?? null }; } catch {
+    try { body = { library: await read(files.library), requirements: await read(files.requirements) ?? null, factCatalog: await read(files.factCatalog) ?? null, factMap: await read(files.factMap) ?? null, ruleMarks: await read(files.ruleMarks) ?? null }; } catch {
       setError('One of the files is not JSON.'); return;
     }
     let said = 'Imported.';
     const ok = await run(async () => {
       const r = await mutate<{ rules: number; versions: number; requirements: number; report: { warnings: string[] } }>('POST', `/projects/${projectId}/policy/library-imports`, body);
-      if (r.ok && r.data) said = `Imported ${r.data.rules} rules (${r.data.versions} versions, ${r.data.requirements} with a requirement). Every one is a draft until you approve it.${r.data.report.warnings.length ? ` ${r.data.report.warnings.length} values are not in the fact catalog: see the import notes.` : ''}`;
+      if (r.ok && r.data) said = `Imported ${r.data.rules} rules (${r.data.versions} versions, ${r.data.requirements} with a requirement). Every one is a draft until you approve it.${r.data.report.warnings.length ? ` ${r.data.report.warnings.length} warning${r.data.report.warnings.length === 1 ? '' : 's'}: see the import notes.` : ''}`;
       return r;
     }, () => said);
     if (ok) { setImporting(false); setFiles({}); }
@@ -113,8 +133,18 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     if (!files.factMap) return;
     let factMap: unknown;
     try { factMap = JSON.parse(await files.factMap.text()); } catch { setError('The fact map is not JSON.'); return; }
-    const ok = await run(() => mutate('POST', `/projects/${projectId}/policy/library/fact-maps`, { factMap }), 'Fact map imported. Publish the library for the next revision to carry it.');
-    if (ok) { setMapOnly(false); setFiles({}); }
+    let said = 'Fact map imported. Publish the library for the next revision to carry it.';
+    let warned: string[] = [];
+    const ok = await run(async () => {
+      // A v3 file answers with one stored map per model pack, its notes and its warnings.
+      const r = await mutate<{ maps?: { pack: string; version: number; unchanged: boolean }[]; notes?: string[]; warnings?: string[] }>('POST', `/projects/${projectId}/policy/library/fact-maps`, { factMap });
+      if (r.ok && r.data?.maps) {
+        warned = [...(r.data.notes ?? []), ...(r.data.warnings ?? [])];
+        said = `Fact map v3 imported as ${r.data.maps.map((m) => `version ${m.version} for ${m.pack}${m.unchanged ? ' (unchanged)' : ''}`).join(', ')}. The earlier versions are kept. Publish the library for the next revision to carry ${r.data.maps.length === 1 ? 'it' : 'them'}.`;
+      }
+      return r;
+    }, () => said);
+    if (ok) { setMapOnly(false); setFiles({}); setProblems(warned); }
   }
   const map = factMapWords(view);
   // Owner, 20 Dec 2026: a superseded version's value gap doesn't stop the publication; it is listed under the result.
@@ -123,7 +153,11 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     let warned: string[] = [];
     const ok = await run(async () => {
       const r = await mutate<{ revision: number; unchanged: boolean; warnings?: string[] }>('POST', `/projects/${projectId}/policy/library/publications`, {});
-      if (r.ok && r.data) { warned = r.data.warnings ?? []; said = publishedWords(r.data.revision, r.data.unchanged, warned.length); }
+      if (r.ok && r.data) {
+        warned = r.data.warnings ?? [];
+        const gaps = warned.filter((w) => /\(superseded by version \d+\)$/.test(w)).length;
+        said = publishedWords(r.data.revision, r.data.unchanged, gaps, warned.length - gaps);
+      }
       return r;
     }, () => said);
     if (ok) setProblems(warned);
@@ -169,7 +203,8 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   const rows: Row[] = view.rules.filter((r) => !filter || r.state === filter).map((r) => ({
     id: r.id,
     values: { rule: r.ruleKey, title: r.title, state: r.state === 'REVIEWED' ? 'Approved' : r.state === 'DRAFT' ? 'Draft' : r.state === 'EXCLUDED' ? 'Excluded' : r.state,
-      graded: r.requirementCheck ? `${KIND_WORDS[r.requirementCheck.kind] ?? r.requirementCheck.kind}${r.requirementCheck.critical ? ' · critical' : ''}` : 'Not graded', version: r.version, process: (r.process ?? '').replace(/_/g, ' ') },
+      graded: r.requirementCheck ? `${KIND_WORDS[r.requirementCheck.kind] ?? r.requirementCheck.kind}${r.requirementCheck.met ? '' : ' · judged only'}${r.requirementCheck.critical ? ' · critical' : ''}` : 'Not graded', version: r.version, process: (r.process ?? '').replace(/_/g, ' '),
+      marks: marksWords(r.marks) },
   }));
   const byId = new Map(view.rules.map((r) => [r.id, r]));
   const last = view.imports[0];
@@ -182,6 +217,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <StatusPill look="neutral">{view.counts.excluded} excluded</StatusPill>
       <StatusPill look="neutral">{view.counts.graded} graded (with a requirement)</StatusPill>
       <StatusPill look="neutral">{view.counts.critical ?? 0} critical</StatusPill>
+      {view.marks && <StatusPill look="neutral">Owner&apos;s marks: {view.marks.universal} universal, {view.marks.guidance} guidance</StatusPill>}
       {view.latestExport ? <StatusPill look="good">Published revision {view.latestExport.revision}</StatusPill> : <StatusPill look="attention">Not published</StatusPill>}
     </div>
     {error && <Message kind="error" title={plain(error)}>{problems.length > 0 && <ul>{problems.slice(0, 10).map((p) => <li key={p}>{p}</li>)}</ul>}</Message>}
@@ -205,7 +241,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
     </div>
     <Table title="Rules" emptyText="No rules yet. The Admin imports a library file." columns={[
       { id: 'rule', label: 'Rule', searchable: true, sortable: true }, { id: 'title', label: 'Title', searchable: true },
-      { id: 'state', label: 'State', sortable: true }, { id: 'graded', label: 'Graded as', sortable: true }, { id: 'process', label: 'Process', sortable: true }, { id: 'version', label: 'Version', number: true },
+      { id: 'state', label: 'State', sortable: true }, { id: 'graded', label: 'Graded as', sortable: true }, { id: 'marks', label: 'Owner\'s mark', sortable: true }, { id: 'process', label: 'Process', sortable: true }, { id: 'version', label: 'Version', number: true },
     ]} rows={rows}
       draw={(row, col) => col.id === 'state' ? <StatusPill look={row.values.state === 'Approved' ? 'good' : row.values.state === 'Draft' ? 'attention' : 'neutral'}>{row.values.state}</StatusPill> : undefined}
       rowActions={[
@@ -221,7 +257,8 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
         <p>{reading.text}</p>
         {reading.source && <blockquote className="border-l-4 border-line pl-3">“{reading.source.quote || 'No words from the document: backed by the expert.'}” · {reading.source.document}{reading.source.locator ? `, ${reading.source.locator}` : ''}</blockquote>}
         <p><strong>Applies when:</strong> {said(reading.condition)}{reading.requirementCheck?.when ? ` AND ${said(reading.requirementCheck.when)}` : ''}</p>
-        <p><strong>Met when:</strong> {reading.requirementCheck ? said(reading.requirementCheck.met) : 'not graded'}</p>
+        <p><strong>Met when:</strong> {metWords(reading.requirementCheck)}</p>
+        {(reading.marks ?? []).length > 0 && <p data-marks><strong>Owner&apos;s mark:</strong> {marksWords(reading.marks)}</p>}
         {reading.requirementCheck && <p><strong>Read from:</strong> {KIND_WORDS[reading.requirementCheck.kind]}{reading.requirementCheck.judged ? ` · judged part: ${reading.requirementCheck.judged}` : ''}</p>}
         {reading.requirementCheck?.critical && <p data-critical><strong>Critical:</strong> failing this requirement is a critical failure.</p>}
       </div>
@@ -231,15 +268,15 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <Button look="main" disabled={!reason.trim() || pending} onClick={exclude}>Exclude</Button>
     </SidePanel>}
     {importing && <SidePanel title="Import a library file" onClose={() => setImporting(false)}>
-      <p className="text-sm">The policy library (v1 to v1.4), and, for v1 to v1.3, its requirements file. Add the fact catalog it is written over when the project has none. Every rule arrives as a draft; nothing is approved by the import.</p>
-      {(['library', 'requirements', 'factCatalog', 'factMap'] as const).map((k) => <FileUpload key={k} id={`import-${k}`} label={k === 'library' ? 'Policy library (JSON)' : k === 'requirements' ? 'Requirements (JSON, optional)' : k === 'factCatalog' ? 'Fact catalog (JSON, optional)' : 'Fact map (JSON, optional)'}
+      <p className="text-sm">The policy library (v1 to v1.4, or a draft revision that carries one), and, for v1 to v1.3, its requirements file. Add the fact catalog it is written over when the project has none, and the owner&apos;s rule marks (universal, guidance) when there are any. Every rule arrives as a draft; nothing is approved by the import.</p>
+      {(['library', 'requirements', 'factCatalog', 'factMap', 'ruleMarks'] as const).map((k) => <FileUpload key={k} id={`import-${k}`} label={k === 'library' ? 'Policy library or draft revision (JSON)' : k === 'requirements' ? 'Requirements (JSON, optional)' : k === 'factCatalog' ? 'Fact catalog (JSON, optional)' : k === 'factMap' ? 'Fact map (JSON, optional)' : 'Owner\'s rule marks (JSON, optional)'}
         kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024} value={files[k] ? { name: files[k]!.name, bytes: files[k]!.size } : null}
         onChoose={(f) => setFiles((x) => ({ ...x, [k]: f }))} onRemove={() => setFiles((x) => ({ ...x, [k]: undefined }))} />)}
       <TextBox id="import-note" label="What happens" readOnly value="Checked whole: a rule that does not check refuses the import, and nothing is written." onChange={() => undefined} />
       <Button look="main" disabled={!files.library || pending} onClick={importFiles}>Import</Button>
     </SidePanel>}
     {mapOnly && <SidePanel title="Import a fact map" onClose={() => setMapOnly(false)}>
-      <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share, with the template case kinds it serves (<code>case_kinds</code>). It is checked against the fact catalog. A map for the same case kinds replaces the current one. The library&apos;s next published revision carries it, even when no rule changed.</p>
+      <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share, with the template case kinds it serves (<code>case_kinds</code>). It is checked against the fact catalog. A map for the same case kinds replaces the current one; earlier versions are kept. A fact map v3 file is made into one map per case model, for the case kinds of the current map on that model. The library&apos;s next published revision carries it, even when no rule changed.</p>
       <FileUpload id="import-fact-map" label="Fact map (JSON)" kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024}
         value={files.factMap ? { name: files.factMap.name, bytes: files.factMap.size } : null}
         onChoose={(f) => setFiles((x) => ({ ...x, factMap: f }))} onRemove={() => setFiles((x) => ({ ...x, factMap: undefined }))} />

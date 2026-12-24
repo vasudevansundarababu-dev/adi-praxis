@@ -118,6 +118,7 @@ export async function v4ReviewView(db: Db | Tx, pin: StudioV4Release, t: V4Task)
   const checks = record(latest?.checks) && Array.isArray(latest.checks.problems) ? latest.checks.problems as string[] : null;
   return {
     template: { key: pin.templateKey, version: pin.version },
+    scopeRecordKinds: out.scopeRecordKinds ?? null,
     version: latest?.version ?? null,
     submittedAt: latest?.submittedAt.toISOString() ?? null,
     sha256: latest ? jcsSha256(latest.output) : null,

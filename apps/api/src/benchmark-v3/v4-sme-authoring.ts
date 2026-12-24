@@ -81,6 +81,27 @@ export const SmeAuthoring = z.object({
   /** 20 Dec 2026: the confirmed Setup revision this authoring was last saved against (set by the server on save). */
   setupRevision: z.number().int().positive().optional(),
 }).strict();
+/** D10 choices come from the published procedure's reads. */
+export function scopeRecordKinds(handoff: unknown): string[] {
+  const template = (handoff as { compiled?: { template?: { steps?: { reads?: unknown[] }[] } } } | null)?.compiled?.template;
+  const kinds = new Set<string>();
+  for (const step of template?.steps ?? []) {
+    for (const path of step.reads ?? []) {
+      if (typeof path !== 'string') continue;
+      if (/^\w+\.\w+\.\w+$/.test(path)) kinds.add(path.split('.').slice(0, 2).join('.'));
+      if (/^\w+\.\w+$/.test(path)) kinds.add(`env.${path.split('.')[0]}`);
+    }
+  }
+  return [...kinds].sort();
+}
+
+export function scopeProblem(selected: string[] | undefined, handoff: unknown): string | null {
+  if (selected === undefined) return null;
+  const choices = new Set(scopeRecordKinds(handoff));
+  return new Set(selected).size !== selected.length || selected.some((kind) => !choices.has(kind))
+    ? 'Choose each Scope record kind once, from the published template reads.' : null;
+}
+
 export type SmeAuthoring = z.infer<typeof SmeAuthoring>;
 
 export interface LibraryRule {

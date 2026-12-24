@@ -8,6 +8,7 @@ import { plainWords } from '@praxis/shared';
 
 /** I8: a submitted Studio V4 task as the Admin or PM reads it, and their decision: Approve, or Return with a reason. */
 export type V4ReviewView = {
+  scopeRecordKinds?: string[] | null;
   setupFlags?: { step: string; parts: string[] }[];
   template: { key: string; version: number };
   version: number | null;
@@ -45,7 +46,7 @@ export function authoringSections(a: Authoring, l: Labels | null = null) {
   return [
     { heading: 'Assignment', items: [
       { label: 'Title', value: pre(a.assignment?.title ?? '') }, { label: 'Trigger', value: pre(a.assignment?.trigger ?? '') },
-      { label: 'Case kinds', value: pre((a.assignment?.caseKinds ?? []).map((k) => say('caseKinds', k)).join(', ')) }, { label: 'Scope', value: pre(a.assignment?.scope ?? '') },
+      { label: 'Case kinds', value: pre((a.assignment?.caseKinds ?? []).map((k) => say('caseKinds', k)).join(', ')) }, { label: 'Scope note', value: pre(a.assignment?.scope ?? '') },
     ] },
     { heading: 'Inputs and tools', items: [
       { label: 'Input contract', value: pre(a.inputs?.inputContract ?? '') }, { label: 'Environment version', value: pre(a.inputs?.environment ? say('environments', a.inputs.environment) : '') },
@@ -89,6 +90,9 @@ export function V4TaskReview({ projectId, taskId, view }: { projectId: string; t
       <Message kind="information" title={`Version ${view.version} as submitted${view.submittedOnBehalf ? ', entered on the SME’s behalf (Offline mode)' : ''}.`}>
         Template version {view.template.version} · submitted {when(view.submittedAt)}
       </Message>
+      {view.scopeRecordKinds != null && <RecordView title="Scope" sections={[{
+        heading: 'Record access', items: [{ label: 'Record kinds the agent may read', value: view.scopeRecordKinds.join(', ') || 'None selected' }],
+      }]} />}
       {groups.length > 0 && <RecordView title="What the SME entered" sections={groups} />}
       {(view.setupFlags ?? []).length > 0 && <Message kind="warning" title="Project Setup was corrected after this task was saved. These steps have associated rules and changed:">
         <ul className="list-disc pl-5">{view.setupFlags!.map((f) => <li key={f.step}>{f.step}: {f.parts.map((p) => p.replace(/_/g, ' ')).join(', ')}</li>)}</ul>

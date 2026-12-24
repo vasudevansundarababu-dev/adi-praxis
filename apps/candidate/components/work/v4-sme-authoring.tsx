@@ -10,7 +10,7 @@ import { refuseMessageText } from '@praxis/screen-parts';
 import { plainWords } from '@praxis/shared';
 import { call } from '@/lib/client';
 import { AuthorFromDocument, CheckAndSubmit, ScoringPanel, type SignedSheet, type SignOff } from './v4-task-parts';
-import { helpRequest, saveFailure, type V4TaskView } from './v4-task-screen';
+import { helpRequest, saveFailure, ScopeChecklist, type V4TaskView } from './v4-task-screen';
 
 /**
  * 20 Dec 2026: the SME task screen when the project's Setup names a rule library. Eight tabs: Assignment; Inputs and
@@ -209,6 +209,7 @@ const toolStatus = (r: ToolRequestView) => r.status === 'PENDING' ? 'With the PM
 // ───────── The screen ─────────
 
 export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; ctx: AuthoringContext; startTab?: string }) {
+  const [scopeRecordKinds, setScopeRecordKinds] = useState(task.scopeRecordKinds);
   const [tab, setTab] = useState<string>(startTab ?? 'assignment');
   const [entries, setEntries] = useState(task.entries);
   const [fieldsTab, setFieldsTab] = useState<string | undefined>(undefined);
@@ -253,7 +254,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   async function save() {
     if (saving || readOnly || state !== 'unsaved') return;
     setSaving(true); setError(null);
-    const r = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, { expectedRevision: revision, output: entries, procedure, authoring: a });
+    const r = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, { expectedRevision: revision, output: entries, procedure, authoring: a, scopeRecordKinds });
     setSaving(false);
     setNotReached(r.status === 0);
     if (!r.data) { setError(saveFailure(r).message); return; }
@@ -304,7 +305,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {text('assignment.businessContext', 'Business context', a.assignment.businessContext, (v) => setPart('assignment', { ...a.assignment, businessContext: v }), { long: true, help: 'Why this work matters, in two or three sentences.' })}
       {text('assignment.deliverable', 'Deliverable', a.assignment.deliverable, (v) => setPart('assignment', { ...a.assignment, deliverable: v }), { long: true, help: 'What is handed over at the end.' })}
       <MultiChoice id="assignment.caseKinds" label="Case kinds covered" help="From the template. The case's own records say which kind it is." choices={ctx.setup.caseKinds.map((k) => ({ value: k, label: ctx.setup.caseKindLabels?.[k] ?? plainWords(k) }))} value={a.assignment.caseKinds} onChange={(v) => setPart('assignment', { ...a.assignment, caseKinds: v })} readOnly={readOnly} offReason={off} />
-      {text('assignment.scope', 'Scope (say what is out of scope)', a.assignment.scope, (v) => setPart('assignment', { ...a.assignment, scope: v }), { long: true })}
+      <ScopeChecklist choices={task.scopeChoices} value={scopeRecordKinds} offReason={off}
+        onChange={(value) => { setScopeRecordKinds(value); setState('unsaved'); setProblems(null); }} />
+      {text('assignment.scope', 'Scope note', a.assignment.scope, (v) => setPart('assignment', { ...a.assignment, scope: v }), { long: true })}
       {text('assignment.language', 'Language', a.assignment.language, (v) => setPart('assignment', { ...a.assignment, language: v }), { limit: 60 })}
     </div>
   );

@@ -19,7 +19,7 @@ const LINK_MISSING = 'RL Gym delivery requires RLGYM_API_URL, RLGYM_WORKSPACE an
 
 /**
  * I8: export of a project on a published Studio V4 template (F7.2). The Admin, or the PM who owns the project, exports
- * it when its setup is confirmed for the current template version and its tasks are approved. The export is kept
+ * it when setup is confirmed, the project has a published rule library, and its tasks are approved. The export is kept
  * once by SHA-256. Delivery starts after the command commits, and the saved row is also available for catch-up.
  */
 export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStorage; defaultWorkspace: string | null; rlgym: RlGymClient | null }> = async (app, { db, storage, defaultWorkspace, rlgym }) => {
@@ -64,7 +64,8 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
       setup: ready.brief
         ? { revision: ready.brief.revision, confirmed: { by: ready.brief.by, at: ready.brief.at, templateVersion: ready.pin.version }, brief: true,
           answersSendBacks: await db.setupSendBack.count({ where: { projectId: p.id, status: 'ADDRESSED', addressedRevision: { lte: ready.brief.revision } } }),
-          library: ready.library ? { libraryId: ready.brief.content.library?.libraryId ?? '', revision: ready.library.revision } : null }
+          library: ready.library && typeof ready.libraryDocument?.library_id === 'string'
+            ? { libraryId: ready.libraryDocument.library_id, revision: ready.library.revision } : null }
         : { revision: ready.setup.revision, confirmed: ready.setup.confirmed },
       workspace,
       fitWarning,
@@ -96,6 +97,11 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
         where: { clientId: req.actor!.clientId, projectId: req.params.id, sha256: result.export_sha256 },
       });
       if (!saved) return { ...result, delivery_error: 'The saved export is unavailable.', refusal: null };
+      // A command replay can reach delivery without running today's readiness check.
+      const savedBody = saved.body as { rule_library?: { source_project_id?: string } };
+      if (savedBody.rule_library?.source_project_id !== saved.projectId) {
+        throw new AppError(409, 'NOT_EXPORTABLE', 'Create a fresh export with this project’s own published rule library.');
+      }
       if (!rlgym || !saved.workspace) return { ...result, delivery_error: LINK_MISSING, refusal: null };
       const bytes = jcs(saved.body);
       if (sha256Hex(Buffer.from(bytes)) !== saved.sha256) {

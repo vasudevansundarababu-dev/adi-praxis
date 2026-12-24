@@ -148,7 +148,7 @@ let setupProject: { id: string };
 
 describe('policy library import with requirements', () => {
   it('imports every rule as a draft, with its requirement check; the same file again changes nothing; a PM may not import', async () => {
-    libraryProject = await db.project.create({ data: { clientId, ownerId: admin.user.id, templateId, templateVersion: 1, name: 'Common library holder', status: 'IN_PROGRESS' } });
+    libraryProject = await db.project.create({ data: { clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: 'Setup project', status: 'IN_PROGRESS' } });
     const f = files();
     expect((await call(pm, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, f)).statusCode).toBe(403);
     const first = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, f);
@@ -174,8 +174,8 @@ describe('policy library import with requirements', () => {
     const refusedImport = await call(admin, 'POST', `/projects/${libraryProject.id}/policy/library-imports`, clash);
     expect(refusedImport.statusCode, refusedImport.body.slice(0, 500)).toBe(409);
     expect(storage.objects.size).toBe(before);
-    // The library project is the Admin's: a PM who does not own it does not see it.
-    expect((await call(pm, 'GET', `/projects/${libraryProject.id}/policy/library`)).statusCode).toBe(404);
+    const otherPm = await consoleUser(['PM'], 'Other fixture PM');
+    expect((await call(otherPm, 'GET', `/projects/${libraryProject.id}/policy/library`)).statusCode).toBe(404);
     const view = (await call(admin, 'GET', `/projects/${libraryProject.id}/policy/library`)).json();
     expect(view.counts).toMatchObject({ rules: f.library.rules.length, approved: 0, draft: f.library.rules.length });
     expect(view.counts.graded).toBeGreaterThan(0);
@@ -266,7 +266,7 @@ describe('policy library import with requirements', () => {
 
 describe('new Project Setup', () => {
   it('upload, kind, library, propose (mock) and judge, steps, routing, accepted documents, then confirm with every check', async () => {
-    setupProject = await db.project.create({ data: { clientId, ownerId: pm.user.id, templateId, templateVersion: 1, name: 'Setup project', status: 'IN_PROGRESS' } });
+    setupProject = libraryProject;
     const view0 = (await call(pm, 'GET', `/projects/${setupProject.id}/setup/brief`)).json();
     const steps = (template.steps as { name: string; establishes: string }[]);
     expect(view0.shape.steps.map((s: { name: string }) => s.name)).toEqual(steps.map((s) => s.name));

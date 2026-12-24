@@ -55,6 +55,23 @@ export function helpRequest(task: { id: string; projectName: string }, question:
 }
 
 /** REQ-F14: what the screen says when a save failed. Nothing typed is cleared, whatever the failure. */
+export function saveProblems(response: { code?: string | null; details?: unknown }): string[] {
+  if (response.code !== 'SCREEN_ENTRIES_INVALID' || !response.details || typeof response.details !== 'object') return [];
+  const { problems } = response.details as { problems?: unknown };
+  return Array.isArray(problems) ? problems.map((p) => typeof p === 'string' ? p : JSON.stringify(p)) : [];
+}
+
+export function SaveProblemList({ problems }: { problems: string[] }) {
+  return problems.length > 0 && <ul className="list-disc pl-5">{problems.map((text, index) => <li key={index}>{text}</li>)}</ul>;
+}
+
+export function captureSaveErrors(problems: string[], fields: { fieldId: string }[]) {
+  return Object.fromEntries(fields.flatMap(({ fieldId }) => {
+    const problem = problems.filter((text) => text === `The value for "${fieldId}" does not match its field kind.`);
+    return problem.length ? [[fieldId, problem.join(' ')]] : [];
+  }));
+}
+
 export function saveFailure(response: { status: number; error: string | null }) {
   return {
     notReached: response.status === 0,
@@ -86,6 +103,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
   const [state, setState] = useState<FormState>(task.savedAt ? 'saved' : 'untouched');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
   const [notReached, setNotReached] = useState(false);
   const [signOff, setSignOff] = useState<SignOff | null>(task.signOff ?? null);
   const [sheet, setSheet] = useState<SignedSheet | null>(task.signedSheet ?? null);
@@ -110,6 +128,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
     if (saving || readOnly || state !== 'unsaved') return;
     setSaving(true);
     setError(null);
+    setInvalid([]);
     const response = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, {
       expectedRevision: revision, output: entered, procedure, scopeRecordKinds,
     });
@@ -118,6 +137,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
     setNotReached(response.status === 0);
     if (!response.data) {
       setError(saveFailure(response).message);
+      setInvalid(saveProblems(response));
       return;
     }
     setRevision(response.data.revision);
@@ -168,10 +188,12 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
             edited();
           }}
         />
+        <SaveProblemList problems={invalid.filter((text) => text.startsWith('Choose each Scope record kind '))} />
         <ScopeChecklist choices={task.scopeChoices} value={scopeRecordKinds} offReason={offReason}
           onChange={(value) => { setScopeRecordKinds(value); edited(); }} />
         <ProcedurePanel
-          items={task.procedure?.items ?? []} values={procedure} proposed={proposed} readOnly={readOnly} offReason={offReason}
+          items={task.procedure?.items ?? []} values={procedure} proposed={proposed}
+          errors={Object.fromEntries((task.procedure?.items ?? []).map(({ id }) => [id, invalid.filter((text) => text.startsWith(`The value for "${id}" `) && !text.endsWith('its field kind.')).join(' ')]))} readOnly={readOnly} offReason={offReason}
           onEnter={(id, value) => { if (!offReason) { setProcedure((all) => ({ ...all, [id]: value })); edited(); } }}
         />
       </>
@@ -203,10 +225,10 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
       <h1 className="text-2xl font-semibold">{task.projectName}</h1>
       {task.offline && <p data-offline-mode className="font-sans text-base text-muted sm:text-sm">Offline mode: entered on {smeName}&apos;s behalf{task.sme?.email ? ` (${task.sme.email})` : ''}.</p>}
       {submitted && <Message kind="information" title={`Submitted${submitted.version ? ` (version ${submitted.version})` : ''}. It now waits for approval.`} />}
-      {error && <Message kind="error" title={error} />}
+      {error && <Message kind="error" title={error}><SaveProblemList problems={invalid} /></Message>}
       <ScreenRenderer
         {...fromC1({ definition, template: task.screen.template, wording: task.screen.wording })}
-        entered={entered}
+        entered={entered} errors={captureSaveErrors(invalid, definition.fields.map(({ field }) => ({ fieldId: field })))}
         onEnter={(id, value) => { if (!offReason) { setEntered((entries) => ({ ...entries, [id]: value })); setProposed((p) => p.filter((x) => x !== id)); edited(); } }}
         proposed={proposed} onAccept={(id) => setProposed((p) => p.filter((x) => x !== id))}
         offReasons={offReason ? Object.fromEntries(definition.fields.map(({ field: f }) => [f, offReason])) : undefined}

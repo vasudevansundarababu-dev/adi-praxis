@@ -1,7 +1,7 @@
 'use client';
 
 /** Browser call to the API (same origin via the Next rewrite). Mutations always carry an Idempotency-Key. */
-export async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T | null; error: string | null; code: string | null }> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T | null; error: string | null; code: string | null; details?: unknown }> {
   try {
     const res = await fetch(`/api/v1${path}`, {
       method,
@@ -9,7 +9,7 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body
       body: method !== 'GET' ? JSON.stringify(body ?? {}) : undefined,
     });
     const json = await res.json().catch(() => null);
-    return { ok: res.ok, status: res.status, data: res.ok ? json : null, error: res.ok ? null : (json?.message ?? `Request failed (${res.status})`), code: json?.error ?? null };
+    return { ok: res.ok, status: res.status, data: res.ok ? json : null, error: res.ok ? null : (json?.message ?? `Request failed (${res.status})`), code: json?.error ?? null, details: res.ok ? undefined : json?.details };
   } catch {
     return { ok: false, status: 0, data: null, error: 'Could not reach the server. Check your connection and try again.', code: null };
   }

@@ -8,7 +8,7 @@ import { isHandoff } from '../benchmark-v3/v4-release-contract';
 import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import { briefShape, sectionLabel } from '../benchmark-v3/v4-setup-brief';
 import {
-  FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, suggestions, WHO_CHOICES,
+  FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, savedRuleTexts, suggestions, WHO_CHOICES,
 } from '../benchmark-v3/v4-sme-authoring';
 import type { Db, Tx } from '../db';
 import { AppError, conflict, notFound } from '../lib/errors';
@@ -60,6 +60,7 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
   const facts = lib.facts.filter((f) => used.has(f.id) || f.availability === 'case_data');
   const requests = await db.toolRequest.findMany({ where: { taskInstanceId: t.id }, orderBy: { createdAt: 'asc' } });
   const d = record(t.drafting) ? t.drafting : {};
+  const authoring = record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null;
   return {
     usesLibrary: Boolean(brief?.content.library),
     setup: {
@@ -86,9 +87,10 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
     environments: await environmentsOf(db, pin, reader),
     failureChoices: FAILURE_CHOICES, outputParts: OUTPUT_PARTS, whoChoices: WHO_CHOICES,
     toolRequests: requests.map(toolRequestView),
-    authoring: record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null,
+    authoring,
+    savedRuleTexts: authoring && brief?.content.library ? await savedRuleTexts(db, t.clientId, t.project.id, brief.content, authoring) : [],
     setupRevision: brief?.revision ?? null,
-    setupFlags: await setupFlags(db, t.project, record(d.authoring) ? SmeAuthoring.parse(d.authoring) : null),
+    setupFlags: await setupFlags(db, t.project, authoring),
   };
 }
 

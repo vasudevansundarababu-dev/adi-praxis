@@ -2,10 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { SaveSubmit } from '@praxis/screen-parts';
 import {
-  associate, disassociate, emptyAuthoring, environmentProblem, whatIsLeft, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
+  associate, disassociate, emptyAuthoring, environmentProblem, whatIsLeft, rulePickerMatches, updateRuleVersion, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
   type AuthoringContext,
 } from '../components/work/v4-sme-authoring';
-import type { V4TaskView } from '../components/work/v4-task-screen';
+import { captureSaveErrors, saveProblems, SaveProblemList, type V4TaskView } from '../components/work/v4-task-screen';
 
 /** 20 Dec 2026: the eight-tab SME screen when the project's Setup names a rule library. Neutral fixture names only. */
 const task: V4TaskView = {
@@ -253,4 +253,38 @@ it('A-501 shows only template record kinds in the Scope checklist and preserves 
   expect(html).toContain('public.customer');
   expect(html).toContain('Scope note');
   expect(html).toContain('Read only the submitted form.');
+});
+
+it('keeps stale associations visible and updates only the confirmed step', () => {
+  const step = ctx.setup.steps[0]!.name;
+  const approved = ctx.library.rules[0]!;
+  const saved = { ...approved, version: 1, text: 'Previous rule wording.' };
+  const a = associate(associate(emptyAuthoring(ctx), step, saved), 'Other step', approved);
+  a.steps[step]!.rules[0]!.rationale = 'Keep this note.';
+  const context = { ...ctx, authoring: a, savedRuleTexts: [saved] };
+  const card = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={context} startTab="steps" />);
+  expect(card).toContain('saved v1, the library');
+  expect(card).toContain('Previous rule wording.');
+  expect(card).toContain('Update to version 2');
+  expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={context} startTab="submit" />)).toContain('saved v1, the library');
+  expect(rulePickerMatches(ctx.library.rules, a.steps[step]!.rules, approved.ruleKey)).toEqual([approved]);
+  expect(rulePickerMatches(ctx.library.rules, a.steps['Other step']!.rules, approved.ruleKey)).toEqual([]);
+  const catalog = [...Array.from({ length: 51 }, (_, index) => ({ ...approved, ruleKey: `OTHER-${index}` })), approved];
+  expect(rulePickerMatches(catalog, [], '')).toHaveLength(52);
+  expect(rulePickerMatches(catalog, [], approved.ruleKey)).toEqual([approved]);
+  const changed = updateRuleVersion(a, step, saved, approved);
+  expect(changed.steps[step]!.rules[0]).toMatchObject({ version: 2, rationale: 'Keep this note.' });
+  expect(changed.steps['Other step']).toEqual(a.steps['Other step']);
+  expect(a.steps[step]!.rules[0]!.version).toBe(1);
+});
+
+it('preserves every save problem and also assigns known capture errors to their fields', () => {
+  const problems = ['The value for "notes" does not match its field kind.', 'Step A: R-ONE saved v1.', 'Provenance: remove the old citation.'];
+  const parsed = saveProblems({ code: 'SCREEN_ENTRIES_INVALID', details: { problems } });
+  expect(parsed).toEqual(problems);
+  expect(captureSaveErrors(parsed, [{ fieldId: 'notes' }])).toEqual({ notes: problems[0] });
+  const html = renderToStaticMarkup(<SaveProblemList problems={parsed} />);
+  expect(html.match(/<li>/g)).toHaveLength(problems.length);
+  expect(html).toContain(problems[1]);
+  expect(html).toContain(problems[2]);
 });

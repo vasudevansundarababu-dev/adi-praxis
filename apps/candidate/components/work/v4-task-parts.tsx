@@ -59,7 +59,7 @@ export function ScoringPanel({ scoring }: { scoring: ScoringView }) {
 }
 
 /** What the SME confirms: the rule each step relies on, how each kind of case is recognised, where a person reviews. */
-export function ProcedurePanel(p: { items: ProcedureItem[]; values: Record<string, string>; proposed: string[]; readOnly: boolean; offReason?: string; onEnter: (id: string, value: string) => void }) {
+export function ProcedurePanel(p: { items: ProcedureItem[]; values: Record<string, string>; proposed: string[]; errors?: Record<string, string>; readOnly: boolean; offReason?: string; onEnter: (id: string, value: string) => void }) {
   if (!p.items.length) return null;
   return (
     <div data-procedure className="flex min-w-0 flex-col gap-4">
@@ -69,7 +69,7 @@ export function ProcedurePanel(p: { items: ProcedureItem[]; values: Record<strin
         <LongTextBox
           key={item.id} id={`procedure.${item.id}`} label={item.label} help={`${item.help} Feeds: ${item.subject}.`}
           value={p.values[item.id] ?? ''} onChange={(v) => p.onEnter(item.id, v)} limit={2000}
-          readOnly={p.readOnly} offReason={p.offReason} proposed={p.proposed.includes(item.id)}
+          readOnly={p.readOnly} offReason={p.offReason} proposed={p.proposed.includes(item.id)} error={p.errors?.[item.id]}
         />
       ))}
     </div>

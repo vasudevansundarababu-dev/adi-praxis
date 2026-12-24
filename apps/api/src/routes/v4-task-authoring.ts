@@ -231,13 +231,6 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
         const parsed = SmeAuthoring.safeParse(req.body.authoring);
         if (!parsed.success) problems.push(...parsed.error.issues.slice(0, 5).map((i) => `authoring.${i.path.join('.')}: ${i.message}`));
         else {
-          const chosen = parsed.data.inputs.environment;
-          if (chosen && chosen !== authoringOf(t)?.inputs.environment) {
-            const offered = await templateFits(tx, pin, { selectable: true });
-            if (!offered.some((fit) => fit.id === chosen)) {
-              throw new AppError(409, 'ENVIRONMENT_UNAVAILABLE', 'Choose an active fitted environment version.');
-            }
-          }
           const brief = await projectBrief(tx, t.project);
           authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
           const lib = await libraryContext(tx, t.clientId, brief?.content ?? null);

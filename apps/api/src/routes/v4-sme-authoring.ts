@@ -41,11 +41,11 @@ const toolRequestView = (r: { id: string; need: string; environment: string | nu
   push: record(r.push) ? r.push : null, at: r.createdAt.toISOString(),
 });
 
-const fitIds = async (db: Db | Tx, pin: { templateId: string; handoff: unknown }) => (await templateFits(db, pin, { selectable: true })).map((f) => f.id);
+const fitIds = async (db: Db | Tx, pin: { templateId: string; handoff: unknown }) => (await templateFits(db, pin)).map((f) => f.id);
 
 /** The environment versions the template fits (frozen and later covered), each with its tools as Studio holds them. */
 export async function environmentsOf(db: Db | Tx, pin: { templateId: string; handoff: unknown }, reader: EnvironmentReader) {
-  return Promise.all((await templateFits(db, pin, { selectable: true })).map(async (f) => {
+  return Promise.all((await templateFits(db, pin)).map(async (f) => {
     const r = await reader.tools(f.id);
     return { ...f, tools: r.ok ? r.tools : null, note: r.ok ? null : r.message };
   }));

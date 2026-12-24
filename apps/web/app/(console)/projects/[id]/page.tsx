@@ -40,5 +40,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const { data: demographics } = await apiGet<ProjectDemographicsView>(`/projects/${id}/demographics`);
     return <ProjectSummary demographics={demographics} project={project} template={own.data} attributes={attributes} jobDescriptions={jobDescriptions} reviewers={(await getCurrentUser())?.roles.includes('ADMIN') ? null : reviewers} exportState={exportState ?? null} />;
   }
-  return <ProjectWizard templates={t.data?.items ?? []} currentTemplate={own.data ?? undefined} attributes={attributes} jobDescriptions={jobDescriptions} project={project} />;
+  // A draft may reference a template that is no longer offered; keep it selectable so the PM sees why submit fails.
+  const templates = t.data?.items ?? [];
+  if (own.data && !templates.some((x) => x.id === own.data!.id)) templates.push(own.data);
+  return <ProjectWizard templates={templates} attributes={attributes} jobDescriptions={jobDescriptions} project={project} />;
 }

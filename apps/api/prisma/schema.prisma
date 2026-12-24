@@ -4793,7 +4793,6 @@ model StudioV4FitStatus {
   sha256 String
   fitted Json
   laterCovered Json @map("later_covered")
-  retired Boolean?
   release StudioV4Release @relation(fields: [templateId], references: [templateId], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([templateId, seq])

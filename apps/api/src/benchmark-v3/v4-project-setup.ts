@@ -8,7 +8,6 @@ import type { Db, Tx } from '../db';
 import { AppError, badRequest, conflict } from '../lib/errors';
 import { sectionNamed } from './v4-setup-documents';
 import { confirmedBrief } from './v4-setup-brief';
-import { latestRetirement } from './v4-selection';
 import { asJson, publishedScreenPin, readScreen } from './v4-screen-store';
 import type { Screen } from './v4-screens';
 
@@ -156,13 +155,12 @@ export async function requireV4Project(db: Db | Tx, project: ProjectPin) {
 }
 
 export async function v4Successors(db: Db | Tx, pin: StudioV4Release) {
-  const rows = await db.studioV4Release.findMany({
+  return db.studioV4Release.findMany({
     where: { clientId: pin.clientId, studioTenant: pin.studioTenant, templateKey: pin.templateKey,
       version: { gt: pin.version }, publication: { isNot: null }, template: { status: 'PUBLISHED' } },
     orderBy: { version: 'desc' },
-    select: { templateId: true, version: true, fitStatuses: latestRetirement },
+    select: { templateId: true, version: true },
   });
-  return rows.filter((row) => !row.fitStatuses[0]?.retired).map(({ templateId, version }) => ({ templateId, version }));
 }
 
 export async function lockSetup(tx: Tx, projectId: string) {

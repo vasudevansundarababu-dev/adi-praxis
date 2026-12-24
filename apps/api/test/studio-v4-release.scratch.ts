@@ -161,7 +161,7 @@ describe('I3 Studio build peer and Authoring publication', () => {
     const fit = { seq: 1, release_digest: first.digest, fitted: [], later_covered: [] };
     const fitUrl = `${intake}/${first.release.id}/fit-status`;
     const fitKey = key();
-    const pushFit = (payload: typeof fit & { retired?: boolean } = fit, headers: Record<string, string> = { ...peer, ...fitKey }) =>
+    const pushFit = (payload = fit, headers: Record<string, string> = { ...peer, ...fitKey }) =>
       app.inject({ method: 'POST', url: fitUrl, headers, payload });
     expect((await pushFit(fit, { ...admin, ...fitKey })).statusCode).toBe(401);
     expect((await pushFit()).json()).toEqual({ sha256: jcsSha256(fit) });
@@ -169,33 +169,6 @@ describe('I3 Studio build peer and Authoring publication', () => {
     expect((await pushFit({ ...fit, release_digest: '0'.repeat(64) }, { ...peer, ...key() })).statusCode).toBe(409);
     expect(await db.studioV4FitStatus.count({ where: { templateId: id } })).toBe(1);
     expect((await read()).json()).toEqual(signed);
-
-    const pick = () => app.inject({
-      method: 'GET', url: '/api/v1/templates?view=offerable', headers: pm,
-    });
-    const create = (templateId: string) => app.inject({
-      method: 'POST', url: '/api/v1/projects', headers: { ...pm, ...key() },
-      payload: { templateId, name: `Fixture ${randomUUID()}`, authoringExperience: 'CLASSIC', jdGenerated: false },
-    });
-    const offered = async () => (await pick()).json().items.map((template: { id: string }) => template.id);
-    const legacy = await db.template.create({ data: {
-      clientId, domainId: (await db.template.findUniqueOrThrow({ where: { id } })).domainId,
-      lineageId: randomUUID(), version: 9, workflowName: 'Legacy fixture', status: 'PUBLISHED',
-    } });
-    expect(await offered()).toContain(id);
-    expect(await offered()).not.toContain(legacy.id);
-    expect((await create(legacy.id)).statusCode).toBe(409);
-    const existing = await create(id);
-    expect(existing.statusCode, existing.body).toBe(201);
-    expect((await pushFit({ ...fit, seq: 3, retired: true }, { ...peer, ...key() })).statusCode).toBe(201);
-    expect((await pushFit({ ...fit, seq: 2, retired: false }, { ...peer, ...key() })).statusCode).toBe(201);
-    expect(await offered()).not.toContain(id);
-    expect((await create(id)).statusCode).toBe(409);
-    expect((await app.inject({ method: 'GET', url: `/api/v1/projects/${existing.json().id}`, headers: pm })).statusCode).toBe(200);
-    expect((await read()).json()).toEqual(signed);
-    expect((await pushFit({ ...fit, seq: 4, retired: false }, { ...peer, ...key() })).statusCode).toBe(201);
-    expect(await offered()).toContain(id);
-    expect((await create(id)).statusCode).toBe(201);
   });
 });
 
@@ -290,18 +263,8 @@ describe('I4 stored screens', () => {
     expect(confirmed.confirmed).toMatchObject({ by: 'Fixture ADMIN', templateVersion: 1, at: expect.any(String) });
     expect((await setupCommand(id, 'confirm', expected(confirmed))).json().revision).toBe(confirmed.revision);
     const changedRole = { ...fixture.compiled.template.setup_needs.find((need: { id: string }) => need.id === 'reviewer_role'), kind: 'value', value_kind: 'short_text' };
-    const successor = selectNeeds(2, family, ['procedure_document', 'limit_rule', 'limit_amount'], [changedRole]);
-    const v2 = await waiting(successor);
+    const v2 = await waiting(selectNeeds(2, family, ['procedure_document', 'limit_rule', 'limit_amount'], [changedRole]));
     await publish(v2);
-    const setRetired = (seq: number, retired: boolean) => app.inject({
-      method: 'POST', url: `${intake}/${successor.release.id}/fit-status`, headers: { ...peer, ...key() },
-      payload: { seq, retired, release_digest: successor.digest, fitted: [], later_covered: [] },
-    });
-    expect((await setRetired(1, true)).statusCode).toBe(201);
-    expect((await getSetup(id)).successors).toEqual([]);
-    expect((await setupCommand(id, 'template-version', { ...expected(confirmed), toTemplateId: v2 })).statusCode).toBe(409);
-    expect((await setRetired(2, false)).statusCode).toBe(201);
-    expect((await getSetup(id)).successors).toEqual([{ templateId: v2, version: 2 }]);
     const move = await setupCommand(id, 'template-version', { ...expected(confirmed), toTemplateId: v2 });
     expect(move.statusCode, move.body).toBe(200);
     const next = await getSetup(id);

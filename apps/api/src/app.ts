@@ -508,7 +508,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(metaCompilerTestSetupRoutes, { db: deps.db, config: deps.config, storage, drafters, deps: mcDeps, runner });
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
-      await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio, jdWriter: deps.projectJdWriter ?? defaultProjectJdWriter(deps.config, policyAiModel(deps.config)) });
+      await v1.register(projectRoutes, { db: deps.db, search: idSearch, jdWriter: deps.projectJdWriter ?? defaultProjectJdWriter(deps.config, policyAiModel(deps.config)) });
       await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,
@@ -566,7 +566,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const toolStudioSettings = { apiUrl: deps.config.STUDIO_API_URL, key: deps.config.STUDIO_INBOX_KEY, tenantId: deps.config.STUDIO_TENANT_ID, actorId: deps.config.STUDIO_ACTOR_ID, actorRoles: deps.config.STUDIO_ACTOR_ROLES };
       await v1.register(v4SmeAuthoringRoutes, { db: deps.db, selectionGate, assistant: v4Assistant, environments: environmentReader, studio: deps.toolRequestStudio !== undefined ? deps.toolRequestStudio : studioConnected(toolStudioSettings) ? new StudioClient(toolStudioSettings, deps.outboundFetch) : null });
       await v1.register(v4ProjectSetupRoutes, { db: deps.db, storage, scanner: deps.scanner ?? stubScanner, maxPages: deps.config.policy.maxPages });
-      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner, studio });
+      await v1.register(projectSetupRoutes, { db: deps.db, config: deps.config, storage, scanner: deps.scanner ?? stubScanner });
       await v1.register(smeSignoffRoutes, { db: deps.db });
       await v1.register(taskTruthRoutes, { db: deps.db, truth: studioTruth });
       await v1.register(delegatedPilotDraftRoutes, { db: deps.db, authoring: studioAuthoring });

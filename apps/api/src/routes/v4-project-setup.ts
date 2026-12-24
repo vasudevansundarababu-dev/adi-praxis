@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
 import { appendSetup, assertWording, lockSetup, requireV4Project, setupEntries, setupView, v4Successors, wordingView } from '../benchmark-v3/v4-project-setup';
+import { requireSelectableV4 } from '../benchmark-v3/v4-selection';
 import { asJson, publishedScreenPin, readScreen, screens } from '../benchmark-v3/v4-screen-store';
 import { keepSetupDocument, readSetupDocument, SETUP_DOCUMENT_MAX_BYTES, setupDocumentsOf, verifySetupDocument } from '../benchmark-v3/v4-setup-documents';
 import type { MalwareScanner, ObjectStorage } from '../candidate/storage';
@@ -105,6 +106,7 @@ export const v4ProjectSetupRoutes: FastifyPluginAsyncZod<Deps> = async (app, { d
   }, async (req, reply) => {
     await runCommand(db, req, reply, async (ctx) => {
       const { project, pin, view, stamp } = await setupContext(ctx, req.params.projectId, req.body);
+      await requireSelectableV4(ctx.tx, req.body.toTemplateId, project.clientId);
       const successors = await v4Successors(ctx.tx, pin);
       if (!successors.some(({ templateId }) => templateId === req.body.toTemplateId)) throw notFound('Published successor not found.');
       const target = await publishedScreenPin(ctx.tx, req.body.toTemplateId, project.clientId);

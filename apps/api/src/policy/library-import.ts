@@ -3,8 +3,8 @@ import { currentFactMaps, factMapView, pickFactMap, publishedFactMaps, templateC
 import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import type { Prisma } from '@prisma/client';
 import {
-  ClauseCondition, conditionProblems, derivedAsFact, DerivedFactDef, FactCatalog, PolicyRuleBody, RequirementCheck,
-  RuleLibraryMeta, type RequirementCheck as Check,
+  ClauseCondition, conditionProblems, derivedAsFact, DerivedFactDef, FactCatalog, LIBRARY_CHANGE_KINDS, PolicyRuleBody,
+  RequirementCheck, RuleLibraryMeta, type RequirementCheck as Check,
 } from '@praxis/shared';
 import { jcs } from '../anvil/jcs';
 import type { ObjectStorage } from '../candidate/storage';
@@ -15,6 +15,7 @@ import { assertApprovable } from './approval-route';
 import { backingFor, blockingProblems } from './backing';
 import { projectFactCatalog } from './fact-catalog';
 import { contentHash, reviewProblems, ruleVersionFull } from './rules';
+import { currentMarks, markWarnings, marksOf, marksOfDraftRules, mergeMarks, readMarksFile, type RuleMarks } from './rule-marks';
 
 /**
  * 20 Dec 2026 (owner, 19 Dec: "rules belong to Authoring"): the Admin imports a bank's policy library file into a
@@ -37,13 +38,20 @@ export const IMPORT_FORMATS = [
 ] as const;
 export const FORMAT_WITH_CHECKS = 'adi.utility.policy-library.v1.4';
 export const IMPORT_ORIGIN = 'library_import';
+/**
+ * TASK-NB Phase E (owner, 24 Dec 2026): a draft revision file, as a rule notebook saves it, is read too. Authoring takes
+ * its `import_payload` (a v1.4 library) and the owner's marks on its rules, and keeps who made it, when and its hash
+ * in the import record. Nothing else in the file is read, and nothing in it approves anything (principle 12): every
+ * version arrives as a draft, as with any library file.
+ */
+export const DRAFT_REVISION_FORMAT = 'adi.rule-studio.draft-revision.v1';
 
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export interface ImportInput { library: unknown; requirements?: unknown; factCatalog?: unknown }
+export interface ImportInput { library: unknown; requirements?: unknown; factCatalog?: unknown; ruleMarks?: unknown }
 
 interface PlannedVersion {
   version: number;
@@ -69,6 +77,10 @@ export interface ImportPlan {
   requirements: number;
   notes: string[];
   warnings: string[];
+  /** The owner's marks that came with the file (D22), or null. */
+  marks: RuleMarks | null;
+  /** A draft revision's own record (who made it, when, its hash), when the file was one. */
+  draftRevision: { author: string | null; madeAt: string | null; contentSha256: string | null; status: string | null } | null;
 }
 
 const fileSha = (v: unknown) => createHash('sha256').update(jcs(v), 'utf8').digest('hex');
@@ -77,7 +89,18 @@ const fileSha = (v: unknown) => createHash('sha256').update(jcs(v), 'utf8').dige
 export function planImport(input: ImportInput, projectCatalog: FactCatalog | null): ImportPlan {
   const problems: string[] = [];
   const notes: string[] = [];
-  const lib = input.library;
+  let lib = input.library;
+  let draftRevision: ImportPlan['draftRevision'] = null;
+  let draftMarks: RuleMarks | null = null;
+  if (record(lib) && lib.schema === DRAFT_REVISION_FORMAT) {
+    const payload = lib.import_payload;
+    if (!record(payload) || payload.schema_version !== FORMAT_WITH_CHECKS) throw new AppError(422, 'DRAFT_REVISION_INVALID', `A draft revision carries its library as import_payload, in ${FORMAT_WITH_CHECKS}.`);
+    draftRevision = { author: str(lib.author) || null, madeAt: str(lib.made_at) || null, contentSha256: /^[a-f0-9]{64}$/.test(str(lib.content_sha256)) ? str(lib.content_sha256) : null, status: str(lib.status).slice(0, 300) || null };
+    draftMarks = marksOfDraftRules(Array.isArray(lib.rules) ? lib.rules : [], { by: draftRevision.author, on: draftRevision.madeAt, sha256: draftRevision.contentSha256 ?? fileSha(lib) });
+    notes.push(`A draft revision${draftRevision.author ? ` by ${draftRevision.author}` : ''}${draftRevision.madeAt ? ` (${draftRevision.madeAt})` : ''}: its library is imported; every version is a draft until the Admin approves it here.`);
+    lib = payload;
+  }
+  const marks = mergeMarks(draftMarks, input.ruleMarks !== undefined && input.ruleMarks !== null ? readMarksFile(input.ruleMarks) : null);
   if (!record(lib) || !Array.isArray(lib.rules)) throw new AppError(422, 'NOT_A_LIBRARY', 'This is not a policy library file: it has no rules.');
   const schemaVersion = str(lib.schema_version);
   if (!(IMPORT_FORMATS as readonly string[]).includes(schemaVersion)) {
@@ -162,7 +185,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
         if (!parsed.success) problems.push(`${at}: the requirement check does not check (${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}).`);
         else {
           check = parsed.data;
-          for (const p of conditionProblems(check.met, checkCatalog, `${at} requirement met`)) problems.push(p);
+          if (check.met) for (const p of conditionProblems(check.met, checkCatalog, `${at} requirement met`)) problems.push(p);
           if (check.when) for (const p of conditionProblems(check.when, checkCatalog, `${at} requirement when`)) problems.push(p);
           requirements++;
           used.add(at);
@@ -174,7 +197,11 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
       const text = str(v.text) || str(v.requirement);
       if (!text.trim()) problems.push(`${at}: no text.`);
       const effective = record(v.effective) ? v.effective : {};
-      const change = record(v.change) ? { kind: v.change.kind, summary: v.change.summary } : undefined;
+      // A change kind Authoring does not know (a draft file's own marker, for example) is not a change kind: the version
+      // comes in without one, and the export asks for it before the version can be published.
+      const knownChange = record(v.change) && (LIBRARY_CHANGE_KINDS as readonly unknown[]).includes(v.change.kind);
+      if (record(v.change) && !knownChange) notes.push(`${at}: its change kind "${str(v.change.kind).slice(0, 40)}" is not one Authoring knows (${LIBRARY_CHANGE_KINDS.join(', ')}), so it is imported without one${str(v.change.summary) ? ` (the file says: ${str(v.change.summary).slice(0, 300)})` : ''}. Say how it changes the version before it before publishing.`);
+      const change = record(v.change) && knownChange ? { kind: v.change.kind, summary: v.change.summary } : undefined;
       const exceptions = Array.isArray(v.exceptions) ? v.exceptions.filter(record).map((e) => ({ statement: str(e.text), conditions: null })).filter((e) => e.statement) : [];
       const meta = RuleLibraryMeta.safeParse({
         kind: r.kind, issuer: r.issuer, jurisdiction: r.jurisdiction, subject: r.subject, scope: r.scope,
@@ -218,12 +245,22 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
   const warnings = problems.filter((p) => VALUE_GAP.test(p));
   problems.splice(0, problems.length, ...problems.filter((p) => !VALUE_GAP.test(p)));
   if (warnings.length) notes.push(`${warnings.length} value${warnings.length === 1 ? ' is' : 's are'} not in the fact catalog's allowed values (the catalog needs them; the library export checks conditions against it): ${warnings.join(' ')}`);
+  if (marks) {
+    const inFile = new Set(rules.map((r) => r.ruleId));
+    const named = [...new Set([...marks.universal, ...marks.guidance])];
+    const elsewhere = named.filter((id) => !inFile.has(id)).length;
+    notes.push(`The owner's marks came with the file: ${marks.universal.length} universal, ${marks.guidance.length} guidance${elsewhere ? ` (${elsewhere} name rules not in this file; they apply if the library has them)` : ''}.`);
+    const latest = new Map(rules.map((r) => { const v = r.versions.at(-1)!; return [r.ruleId, { version: v.version, condition: v.body.condition ?? null, check: v.check }] as const; }));
+    warnings.push(...markWarnings(marks, latest));
+  }
   if (problems.length) {
     throw new AppError(422, 'LIBRARY_NOT_IMPORTABLE', `The library can't be imported: ${problems.length} problem${problems.length === 1 ? '' : 's'}. ${problems.slice(0, 5).join(' ')}`, { problems });
   }
   return {
-    libraryId: str(lib.library_id) || 'library', schemaVersion, fileSha256: fileSha({ library: lib, requirements: input.requirements ?? null }),
-    catalog, catalogPin, documents, rules, requirements, notes, warnings,
+    libraryId: str(lib.library_id) || 'library', schemaVersion,
+    // The file as sent (a draft revision whole, with its marks), so the same file twice is recognised as the same.
+    fileSha256: fileSha({ library: input.library, requirements: input.requirements ?? null, ...(input.ruleMarks ? { ruleMarks: input.ruleMarks } : {}) }),
+    catalog, catalogPin, documents, rules, requirements, notes, warnings, marks, draftRevision,
   };
 }
 
@@ -247,7 +284,9 @@ const LIBRARY_KIND = (kind: string) => (kind === 'official_text' || kind === 'ba
 export async function applyImport(tx: Tx, storage: ObjectStorage, plan: ImportPlan, ctx: { clientId: string; projectId: string; actorId: string }, audit: (a: AuditInput) => Promise<void>) {
   const { clientId, projectId, actorId } = ctx;
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library-import:' + projectId}))`;
-  const report = { created: { documents: 0, rules: 0, versions: 0 }, createdVersionIds: [] as string[], unchanged: { versions: 0 }, documentIds: {} as Record<string, string>, notes: [...plan.notes], warnings: plan.warnings, sourceApprovals: 0 };
+  const report = { created: { documents: 0, rules: 0, versions: 0 }, createdVersionIds: [] as string[], unchanged: { versions: 0 }, documentIds: {} as Record<string, string>, notes: [...plan.notes], warnings: plan.warnings, sourceApprovals: 0,
+    // TASK-NB Phase E: the owner's marks and a draft revision's own record travel in the import's record (append-only).
+    ...(plan.marks ? { marks: plan.marks } : {}), ...(plan.draftRevision ? { draftRevision: plan.draftRevision } : {}) };
 
   // The fact catalog: a new version when it differs from the project's latest.
   const current = await tx.projectFactCatalog.findFirst({ where: { projectId }, orderBy: { version: 'desc' } });
@@ -336,6 +375,8 @@ export async function applyImport(tx: Tx, storage: ObjectStorage, plan: ImportPl
   await audit({ entityType: 'PolicyLibraryImport', entityId: row.id, action: 'policy.library_imported', after: {
     libraryId: plan.libraryId, schemaVersion: plan.schemaVersion, fileSha256: plan.fileSha256, rules: row.rules, versions: row.versions,
     requirements: row.requirements, created: report.created, unchanged: report.unchanged,
+    ...(plan.marks ? { marks: { universal: plan.marks.universal.length, guidance: plan.marks.guidance.length, sources: plan.marks.sources.map((x) => x.sha256) } } : {}),
+    ...(plan.draftRevision ? { draftRevision: plan.draftRevision } : {}),
   } });
   return { importId: row.id, libraryId: plan.libraryId, schemaVersion: plan.schemaVersion, rules: row.rules, versions: row.versions, requirements: row.requirements, documents: row.documents, report };
 }
@@ -402,6 +443,7 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     db.policyLibraryExport.findFirst({ where: { clientId, projectId }, orderBy: { revision: 'desc' }, select: { revision: true, exportId: true, bytesSha256: true, rules: true, createdAt: true, factMaps: true } }),
   ]);
   const maps = await currentFactMaps(db, projectId);
+  const marks = await currentMarks(db, projectId);
   const shipped = publishedFactMaps(exports?.factMaps);
   // The projects whose confirmed Setup names this library, each with its template's case kinds and the map its export
   // takes from the latest revision (or why none).
@@ -431,6 +473,8 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
       draftVersions: r.versions.filter((v) => v.state === 'DRAFT').map((v) => ({ versionId: v.id, version: v.version, contentHash: v.contentHash, importId: madeBy.get(v.id) ?? null })),
       kind: body.library?.kind ?? null, process: body.library?.scope?.process ?? null, condition: body.condition ?? null,
       requirementCheck: body.library?.requirementCheck ?? null,
+      // TASK-NB Phase E: the owner's marks on the rule (universal, guidance), from the latest import that carried them.
+      marks: marksOf(marks, r.ruleKey),
       source: cite ? { document: cite.documentVersion.document.title, quote: cite.quote, locator: (cite.locator as { section?: string | null })?.section ?? null } : null,
     };
   });
@@ -446,6 +490,7 @@ export async function libraryView(db: Db | Tx, clientId: string, projectId: stri
     // each, and which map each project naming the library gets.
     factMaps: maps.map((m) => ({ ...factMapView(m), published: shipped.some((x) => x.sha256 === m.sha256) })),
     factMapUses: uses,
+    marks: marks ? { universal: marks.universal.length, guidance: marks.guidance.length, sources: marks.sources } : null,
   };
 }
 

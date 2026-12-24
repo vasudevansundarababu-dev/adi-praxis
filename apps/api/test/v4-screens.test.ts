@@ -1,3 +1,4 @@
+import { scopeProblem, scopeRecordKinds } from '../src/benchmark-v3/v4-sme-authoring';
 import { describe, expect, it } from 'vitest';
 import { compatibleEntries, setupEntries } from '../src/benchmark-v3/v4-project-setup';
 
@@ -126,4 +127,15 @@ it('REQ-E07 REQ-E09 validates compound setup values and keeps the actor on uncha
   }, entries, second, true);
   expect(updated.first_queue?.parts).toEqual({ queue_name: first, acknowledgement_target: second, backup_queue: first });
   expect(updated.reviewed?.value).toBe(false);
+});
+
+it('A-501 narrows the published step reads and distinguishes old Scope from an empty checklist', () => {
+  const release = { compiled: { template: { steps: [
+    { reads: ['env.case.case_id', 'public.customer.name'] },
+    { reads: ['env.case.status', 'public.customer.id'] },
+  ] } } };
+  expect(scopeRecordKinds(release)).toEqual(['env.case', 'public.customer']);
+  for (const choice of [undefined, [], ['env.case']]) expect(scopeProblem(choice, release)).toBeNull();
+  expect(scopeProblem(['env.case', 'env.case'], release)).toBeTruthy();
+  expect(scopeProblem(['public.payment'], release)).toBeTruthy();
 });

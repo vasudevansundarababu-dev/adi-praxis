@@ -242,3 +242,15 @@ it('Submit takes Save\'s main look once it can be pressed, and keeps the plain g
     expect(off).not.toContain('bg-action');
   }
 });
+
+it('A-501 shows only template record kinds in the Scope checklist and preserves the Scope note', () => {
+  const authoring = emptyAuthoring(ctx);
+  authoring.assignment.scope = 'Read only the submitted form.';
+  const html = renderToStaticMarkup(<SmeAuthoringScreen
+    task={{ ...task, scopeChoices: ['env.form_field', 'public.customer'], scopeRecordKinds: ['env.form_field'] }}
+    ctx={{ ...ctx, authoring }} />);
+  expect(html).toContain('env.form_field');
+  expect(html).toContain('public.customer');
+  expect(html).toContain('Scope note');
+  expect(html).toContain('Read only the submitted form.');
+});

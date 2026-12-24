@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import {
-  FloatingHelp, fromC1, Message, ScreenRenderer, useFieldInFocus,
+  FloatingHelp, fromC1, Message, MultiChoice, ScreenRenderer, useFieldInFocus,
   type C1ProjectWording, type C1ScreenDefinition, type C1Template, type Entered, type FormState, type HelpContext,
 } from '@praxis/screen-parts';
 import { call } from '@/lib/client';
@@ -20,6 +20,8 @@ export type V4TaskView = {
   readOnly: boolean;
   savedAt: string | null;
   entries: Entered;
+  scopeChoices?: string[];
+  scopeRecordKinds?: string[];
   screen: {
     template: C1Template;
     current: { definition: C1ScreenDefinition } | null;
@@ -63,9 +65,19 @@ export function saveFailure(response: { status: number; error: string | null }) 
 }
 
 /** `startTab` opens the screen on a given tab (the first tab otherwise). */
+export function ScopeChecklist({ choices, value, onChange, offReason }: {
+  choices?: string[]; value?: string[]; onChange: (value: string[]) => void; offReason?: string;
+}) {
+  if (!choices?.length) return null;
+  return <MultiChoice id="scopeRecordKinds" label="Scope" help="Keep checked the kinds of records the agent may read."
+    choices={choices.map((kind) => ({ value: kind, label: kind }))} value={value ?? choices}
+    onChange={onChange} readOnly={Boolean(offReason)} offReason={offReason} />;
+}
+
 export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: string }) {
   const definition = task.screen.current?.definition;
   const [tab, setTab] = useState(startTab ?? definition?.tabs[0]?.id);
+  const [scopeRecordKinds, setScopeRecordKinds] = useState(task.scopeRecordKinds);
   const [entered, setEntered] = useState(task.entries);
   const [procedure, setProcedure] = useState<Record<string, string>>(task.procedure?.values ?? {});
   const [proposed, setProposed] = useState<string[]>([]);
@@ -99,7 +111,7 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
     setSaving(true);
     setError(null);
     const response = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, {
-      expectedRevision: revision, output: entered, procedure,
+      expectedRevision: revision, output: entered, procedure, scopeRecordKinds,
     });
     setSaving(false);
     // REQ-F14: when the save did not reach the server, say so and keep what was typed (nothing on screen is cleared).
@@ -156,6 +168,8 @@ export function V4TaskScreen({ task, startTab }: { task: V4TaskView; startTab?: 
             edited();
           }}
         />
+        <ScopeChecklist choices={task.scopeChoices} value={scopeRecordKinds} offReason={offReason}
+          onChange={(value) => { setScopeRecordKinds(value); edited(); }} />
         <ProcedurePanel
           items={task.procedure?.items ?? []} values={procedure} proposed={proposed} readOnly={readOnly} offReason={offReason}
           onEnter={(id, value) => { if (!offReason) { setProcedure((all) => ({ ...all, [id]: value })); edited(); } }}

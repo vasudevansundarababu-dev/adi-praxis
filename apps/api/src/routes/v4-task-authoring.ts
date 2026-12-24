@@ -23,7 +23,7 @@ import { DOC_DRAFT_MAX_BYTES } from '../tasks/document-draft/author';
 import { storeSource } from '../tasks/drafting/service';
 import { extractSourceText, scanSource } from '../tasks/drafting/source-text';
 import { outstanding, ownTask, workContext } from './work';
-import { authoringCheck, authoringProblems, libraryContext, projectBrief, SmeAuthoring } from '../benchmark-v3/v4-sme-authoring';
+import { authoringCheck, authoringProblems, libraryContext, projectBrief, scopeProblem, scopeRecordKinds, SmeAuthoring } from '../benchmark-v3/v4-sme-authoring';
 import { briefShape } from '../benchmark-v3/v4-setup-brief';
 import { templateFits } from '../benchmark-v3/v4-template-fits';
 import { NoEnvironmentReader, type EnvironmentReader } from '../anvil/studio-environment';
@@ -47,6 +47,7 @@ export const SaveV4Task = z.object({
   procedure: z.record(z.string(), z.unknown()).default({}),
   /** 20 Dec 2026: the new authoring tabs (rules per step, tools, rights, coverage, output, provenance). */
   authoring: z.unknown().optional(),
+  scopeRecordKinds: z.array(z.string().regex(/^\w+\.\w+$/)).optional(),
   activeSecondsDelta: z.number().int().min(0).max(3600).default(0),
 }).strict();
 export const StartV4Draft = z.object({ sourceId: z.string().uuid() }).strict();
@@ -67,6 +68,7 @@ type Drafting = {
   screenEntries?: Record<string, unknown>;
   procedure?: Record<string, string>;
   authoring?: SmeAuthoring;
+  scopeRecordKinds?: string[];
   signOff?: SignOff;
   signedSheet?: SignedSheet;
 };
@@ -110,7 +112,8 @@ const authoringOf = (t: { drafting: unknown }): SmeAuthoring | null => {
   return a ? SmeAuthoring.parse(a) : null;
 };
 /** What the one sign-off confirms: the procedure, and the new authoring when there is one (else exactly as before). */
-export const signedContent = (procedure: Record<string, string>, authoring: SmeAuthoring | null) => (authoring ? { procedure, authoring } : procedure);
+export const signedContent = (procedure: Record<string, string>, authoring: SmeAuthoring | null, scopeRecordKinds?: string[]) =>
+  scopeRecordKinds === undefined ? (authoring ? { procedure, authoring } : procedure) : { procedure, authoring, scopeRecordKinds };
 
 /** Whether the person is signed in by Offline sign-in (the owner acting on the SME's behalf, checkpoint 04). */
 async function offline(db: Db | Tx, clientId: string) {
@@ -128,6 +131,8 @@ export async function v4TaskExtras(db: Db | Tx, t: Task, pin: { handoff: unknown
   const me = await db.smeUser.findUnique({ where: { id: smeUserId }, select: { displayName: true, contactEmail: true } });
   return {
     status: t.status,
+    scopeChoices: scopeRecordKinds(pin.handoff),
+    scopeRecordKinds: t.quarantinedAt ? undefined : d.scopeRecordKinds,
     sme: { name: me?.displayName ?? null, email: me?.contactEmail ?? null },
     scoring: scoringView(compiled(h)),
     procedure: { items, values: t.quarantinedAt ? {} : procedureOf(t) },
@@ -173,8 +178,10 @@ export async function v4CheckProblems(db: Db | Tx, t: Task, pin: { templateId: s
     const documents = ((await projectBrief(db, t.project))?.content.documents ?? []).map((x) => ({ id: x.id, name: x.name }));
     out.push(...authoringCheck(authoring, { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0, environment, documents }));
   }
+  const invalidScope = scopeProblem(d.scopeRecordKinds, pin.handoff);
+  if (invalidScope) out.push({ where: library ? 'Assignment' : 'Author', text: invalidScope });
   if (!d.signOff) out.push({ where: submitTab, text: 'The procedure is not signed off yet.' });
-  else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t)))) out.push({ where: submitTab, text: 'The procedure changed after it was signed off. Sign it off again.' });
+  else if (d.signOff.procedureSha256 !== jcsSha256(signedContent(procedure, authoringOf(t), d.scopeRecordKinds))) out.push({ where: submitTab, text: 'The procedure changed after it was signed off. Sign it off again.' });
   if (await offline(db, t.clientId)) {
     if (!d.signedSheet) out.push({ where: submitTab, text: 'Attach the signed judgement sheet.' });
     else if (!d.signedSheet.verification.by.trim()) out.push({ where: submitTab, text: 'Record who verified the signed judgement sheet.' });
@@ -238,20 +245,23 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
           problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts, documents: (brief?.content.documents ?? []).map((x) => x.id) }));
         }
       }
+      const d = draftingOf(t);
+      const scopeRecordKinds = req.body.scopeRecordKinds ?? d.scopeRecordKinds;
+      const invalidScope = scopeProblem(scopeRecordKinds, pin.handoff);
+      if (invalidScope) problems.push(invalidScope);
       if (problems.length) throw new AppError(422, 'SCREEN_ENTRIES_INVALID', 'The draft contains invalid fields.', { problems });
       if (conversationInputProblems(JSON.stringify([req.body.output, req.body.procedure, authoring ?? null])).length) {
         throw new AppError(422, 'UNSAFE_INPUT', 'Remove sensitive data or instruction override attempts before saving.');
       }
       const procedure = Object.fromEntries(Object.entries(req.body.procedure as Record<string, string>).filter(([, v]) => v.trim()));
-      const d = draftingOf(t);
       // A sign-off confirms the procedure as it was: a change to it needs a new sign-off.
       const nextAuthoring = authoring ?? (d.authoring ? SmeAuthoring.parse(d.authoring) : null);
-      const signOff = d.signOff && d.signOff.procedureSha256 === jcsSha256(signedContent(procedure, nextAuthoring)) ? d.signOff : undefined;
+      const signOff = d.signOff && d.signOff.procedureSha256 === jcsSha256(signedContent(procedure, nextAuthoring, scopeRecordKinds)) ? d.signOff : undefined;
       const now = new Date();
       const { count } = await tx.taskInstance.updateMany({
         where: { id: t.id, revision: req.body.expectedRevision },
         data: {
-          drafting: asJson({ ...d, screenEntries: req.body.output, procedure, ...(nextAuthoring ? { authoring: nextAuthoring } : {}), signOff }),
+          drafting: asJson({ ...d, screenEntries: req.body.output, procedure, scopeRecordKinds, ...(nextAuthoring ? { authoring: nextAuthoring } : {}), signOff }),
           status: 'IN_PROGRESS', startedAt: t.startedAt ?? now, lastSavedAt: now,
           activeSeconds: { increment: req.body.activeSecondsDelta }, revision: { increment: 1 },
         },
@@ -399,7 +409,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       if (missing.length) throw new AppError(422, 'PROCEDURE_INCOMPLETE', 'Fill in every part of the procedure and save it before signing off.', { missing: missing.map((i) => i.label) });
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true, contactEmail: true } });
       const onBehalf = await offline(tx, t.clientId);
-      const signOff: SignOff = { confirms: 'procedure', smeUserId: actor.smeUserId, name: me?.displayName ?? actor.name ?? null, email: me?.contactEmail ?? null, at: new Date().toISOString(), onBehalf, procedureSha256: jcsSha256(signedContent(procedure, authoringOf(t))) };
+      const signOff: SignOff = { confirms: 'procedure', smeUserId: actor.smeUserId, name: me?.displayName ?? actor.name ?? null, email: me?.contactEmail ?? null, at: new Date().toISOString(), onBehalf, procedureSha256: jcsSha256(signedContent(procedure, authoringOf(t), draftingOf(t).scopeRecordKinds)) };
       await tx.taskInstance.update({ where: { id: t.id }, data: { drafting: asJson({ ...draftingOf(t), signOff }), revision: { increment: 1 } } });
       await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.procedure_signed_off', after: { onBehalf, procedureSha256: signOff.procedureSha256, revision: t.revision + 1 } });
       return { status: 200, body: { signOff, revision: t.revision + 1 } };
@@ -481,6 +491,7 @@ export async function submitV4Task(db: Db, req: FastifyRequest, reply: FastifyRe
     const output = {
       kind: 'studio_v4_task', template: h.template, screenEntries: taskScreenEntries(t.drafting), procedure: procedureOf(t),
       ...(authoringOf(t) ? { authoring: authoringOf(t) } : {}),
+      ...(d.scopeRecordKinds === undefined ? {} : { scopeRecordKinds: d.scopeRecordKinds }),
       signOff: d.signOff, signedSheet: sheetView(d.signedSheet), submittedOnBehalf: onBehalf,
     };
     await tx.taskSubmission.create({ data: { clientId: t.clientId, taskInstanceId: t.id, version, output: asJson(output), checks: asJson({ problems: [] }) } });

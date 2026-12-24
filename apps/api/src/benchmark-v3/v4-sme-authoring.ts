@@ -196,6 +196,36 @@ export function suggestions(shape: BriefShape, brief: SetupBriefContent | null, 
   return out;
 }
 
+/** The version attached to the task is authoritative until the author changes that link. */
+export function staleRuleLinks(a: SmeAuthoring, rules: Pick<LibraryRule, 'ruleKey' | 'version'>[]) {
+  const approved = new Map(rules.map((r) => [r.ruleKey, r.version]));
+  return Object.entries(a.steps).flatMap(([step, { rules: links }]) => links.flatMap((link) => {
+    const version = approved.get(link.ruleKey);
+    return version !== undefined && version !== link.version
+      ? [{ step, ruleKey: link.ruleKey, savedVersion: link.version, approvedVersion: version }]
+      : [];
+  }));
+}
+
+export const staleRuleText = (link: ReturnType<typeof staleRuleLinks>[number]) =>
+  `${link.step}: ${link.ruleKey} saved v${link.savedVersion}, the library's approved version is v${link.approvedVersion}. Use Update to version ${link.approvedVersion}.`;
+
+export async function savedRuleTexts(db: Db | Tx, clientId: string, projectId: string, brief: SetupBriefContent, a: SmeAuthoring) {
+  const prior = a.setupRevision ? await briefAt(db, projectId, a.setupRevision) : null;
+  const libraryProjectId = (prior ?? brief).library?.projectId;
+  const keys = [...new Set(Object.values(a.steps).flatMap((step) => step.rules.map((r) => r.ruleKey)))];
+  if (!libraryProjectId || !keys.length) return [];
+  const rules = await db.policyRule.findMany({
+    where: { clientId, projectId: libraryProjectId, ruleKey: { in: keys } },
+    select: { ruleKey: true, versions: { select: { version: true, body: true } } },
+  });
+  return rules.flatMap(({ ruleKey, versions }) => versions.flatMap(({ version, body }) => {
+    if (!Object.values(a.steps).some((step) => step.rules.some((r) => r.ruleKey === ruleKey && r.version === version))) return [];
+    const parsed = PolicyRuleBody.safeParse(body);
+    return parsed.success ? [{ ruleKey, version, text: parsed.data.requirement }] : [];
+  }));
+}
+
 /** Problems with what the SME saved: only the template's steps, only approved library rules, only catalog facts and values. */
 export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseKinds: string[]; rules: LibraryRule[]; facts: CatalogFactView[]; documents?: string[] }): string[] {
   const out: string[] = [];
@@ -211,9 +241,10 @@ export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseK
       seen.add(r.ruleKey);
       const known = rules.get(r.ruleKey);
       if (!known) out.push(`${name}: ${r.ruleKey} is not an approved rule of the project's library.`);
-      else if (known.version !== r.version) out.push(`${name}: ${r.ruleKey} version ${r.version} is not the library's approved version (${known.version}). Associate the rule again.`);
+
     }
   }
+  out.push(...staleRuleLinks(a, ctx.rules).filter((link) => steps.has(link.step)).map(staleRuleText));
   for (const [i, sit] of a.situations.entries()) {
     for (const f of sit.facts) {
       const def = facts.get(f.fact);

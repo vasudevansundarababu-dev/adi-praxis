@@ -10,7 +10,7 @@ import { refuseMessageText } from '@praxis/screen-parts';
 import { plainWords } from '@praxis/shared';
 import { call } from '@/lib/client';
 import { AuthorFromDocument, CheckAndSubmit, ScoringPanel, type SignedSheet, type SignOff } from './v4-task-parts';
-import { helpRequest, saveFailure, ScopeChecklist, type V4TaskView } from './v4-task-screen';
+import { captureSaveErrors, helpRequest, saveFailure, saveProblems, SaveProblemList, ScopeChecklist, type V4TaskView } from './v4-task-screen';
 
 /**
  * 20 Dec 2026: the SME task screen when the project's Setup names a rule library. Eight tabs: Assignment; Inputs and
@@ -41,6 +41,7 @@ export interface AuthoringContext {
   usesLibrary: boolean;
   setup: { confirmed: boolean; steps: SetupStep[]; caseKinds: string[]; caseKindLabels?: Record<string, string>; decisions: string[]; reviews: string[]; documents?: { id: string; name: string; kind: string }[] };
   library: { libraryId: string | null; rules: LibraryRule[] };
+  savedRuleTexts?: Pick<LibraryRule, 'ruleKey' | 'version' | 'text'>[];
   facts: CatalogFact[];
   suggestions: Record<string, string[]>;
   environments: { id: string; key: string; version: number; tools: string[] | null; note: string | null }[];
@@ -119,7 +120,7 @@ export function environmentProblem(a: Authoring, ctx: Pick<AuthoringContext, 'en
  * What is left before Submit, tab by tab, from what is on the screen now (readiness gap 6). The same rules as the API's
  * check; the check, run on the saved task, is still the one that decides.
  */
-export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environments' | 'setup'>): { where: string; text: string }[] {
+export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environments' | 'setup' | 'library'>): { where: string; text: string }[] {
   const out: { where: string; text: string }[] = [];
   if (!a.assignment.title.trim() || !a.assignment.trigger.trim()) out.push({ where: 'Assignment', text: 'Write the title and the trigger.' });
   if (!a.assignment.caseKinds.length) out.push({ where: 'Assignment', text: 'Choose at least one case kind.' });
@@ -127,10 +128,32 @@ export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environmen
   const env = environmentProblem(a, ctx);
   if (env) out.push({ where: 'Inputs and tools', text: env });
   for (const s of ctx.setup.steps) if (!stepOf(a, s.name).rules.length) out.push({ where: 'Steps and rules', text: `${s.name}: associate at least one library rule.` });
+  const approved = new Map(ctx.library.rules.map((r) => [r.ruleKey, r.version]));
+  for (const [step, { rules }] of Object.entries(a.steps)) for (const link of rules) {
+    const version = approved.get(link.ruleKey);
+    if (version !== undefined && version !== link.version) out.push({ where: 'Steps and rules', text: `${step}: ${ruleVersionProblem(link, version)}` });
+  }
   if (ctx.setup.reviews.length && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
   if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
   if (!a.provenance.sources.trim() && !(a.provenance.documents ?? []).length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
   return out;
+}
+
+const ruleVersionProblem = (link: Pick<LibraryRule, 'ruleKey' | 'version'>, approved: number) =>
+  `${link.ruleKey} saved v${link.version}, the library's approved version is v${approved}.`;
+
+export function rulePickerMatches(rules: LibraryRule[], linked: Pick<LibraryRule, 'ruleKey' | 'version'>[], search: string) {
+  const query = search.trim().toLowerCase();
+  return rules.filter((rule) => !linked.some((link) => link.ruleKey === rule.ruleKey && link.version === rule.version)
+    && (!query || `${rule.ruleKey} ${rule.title} ${rule.text}`.toLowerCase().includes(query)));
+}
+
+export function updateRuleVersion(a: Authoring, step: string, saved: Pick<LibraryRule, 'ruleKey' | 'version'>, approved: LibraryRule): Authoring {
+  if (saved.ruleKey !== approved.ruleKey || saved.version === approved.version) return a;
+  const own = stepOf(a, step);
+  const rules = own.rules.map((link) => link.ruleKey === saved.ruleKey && link.version === saved.version
+    ? { ...link, version: approved.version } : link);
+  return { ...a, steps: { ...a.steps, [step]: { ...own, rules } } };
 }
 
 /** Associate an existing library rule with a step (once). */
@@ -222,6 +245,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const [state, setState] = useState<FormState>(task.savedAt ? 'saved' : 'untouched');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<string[]>([]);
   const [notReached, setNotReached] = useState(false);
   const [signOff, setSignOff] = useState<SignOff | null>(task.signOff ?? null);
   const [sheet, setSheet] = useState<SignedSheet | null>(task.signedSheet ?? null);
@@ -229,8 +253,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const [declared, setDeclared] = useState(false);
   const [submitted, setSubmitted] = useState(task.status === 'SUBMITTED' ? task.submission ?? { version: 0, submittedAt: '' } : null);
   const [step, setStep] = useState(ctx.setup.steps[0]?.name ?? '');
-  const [panel, setPanel] = useState<null | { kind: 'pick' } | { kind: 'read'; ruleKey: string } | { kind: 'tool' }>(null);
+  const [panel, setPanel] = useState<null | { kind: 'pick' } | { kind: 'read'; ruleKey: string } | { kind: 'update'; ruleKey: string; step: string; version: number } | { kind: 'tool' }>(null);
   const [search, setSearch] = useState('');
+  const [rulePage, setRulePage] = useState(0);
   const [toolNeed, setToolNeed] = useState('');
   const [toolRequests, setToolRequests] = useState(ctx.toolRequests);
   const [describe, setDescribe] = useState({ text: '', cases: 3, busy: false });
@@ -253,11 +278,11 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
 
   async function save() {
     if (saving || readOnly || state !== 'unsaved') return;
-    setSaving(true); setError(null);
+    setSaving(true); setError(null); setInvalid([]);
     const r = await call<{ revision: number; savedAt: string; signOff: SignOff | null }>('PUT', `/me/tasks/${task.id}/v4`, { expectedRevision: revision, output: entries, procedure, authoring: a, scopeRecordKinds });
     setSaving(false);
     setNotReached(r.status === 0);
-    if (!r.data) { setError(saveFailure(r).message); return; }
+    if (!r.data) { setError(saveFailure(r).message); setInvalid(saveProblems(r)); return; }
     setRevision(r.data.revision); setSavedAt(r.data.savedAt); setSignOff(r.data.signOff); setState('saved');
   }
   async function check() {
@@ -290,10 +315,11 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     return r.data?.answer ?? r.error ?? 'The help could not answer just now.';
   }
 
+  const fieldError = (id: string) => invalid.filter((text) => text.startsWith(`authoring.${id}: `)).join(' ') || undefined;
   const setPart = <K extends keyof Authoring>(k: K, v: Authoring[K]) => change((p) => ({ ...p, [k]: v }));
   const text = (id: string, label: string, value: string, onChange: (v: string) => void, opts: { long?: boolean; help?: string; limit?: number } = {}) => opts.long
-    ? <LongTextBox id={id} label={label} help={opts.help} value={value} onChange={onChange} limit={opts.limit ?? 2000} readOnly={readOnly} offReason={off} />
-    : <TextBox id={id} label={label} help={opts.help} value={value} onChange={onChange} limit={opts.limit ?? 300} readOnly={readOnly} offReason={off} />;
+    ? <LongTextBox id={id} label={label} help={opts.help} error={fieldError(id)} value={value} onChange={onChange} limit={opts.limit ?? 2000} readOnly={readOnly} offReason={off} />
+    : <TextBox id={id} label={label} help={opts.help} error={fieldError(id)} value={value} onChange={onChange} limit={opts.limit ?? 300} readOnly={readOnly} offReason={off} />;
 
   // ── 1 Assignment
   const assignment = (
@@ -304,7 +330,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {text('assignment.trigger', 'Trigger', a.assignment.trigger, (v) => setPart('assignment', { ...a.assignment, trigger: v }), { help: 'What starts the work.', limit: 1000 })}
       {text('assignment.businessContext', 'Business context', a.assignment.businessContext, (v) => setPart('assignment', { ...a.assignment, businessContext: v }), { long: true, help: 'Why this work matters, in two or three sentences.' })}
       {text('assignment.deliverable', 'Deliverable', a.assignment.deliverable, (v) => setPart('assignment', { ...a.assignment, deliverable: v }), { long: true, help: 'What is handed over at the end.' })}
+      <SaveProblemList problems={invalid.filter((text) => text.startsWith('The template has no case kind '))} />
       <MultiChoice id="assignment.caseKinds" label="Case kinds covered" help="From the template. The case's own records say which kind it is." choices={ctx.setup.caseKinds.map((k) => ({ value: k, label: ctx.setup.caseKindLabels?.[k] ?? plainWords(k) }))} value={a.assignment.caseKinds} onChange={(v) => setPart('assignment', { ...a.assignment, caseKinds: v })} readOnly={readOnly} offReason={off} />
+      <SaveProblemList problems={invalid.filter((text) => text.startsWith('Choose each Scope record kind '))} />
       <ScopeChecklist choices={task.scopeChoices} value={scopeRecordKinds} offReason={off}
         onChange={(value) => { setScopeRecordKinds(value); setState('unsaved'); setProblems(null); }} />
       {text('assignment.scope', 'Scope note', a.assignment.scope, (v) => setPart('assignment', { ...a.assignment, scope: v }), { long: true })}
@@ -343,16 +371,17 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     return { ...p, steps: { ...p.steps, [step]: { ...s, rules: s.rules.map((r) => (r.ruleKey === key ? { ...r, [part]: v } : r)) } } };
   });
   const setDuties = (duties: Authoring['steps'][string]['duties']) => change((p) => ({ ...p, steps: { ...p.steps, [step]: { ...stepOf(p, step), duties } } }));
-  const ruleHead = (r: LibraryRule) => (
+  const ruleHead = (r: LibraryRule, version = r.version) => (
     <span className="flex flex-wrap items-center gap-2">
       <strong>{r.title}</strong>
       <StatusPill look={r.graded ? 'good' : 'neutral'}>{r.graded ? `Graded · ${KIND_WORDS[r.kind ?? ''] ?? r.kind}` : 'Not graded'}</StatusPill>
       {r.critical && <span data-critical><StatusPill look="problem">Critical</StatusPill></span>}
-      <span className="font-mono text-sm text-muted">{r.ruleKey} · version {r.version} · id, version and source come from the library</span>
+      <span className="font-mono text-sm text-muted">{r.ruleKey} · version {version}</span>
     </span>
   );
   const steps = (
     <div data-sme-tab="steps" className="flex min-w-0 flex-col gap-4">
+      <SaveProblemList problems={invalid.filter((text) => text.startsWith(`authoring.steps.${step}: `))} />
       <PickList id="steps.current" label="Step" value={step} onChange={setStep}
         choices={ctx.setup.steps.map((s, i) => ({ value: s.name, label: `${i + 1}. ${s.name} · ${stepOf(a, s.name).rules.length} rules${flagOf(s.name) ? ' · Setup changed' : ''}` }))} />
       {flagOf(step) && <div data-setup-flag={step}><Message kind="warning" title={`Setup changed for this step: ${setupPartWords(flagOf(step)!.parts)}.`}>Check the rules associated with this step still fit. Saving the task marks it as looked at.</Message></div>}
@@ -371,16 +400,23 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         </FormGroup>
       )}
       <FormGroup heading={`Rules for this step · ${own.rules.length}`} help="Only rules in the project's library, already approved there. A new rule is added to the library by the Admin.">
-        {!readOnly && <div><Button look="main" onClick={() => { setSearch(''); setPanel({ kind: 'pick' }); }}>Associate a library rule</Button></div>}
+        {!readOnly && <div><Button look="main" onClick={() => { setSearch(''); setRulePage(0); setPanel({ kind: 'pick' }); }}>Associate a library rule</Button></div>}
         {own.rules.length === 0 && <p className="font-sans text-base text-muted sm:text-sm">No rules yet. Associate rules from the library, or accept suggestions below.</p>}
         {own.rules.map((link) => {
           const r = rulesByKey.get(link.ruleKey);
+          const stale = r && r.version !== link.version;
+          const saved = ctx.savedRuleTexts?.find((x) => x.ruleKey === link.ruleKey && x.version === link.version);
+          const errors = invalid.filter((text) => text.startsWith(`${step}: ${link.ruleKey} `));
           return (
             <div key={link.ruleKey} data-associated={link.ruleKey} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line p-3">
-              {r ? ruleHead(r) : <strong>{link.ruleKey} (no longer approved in the library)</strong>}
-              {r && <p className="font-sans text-base sm:text-sm">{r.text}</p>}
+              {r && !stale ? ruleHead(r) : <strong>{link.ruleKey} · saved version {link.version}</strong>}
+              {(saved || (r && !stale)) && <p className="font-sans text-base sm:text-sm">{stale || !r ? saved?.text : r.text}</p>}
+              {stale && <Message kind="warning" title={ruleVersionProblem(link, r.version)} />}
+              {!r && <Message kind="warning" title="This rule is no longer approved in the library." />}
+              <SaveProblemList problems={errors} />
               <div className="flex flex-wrap gap-2">
-                {r && <Button onClick={() => setPanel({ kind: 'read', ruleKey: link.ruleKey })}>Read</Button>}
+                {r && !stale && <Button onClick={() => setPanel({ kind: 'read', ruleKey: link.ruleKey })}>Read</Button>}
+                {stale && !readOnly && <Button disabled={saving} onClick={() => setPanel({ kind: 'update', step, ruleKey: link.ruleKey, version: link.version })}>Update to version {r.version}</Button>}
                 {!readOnly && <Button onClick={() => change((p) => disassociate(p, step, link.ruleKey))}>Disassociate</Button>}
               </div>
               <TextBox id={`rule.${link.ruleKey}.appliesTo`} label="Applies to (optional)" help="Which parties or cases, in plain words." value={link.appliesTo} onChange={(v) => setRule(link.ruleKey, 'appliesTo', v)} limit={500} readOnly={readOnly} offReason={off} />
@@ -508,6 +544,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         {a.situations.map((s, i) => (
           <div key={i} data-situation={i + 1} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line p-3">
             <strong>Situation {i + 1}</strong>
+            <SaveProblemList problems={invalid.filter((text) => text.startsWith(`Situation ${i + 1}: `))} />
             {s.note && <p className="font-sans text-sm text-muted">“{s.note}”</p>}
             {s.facts.map((c, k) => (
               <div key={k} className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
@@ -566,6 +603,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
           ))}
         </Message></div>
         : <div data-what-is-left><Message kind="information" title="Nothing is left on the tabs. Save, run the check and sign off." /></div>}
+      <SaveProblemList problems={invalid.filter((text) => text.startsWith('Provenance: '))} />
       {(ctx.setup.documents ?? []).length > 0 && (
         <MultiChoice id="provenance.documents" label="Setup documents relied on" help="The project's documents from Setup that this task comes from. Cite at least one source: here, or in words below."
           choices={(ctx.setup.documents ?? []).map((d) => ({ value: d.id, label: d.name }))} value={a.provenance.documents ?? []}
@@ -590,7 +628,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     <Message kind="error" title="The template's fields could not be drawn.">{[refused, ...task.screen.fit].filter(Boolean).map((l) => <p key={l}>{l}</p>)}<p>Who can fix it: the Authoring Admin, on the template's Screens page.</p></Message>
   ) : capture ? (
     <div data-sme-tab="fields" className="flex min-w-0 flex-col gap-3">
-      <ScreenRenderer {...capture} embedded entered={entries} zone="UTC" state={state} onTab={setFieldsTab}
+      <ScreenRenderer {...capture} embedded entered={entries} errors={captureSaveErrors(invalid, capture.definition.fields)} zone="UTC" state={state} onTab={setFieldsTab}
         tab={fieldsTab ?? capture.definition.fields[0]?.tab}
         onEnter={(id, value) => { if (off) return; setEntries((e) => ({ ...e, [id]: value })); setState('unsaved'); setProblems(null); }}
         offReasons={off ? Object.fromEntries(capture.definition.fields.map((f) => [f.fieldId, off])) : undefined}
@@ -601,7 +639,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const marks: Record<string, TabItem['mark']> = {
     assignment: a.assignment.title && a.assignment.trigger && a.assignment.caseKinds.length ? 'complete' : 'untouched',
     inputs: a.inputs.inputContract && !environmentProblem(a, ctx) ? 'complete' : 'untouched',
-    steps: ctx.setup.steps.every((s) => stepOf(a, s.name).rules.length) ? 'complete' : 'untouched',
+    steps: left.some((p) => p.where === 'Steps and rules') ? 'untouched' : 'complete',
     // Reviews are required when the template names one (the API's check says the same).
     rights: !ctx.setup.reviews.length || a.reviews.some((r) => r.name.trim()) ? 'complete' : 'untouched',
     coverage: a.situations.length && a.situations.every((s) => s.facts.length) ? 'complete' : 'untouched',
@@ -616,8 +654,12 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       submitWord="Submit" submitOffReason={submitOffReason} saveOffReason={readOnly ? off : undefined} submitWillDo={task.offline ? `Submits the task on ${smeName}'s behalf for approval.` : 'Submits the task for approval.'} />
   );
   const picked = panel?.kind === 'read' ? rulesByKey.get(panel.ruleKey) : null;
-  const q = search.trim().toLowerCase();
-  const matches = ctx.library.rules.filter((r) => !own.rules.some((x) => x.ruleKey === r.ruleKey) && (!q || `${r.ruleKey} ${r.title} ${r.text}`.toLowerCase().includes(q))).slice(0, 50);
+  const updating = panel?.kind === 'update' ? panel : null;
+  const approved = updating ? rulesByKey.get(updating.ruleKey) : null;
+  const savedText = updating ? ctx.savedRuleTexts?.find((x) => x.ruleKey === updating.ruleKey && x.version === updating.version)?.text : null;
+  const matches = panel?.kind === 'pick' ? rulePickerMatches(ctx.library.rules, own.rules, search) : [];
+  const pageSize = 50;
+  const page = Math.min(rulePage, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
 
   return (
     <section data-sme-authoring className="template-screen grid min-w-0 gap-4 pb-28 sm:pb-0">
@@ -628,7 +670,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         <ul className="list-disc pl-5">{ctx.setupFlags!.map((f) => <li key={f.step}>{f.step}: {setupPartWords(f.parts)}</li>)}</ul>
         <p>Look at these steps on Steps and rules. Nothing in the task was changed for you.</p></Message></div>}
       {submitted && <Message kind="information" title={`Submitted${submitted.version ? ` (version ${submitted.version})` : ''}. It now waits for approval.`} />}
-      {error && <Message kind="error" title={refuseMessageText(error) ? `The server could not finish this (${error.trim() || 'no detail'}). Your work is still on this screen; try again.` : error} />}
+      {error && <Message kind="error" title={refuseMessageText(error) ? `The server could not finish this (${error.trim() || 'no detail'}). Your work is still on this screen; try again.` : error}><SaveProblemList problems={invalid} /></Message>}
       {bar('top')}
       <Tabs label="Task" tabs={tabsList.map((t) => ({ id: t.id, label: t.label, mark: marks[t.id] ?? 'untouched' }))} current={current.id} onSelect={setTab} line={current.line}>
         {views[current.id]}
@@ -636,16 +678,33 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {bar('bottom')}
       {panel?.kind === 'pick' && (
         <SidePanel title={`Associate a library rule with “${step}”`} onClose={() => setPanel(null)}>
-          <TextBox id="rule-search" label="Search the library" help="By rule id, title or words." value={search} onChange={setSearch} />
+          <TextBox id="rule-search" label="Search the library" help="By rule id, title or words." value={search} onChange={(v) => { setSearch(v); setRulePage(0); }} />
           <div data-rule-search className="flex flex-col gap-2">
-            {matches.map((r) => (
+            {matches.slice(page * pageSize, (page + 1) * pageSize).map((r) => (
               <div key={r.ruleKey} className="flex flex-col gap-1 border-b border-line py-2">
                 {ruleHead(r)}
-                <div><Button look="main" onClick={() => { change((p) => associate(p, step, r)); setPanel(null); }}>Associate</Button></div>
+                <div>{own.rules.some((link) => link.ruleKey === r.ruleKey)
+                  ? <Button onClick={() => { const link = own.rules.find((x) => x.ruleKey === r.ruleKey)!; setPanel({ kind: 'update', step, ruleKey: r.ruleKey, version: link.version }); }}>Update to version {r.version}</Button>
+                  : <Button look="main" onClick={() => { change((p) => associate(p, step, r)); setPanel(null); }}>Associate</Button>}</div>
               </div>
             ))}
+            {matches.length > pageSize && <div className="flex flex-wrap items-center gap-2">
+              <Button disabled={page === 0} onClick={() => setRulePage(page - 1)}>Previous page</Button>
+              <span>Page {page + 1} of {Math.ceil(matches.length / pageSize)}</span>
+              <Button disabled={(page + 1) * pageSize >= matches.length} onClick={() => setRulePage(page + 1)}>Next page</Button>
+            </div>}
             {!matches.length && <p className="font-sans text-sm text-muted">No match.</p>}
           </div>
+        </SidePanel>
+      )}
+      {updating && approved && (
+        <SidePanel title={`Update ${updating.ruleKey} on “${updating.step}”`} onClose={() => setPanel(null)}>
+          <FormGroup heading={`Saved version ${updating.version}`}><p>{savedText ?? 'The saved wording could not be found in the original library.'}</p></FormGroup>
+          <FormGroup heading={`Approved version ${approved.version}`}><p>{approved.text}</p></FormGroup>
+          <Button look="main" disabled={Boolean(off)} onClick={() => {
+            change((p) => updateRuleVersion(p, updating.step, updating, approved));
+            setPanel(null);
+          }}>Confirm update to version {approved.version}</Button>
         </SidePanel>
       )}
       {picked && (

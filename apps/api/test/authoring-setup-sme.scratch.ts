@@ -364,7 +364,7 @@ describe('new SME task authoring', () => {
     const known = ctx.library.rules[0] as { ruleKey: string; version: number };
     const wrongVersion = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { steps: { [steps[0]!]: { rules: [{ ruleKey: known.ruleKey, version: 999 }] } } } });
     expect(wrongVersion.statusCode).toBe(422);
-    expect(wrongVersion.body).toMatch(/version 999 is not the library's approved version/);
+    expect(wrongVersion.body).toContain('saved v999');
     // No free text for coverage: a fact with no type or values the case model gives can't be put in a situation.
     const textFact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'string' && !f.allowed.length);
     if (textFact) {
@@ -955,6 +955,37 @@ describe('The submit check matches the SME task screen (readiness gap 6, owner 2
       // Setup revisions are append-only: the PM confirms Setup again with the document back.
       await db.v4ProjectSetupBrief.create({ data: { projectId: setupProject.id, revision: latestRev + 2, templateId: brief.templateId, content: content as object, confirmed: true, actorId: brief.actorId, actorName: brief.actorName } });
     }
+
+    // An approved version changes while the task still has the old links in its saved draft.
+    const linked = rules[0]!;
+    const rule = await db.policyRule.findFirstOrThrow({ where: { projectId: libraryProject.id, ruleKey: linked.ruleKey }, include: { versions: { orderBy: { version: 'desc' } } } });
+    const current = rule.versions.find((v) => v.version === linked.version)!;
+    const nextVersion = rule.versions[0]!.version + 1;
+    await db.policyRuleVersion.create({ data: {
+      clientId, ruleId: rule.id, version: nextVersion, state: 'REVIEWED',
+      body: { ...(current.body as object), requirement: 'Updated wording for the fixture rule.' },
+      contentHash: '1'.repeat(64), origin: 'edit', editedById: admin.user.id,
+    } });
+    const stale = `${linked.ruleKey} saved v${linked.version}, the library's approved version is v${nextVersion}.`;
+    const refreshed = (await me('GET', '/v4/authoring')).json();
+    expect(refreshed.authoring.steps[steps[0]!].rules[0].version).toBe(linked.version);
+    expect(refreshed.savedRuleTexts).toEqual(expect.arrayContaining([expect.objectContaining({ ruleKey: linked.ruleKey, version: linked.version, text: expect.any(String) })]));
+    expect(refreshed.library.rules).toEqual(expect.arrayContaining([expect.objectContaining({ ruleKey: linked.ruleKey, version: nextVersion, text: 'Updated wording for the fixture rule.' })]));
+    expect(await problems()).toEqual(expect.arrayContaining([expect.objectContaining({ where: 'Steps and rules', text: expect.stringContaining(stale) })]));
+    const readiness = await call(pm, 'GET', `/projects/${setupProject.id}/v4-export`);
+    expect(readiness.json().reasons.join(' ')).toContain(stale);
+
+    const rejected = await save(refreshed.authoring);
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json().details.problems.join(' ')).toContain(stale);
+    for (const { rules } of Object.values(authoring.steps)) for (const link of rules) {
+      if (link.ruleKey === linked.ruleKey) link.version = nextVersion;
+    }
+    expect((await save({ ...authoring, provenance: { ...authoring.provenance, documents: [docs[0]!.id] } })).statusCode).toBe(200);
+    const update = await db.auditEvent.findFirstOrThrow({ where: { entityId: task.id, action: 'task.rule_versions_updated' } });
+    expect(update.after).toMatchObject({ updates: expect.arrayContaining([{ step: steps[0], ruleKey: linked.ruleKey, fromVersion: linked.version, toVersion: nextVersion }]) });
+    expect((await problems()).some((p) => p.text.includes(stale))).toBe(false);
+    await signAndSheet();
 
     // 4. Fitted, with step.record, a Setup document cited, the procedure and screen entries empty: it submits.
     const done = await me('POST', '/submit', { expectedRevision: rev, syntheticDeclaration: true });

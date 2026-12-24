@@ -12,7 +12,7 @@ import { setupView } from './v4-project-setup';
 import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
-import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, WHO_CHOICES } from './v4-sme-authoring';
+import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, staleRuleLinks, staleRuleText, WHO_CHOICES } from './v4-sme-authoring';
 import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
 import { pickFactMap, publishedFactMaps, revisionCatalogAndMap, templateCaseKinds } from '../policy/fact-map';
 import { publishedLibrary } from '../policy/library-publication';
@@ -255,16 +255,19 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   // 20 Dec 2026 (review of PR #163): every rule an approved task names, at its version, must be in the library
   // revision that ships; and a task authored on an earlier Setup whose ruled steps changed waits for its SME.
   const shipped = libraryDocument && library ? shippedRules(library.bytes) : null;
-  for (const [i, { held }] of rows.entries()) {
-    const output = held ? held.submission.output : null;
+  const ruleBrief = brief?.content ?? (await projectBrief(db, project))?.content;
+  const { rules } = await libraryContext(db, project.clientId, ruleBrief ?? null);
+  for (const [i, { t, held }] of rows.entries()) {
+    const output = held ? held.submission.output : t.drafting;
     const authoring = record(output) && record(output.authoring) ? output.authoring : null;
     if (!authoring) continue;
     const name = taskName(i, authoring);
-    if (shipped) for (const step of stepAssociations(pin, authoring)) for (const r of step.rules) {
+    if (held && shipped) for (const step of stepAssociations(pin, authoring)) for (const r of step.rules) {
       if (!shipped.has(`${r.rule_id}@${r.version}`)) reasons.push(`${name}: step ${step.key} (${step.name}) names ${r.rule_id} version ${r.version}, which is not in library revision ${library!.revision}. Return the task so its SME can choose again.`);
     }
     const parsed = SmeAuthoring.safeParse(authoring);
-    const flags = parsed.success ? await setupFlags(db, project, parsed.data) : [];
+    if (parsed.success) reasons.push(...staleRuleLinks(parsed.data, rules).map((link) => `${name}: ${staleRuleText(link)}`));
+    const flags = held && parsed.success ? await setupFlags(db, project, parsed.data) : [];
     if (flags.length) reasons.push(`${name}: Setup changed on ${flags.map((f) => f.step).join(', ')} after it was authored. Return the task so its SME can look at those steps and save it again.`);
   }
   // 20 Dec 2026 (owner): the fact map is picked from the template's case kinds; when none (or more than one) serves

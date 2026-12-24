@@ -23,7 +23,7 @@ import { DOC_DRAFT_MAX_BYTES } from '../tasks/document-draft/author';
 import { storeSource } from '../tasks/drafting/service';
 import { extractSourceText, scanSource } from '../tasks/drafting/source-text';
 import { outstanding, ownTask, workContext } from './work';
-import { authoringCheck, authoringProblems, libraryContext, projectBrief, scopeProblem, scopeRecordKinds, SmeAuthoring } from '../benchmark-v3/v4-sme-authoring';
+import { authoringCheck, authoringProblems, libraryContext, projectBrief, scopeProblem, scopeRecordKinds, SmeAuthoring, staleRuleLinks, staleRuleText } from '../benchmark-v3/v4-sme-authoring';
 import { briefShape } from '../benchmark-v3/v4-setup-brief';
 import { templateFits } from '../benchmark-v3/v4-template-fits';
 import { NoEnvironmentReader, type EnvironmentReader } from '../anvil/studio-environment';
@@ -175,7 +175,12 @@ export async function v4CheckProblems(db: Db | Tx, t: Task, pin: { templateId: s
     const chosen = authoring?.inputs.environment ?? '';
     const fits = await templateFits(db, pin);
     const environment = { fits, tools: chosen && fits.some((f) => f.id === chosen) ? await environments.tools(chosen) : null };
-    const documents = ((await projectBrief(db, t.project))?.content.documents ?? []).map((x) => ({ id: x.id, name: x.name }));
+    const brief = await projectBrief(db, t.project);
+    const documents = (brief?.content.documents ?? []).map((x) => ({ id: x.id, name: x.name }));
+    if (authoring && brief?.content.library) {
+      const { rules } = await libraryContext(db, t.clientId, brief.content);
+      out.push(...staleRuleLinks(authoring, rules).map((link) => ({ where: 'Steps and rules', text: staleRuleText(link) })));
+    }
     out.push(...authoringCheck(authoring, { steps, reviewsNeeded: Array.isArray(tpl.reviews) && tpl.reviews.length > 0, environment, documents }));
   }
   const invalidScope = scopeProblem(d.scopeRecordKinds, pin.handoff);
@@ -236,7 +241,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       let authoring: SmeAuthoring | undefined;
       if (req.body.authoring !== undefined) {
         const parsed = SmeAuthoring.safeParse(req.body.authoring);
-        if (!parsed.success) problems.push(...parsed.error.issues.slice(0, 5).map((i) => `authoring.${i.path.join('.')}: ${i.message}`));
+        if (!parsed.success) problems.push(...parsed.error.issues.map((i) => `authoring.${i.path.join('.')}: ${i.message}`));
         else {
           const brief = await projectBrief(tx, t.project);
           authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
@@ -268,6 +273,16 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
       });
       if (!count) throw new AppError(409, 'STALE_REVISION', 'This task changed in another window. Reload to continue. What you typed is still on this screen.', { revision: t.revision });
       if (t.slotId && t.status === 'ASSIGNED') await tx.coverageSlot.update({ where: { id: t.slotId }, data: { status: 'IN_PROGRESS' } });
+      const previous = authoringOf(t);
+      if (previous && authoring) {
+        const updates = Object.entries(authoring.steps).flatMap(([step, { rules }]) => rules.flatMap((rule) => {
+          const prior = previous.steps[step]?.rules.find((r) => r.ruleKey === rule.ruleKey);
+          return prior && prior.version !== rule.version
+            ? [{ step, ruleKey: rule.ruleKey, fromVersion: prior.version, toVersion: rule.version }]
+            : [];
+        }));
+        if (updates.length) await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.rule_versions_updated', after: { revision: t.revision + 1, updates } });
+      }
       await audit({ entityType: 'TaskInstance', entityId: t.id, action: 'task.saved', after: { revision: t.revision + 1, procedureItems: Object.keys(procedure).length, signOffKept: Boolean(signOff), signOffCleared: Boolean(d.signOff && !signOff) } });
       return { status: 200, body: { revision: t.revision + 1, savedAt: now.toISOString(), signOff: signOff ?? null } };
     });

@@ -7,7 +7,7 @@ import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { approveImportedRules, importLibrary, librariesOf, libraryView } from '../policy/library-import';
 import { loadVersionText } from '../policy/documents';
 import { publishLibrary } from './policy-library';
-import { importFactMap } from '../policy/fact-map';
+import { importFactMapFile } from '../policy/fact-map-v3';
 import { projectFactCatalog } from '../policy/fact-catalog';
 
 /**
@@ -20,8 +20,10 @@ const ImportBody = z.object({
   library: z.record(z.string(), z.unknown()),
   requirements: z.record(z.string(), z.unknown()).nullable().optional(),
   factCatalog: z.record(z.string(), z.unknown()).nullable().optional(),
-  /** 20 Dec 2026: optional; the library's fact map, in the format Studio and the RL Gym share. */
+  /** 20 Dec 2026: optional; the library's fact map, in the format Studio and the RL Gym share (or fact map v3). */
   factMap: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** TASK-NB Phase E (D22): optional; the owner's marks on the rules (universal, guidance). */
+  ruleMarks: z.record(z.string(), z.unknown()).nullable().optional(),
 }).strict();
 const FactMapBody = z.object({ factMap: z.record(z.string(), z.unknown()) }).strict();
 // Review of PR #163: the Admin approves exactly the draft versions the screen showed, from one import, each by its id,
@@ -47,8 +49,8 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
         const { factMap, ...files } = req.body;
         const out = await importLibrary(tx, tracked, files, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId }, audit);
         // The fact map is checked against the catalog this import leaves stored, in the same transaction.
-        const map = factMap ? await importFactMap(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: factMap, catalog: await projectFactCatalog(tx, p.id) }, audit) : null;
-        return { status: 201, body: { ...out, factMap: map } };
+        const file = factMap ? await importFactMapFile(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: factMap, catalog: await projectFactCatalog(tx, p.id) }, audit) : null;
+        return { status: 201, body: { ...out, factMap: file && !file.v3 ? file.maps[0] : null, ...(file?.v3 ? { factMapV3: { ...file.v3, maps: file.maps } } : {}) } };
       });
     } finally {
       if (written.length) {
@@ -68,8 +70,10 @@ export const policyLibraryImportRoutes: FastifyPluginAsyncZod<{ db: Db; storage:
   }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
       const p = await policyProject(tx, actor, req.params.projectId);
-      const out = await importFactMap(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: req.body.factMap, catalog: await projectFactCatalog(tx, p.id) }, audit);
-      return { status: out.unchanged ? 200 : 201, body: out };
+      const file = await importFactMapFile(tx, { clientId: actor.clientId, projectId: p.id, actorId: actor.userId, map: req.body.factMap, catalog: await projectFactCatalog(tx, p.id) }, audit);
+      const unchanged = file.maps.every((m) => m.unchanged);
+      // A version-1 map answers as before; a v3 file answers with each pack's stored map, its notes and warnings.
+      return { status: unchanged ? 200 : 201, body: file.v3 ? { ...file.v3, maps: file.maps, unchanged } : file.maps[0]! };
     });
     return reply;
   });

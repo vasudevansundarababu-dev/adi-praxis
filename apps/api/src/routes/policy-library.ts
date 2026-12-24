@@ -24,6 +24,7 @@ import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
 import { currentFactMaps, factMapsKey, mapsOffCatalog, publishedFactMaps } from '../policy/fact-map';
 import { projectFactCatalog } from '../policy/fact-catalog';
+import { currentMarks, markWarnings } from '../policy/rule-marks';
 import type { ObjectStorage } from '../candidate/storage';
 
 /**
@@ -412,6 +413,13 @@ export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, lo
   // One export at a time per project, so two requests can't take the same revision.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + p.id}))`;
   const built = await buildPolicyLibrary(tx, actor.clientId, p.id, { loadText });
+  // TASK-NB Phase E (D22): what the owner's marks say against the revision's latest versions, as warnings. The
+  // revision is never changed by a mark: a rule version ships as it was approved.
+  const marks = await currentMarks(tx, p.id);
+  if (marks) built.warnings.push(...markWarnings(marks, new Map(built.content.rules.map((r) => {
+    const v = r.versions.at(-1)! as { version: number; condition: unknown; requirement_check?: { when?: unknown } };
+    return [r.rule_id, { version: v.version, condition: v.condition, check: v.requirement_check ?? null }] as const;
+  }))));
   if (built.problems.length) throw new AppError(422, 'LIBRARY_NOT_EXPORTABLE', `The policy library can't be exported yet: ${built.problems.length} problem${built.problems.length === 1 ? '' : 's'}. ${built.problems.slice(0, 5).join(' ')}`, { problems: built.problems });
   const contentSha256 = jcsSha256(built.content);
   const latest = await tx.policyLibraryExport.findFirst({ where: { projectId: p.id }, orderBy: { revision: 'desc' } });

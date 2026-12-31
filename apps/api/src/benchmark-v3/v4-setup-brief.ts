@@ -51,22 +51,18 @@ const BriefDocument = z.object({
 /** An SOP citation: the document (by its id on this Setup) and the section, by its own number or heading. */
 const SopCitation = z.object({ document: z.string().max(80), section: z.string().trim().min(1).max(300) }).strict();
 const NamedValue = z.object({ name: short.min(1), value: short.min(1), unit: short.default(''), source: short.default('') }).strict();
-const FindingMapping = z.object({
-  rules: z.array(z.object({
-    status: z.enum(['satisfied', 'not_satisfied', 'missing_information', 'not_applicable']),
-    scope: z.enum(['step', 'case']),
-    value: short,
-  }).strict()).max(8),
-  otherwise: short,
-}).strict();
-const StepBrief = z.object({
+// Older confirmed Setup revisions can still carry the retired finding table.
+const StepBrief = z.preprocess((value) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const { findingMapping: _legacyMapping, ...step } = value as Row;
+  return step;
+}, z.object({
   sop: z.array(SopCitation).max(50).default([]),
   notInSop: z.boolean().default(false),
   meaning: long.default(''),
   findingValues: z.array(short.min(1)).max(20).default([]),
-  findingMapping: FindingMapping.optional(),
   values: z.array(NamedValue).max(50).default([]),
-}).strict();
+}).strict());
 const Queue = z.object({ name: short.min(1), usedFor: short.default(''), acknowledgement: short.default(''), source: short.default('') }).strict();
 const Role = z.object({ role: short.min(1), who: short.default(''), mayDecide: short.default(''), source: short.default('') }).strict();
 const Accepted = z.object({ caseKind: short.min(1), document: short.min(1), accepted: short.default(''), source: short.default('') }).strict();
@@ -179,28 +175,6 @@ export function briefProblems(shape: BriefShape, content: SetupBriefContent): st
 
 export interface Check { ok: boolean; text: string; tab: string }
 
-export function findingMappingProblems(shape: BriefShape, content: SetupBriefContent): string[] {
-  const problems: string[] = [];
-  if (shape.steps.filter((step) => step.outcome).length !== 1) {
-    problems.push('The published template needs exactly one outcome step.');
-  }
-  for (const step of shape.steps) {
-    const brief = content.steps[step.name];
-    const mapping = brief?.findingMapping;
-    if (!brief || !mapping?.otherwise) {
-      problems.push(`${step.name}: select a fallback finding${step.outcome ? ' for the decision' : ''}.`);
-      continue;
-    }
-    const allowed = new Set(brief.findingValues);
-    if (!allowed.has(mapping.otherwise) || mapping.rules.some((rule) => !allowed.has(rule.value))) {
-      problems.push(`${step.name}: a condition or the fallback uses a value that is not one of this step's finding values.`);
-    }
-    const conditions = new Set(mapping.rules.map((rule) => `${rule.scope}:${rule.status}`));
-    if (conditions.size !== mapping.rules.length) problems.push(`${step.name}: each rule result and scope can be used only once.`);
-  }
-  return problems;
-}
-
 /** What must hold before Setup is confirmed: every line shown on Review and confirm, passed or not. */
 export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefShape, content: SetupBriefContent): Promise<Check[]> {
   const checks: Check[] = [];
@@ -223,7 +197,6 @@ export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefSha
   const missing = shape.caseKinds.flatMap((k) => k.documents.filter((d) => !content.accepted.some((a) => a.caseKind === k.name && a.document === d && a.accepted.trim())).map((d) => `${k.name}: ${d}`));
   if (shape.caseKinds.some((k) => k.documents.length)) checks.push({ ok: missing.length === 0, text: missing.length ? `Accepted documents set for every case kind (${missing.length} left: ${missing.slice(0, 4).join('; ')})` : 'Accepted documents set for every case kind', tab: 'accepted' });
   for (const p of briefProblems(shape, content)) checks.push({ ok: false, text: p, tab: 'steps' });
-  for (const p of findingMappingProblems(shape, content)) checks.push({ ok: false, text: p, tab: 'steps' });
   return checks;
 }
 

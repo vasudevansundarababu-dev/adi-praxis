@@ -150,7 +150,7 @@ describe('Rule Studio draft source', () => {
       expect((await app.inject({ method: 'POST', url: refinementUrl, headers: refinementHeaders,
         payload: { ...refinement, workspace: 'other' } })).statusCode).toBe(403);
       const proposal = {
-        case_kind: 'review', rule: 'threshold', count: 10, expected: { review: true },
+        case_kind: 'review', rule: 'threshold', count: 10, expected: { status: 'satisfied' },
         required_records: ['review'], required_tools: ['review.read'],
       };
       complete.mockResolvedValueOnce({ text: JSON.stringify(proposal), inputTokens: 1, outputTokens: 1 });

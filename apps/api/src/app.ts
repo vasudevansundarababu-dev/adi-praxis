@@ -138,6 +138,7 @@ import { AnvilExportClient } from './anvil/export-client';
 import { SearchService } from './search/service';
 import type { IdSearch } from './lib/paging';
 import { projectRoutes } from './routes/projects';
+import { pinReleaseRoutes } from './routes/pin-releases';
 import { templateMoveRoutes } from './routes/template-move';
 import { staffingRoutes } from './routes/staffing';
 import { OfflineGeocoder, type Geocoder } from './staffing/geocoder';
@@ -509,6 +510,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await v1.register(taxonomyRoutes, { db: deps.db });
       await v1.register(jobDescriptionRoutes, { db: deps.db });
       await v1.register(projectRoutes, { db: deps.db, search: idSearch, studio, jdWriter: deps.projectJdWriter ?? defaultProjectJdWriter(deps.config, policyAiModel(deps.config)) });
+      await v1.register(pinReleaseRoutes, {
+        db: deps.db, secret: deps.config.RLGYM_PIN_RELEASE_SECRET, workspace: deps.config.RLGYM_WORKSPACE,
+      });
       await v1.register(templateMoveRoutes, { db: deps.db });
       await v1.register(staffingRoutes, {
         db: deps.db,

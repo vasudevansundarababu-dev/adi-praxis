@@ -1,3 +1,12 @@
+CREATE TABLE public.rlgym_project_pin_releases (
+    client_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    workspace text NOT NULL,
+    notice jsonb NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (client_id, project_id, workspace)
+);
+
 -- The Admin command only purges cancelled projects in its tenant.
 CREATE FUNCTION public.delete_cancelled_project(p_client uuid, p_project uuid, p_actor uuid) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -21,9 +30,19 @@ BEGIN
     -- A published project or delegated record can be pinned in RL Gym or another project.
     -- Allow deletion only when Authoring has no outstanding evidence of such a reference.
     IF EXISTS (
-        SELECT 1 FROM public."BenchmarkV3Export" WHERE client_id = p_client AND project_id = p_project
+        SELECT 1 FROM public."BenchmarkV3Export" e
+        WHERE e.client_id = p_client AND e.project_id = p_project AND NOT EXISTS (
+            SELECT 1 FROM public.rlgym_project_pin_releases n
+            WHERE n.client_id = e.client_id AND n.project_id = e.project_id AND n.workspace = e.workspace
+              AND n.notice->>'project_id' = e.gym_project_id AND (n.notice->'export_sha256s') ? e.sha256
+        )
         UNION ALL
-        SELECT 1 FROM public."RlGymProjectExport" WHERE client_id = p_client AND project_id = p_project
+        SELECT 1 FROM public."RlGymProjectExport" e
+        WHERE e.client_id = p_client AND e.project_id = p_project AND NOT EXISTS (
+            SELECT 1 FROM public.rlgym_project_pin_releases n
+            WHERE n.client_id = e.client_id AND n.project_id = e.project_id AND n.workspace = e.workspace
+              AND (n.notice->'export_sha256s') ? e.export_sha256
+        )
         UNION ALL
         SELECT 1 FROM public."LegacyRlGymProjectExport" WHERE client_id = p_client AND project_id = p_project
         UNION ALL
@@ -172,6 +191,7 @@ REVOKE ALL ON FUNCTION public.delete_cancelled_project(uuid, uuid, uuid) FROM PU
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'praxis_app') THEN
+        GRANT SELECT, INSERT ON public.rlgym_project_pin_releases TO praxis_app;
         GRANT EXECUTE ON FUNCTION public.delete_cancelled_project(uuid, uuid, uuid) TO praxis_app;
     END IF;
 END $$;

@@ -82,6 +82,7 @@ const EXPORT_PEER_ROUTES = new Set([
   'GET /api/v1/integrations/anvil/exports/v4',
   'GET /api/v1/integrations/anvil/exports/projects/:projectId/:exportSha256',
   'POST /api/v1/integrations/rl-gym/export-receipts',
+  'POST /api/v1/integrations/rl-gym/pins-released',
   'POST /api/v1/integrations/rl-gym/rule-drafts',
   'POST /api/v1/integrations/rl-gym/setup-fix-requests',
   'POST /api/v1/integrations/rl-gym/setup-send-backs',

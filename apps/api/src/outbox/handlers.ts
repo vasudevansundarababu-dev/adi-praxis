@@ -19,6 +19,7 @@ import { supplyHandlers } from '../supply/handlers';
 import { generationHandler } from '../cert/pipeline';
 import { payHandlers } from '../pay/ledger';
 import type { ItemDeps } from '../cert/items';
+import { studioPinRelease } from './studio-pin-release';
 
 /**
  * A consumer of one domain event. `name` must be stable: it keys the idempotency receipt.
@@ -51,6 +52,7 @@ export class HandlerRegistry {
 /** Production handler registry. Optional dependencies enable the handlers that need them (tests opt in). */
 export function defaultHandlers(deps: { evaluator?: SuitabilityEvaluator; email?: EmailSender; config?: Config; conversationAssistant?: ConversationAssistant; rlGym?: RlGymClient | null; drafter?: TaskDrafter; storage?: ObjectStorage; smeSupply?: boolean; cert?: Omit<ItemDeps, 'db'> } = {}): HandlerRegistry {
   const r = new HandlerRegistry().register(rematchOnApproval(new OfflineGeocoder())).register(closeCampaignsOnStaffed()).register(startProjectOnStaffed());
+  if (deps.config) r.register(studioPinRelease(deps.config));
   if (deps.evaluator) r.register(assessOnSubmit(deps.evaluator));
   if (deps.email && deps.config) r.register(issueTasksOnAssigned({ email: deps.email, config: deps.config }));
   if (deps.rlGym !== undefined) r.register(deliverRlResult(deps.rlGym));

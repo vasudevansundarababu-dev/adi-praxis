@@ -191,10 +191,9 @@ export function findingMappingProblems(shape: BriefShape, content: SetupBriefCon
       problems.push(`${step.name}: select a fallback finding${step.outcome ? ' for the decision' : ''}.`);
       continue;
     }
-    const assigned = new Set([mapping.otherwise, ...mapping.rules.map((rule) => rule.value)]);
     const allowed = new Set(brief.findingValues);
-    if ([...allowed].some((value) => !assigned.has(value)) || [...assigned].some((value) => !allowed.has(value))) {
-      problems.push(`${step.name}: assign every finding value from Setup and select only those values.`);
+    if (!allowed.has(mapping.otherwise) || mapping.rules.some((rule) => !allowed.has(rule.value))) {
+      problems.push(`${step.name}: a condition or the fallback uses a value that is not one of this step's finding values.`);
     }
     const conditions = new Set(mapping.rules.map((rule) => `${rule.scope}:${rule.status}`));
     if (conditions.size !== mapping.rules.length) problems.push(`${step.name}: each rule result and scope can be used only once.`);

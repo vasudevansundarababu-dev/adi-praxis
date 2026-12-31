@@ -1,5 +1,6 @@
 import { conditionProblems, derivedAsFact, isIsoJurisdiction, ISO_JURISDICTION, jurisdictionProblem, PolicyRuleBody, type DerivedFactDef } from '@praxis/shared';
 import type { Db, Tx } from '../db';
+import { RULE_CORRECTION_ORIGIN } from './library-publication';
 import { normaliseJurisdiction } from './enrich';
 import { projectFactCatalog } from './fact-catalog';
 import { sourceLocation } from './anvil-project-policy';
@@ -88,7 +89,9 @@ export async function buildPolicyLibrary(
     }
     if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) continue;
     const chain: Version[] = [];
-    for (const v of rule.versions.filter((x) => x.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== v.contentHash) chain.push(v);
+    for (const v of rule.versions.filter((x) => x.state === 'REVIEWED')) {
+      if (v.origin === RULE_CORRECTION_ORIGIN || chain.at(-1)?.contentHash !== v.contentHash) chain.push(v);
+    }
     if (chain.length) included.push({ rule, chain });
   }
 
@@ -167,6 +170,7 @@ export async function buildPolicyLibrary(
       const sourceText = pinned || (quoted ? (full ? sourcePassage(full, quoted.quote, quoted.locator) : quoted.quote.trim()) : '');
       versions.push({
         version: v.version,
+        ...(v.origin === RULE_CORRECTION_ORIGIN ? { correction: true } : {}),
         ...(i > 0 ? { supersedes: chain[i - 1]!.version, ...(meta.change ? { change: meta.change } : {}) } : {}),
         text: body.requirement,
         text_sha256: textSha256(body.requirement),

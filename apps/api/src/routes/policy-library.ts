@@ -19,7 +19,7 @@ import { AppError, notFound } from '../lib/errors';
 import { runCommand, runCommandPrepared } from '../platform/command';
 import { POLICY_ACCESS, policyProject } from '../policy/access';
 import { buildPolicyLibrary, isoJurisdiction } from '../policy/library-export';
-import { publishedLibrary } from '../policy/library-publication';
+import { publishedLibrary, requireNoPendingCorrection } from '../policy/library-publication';
 import { diffWords, revisionDiff } from '../policy/library-revisions';
 import { loadVersionText } from '../policy/documents';
 import { currentFactMaps, factMapsKey, mapsOffCatalog, publishedFactMaps } from '../policy/fact-map';
@@ -409,9 +409,10 @@ export const policyLibraryRoutes: FastifyPluginAsyncZod<{ db: Db; storage: Objec
  * Publishes the project's policy library as its next revision (or returns the stored one when nothing changed). Shared
  * by the library export and, since 20 Dec 2026, the library screen where the Admin approves imported rules.
  */
-export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, loadText: (v: { textStorageKey: string }) => Promise<{ text: string }>, audit: (a: AuditInput) => Promise<void>) {
+export async function publishLibrary(tx: Tx, actor: Actor, p: { id: string }, loadText: (v: { textStorageKey: string }) => Promise<{ text: string }>, audit: (a: AuditInput) => Promise<void>, correctionDigest?: string) {
   // One export at a time per project, so two requests can't take the same revision.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + p.id}))`;
+  await requireNoPendingCorrection(tx, p.id, correctionDigest);
   const built = await buildPolicyLibrary(tx, actor.clientId, p.id, { loadText });
   // TASK-NB Phase E (D22): what the owner's marks say against the revision's latest versions, as warnings. The
   // revision is never changed by a mark: a rule version ships as it was approved.

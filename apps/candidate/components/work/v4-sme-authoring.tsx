@@ -26,6 +26,7 @@ const isRange = (v: unknown): v is DateRange => Boolean(v) && typeof v === 'obje
 type Cond = Record<string, unknown> | null;
 export interface LibraryRule {
   ruleKey: string; version: number; title: string; text: string; process: string | null;
+  correctedVersions?: number[];
   graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null; critical?: boolean;
   condition: Cond; when: Cond; met: Cond; facts: string[];
   source: { document: string; quote: string; locator: string | null } | null;
@@ -128,10 +129,10 @@ export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environmen
   const env = environmentProblem(a, ctx);
   if (env) out.push({ where: 'Inputs and tools', text: env });
   for (const s of ctx.setup.steps) if (!stepOf(a, s.name).rules.length) out.push({ where: 'Steps and rules', text: `${s.name}: associate at least one library rule.` });
-  const approved = new Map(ctx.library.rules.map((r) => [r.ruleKey, r.version]));
+  const approved = new Map(ctx.library.rules.map((r) => [r.ruleKey, r]));
   for (const [step, { rules }] of Object.entries(a.steps)) for (const link of rules) {
-    const version = approved.get(link.ruleKey);
-    if (version !== undefined && version !== link.version) out.push({ where: 'Steps and rules', text: `${step}: ${ruleVersionProblem(link, version)}` });
+    const rule = approved.get(link.ruleKey);
+    if (rule && !followsRuleVersion(link, rule)) out.push({ where: 'Steps and rules', text: `${step}: ${ruleVersionProblem(link, rule.version)}` });
   }
   if (ctx.setup.reviews.length && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
   if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
@@ -142,9 +143,12 @@ export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environmen
 const ruleVersionProblem = (link: Pick<LibraryRule, 'ruleKey' | 'version'>, approved: number) =>
   `${link.ruleKey} saved v${link.version}, the library's approved version is v${approved}.`;
 
+const followsRuleVersion = (link: Pick<LibraryRule, 'ruleKey' | 'version'>, rule: LibraryRule) =>
+  link.ruleKey === rule.ruleKey && (link.version === rule.version || rule.correctedVersions?.includes(link.version));
+
 export function rulePickerMatches(rules: LibraryRule[], linked: Pick<LibraryRule, 'ruleKey' | 'version'>[], search: string) {
   const query = search.trim().toLowerCase();
-  return rules.filter((rule) => !linked.some((link) => link.ruleKey === rule.ruleKey && link.version === rule.version)
+  return rules.filter((rule) => !linked.some((link) => followsRuleVersion(link, rule))
     && (!query || `${rule.ruleKey} ${rule.title} ${rule.text}`.toLowerCase().includes(query)));
 }
 
@@ -404,7 +408,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         {own.rules.length === 0 && <p className="font-sans text-base text-muted sm:text-sm">No rules yet. Associate rules from the library, or accept suggestions below.</p>}
         {own.rules.map((link) => {
           const r = rulesByKey.get(link.ruleKey);
-          const stale = r && r.version !== link.version;
+          const stale = r && !followsRuleVersion(link, r);
           const saved = ctx.savedRuleTexts?.find((x) => x.ruleKey === link.ruleKey && x.version === link.version);
           const errors = invalid.filter((text) => text.startsWith(`${step}: ${link.ruleKey} `));
           return (

@@ -4192,6 +4192,21 @@ model PolicyCoverageResult {
 /// KYC Judgment v1 A4 (owner, 25 Nov 2026; contract C1): one policy library export (policy-library.v1), its exact bytes
 /// (RFC 8785 JSON) and their SHA-256. The revision increases only when the library's content changes; the same library
 /// returns the stored export. Append-only.
+model PolicyRuleCorrection {
+  projectId      String   @map("project_id") @db.Uuid
+  sha256         String
+  clientId       String   @map("client_id") @db.Uuid
+  actorId        String   @map("actor_id") @db.Uuid
+  actorName      String   @map("actor_name")
+  sourceRevision Int      @map("source_revision")
+  requestedAt    DateTime @default(now()) @map("requested_at")
+  receipt        Json
+
+  @@id([projectId, sha256])
+  @@index([projectId, requestedAt])
+  @@map("policy_rule_corrections")
+}
+
 model PolicyLibraryExport {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId      String   @map("client_id") @db.Uuid

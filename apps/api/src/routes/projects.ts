@@ -679,4 +679,38 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
   transition('cancel', 'project.cancelled', CANCELLABLE_STATUSES, 'CANCELLED');
   transition('pause', 'project.paused', ['IN_PROGRESS'], 'PAUSED');
   transition('resume', 'project.resumed', ['PAUSED'], 'IN_PROGRESS');
+
+  app.delete(
+    '/projects/:id',
+    { config: { access: ['ADMIN'] }, schema: { tags: ['projects'], params: IdParams, response: { 200: z.object({ deleted: z.literal(true) }) } } },
+    async (req, reply) => {
+      await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        const project = await tx.project.findFirst({
+          where: { id: req.params.id, clientId: actor.clientId },
+          select: { name: true },
+        });
+        if (!project) throw notFound('Project not found.');
+        let outcome: string | undefined;
+        try {
+          const [row] = await tx.$queryRaw<{ outcome: string }[]>`
+            SELECT public.delete_cancelled_project(${actor.clientId}::uuid, ${req.params.id}::uuid, ${actor.userId}::uuid) AS outcome`;
+          outcome = row?.outcome;
+        } catch (error) {
+          const dbError = error as { code?: string; meta?: { code?: string } };
+          if (dbError.code === 'P2010' && dbError.meta?.code === '23503') {
+            throw conflict('A kept record still uses this project or one of its records.');
+          }
+          throw error;
+        }
+        if (outcome === 'missing') throw notFound('Project not found.');
+        if (outcome === 'active') throw conflict('Cancel this project before deleting it.');
+        if (outcome === 'exported') throw conflict('A project export or delegated review still references this project.');
+        if (outcome === 'in_use') throw conflict('A kept rule set or earning entry still references this project.');
+        if (outcome !== 'deleted') throw new AppError(500, 'DELETE_FAILED', 'The project could not be deleted.');
+        await audit({ entityType: 'Project', entityId: req.params.id, action: 'project.deleted', before: { name: project.name, status: 'CANCELLED' } });
+        return { status: 200, body: { deleted: true as const } };
+      });
+      return reply;
+    },
+  );
 };

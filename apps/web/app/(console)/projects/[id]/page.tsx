@@ -20,9 +20,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   if (!project) notFound();
   // MVP1 (owner, 15 Nov): with the new flow on, a submitted project opens on the four-tab page.
   const sp = await searchParams;
+  const isAdmin = project.status === 'CANCELLED' && (await getCurrentUser())?.roles.includes('ADMIN');
   const studio = project.template && (project.status !== 'DRAFT' || project.benchmark_binding?.state === 'review_only' || sp.tab === 'setup');
   if ((project.studioV4 && (project.status !== 'DRAFT' || sp.tab === 'setup' || sp.tab === 'wording')) || studio || (project.status !== 'DRAFT' && (await newFlowOn()))) {
-    return <ForgeProjectPage project={project} tab={projectTab(sp.tab)} searchParams={sp} />;
+    return <ForgeProjectPage project={project} tab={projectTab(sp.tab)} searchParams={sp} canDelete={isAdmin} />;
   }
 
   const [t, a, j, own] = await Promise.all([
@@ -38,7 +39,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     const { data: reviewers } = await apiGet<{ items: { userId: string; name: string; email: string }[]; available: { userId: string; name: string; email: string }[] }>(`/projects/${id}/reviewers`);
     const { data: exportState } = await apiGet<ExportState>(`/projects/${id}/export`);
     const { data: demographics } = await apiGet<ProjectDemographicsView>(`/projects/${id}/demographics`);
-    return <ProjectSummary demographics={demographics} project={project} template={own.data} attributes={attributes} jobDescriptions={jobDescriptions} reviewers={(await getCurrentUser())?.roles.includes('ADMIN') ? null : reviewers} exportState={exportState ?? null} />;
+    return <ProjectSummary demographics={demographics} project={project} template={own.data} attributes={attributes} jobDescriptions={jobDescriptions} reviewers={(await getCurrentUser())?.roles.includes('ADMIN') ? null : reviewers} exportState={exportState ?? null} canDelete={isAdmin} />;
   }
   // A draft may reference a template that is no longer offered; keep it selectable so the PM sees why submit fails.
   const templates = t.data?.items ?? [];

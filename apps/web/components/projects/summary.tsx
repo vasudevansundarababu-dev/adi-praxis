@@ -2,6 +2,7 @@ import { CANCELLABLE_STATUSES, educationLabel, type DemographicAttributeDto, typ
 import Link from 'next/link';
 import { ProjectDemographicsEditor } from './project-demographics';
 import { CancelProjectButton } from './cancel-button';
+import { DeleteProjectButton } from './delete-button';
 import { PauseResumeButton } from './pause-resume';
 import { ProjectStatusBadge } from './project-status';
 import { ExportPanel, type ExportState } from './export-panel';
@@ -16,7 +17,9 @@ export function ProjectSummary({
   reviewers,
   exportState = null,
   demographics,
+  canDelete = false,
 }: {
+  canDelete?: boolean;
   /** Export and validation (owner, 12 Nov 2026); null when not loaded. */
   exportState?: ExportState | null;
   demographics?: ProjectDemographicsView | null;
@@ -93,6 +96,7 @@ export function ProjectSummary({
       )}
       {(p.status === 'IN_PROGRESS' || p.status === 'PAUSED') && <PauseResumeButton projectId={p.id} paused={p.status === 'PAUSED'} />}
       {CANCELLABLE_STATUSES.includes(p.status) && <CancelProjectButton projectId={p.id} />}
+      {canDelete && <DeleteProjectButton id={p.id} name={p.name} />}
       {reviewers && !['CANCELLED', 'COMPLETED'].includes(p.status) && <ReviewersPanel projectId={p.id} initial={reviewers} />}
       {exportState && <ExportPanel projectId={p.id} initial={exportState} />}
     </div>

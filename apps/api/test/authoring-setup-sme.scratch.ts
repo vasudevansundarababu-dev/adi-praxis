@@ -331,7 +331,7 @@ describe('new Project Setup', () => {
 });
 
 describe('new SME task authoring', () => {
-  it('rules per step from the library only, tools locked with a tool request through the PM, coverage from catalog facts, fixed output, then check, sign-off, submit, approve, export', async () => {
+  it('rules per step from the library only, tools locked with a tool request through the PM, fixed output, then check, sign-off, submit without coverage, approve and export', async () => {
     const sme = await db.smeUser.create({ data: { clientId, displayName: 'Fixture SME', contactEmail: `${randomUUID()}@example.test`, identityStatus: 'VERIFIED' } });
     const candidate = await db.candidate.create({ data: { clientId, smeUserId: sme.id, country: 'US' } });
     await db.projectAssignment.create({ data: { clientId, projectId: setupProject.id, candidateId: candidate.id } });
@@ -365,14 +365,6 @@ describe('new SME task authoring', () => {
     const wrongVersion = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { steps: { [steps[0]!]: { rules: [{ ruleKey: known.ruleKey, version: 999 }] } } } });
     expect(wrongVersion.statusCode).toBe(422);
     expect(wrongVersion.body).toContain('saved v999');
-    // No free text for coverage: a fact with no type or values the case model gives can't be put in a situation.
-    const textFact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'string' && !f.allowed.length);
-    if (textFact) {
-      const free = await me('PUT', '/v4', { expectedRevision: v.revision, output: {}, procedure: {}, authoring: { situations: [{ facts: [{ fact: textFact.id, value: 'anything typed' }], cases: 1, note: '' }] } });
-      expect(free.statusCode).toBe(422);
-      expect(free.body).toMatch(/has no type or values in the case model/);
-    }
-
     // Describe a scenario (mock model): only catalog facts and allowed values come back.
     const scenario = await me('POST', '/v4/scenario', { text: 'The applicant opens the account online. She has a utility bill. She has a criminal record.' });
     expect(scenario.statusCode, scenario.body).toBe(200);
@@ -380,21 +372,19 @@ describe('new SME task authoring', () => {
     for (const f of scenario.json().facts) expect(facts.has(f.fact)).toBe(true);
     expect(scenario.json().notInModel.join(' ')).toMatch(/criminal record/);
 
-    // Associate suggested (or else the first) library rules on every step; one situation from catalog facts.
+    // Associate suggested (or else the first) library rules on every step.
     const rules = ctx.library.rules as { ruleKey: string; version: number; facts: string[] }[];
     const stepsAuth = Object.fromEntries(steps.map((s, i) => {
       const keys = (ctx.suggestions[s] as string[]).slice(0, 3);
       const pick = keys.length ? keys : [rules[i % rules.length]!.ruleKey];
       return [s, { rules: pick.map((k) => ({ ruleKey: k, version: rules.find((r) => r.ruleKey === k)!.version, appliesTo: '', rationale: 'Governs this step.', exception: '' })), duties: [] }];
     }));
-    const fact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'boolean') ?? ctx.facts[0];
     const authoring = {
       assignment: { title: 'Review a new application', trigger: 'A customer submits an application', businessContext: 'Fixture context.', deliverable: 'A recommendation with the audit trail.', caseKinds: [ctx.setup.caseKinds[0]], scope: 'Fixture scope.', language: 'English' },
       inputs: { inputContract: 'The application id.', environment: ctx.environments[0].id, failure: 'retry_once_could_not_complete' },
       steps: stepsAuth,
       rights: [{ action: 'Recommend a decision', who: 'agent', approval: 'An officer', irreversible: false, escalateWhen: '', escalateTo: '' }],
       reviews: [{ name: 'Approval before opening', who: 'An officer', where: 'Approval record' }],
-      situations: [{ facts: [{ fact: fact.id, value: fact.type === 'boolean' ? true : fact.allowed[0] }], cases: 3, note: 'From the description.' }],
       output: { evidence: true, items_to_ask: true, per_party: false, reasons_not_applied: true, timeline: false },
       provenance: { sources: 'Fixture checklist.', reviewerNotes: '', privateNotes: '' },
     };
@@ -447,7 +437,7 @@ describe('new SME task authoring', () => {
     const done = await me('POST', '/submit', { expectedRevision: resigned.json().revision, syntheticDeclaration: true });
     expect(done.statusCode, done.body).toBe(200);
 
-    // The PM approves; the export carries the Setup, the library (v1.4) and the situations as data requests.
+    // The PM approves; the export carries the Setup and rule library without coverage situations.
     const review = (await call(pm, 'GET', `/projects/${setupProject.id}/forge-tasks/${task.id}`)).json();
     expect(review.v4?.authoring ?? review.authoring ?? null).not.toBeNull();
     const labels = review.v4?.authoringLabels ?? review.authoringLabels;
@@ -470,13 +460,11 @@ describe('new SME task authoring', () => {
     expect(body.setup.revision).toBe(body.setup_brief.revision);
     expectGymSetup(body);
     expect(body.rule_library.library.schema_version).toBe('adi.utility.policy-library.v1.4');
-    // Review of PR #163: the SME's own words stay in Authoring; the RL Gym gets only the structured situation.
-    expect(body.data_requests).toEqual([{ schema_version: 'adi.forge.coverage-situation.v1', task_id: task.id, situation: 1, facts: authoring.situations[0]!.facts, cases: 3 }]);
-    expect(body.tasks[0].submission.authoring.situations[0]).toEqual({ facts: authoring.situations[0]!.facts, cases: 3 });
+    expect(body.data_requests).toEqual([]);
+    expect(body.tasks[0].submission.authoring).not.toHaveProperty('situations');
     expect(body.tasks[0].submission_sha256).toBe(jcsSha256(body.tasks[0].submission));
-    expect(JSON.stringify(body)).not.toContain('From the description.');
     const kept = await db.taskSubmission.findFirstOrThrow({ where: { taskInstanceId: task.id }, orderBy: { version: 'desc' } });
-    expect(JSON.stringify(kept.output)).toContain('From the description.');
+    expect(kept.output).toMatchObject({ authoring: { situations: [] } });
     expect(body.tasks[0].submission.authoring.steps[steps[0]!].rules.length).toBeGreaterThan(0);
     // The step associations as the RL Gym reads them: template order, key = position, rules as {rule_id, version}.
     expect(body.tasks[0].steps.map((x: { key: string; name: string }) => [x.key, x.name])).toEqual(steps.map((n, i) => [String(i + 1), n]));
@@ -883,13 +871,11 @@ describe('The submit check matches the SME task screen (readiness gap 6, owner 2
     expect(docs.length).toBeGreaterThan(0);
     const steps: string[] = ctx.setup.steps.map((x: { name: string }) => x.name);
     const rules = ctx.library.rules as { ruleKey: string; version: number }[];
-    const fact = (ctx.facts as { id: string; type: string; allowed: unknown[] }[]).find((f) => f.type === 'boolean') ?? ctx.facts[0];
     const authoring = {
       assignment: { title: 'Review a new application', trigger: 'A customer submits an application', businessContext: '', deliverable: '', caseKinds: [ctx.setup.caseKinds[0]], scope: '', language: '' },
       inputs: { inputContract: 'The application id.', environment: env.id, failure: 'retry_once_could_not_complete' },
       steps: Object.fromEntries(steps.map((x, i) => [x, { rules: [{ ruleKey: rules[i % rules.length]!.ruleKey, version: rules[i % rules.length]!.version, appliesTo: '', rationale: '', exception: '' }], duties: [] }])),
       rights: [], reviews: [{ name: 'Approval before opening', who: 'An officer', where: 'Approval record' }],
-      situations: [{ facts: [{ fact: fact.id, value: fact.type === 'boolean' ? true : fact.allowed[0] }], cases: 3, note: '' }],
       output: {}, provenance: { sources: '', reviewerNotes: '', privateNotes: '' },
     };
     // The procedure has no items on a library project: it is saved empty, as on the SME screen.

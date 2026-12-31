@@ -59,7 +59,7 @@ export function authoringSections(a: Authoring, l: Labels | null = null) {
       ...(a.rights ?? []).map((r, i) => ({ label: `Right ${i + 1}`, value: pre(`${r.action ?? ''} · ${r.who ? say('who', r.who) : ''}${r.approval ? ` · approval: ${r.approval}` : ''}${r.irreversible ? ' · irreversible' : ''}`) })),
       ...(a.reviews ?? []).map((r, i) => ({ label: `Review ${i + 1}`, value: pre(`${r.name ?? ''} · ${r.who ?? ''} · ${r.where ?? ''}`) })),
     ] },
-    { heading: 'Coverage (data requests for the RL Gym)', items: (a.situations ?? []).map((s, i) => ({
+    { heading: 'Coverage from this submission', items: (a.situations ?? []).map((s, i) => ({
       label: `Situation ${i + 1} · ${s.cases ?? 0} cases`, value: pre((s.facts ?? []).map((f) => `${say('facts', f.fact)} = ${typeof f.value === 'string' ? plainWords(f.value) : f.value === true ? 'yes' : f.value === false ? 'no' : f.value && typeof f.value === 'object' && 'from' in f.value ? `${String((f.value as { from: unknown }).from)} to ${String((f.value as { to?: unknown }).to ?? '')}` : String(f.value)}`).join('\n')),
     })) },
     { heading: 'Output parts', items: [{ label: 'Chosen', value: pre(Object.entries(a.output ?? {}).filter(([, on]) => on).map(([k]) => say('output', k)).join(', ')) }] },

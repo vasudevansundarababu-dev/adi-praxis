@@ -247,7 +247,7 @@ export const v4TaskAuthoringRoutes: FastifyPluginAsyncZod<{
           authoring = { ...parsed.data, ...(brief?.revision ? { setupRevision: brief.revision } : {}) };
           const lib = await libraryContext(tx, t.clientId, brief?.content ?? null);
           const shape = briefShape(pin);
-          problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, facts: lib.facts, documents: (brief?.content.documents ?? []).map((x) => x.id) }));
+          problems.push(...authoringProblems(authoring, { steps: shape.steps.map((x) => x.name), caseKinds: shape.caseKinds.map((k) => k.name), rules: lib.rules, documents: (brief?.content.documents ?? []).map((x) => x.id) }));
         }
       }
       const d = draftingOf(t);

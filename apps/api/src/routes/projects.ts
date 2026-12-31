@@ -685,6 +685,8 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
     { config: { access: ['ADMIN'] }, schema: { tags: ['projects'], params: IdParams, response: { 200: z.object({ deleted: z.literal(true) }) } } },
     async (req, reply) => {
       await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
+        await tx.$queryRaw`SELECT id FROM "Project"
+          WHERE id = ${req.params.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
         const project = await tx.project.findFirst({
           where: { id: req.params.id, clientId: actor.clientId },
           select: { name: true, template: { select: { studioRelease: true, studioV4Release: true } } },

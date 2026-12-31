@@ -1,4 +1,4 @@
-import { ClauseCondition, ConditionPredicate, DerivedFactDef } from './clause-condition';
+import { ClauseCondition, ConditionPredicate, DerivedFactDef, FACT_ID } from './clause-condition';
 import { z } from 'zod';
 import { RuleAnnotation } from './policy-annotations';
 
@@ -127,6 +127,15 @@ export const RequirementCheck = z
   });
 export type RequirementCheck = z.infer<typeof RequirementCheck>;
 
+export const RuleValueTable = z.object({
+  fact: z.string().regex(FACT_ID),
+  rows: z.array(z.object({
+    when: ClauseCondition.optional(),
+    value: z.string().max(200),
+  }).strict()).min(1).max(512),
+}).strict();
+export type RuleValueTable = z.infer<typeof RuleValueTable>;
+
 export const RuleLibraryMeta = z
   .object({
     kind: z.enum(LIBRARY_RULE_KINDS).optional(),
@@ -144,6 +153,7 @@ export const RuleLibraryMeta = z
     implementsRegulation: z.string().regex(REGULATION_ID).optional(),
     /** 20 Dec 2026 (v1.4): when the rule is met, for a graded rule. Optional: an ungraded rule has none. */
     requirementCheck: RequirementCheck.optional(),
+    valueTable: RuleValueTable.optional(),
   })
   .strict();
 export type RuleLibraryMeta = z.infer<typeof RuleLibraryMeta>;

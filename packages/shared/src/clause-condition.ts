@@ -47,6 +47,12 @@ export const FactDef = z
     cardinality: z.enum(['one', 'many']).optional(),
     /** C2: how the environment computes the fact from data the agent sees (method, inputs, parameters). */
     derivation: z.record(z.string(), z.unknown()).optional(),
+    grading_source: z.literal('rule_result').optional(),
+    run_fact: z.object({
+      method: z.literal('equals_pinned_rule_result'),
+      expected_fact: z.string().regex(FACT_ID),
+      proposed_fact: z.string().regex(FACT_ID),
+    }).strict().optional(),
   })
   .strict();
 export type FactDef = z.infer<typeof FactDef>;

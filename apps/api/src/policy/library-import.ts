@@ -4,7 +4,7 @@ import { publishedScreenPin } from '../benchmark-v3/v4-screen-store';
 import type { Prisma } from '@prisma/client';
 import {
   ClauseCondition, conditionProblems, derivedAsFact, DerivedFactDef, FactCatalog, LIBRARY_CHANGE_KINDS, PolicyRuleBody,
-  RequirementCheck, RuleLibraryMeta, type RequirementCheck as Check,
+  RequirementCheck, RuleLibraryMeta, RuleValueTable, type RequirementCheck as Check,
 } from '@praxis/shared';
 import { jcs } from '../anvil/jcs';
 import type { ObjectStorage } from '../candidate/storage';
@@ -23,7 +23,7 @@ import { currentMarks, markWarnings, marksOf, marksOfDraftRules, mergeMarks, rea
  *
  * Formats read (the same two the RL Gym reads, so neither side forks the contract):
  * - policy-library v1, v1.1, v1.2 or v1.3, with the companion requirements file keyed `rule_id@version`;
- * - policy-library v1.4, where a version may carry its own `requirement_check` {kind, met, when?, judged?, critical?}.
+ * - policy-library v1.4, where a version may carry its own `requirement_check` or a case `value_table`.
  * (`requirement` is already the version's text in v1.1, which is why the check has its own name.)
  *
  * Every imported version arrives as a DRAFT. An approval in the file is kept in the import report as history only;
@@ -49,6 +49,10 @@ export const DRAFT_REVISION_FORMAT = 'adi.rule-studio.draft-revision.v1';
 type Row = Record<string, unknown>;
 const record = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const rejectUnknown = (row: Row, keys: string, at: string, problems: string[]) => {
+  const allowed = new Set(keys.split(' '));
+  for (const key of Object.keys(row)) if (!allowed.has(key)) problems.push(`${at}: unknown key "${key}".`);
+};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ImportInput { library: unknown; requirements?: unknown; factCatalog?: unknown; ruleMarks?: unknown }
@@ -107,6 +111,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
     throw new AppError(422, 'UNKNOWN_FORMAT', `Unknown policy library format "${schemaVersion || 'none'}". Authoring reads ${IMPORT_FORMATS.join(', ')}.`);
   }
   const inline = schemaVersion === FORMAT_WITH_CHECKS;
+  rejectUnknown(lib, 'schema_version library_id fact_catalog documents derived_facts rules export sops regulations tables', 'Library', problems);
   let companion: Row = {};
   if (inline && input.requirements) throw new AppError(422, 'COMPANION_NOT_ALLOWED', 'A v1.4 library carries its own requirement checks: send no requirements file.');
   if (!inline && input.requirements !== undefined && input.requirements !== null) {
@@ -134,6 +139,8 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
   const derived: DerivedFactDef[] = [];
   for (const [i, d] of (Array.isArray(lib.derived_facts) ? lib.derived_facts : []).entries()) {
     if (!record(d) || !record(d.defined_by)) { problems.push(`derived_facts[${i}]: no defined_by.`); continue; }
+    rejectUnknown(d, 'id type definition allowed_values description defined_by', `derived_facts[${i}]`, problems);
+    rejectUnknown(d.defined_by, 'rule_id version', `derived_facts[${i}].defined_by`, problems);
     const def = DerivedFactDef.safeParse({ id: d.id, type: d.type, definition: d.definition, ...(d.allowed_values ? { allowed_values: d.allowed_values } : {}), ...(d.description ? { description: d.description } : {}) });
     if (!def.success) { problems.push(`derived_facts[${i}] (${str(d.id)}): ${def.error.issues[0]?.message ?? 'does not check'}.`); continue; }
     for (const p of conditionProblems(def.data.definition, catalog, `derived fact ${def.data.id}`)) problems.push(p);
@@ -146,6 +153,8 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
   const documents: PlannedDocument[] = [];
   for (const [i, d] of (Array.isArray(lib.documents) ? lib.documents : []).entries()) {
     if (!record(d) || !str(d.document_id) || typeof d.document_version !== 'number') { problems.push(`documents[${i}]: needs document_id and document_version.`); continue; }
+    rejectUnknown(d, 'document_id document_version title kind jurisdiction sha256 capture', `documents[${i}]`, problems);
+    if (record(d.capture)) rejectUnknown(d.capture, 'source_url downloaded_on sha256', `documents[${i}].capture`, problems);
     documents.push({
       key: `${str(d.document_id)}@${d.document_version}`, id: str(d.document_id), version: d.document_version,
       title: str(d.title) || str(d.document_id), kind: str(d.kind), jurisdiction: str(d.jurisdiction) || null,
@@ -162,6 +171,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
   for (const [i, r] of (lib.rules as unknown[]).entries()) {
     if (!record(r) || !str(r.rule_id)) { problems.push(`rules[${i}]: no rule_id.`); continue; }
     const ruleId = str(r.rule_id);
+    rejectUnknown(r, 'rule_id title kind issuer jurisdiction subject scope versions', ruleId, problems);
     if (ruleId.length > 80) problems.push(`${ruleId}: a rule id is at most 80 characters.`);
     if (seenRules.has(ruleId)) { problems.push(`${ruleId}: appears twice.`); continue; }
     seenRules.add(ruleId);
@@ -170,6 +180,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
     for (const v of Array.isArray(r.versions) ? r.versions : []) {
       if (!record(v) || typeof v.version !== 'number' || !Number.isInteger(v.version) || v.version < 1) { problems.push(`${ruleId}: a version without a version number.`); continue; }
       const at = `${ruleId}@${v.version}`;
+      rejectUnknown(v, 'version supersedes change text text_sha256 requirement source_text source_text_sha256 effect condition exceptions effective source implements_regulation backing requirement_check value_table approval', at, problems);
       if (v.version <= last) problems.push(`${at}: versions must go up.`);
       last = v.version;
       const condition = ClauseCondition.safeParse(v.condition ?? null);
@@ -182,6 +193,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
         // `critical` is kept only when true (owner, 20 Dec 2026: critical failures come from library rules).
         const c = record(rawCheck) ? Object.fromEntries(['kind', 'met', 'when', 'judged', 'critical'].filter((k) => rawCheck[k] !== undefined && rawCheck[k] !== null && !(k === 'critical' && rawCheck[k] === false)).map((k) => [k, rawCheck[k]])) : rawCheck;
         const parsed = RequirementCheck.safeParse(c);
+        if (record(rawCheck)) rejectUnknown(rawCheck, 'kind met when judged critical', `${at}.requirement_check`, problems);
         if (!parsed.success) problems.push(`${at}: the requirement check does not check (${parsed.error.issues[0]?.path.join('.')} ${parsed.error.issues[0]?.message}).`);
         else {
           check = parsed.data;
@@ -191,12 +203,43 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
           used.add(at);
         }
       }
+      let valueTable: RuleValueTable | undefined;
+      if ('value_table' in v) {
+        const parsed = RuleValueTable.safeParse(v.value_table);
+        if (!parsed.success) {
+          for (const issue of parsed.error.issues) problems.push(`${at}.value_table.${issue.path.join('.')}: ${issue.message}`);
+        } else {
+          const table = parsed.data;
+          valueTable = table;
+          const fact = catalog.facts.find((f) => f.id === table.fact);
+          if (!inline || (r.subject ?? 'case') !== 'case' || condition.data !== null || rawCheck != null) {
+            problems.push(`${at}: use a v1.4 case value table with row conditions and no requirement check.`);
+          }
+          if (fact?.grading_source !== 'rule_result' || fact.type !== 'enum' || fact.availability !== 'case_data'
+              || fact.cardinality === 'many' || !table.rows.every((row) => fact.allowed_values?.includes(row.value))) {
+            problems.push(`${at}: each value-table row must return an allowed value of a single case-data rule_result enum.`);
+          }
+          for (const [index, row] of table.rows.entries()) {
+            const rowProblems = conditionProblems(row.when ?? null, checkCatalog, `${at} value table row ${index + 1}`);
+            problems.push(...rowProblems.map((problem) => problem.replace('is not a valid value for', 'is outside the allowed values for')));
+          }
+        }
+      }
       const source = record(v.source) ? v.source : {};
+      rejectUnknown(source, 'document_id document_version locator quote', `${at}.source`, problems);
       const documentKey = `${str(source.document_id)}@${String(source.document_version ?? '')}`;
       if (!docKeys.has(documentKey)) problems.push(`${at}: its source document ${documentKey} is not in the file's documents.`);
       const text = str(v.text) || str(v.requirement);
       if (!text.trim()) problems.push(`${at}: no text.`);
       const effective = record(v.effective) ? v.effective : {};
+      rejectUnknown(effective, 'mode from', `${at}.effective`, problems);
+      if (record(v.change)) rejectUnknown(v.change, 'kind summary', `${at}.change`, problems);
+      if (record(v.implements_regulation)) rejectUnknown(v.implements_regulation, 'regulation_id', `${at}.implements_regulation`, problems);
+      if (record(v.approval)) rejectUnknown(v.approval, 'state approval_id approved_by approved_at', `${at}.approval`, problems);
+      if (record(v.backing)) rejectUnknown(v.backing, 'kind by at clarification', `${at}.backing`, problems);
+      for (const exception of Array.isArray(v.exceptions) ? v.exceptions.filter(record) : []) {
+        rejectUnknown(exception, 'text condition', `${at}.exceptions`, problems);
+      }
       // A change kind Authoring does not know (a draft file's own marker, for example) is not a change kind: the version
       // comes in without one, and the export asks for it before the version can be published.
       const knownChange = record(v.change) && (LIBRARY_CHANGE_KINDS as readonly unknown[]).includes(v.change.kind);
@@ -211,6 +254,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
         ...(defines.get(at) ? { defines: defines.get(at) } : {}),
         ...(record(v.implements_regulation) && str(v.implements_regulation.regulation_id) ? { implementsRegulation: str(v.implements_regulation.regulation_id) } : {}),
         ...(check ? { requirementCheck: check } : {}),
+        ...(valueTable ? { valueTable } : {}),
       });
       if (!meta.success) { problems.push(`${at}: library details do not check (${meta.error.issues.slice(0, 2).map((x) => `${x.path.join('.')} ${x.message}`).join('; ')}).`); continue; }
       const body = PolicyRuleBody.safeParse({
@@ -218,7 +262,7 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
         requirement: text,
         // The file has no requirement type: a version that defines a fact is a definition, every other an obligation
         // the Admin reads before approving (recorded in the import report).
-        requirementType: defines.get(at) ? 'definition' : 'obligation',
+        requirementType: defines.get(at) || valueTable ? 'definition' : 'obligation',
         // Where it applies is the condition (C1: scope is review metadata only).
         applicability: { universal: true },
         exceptions: exceptions.length ? { kind: 'listed', items: exceptions } : { kind: 'unknown', items: [] },

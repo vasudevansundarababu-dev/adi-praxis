@@ -126,6 +126,45 @@ async function approveAll() {
 const publish = () => api.post(`/projects/${projectId}/policy/library/publications`, {});
 const versionsOf = async (ruleKey: string) => db.policyRuleVersion.findMany({ where: { rule: { projectId, ruleKey } }, orderBy: { version: 'asc' }, select: { version: true, state: true, contentHash: true } });
 
+it('preserves a value table and grading catalog through publication, and refuses unknown rule fields', async () => {
+  const expected = { id: 'expected_band', type: 'enum', availability: 'case_data', allowed_values: ['low', 'high'], grading_source: 'rule_result' };
+  const proposed = { id: 'proposed_band', type: 'enum', availability: 'episode_evidence', allowed_values: ['low', 'high'] };
+  const comparison = { ...fact('band_matches', 'episode_evidence'), run_fact: {
+    method: 'equals_pinned_rule_result', expected_fact: expected.id, proposed_fact: proposed.id,
+  } };
+  const factCatalog = { ...CATALOG, facts: [...CATALOG.facts, expected, proposed, comparison] };
+  const value_table = { fact: expected.id, rows: [
+    { when: { fact: 'id_verified', op: 'eq', value: false }, value: 'high' }, { value: 'low' },
+  ] };
+  const producer = (extra: Record<string, unknown>) => library([
+    rule('R-FIX-BAND', [version(1, 'Compute the band.', { value_table, ...extra })]),
+  ]);
+  const refused = await importFiles({ library: producer({ value_tabel: value_table }), factCatalog });
+  expect(refused.statusCode, refused.body).toBe(422);
+  expect(refused.body).toContain('value_tabel');
+  const nested = await importFiles({ library: producer({ value_table: { ...value_table, unknown: true } }), factCatalog });
+  expect(nested.statusCode, nested.body).toBe(422);
+  expect(nested.body).toContain('unknown');
+  expect(await versionsOf('R-FIX-BAND')).toEqual([]);
+
+  const imported = await importFiles({ library: producer({}), factCatalog });
+  expect(imported.statusCode, imported.body).toBe(201);
+  const changed = await importFiles({ library: producer({ value_table: { ...value_table, rows: [{ value: 'high' }] } }), factCatalog });
+  expect(changed.statusCode, changed.body).toBe(409);
+  await approveAll();
+  const published = await publish();
+  expect(published.statusCode, published.body).toBe(201);
+  const revision = await db.policyLibraryExport.findFirstOrThrow({ where: { projectId } });
+  const { revisionCatalogAndMap } = await import('../src/policy/fact-map');
+  const exported = await revisionCatalogAndMap(db, revision, null);
+  expect(exported.catalog?.document).toEqual(factCatalog);
+  expect(sha(revision.bytes)).toBe(revision.bytesSha256);
+  expect(JSON.parse(revision.bytes)).toMatchObject({
+    schema_version: 'adi.utility.policy-library.v1.4',
+    rules: [{ rule_id: 'R-FIX-BAND', versions: [{ value_table }] }],
+  });
+});
+
 describe('TASK-NB Phase E: the import is additive', () => {
   it('a draft revision adds new versions as drafts and keeps the approved ones; a changed old version refuses the whole file', async () => {
     const first = await importFiles({ library: library(BASE_RULES()), factCatalog: CATALOG });

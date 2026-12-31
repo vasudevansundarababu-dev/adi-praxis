@@ -45,31 +45,11 @@ const taskName = (i: number, authoring: Row) => {
   return `Task ${i + 1}${title ? ` (${title})` : ''}`;
 };
 
-/** coverage-situation.v1: each approved task's situations, as the RL Gym's Data Studio reads a data request. */
-export function dataRequests(tasks: { taskId: string; output: unknown }[]) {
-  return tasks.flatMap(({ taskId, output }) => {
-    const authoring = record(output) && record(output.authoring) ? output.authoring : {};
-    const situations = Array.isArray(authoring.situations) ? authoring.situations.filter(record) : [];
-    return situations.map((s, i) => ({
-      schema_version: 'adi.forge.coverage-situation.v1', task_id: taskId, situation: i + 1,
-      facts: Array.isArray(s.facts) ? s.facts : [], cases: s.cases,
-    }));
-  });
-}
-
-/**
- * The submission as it travels (review of PR #163, owner's rule: no free text for coverage): the SME's own words that
- * were only input to the model ("Describe a scenario", kept on each situation as its note) stay in Authoring as
- * provenance and are left out. Everything else is the submission as approved.
- */
+/** Historical coverage stays on the saved submission in Authoring. Suite data is requested in the RL Gym. */
 export function exportedSubmission(output: unknown): unknown {
-  if (!record(output) || !record(output.authoring) || !Array.isArray(output.authoring.situations)) return output;
-  const situations = output.authoring.situations.map((x) => {
-    if (!record(x)) return x;
-    const { note: _note, ...kept } = x;
-    return kept;
-  });
-  return { ...output, authoring: { ...output.authoring, situations } };
+  if (!record(output) || !record(output.authoring)) return output;
+  const { situations: _situations, ...authoring } = output.authoring;
+  return { ...output, authoring };
 }
 
 /**
@@ -311,7 +291,7 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       confirmed: setup.confirmed ? { by: setup.confirmed.by, at: new Date(setup.confirmed.at).toISOString(), template_version: setup.confirmed.templateVersion }
         : brief ? { by: brief.by, at: new Date(brief.at).toISOString(), template_version: pin.version } : null,
       entries_sha256: jcsSha256(entries), entries },
-    // The confirmed Setup brief and its coverage situations travel for projects using the new Setup.
+    // The confirmed Setup brief travels for projects using the new Setup.
     ...(brief ? await (async () => {
       // 20 Dec 2026: the RL Gym's send-backs this Setup answers, and the correction's own list, both by the RL Gym's ids.
       const answered = await db.setupSendBack.findMany({ where: { projectId: project.id, status: 'ADDRESSED', addressedRevision: { lte: brief.revision } }, orderBy: { createdAt: 'asc' }, select: { id: true, sendBackId: true } });
@@ -326,20 +306,23 @@ export async function v4ExportBody(db: Db | Tx, ready: Awaited<ReturnType<typeof
       source_project_id: library.projectId, revision: library.revision, export_id: library.exportId,
       sha256: library.bytesSha256, library: libraryDocument, ...await revisionCatalogAndMap(db, library, ready.factMap),
     },
-    ...(brief ? { data_requests: dataRequests(rows.map(({ t, held }) => ({ taskId: t.id, output: held!.submission.output }))) } : {}),
+    ...(brief ? { data_requests: [] } : {}),
     // 20 Dec 2026 (agreed with the RL Gym's intake): the person who pressed Export; the RL Gym records the arrival
     // under them.
     exported_by: exportedBy,
-    tasks: rows.map(({ t, held }) => ({
-      task_id: t.id,
-      // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's
-      // 1-based position in the template, with its name and the SME's notes. Present only for the new authoring.
-      ...(record((held!.submission.output as Row).authoring) ? { steps: stepAssociations(pin, (held!.submission.output as Row).authoring as Row) } : {}),
-      submission_version: held!.submission.version,
-      submission_sha256: jcsSha256(exportedSubmission(held!.submission.output)),
-      submission: exportedSubmission(held!.submission.output),
-      approval: { review_id: held!.review.id, by: held!.review.reviewerId, at: held!.review.createdAt.toISOString() },
-    })),
+    tasks: rows.map(({ t, held }) => {
+      const submission = exportedSubmission(held!.submission.output);
+      return {
+        task_id: t.id,
+        // 20 Dec 2026 (agreed with the RL Gym's reader): the SME's library rules per template step, keyed by the step's
+        // 1-based position in the template, with its name and the SME's notes. Present only for the new authoring.
+        ...(record((held!.submission.output as Row).authoring) ? { steps: stepAssociations(pin, (held!.submission.output as Row).authoring as Row) } : {}),
+        submission_version: held!.submission.version,
+        submission_sha256: jcsSha256(submission),
+        submission,
+        approval: { review_id: held!.review.id, by: held!.review.reviewerId, at: held!.review.createdAt.toISOString() },
+      };
+    }),
     workspace,
   };
 }

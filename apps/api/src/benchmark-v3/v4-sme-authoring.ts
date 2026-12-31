@@ -1,19 +1,5 @@
-/**
- * 20 Dec 2026: the new SME task authoring (the agreed SME authoring mockup). Eight tabs: Assignment; Inputs and
- * tools; Steps and rules; Decision rights and human reviews; Coverage; Output; How it is scored; Provenance and submit.
- *
- * - Setup's values are shown locked on each step; the SME associates and disassociates EXISTING library rules per step
- *   (owner, 19 Dec), with optional applies-to, rationale and exception notes. No rule is written here.
- * - Every tool of the environment version is given to the agent, locked. A new tool is asked for from the project's
- *   PM or Admin, who sends it on to Studio (principle 6). Failure behaviour is a choice; the default is "retry once,
- *   then could not complete, graded on handling" (owner, 19 Dec).
- * - Coverage is specified, not written: situations built from the catalog's facts and allowed values, with a number of
- *   cases; they travel with the approved task as data requests for the RL Gym's Data Studio (principle 11). The SME
- *   never gives an answer (principle 15).
- * - Output is fixed parts, no text box. Nothing here names a template, bank or use case (principle 16).
- */
 import { z } from 'zod';
-import { factUnusable, factValueFits, FactValue } from './v4-fact-values';
+import { FactValue } from './v4-fact-values';
 import { PolicyRuleBody, type ClauseCondition, type FactCatalog } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { projectFactCatalog } from '../policy/fact-catalog';
@@ -67,6 +53,7 @@ export const SmeAuthoring = z.object({
     escalateWhen: s(500), escalateTo: s(300),
   }).strict()).max(50).default([]),
   reviews: z.array(z.object({ name: s(300), who: s(300), where: s(300) }).strict()).max(50).default([]),
+  // Keep historical situations readable and preserve the content signed on older task revisions.
   situations: z.array(z.object({
     facts: z.array(z.object({ fact: z.string().min(1).max(64), value: Value }).strict()).max(30).default([]),
     cases: z.number().int().min(1).max(50).default(3),
@@ -235,12 +222,11 @@ export async function savedRuleTexts(db: Db | Tx, clientId: string, projectId: s
   }));
 }
 
-/** Problems with what the SME saved: only the template's steps, only approved library rules, only catalog facts and values. */
-export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseKinds: string[]; rules: LibraryRule[]; facts: CatalogFactView[]; documents?: string[] }): string[] {
+/** Problems with what the SME saved: only the template's steps, only approved library rules and Setup documents. */
+export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseKinds: string[]; rules: LibraryRule[]; documents?: string[] }): string[] {
   const out: string[] = [];
   const steps = new Set(ctx.steps);
   const rules = new Map(ctx.rules.map((r) => [r.ruleKey, r]));
-  const facts = new Map(ctx.facts.map((f) => [f.id, f]));
   for (const k of a.assignment.caseKinds) if (!ctx.caseKinds.includes(k)) out.push(`The template has no case kind "${k}".`);
   for (const [name, step] of Object.entries(a.steps)) {
     if (!steps.has(name)) { out.push(`The template has no step "${name}".`); continue; }
@@ -254,15 +240,6 @@ export function authoringProblems(a: SmeAuthoring, ctx: { steps: string[]; caseK
     }
   }
   out.push(...staleRuleLinks(a, ctx.rules).filter((link) => steps.has(link.step)).map(staleRuleText));
-  for (const [i, sit] of a.situations.entries()) {
-    for (const f of sit.facts) {
-      const def = facts.get(f.fact);
-      if (!def) { out.push(`Situation ${i + 1}: "${f.fact}" is not a fact of the case model.`); continue; }
-      const unusable = factUnusable(def);
-      if (unusable) { out.push(`Situation ${i + 1}: ${unusable}`); continue; }
-      if (!factValueFits(def, f.value)) out.push(`Situation ${i + 1}: ${JSON.stringify(f.value)} is not a value the case model allows for ${def.label}.`);
-    }
-  }
   if (ctx.documents) for (const d of a.provenance.documents ?? []) if (!ctx.documents.includes(d)) out.push(`Provenance: "${d}" is not a document of the project's Setup.`);
   return out;
 }
@@ -298,7 +275,6 @@ export function authoringCheck(a: SmeAuthoring | null, ctx: { steps: string[]; r
   if (!a.inputs.environment) out.push({ where: 'Inputs and tools', text: 'Choose the environment version.' });
   else if (ctx.environment) for (const text of environmentCheck(a.inputs.environment, ctx.environment)) out.push({ where: 'Inputs and tools', text });
   for (const name of ctx.steps) if (!(a.steps[name]?.rules.length)) out.push({ where: 'Steps and rules', text: `${name}: associate at least one library rule.` });
-  if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
   if (ctx.reviewsNeeded && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
   // At least one source: a Setup document the SME relied on, or the source in words. Notes stay optional. A cited
   // document counts only while it is still in the project's Setup (review of PR #171: checked at Submit, not only on

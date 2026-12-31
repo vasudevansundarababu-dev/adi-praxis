@@ -2,12 +2,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { SaveSubmit } from '@praxis/screen-parts';
 import {
-  associate, disassociate, emptyAuthoring, environmentProblem, whatIsLeft, rulePickerMatches, updateRuleVersion, withKept, keptSituation, scenarioReady, situationFacts, SME_TABS, SmeAuthoringScreen,
+  associate, disassociate, emptyAuthoring, environmentProblem, whatIsLeft, rulePickerMatches, updateRuleVersion, withKept, SME_TABS, SmeAuthoringScreen,
   type AuthoringContext,
 } from '../components/work/v4-sme-authoring';
 import { captureSaveErrors, saveProblems, SaveProblemList, type V4TaskView } from '../components/work/v4-task-screen';
 
-/** 20 Dec 2026: the eight-tab SME screen when the project's Setup names a rule library. Neutral fixture names only. */
+/** 20 Dec 2026: the library SME screen when the project's Setup names a rule library. Neutral fixture names only. */
 const task: V4TaskView = {
   id: 'fixture', studioV4: true, projectName: 'Fixture project', revision: 0, entries: {}, readOnly: false, savedAt: null,
   screen: { template: { template: { key: 'fixture', version: 1 } }, current: null, fit: [] },
@@ -37,10 +37,10 @@ const ctx: AuthoringContext = {
   authoring: null,
 };
 
-it('shows the eight tabs in order', () => {
+it('shows the seven authoring tabs in order', () => {
   const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} />);
   const positions = SME_TABS.map((t) => html.indexOf(`data-tab="${t.id}"`));
-  expect(SME_TABS.map((t) => t.label)).toEqual(['Assignment', 'Inputs and tools', 'Steps and rules', 'Decision rights and reviews', 'Coverage', 'Output', 'How it is scored', 'Provenance and submit']);
+  expect(SME_TABS.map((t) => t.label)).toEqual(['Assignment', 'Inputs and tools', 'Steps and rules', 'Decision rights and reviews', 'Output', 'How it is scored', 'Provenance and submit']);
   expect(positions.every((p) => p >= 0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
   expect(html).toContain('data-author-from-document');
@@ -62,7 +62,6 @@ it('associates and disassociates library rules on a step, once each, and shows S
   a = associate(a, 'Check the request', ctx.library.rules[0]!);
   a = associate(a, 'Check the request', ctx.library.rules[0]!);
   expect(a.steps['Check the request']!.rules.map((r) => r.ruleKey)).toEqual(['R-ONE']);
-  expect(situationFacts(ctx, a).map((f) => f.id)).toEqual(['party_named']);
   const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...ctx, authoring: a }} startTab="steps" />);
   expect(html).toContain('data-associated="R-ONE"');
   expect(html).toContain('Disassociate');
@@ -71,16 +70,6 @@ it('associates and disassociates library rules on a step, once each, and shows S
   expect(html).toContain('Complete · Incomplete');
   a = disassociate(a, 'Check the request', 'R-ONE');
   expect(a.steps['Check the request']!.rules).toEqual([]);
-});
-
-it('keeps a described scenario only when every fact is judged; Exclude drops it, Change uses the new value', () => {
-  const facts = [{ fact: 'party_named', value: true, words: 'names the party' }, { fact: 'channel', value: 'remote', words: 'online' }];
-  expect(scenarioReady(facts, {})).toBe(false);
-  expect(scenarioReady(facts, { party_named: { choice: 'correct', reason: '' } })).toBe(false);
-  expect(scenarioReady(facts, { party_named: { choice: 'correct', reason: '' }, channel: { choice: 'change', reason: '' } })).toBe(false);
-  const j = { party_named: { choice: 'exclude', reason: 'Not needed.' }, channel: { choice: 'change', reason: '', value: 'branch' } };
-  expect(scenarioReady(facts, j)).toBe(true);
-  expect(keptSituation(facts, j, 3, 'note')).toEqual({ facts: [{ fact: 'channel', value: 'branch' }], cases: 3, note: 'note' });
 });
 
 it('builds the output from fixed parts, with no text box', () => {
@@ -144,26 +133,25 @@ it('flags steps whose Setup was corrected since the task was saved, and changes 
   expect(renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={ctx} startTab="steps" />)).not.toContain('data-setup-flag');
 });
 
-it('coverage takes typed values only: a fact with no type or values is named and can\'t be added; Save is off when read-only (review of PR #163)', () => {
-  const rule = ctx.library.rules[0]!;
-  const free = { id: 'free_words', label: 'Free words', type: 'string', allowed: [], availability: 'case_data' };
-  const when = { id: 'opened_between', label: 'Opened between', type: 'date', allowed: [], availability: 'case_data' };
-  const withFacts: AuthoringContext = {
-    ...ctx, facts: [...ctx.facts, free, when] as AuthoringContext['facts'],
-    library: { ...ctx.library, rules: [{ ...rule, facts: [...rule.facts, 'free_words', 'opened_between'] }, ...ctx.library.rules.slice(1)] },
+it('shows historical coverage as read-only provenance on a submitted task', () => {
+  const authoring = {
+    ...emptyAuthoring(ctx),
+    situations: [{
+      facts: [{ fact: 'party_named', value: true }, { fact: 'retired_date_fact', value: { from: '2026-01-01', to: '2026-03-31' } }],
+      cases: 3,
+      note: 'Original SME note.',
+    }],
   };
-  const a = { ...emptyAuthoring(withFacts), steps: { [withFacts.setup.steps[0]!.name]: { rules: [{ ruleKey: rule.ruleKey, version: rule.version, appliesTo: '', rationale: '', exception: '' }], duties: [] } } };
-  expect(situationFacts(withFacts, a).map((f) => f.id)).toContain('opened_between');
-  expect(situationFacts(withFacts, a).map((f) => f.id)).not.toContain('free_words');
-  const situated = { ...a, situations: [{ facts: [{ fact: 'opened_between', value: { from: '2026-01-01', to: '2026-03-31' } }], cases: 3, note: '' }] };
-  const html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withFacts, authoring: situated }} startTab="coverage" />);
-  expect(html).toContain('data-unusable-facts');
-  expect(html).toContain('Free words');
-  expect(html).toContain('Value: from');
-  expect(html).toContain('Value: to');
-  expect(html).toContain('only the facts go to the RL Gym');
-  const ro = renderToStaticMarkup(<SmeAuthoringScreen task={{ ...task, readOnly: true }} ctx={ctx} />);
-  expect(ro).toMatch(/<button[^>]*data-action="save"[^>]*disabled/);
+  const html = renderToStaticMarkup(<SmeAuthoringScreen task={{ ...task, status: 'SUBMITTED' }} ctx={{ ...ctx, authoring }} startTab="submit" />);
+  const history = html.slice(html.indexOf('Coverage from this submission'));
+  expect(html).not.toContain('data-tab="coverage"');
+  expect(history).toContain('Situation 1');
+  expect(history).toContain('3 cases');
+  expect(history).toContain('Party named');
+  expect(history).toContain('retired_date_fact');
+  expect(history).toContain('2026-01-01 to 2026-03-31');
+  expect(history).toContain('Original SME note.');
+  expect(html).toMatch(/<button[^>]*data-action="save"[^>]*disabled/);
 });
 
 it('puts the parts kept from a document into the Assignment and Inputs tabs, and nothing else (owner, 20 Dec)', () => {
@@ -194,7 +182,7 @@ it('lists what is left on the Provenance and submit tab, tab by tab; a source is
   const withDocs: AuthoringContext = { ...ctx, setup: { ...ctx.setup, documents: [{ id: 'doc-sop-0001', name: 'Fixture SOP', kind: 'sop' }] }, environments: [{ ...ctx.environments[0]!, tools: ['record.read', 'step.record'] }] };
   let a = emptyAuthoring(withDocs);
   const where = (x: ReturnType<typeof whatIsLeft>) => [...new Set(x.map((p) => p.where))];
-  expect(where(whatIsLeft(a, withDocs))).toEqual(['Assignment', 'Inputs and tools', 'Steps and rules', 'Coverage', 'Provenance and submit']);
+  expect(where(whatIsLeft(a, withDocs))).toEqual(['Assignment', 'Inputs and tools', 'Steps and rules', 'Provenance and submit']);
   let html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withDocs, authoring: a }} startTab="submit" />);
   const left = html.slice(html.indexOf('data-what-is-left'));
   expect(left).toContain('What is left before you can submit');
@@ -205,7 +193,6 @@ it('lists what is left on the Provenance and submit tab, tab by tab; a source is
     ...associate(a, 'Check the request', ctx.library.rules[0]!),
     assignment: { ...a.assignment, title: 'T', trigger: 'A request', caseKinds: ['standard request'] },
     inputs: { ...a.inputs, inputContract: 'The request id.' },
-    situations: [{ facts: [{ fact: 'channel', value: 'remote' }], cases: 3, note: '' }],
   };
   expect(whatIsLeft(a, withDocs).map((p) => p.where)).toEqual(['Provenance and submit']);
   // A Setup document is enough; so is the source in words. Private and reviewer notes are never needed.
@@ -213,6 +200,7 @@ it('lists what is left on the Provenance and submit tab, tab by tab; a source is
   expect(whatIsLeft({ ...a, provenance: { ...a.provenance, sources: 'SOP section 2' } }, withDocs)).toEqual([]);
   html = renderToStaticMarkup(<SmeAuthoringScreen task={task} ctx={{ ...withDocs, authoring: { ...a, provenance: { ...a.provenance, sources: 'SOP section 2' } } }} startTab="submit" />);
   expect(html).toContain('Nothing is left on the tabs.');
+  expect(html).not.toContain('the coverage');
 });
 
 it('says when the chosen environment version has no step.record, or is not fitted (readiness gap 6)', () => {

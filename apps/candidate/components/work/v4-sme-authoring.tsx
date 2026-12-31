@@ -2,9 +2,9 @@
 
 import { useState, type ReactNode } from 'react';
 import {
-  Button, ChoiceRadio, DatePicker, FloatingHelp, fromC1, isAnswered, ScreenRenderer, FormGroup, isJudged, JudgementControl, LongTextBox, Message, MultiChoice, NumberBox,
+  Button, ChoiceRadio, FloatingHelp, fromC1, isAnswered, ScreenRenderer, FormGroup, LongTextBox, Message, MultiChoice,
   PickFromList, PickList, SaveSubmit, SidePanel, StatusPill, Table, Tabs, TextBox, YesNo,
-  type FormState, type HelpContext, type Judgement, type TabItem,
+  type FormState, type HelpContext, type TabItem,
 } from '@praxis/screen-parts';
 import { refuseMessageText } from '@praxis/screen-parts';
 import { plainWords } from '@praxis/shared';
@@ -13,11 +13,8 @@ import { AuthorFromDocument, CheckAndSubmit, ScoringPanel, type SignedSheet, typ
 import { captureSaveErrors, helpRequest, saveFailure, saveProblems, SaveProblemList, ScopeChecklist, type V4TaskView } from './v4-task-screen';
 
 /**
- * 20 Dec 2026: the SME task screen when the project's Setup names a rule library. Eight tabs: Assignment; Inputs and
- * tools; Steps and rules; Decision rights and reviews; Coverage; Output; How it is scored; Provenance and submit.
- * Setup's values are locked; rules are associated from the library only; tools are the environment's, locked; coverage
- * is built from the case model's facts and allowed values; the output is fixed parts. Standard widgets only. Nothing
- * here names a template, bank or use case.
+ * The SME task screen for projects with a rule library. Setup values and environment tools are locked, and the
+ * SME associates approved library rules. Suite data is requested separately in the RL Gym.
  */
 
 type DateRange = { from: string; to: string };
@@ -74,7 +71,6 @@ export const SME_TABS = [
   { id: 'inputs', label: 'Inputs and tools', line: 'What the agent is given, and what it does when a tool fails.' },
   { id: 'steps', label: 'Steps and rules', line: 'For each step, associate the library rules that govern it.' },
   { id: 'rights', label: 'Decision rights and reviews', line: 'Who may decide what, and where a person reviews.' },
-  { id: 'coverage', label: 'Coverage', line: 'The situations the task\'s cases must include. You never give an answer.' },
   { id: 'output', label: 'Output', line: 'The fixed parts the agent hands back.' },
   { id: 'scored', label: 'How it is scored', line: 'Read only. Points and weights belong to the suite.' },
   { id: 'submit', label: 'Provenance and submit', line: 'Say where the task comes from, check it, sign it off and submit.' },
@@ -135,7 +131,6 @@ export function whatIsLeft(a: Authoring, ctx: Pick<AuthoringContext, 'environmen
     if (rule && !followsRuleVersion(link, rule)) out.push({ where: 'Steps and rules', text: `${step}: ${ruleVersionProblem(link, rule.version)}` });
   }
   if (ctx.setup.reviews.length && !a.reviews.length) out.push({ where: 'Decision rights and reviews', text: 'Name where a person reviews.' });
-  if (!a.situations.length || a.situations.some((x) => !x.facts.length)) out.push({ where: 'Coverage', text: 'Add at least one coverage situation, each with at least one fact.' });
   if (!a.provenance.sources.trim() && !(a.provenance.documents ?? []).length) out.push({ where: 'Provenance and submit', text: 'Cite at least one source: a Setup document you relied on, or the source in words.' });
   return out;
 }
@@ -170,41 +165,6 @@ export function associate(a: Authoring, step: string, rule: Pick<LibraryRule, 'r
 export function disassociate(a: Authoring, step: string, ruleKey: string): Authoring {
   const s = stepOf(a, step);
   return { ...a, steps: { ...a.steps, [step]: { ...s, rules: s.rules.filter((r) => r.ruleKey !== ruleKey) } } };
-}
-
-/** The facts the associated rules use: what a situation is built from. */
-export function situationFacts(ctx: AuthoringContext, a: Authoring): CatalogFact[] {
-  const keys = new Set(Object.values(a.steps).flatMap((s) => s.rules.map((r) => r.ruleKey)));
-  const used = new Set(ctx.library.rules.filter((r) => keys.has(r.ruleKey)).flatMap((r) => r.facts));
-  return ctx.facts.filter((f) => used.has(f.id) && !factUnusable(f)).sort((x, y) => x.label.localeCompare(y.label));
-}
-
-/**
- * Review of PR #163 (owner's rule: no free text for coverage). A fact takes a typed value: yes/no, a number, a date
- * range, or one of its allowed values. A fact the rules use that has no type or values can't be added; the screen
- * says which, and why.
- */
-export function factUnusable(f: Pick<CatalogFact, 'type' | 'allowed'>): boolean {
-  return !(f.allowed.length || f.type === 'boolean' || f.type === 'number' || f.type === 'date');
-}
-export function unusableFacts(ctx: AuthoringContext, a: Authoring): CatalogFact[] {
-  const keys = new Set(Object.values(a.steps).flatMap((s) => s.rules.map((r) => r.ruleKey)));
-  const used = new Set(ctx.library.rules.filter((r) => keys.has(r.ruleKey)).flatMap((r) => r.facts));
-  return ctx.facts.filter((f) => used.has(f.id) && factUnusable(f)).sort((x, y) => x.label.localeCompare(y.label));
-}
-const firstValue = (f: CatalogFact | undefined): Value => (f?.type === 'boolean' ? true : f?.type === 'number' ? 0 : f?.type === 'date' && !f.allowed.length ? { from: '', to: '' } : f?.allowed[0] ?? '');
-
-export interface ScenarioFact { fact: string; value: Value; words: string }
-export type FactJudgement = Judgement & { value?: Value };
-
-/** "Add as a situation" is open only when every fact is judged (Change needs the new value; Exclude its reason). */
-export function scenarioReady(facts: ScenarioFact[], judgements: Record<string, FactJudgement>): boolean {
-  return facts.length > 0 && facts.every((f) => { const j = judgements[f.fact]; return Boolean(j) && isJudged(j!, { replacementGiven: j!.value !== undefined }); });
-}
-
-/** The situation the SME keeps: Correct as proposed, Change with their value, Exclude left out. */
-export function keptSituation(facts: ScenarioFact[], judgements: Record<string, FactJudgement>, cases: number, note: string) {
-  return { facts: facts.flatMap((f) => { const j = judgements[f.fact]!; return j.choice === 'exclude' ? [] : [{ fact: f.fact, value: j.choice === 'change' ? j.value! : f.value }]; }), cases, note };
 }
 
 /**
@@ -262,9 +222,6 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
   const [rulePage, setRulePage] = useState(0);
   const [toolNeed, setToolNeed] = useState('');
   const [toolRequests, setToolRequests] = useState(ctx.toolRequests);
-  const [describe, setDescribe] = useState({ text: '', cases: 3, busy: false });
-  const [scenario, setScenario] = useState<{ text: string; cases: number; facts: ScenarioFact[]; notInModel: string[] } | null>(null);
-  const [judged, setJudged] = useState<Record<string, FactJudgement>>({});
   const readOnly = task.readOnly || Boolean(submitted);
   const off = readOnly ? (submitted ? 'This task is submitted.' : 'This task is read-only.') : saving ? 'Saving the draft.' : undefined;
   const rulesByKey = new Map(ctx.library.rules.map((r) => [r.ruleKey, r]));
@@ -305,14 +262,6 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     const r = await call<ToolRequestView>('POST', `/me/tasks/${task.id}/v4/tool-requests`, { need: toolNeed.trim(), environment: a.inputs.environment });
     if (!r.data) { setError(r.error ?? 'The tool request was not sent.'); return; }
     setToolRequests((all) => [...all, r.data!]); setToolNeed(''); setPanel(null);
-  }
-  async function convert() {
-    if (!describe.text.trim()) return;
-    setDescribe((d) => ({ ...d, busy: true })); setError(null);
-    const r = await call<{ facts: ScenarioFact[]; notInModel: string[] }>('POST', `/me/tasks/${task.id}/v4/scenario`, { text: describe.text.trim() });
-    setDescribe((d) => ({ ...d, busy: false }));
-    if (!r.data) { setError(r.error ?? 'The description could not be turned into facts.'); return; }
-    setScenario({ text: describe.text.trim(), cases: describe.cases, facts: r.data.facts, notInModel: r.data.notInModel }); setJudged({});
   }
   async function ask(question: string, context: HelpContext) {
     const r = await call<{ answer: string }>('POST', '/me/support/ask', helpRequest(task, question, context));
@@ -495,86 +444,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     </div>
   );
 
-  // ── 5 Coverage
-  const usable = situationFacts(ctx, a);
-  const unusable = unusableFacts(ctx, a);
-  const valueField = (id: string, label: string, f: CatalogFact | undefined, v: Value | undefined, onChange: (v: Value) => void) => {
-    if (!f) return null;
-    if (f.type === 'boolean') return <ChoiceRadio id={id} label={label} choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={v === true ? 'yes' : v === false ? 'no' : ''} onChange={(x) => onChange(x === 'yes')} readOnly={readOnly} offReason={off} />;
-    if (f.type === 'number') return <NumberBox id={id} label={label} unit={f.unit} decimals value={v === undefined ? '' : String(v)} onChange={(x) => { if (x !== '' && !Number.isNaN(Number(x))) onChange(Number(x)); }} readOnly={readOnly} offReason={off} />;
-    if (f.allowed.length) return <PickList id={id} label={label} choices={f.allowed.map((x) => ({ value: String(x), label: valueText(x) }))} value={v === undefined ? '' : String(v)} onChange={onChange} readOnly={readOnly} offReason={off} />;
-    if (f.type === 'date') {
-      const r = isRange(v) ? v : { from: '', to: '' };
-      return <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-        <DatePicker id={`${id}.from`} label={`${label}: from`} value={r.from} onChange={(x) => onChange({ ...r, from: x })} latest={r.to || undefined} readOnly={readOnly} offReason={off} />
-        <DatePicker id={`${id}.to`} label={`${label}: to`} value={r.to} onChange={(x) => onChange({ ...r, to: x })} earliest={r.from || undefined} readOnly={readOnly} offReason={off} />
-      </div>;
-    }
-    // No free text (review of PR #163): a fact with no type or values is never given a text box.
-    return <Message kind="warning" title={`${f.label} has no type or values in the case model, so it can't be used in a situation.`} />;
-  };
-  const setSituation = (i: number, s: Authoring['situations'][number]) => setPart('situations', a.situations.map((x, k) => (k === i ? s : x)));
-  const casesChoices = [1, 2, 3, 5, 10].map((n) => ({ value: String(n), label: String(n) }));
-  const ready = scenario ? scenarioReady(scenario.facts, judged) : false;
-  const coverage = (
-    <div data-sme-tab="coverage" className="flex min-w-0 flex-col gap-4">
-      <FormGroup heading="Describe a scenario" help="Write the situation in your own words. The assistant turns it into facts from the case model, using only facts and values the model allows. You judge each fact; only what you accept is kept. You never give the answer. Your words stay in Authoring as provenance; only the facts go to the RL Gym.">
-        <LongTextBox id="scenario.text" label="The situation" value={describe.text} onChange={(v) => setDescribe((d) => ({ ...d, text: v }))} limit={4000} readOnly={readOnly} offReason={off} />
-        <PickList id="scenario.cases" label="Cases wanted" choices={casesChoices} value={String(describe.cases)} onChange={(v) => setDescribe((d) => ({ ...d, cases: Number(v) }))} readOnly={readOnly} offReason={off} />
-        {!readOnly && <div><Button look="main" disabled={!describe.text.trim() || describe.busy} onClick={convert}>{describe.busy ? 'Reading…' : 'Turn into facts'}</Button></div>}
-        {scenario && (
-          <div data-scenario className="flex min-w-0 flex-col gap-3">
-            {scenario.facts.length === 0 && <Message kind="information" title="No fact of the case model was recognised. Build the situation from facts below." />}
-            {scenario.facts.map((sf) => {
-              const f = factById.get(sf.fact);
-              const j = judged[sf.fact] ?? { choice: '', reason: '' };
-              return (
-                <JudgementControl key={sf.fact} id={`scenario.${sf.fact}`} what={f?.label ?? sf.fact} proposed value={<p>{valueText(sf.value)}</p>}
-                  source={`From your words: “${sf.words}”`} judgement={j} replacementGiven={j.value !== undefined}
-                  onJudge={(next) => setJudged((all) => ({ ...all, [sf.fact]: { ...j, ...next } }))}
-                  changeField={valueField(`scenario.${sf.fact}.change`, 'The value instead', f, j.value, (v) => setJudged((all) => ({ ...all, [sf.fact]: { ...j, value: v } })))} />
-              );
-            })}
-            {scenario.notInModel.length > 0 && <Message kind="warning" title="Not in the case model, so it can't be tested"><ul className="list-disc pl-5">{scenario.notInModel.map((m) => <li key={m}>“{m}”</li>)}</ul></Message>}
-            {!readOnly && <div><Button look="main" data-action="add-scenario" disabled={!ready} onClick={() => { setPart('situations', [...a.situations, keptSituation(scenario.facts, judged, scenario.cases, scenario.text)]); setScenario(null); setDescribe({ text: '', cases: 3, busy: false }); }}>Add as a situation</Button></div>}
-            {!ready && scenario.facts.length > 0 && <p className="font-sans text-base text-muted sm:text-sm">Judge every fact first.</p>}
-          </div>
-        )}
-      </FormGroup>
-      <FormGroup heading="Situations the task's cases must include" help="Build each situation from the facts the associated rules use, choose from their allowed values, and say how many cases you want. It travels with the approved task as a data request for the RL Gym, where the cases are made and each right answer is worked out by the rules.">
-        {usable.length === 0 && <Message kind="information" title="No rules are associated with the steps yet, so there are no facts to build situations from. Associate rules on Steps and rules first." />}
-        {unusable.length > 0 && <div data-unusable-facts><Message kind="information" title="Facts the associated rules use that can't be added to a situation">
-          <p>The case model gives these no type or values, so there is nothing to choose from: {unusable.map((f) => f.label).join(', ')}.</p></Message></div>}
-        {a.situations.map((s, i) => (
-          <div key={i} data-situation={i + 1} className="flex min-w-0 flex-col gap-2 rounded-xl border border-line p-3">
-            <strong>Situation {i + 1}</strong>
-            <SaveProblemList problems={invalid.filter((text) => text.startsWith(`Situation ${i + 1}: `))} />
-            {s.note && <p className="font-sans text-sm text-muted">“{s.note}”</p>}
-            {s.facts.map((c, k) => (
-              <div key={k} className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
-                <PickList id={`situation.${i}.${k}.fact`} label="Fact" value={c.fact}
-                  choices={(usable.some((f) => f.id === c.fact) ? usable : [...usable, ...(factById.get(c.fact) ? [factById.get(c.fact)!] : [])]).map((f) => ({ value: f.id, label: f.label }))}
-                  onChange={(v) => setSituation(i, { ...s, facts: s.facts.map((x, n) => (n === k ? { fact: v, value: firstValue(factById.get(v)) } : x)) })} readOnly={readOnly} offReason={off} />
-                {valueField(`situation.${i}.${k}.value`, 'Value', factById.get(c.fact), c.value, (v) => setSituation(i, { ...s, facts: s.facts.map((x, n) => (n === k ? { ...x, value: v } : x)) }))}
-                {!readOnly && <Button onClick={() => setSituation(i, { ...s, facts: s.facts.filter((_, n) => n !== k) })}>Remove the fact</Button>}
-              </div>
-            ))}
-            <PickList id={`situation.${i}.cases`} label="Cases wanted" choices={casesChoices} value={String(s.cases)} onChange={(v) => setSituation(i, { ...s, cases: Number(v) })} readOnly={readOnly} offReason={off} />
-            {!readOnly && (
-              <div className="flex flex-wrap gap-2">
-                <Button disabled={!usable.length} onClick={() => { const f = usable[0]!; setSituation(i, { ...s, facts: [...s.facts, { fact: f.id, value: firstValue(f) }] }); }}>Add a fact</Button>
-                <Button onClick={() => setPart('situations', a.situations.filter((_, n) => n !== i))}>Remove the situation</Button>
-              </div>
-            )}
-          </div>
-        ))}
-        {!readOnly && <div><Button look="main" disabled={!usable.length} onClick={() => setPart('situations', [...a.situations, { facts: [], cases: 3, note: '' }])}>Add a situation</Button></div>}
-        <p className="font-sans text-base text-muted sm:text-sm">{a.situations.reduce((n, s) => n + s.cases, 0)} cases asked for across {a.situations.length} situations.</p>
-      </FormGroup>
-    </div>
-  );
-
-  // ── 6 Output
+  // ── 5 Output
   const output = (
     <div data-sme-tab="output" className="flex min-w-0 flex-col gap-3">
       <Message kind="information" title="Built from fixed parts, not free text, so every part can be checked. Locked parts are always required." />
@@ -586,7 +456,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     </div>
   );
 
-  // ── 7 How it is scored
+  // ── 6 How it is scored
   const gradedPerStep = ctx.setup.steps.map((s) => ({ name: s.name, n: stepOf(a, s.name).rules.filter((r) => rulesByKey.get(r.ruleKey)?.graded).length }));
   const scored = (
     <div data-sme-tab="scored" className="flex min-w-0 flex-col gap-4">
@@ -597,7 +467,7 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
     </div>
   );
 
-  // ── 8 Provenance and submit
+  // ── 7 Provenance and submit
   const provenance = (
     <div data-sme-tab="submit" className="flex min-w-0 flex-col gap-4">
       {left.length > 0
@@ -616,9 +486,21 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
       {text('provenance.sources', 'Sources used', a.provenance.sources, (v) => setPart('provenance', { ...a.provenance, sources: v }), { long: true, limit: 4000, help: (ctx.setup.documents ?? []).length ? 'Any other source, in words: a document not in Setup, a section, a person.' : 'Where this task comes from: the bank document, its section, or a person. At least one source is needed.' })}
       {text('provenance.reviewerNotes', 'Notes for the reviewer', a.provenance.reviewerNotes, (v) => setPart('provenance', { ...a.provenance, reviewerNotes: v }), { long: true, limit: 4000 })}
       {text('provenance.privateNotes', 'Private notes', a.provenance.privateNotes, (v) => setPart('provenance', { ...a.provenance, privateNotes: v }), { long: true, limit: 4000, help: 'Never shown to the agent.' })}
+      {readOnly && a.situations.length > 0 && <FormGroup heading="Coverage from this submission">
+        {a.situations.map((situation, i) => (
+          <div key={i}>
+            <Table title={`Situation ${i + 1} · ${situation.cases} cases`} emptyText="No facts recorded."
+              columns={[{ id: 'fact', label: 'Fact' }, { id: 'value', label: 'Value' }]}
+              rows={situation.facts.map(({ fact, value }, j) => ({
+                id: String(j), values: { fact: factById.get(fact)?.label ?? fact, value: valueText(value) },
+              }))} />
+            {situation.note && <p className="whitespace-pre-wrap">{situation.note}</p>}
+          </div>
+        ))}
+      </FormGroup>}
       <CheckAndSubmit taskId={task.id} revision={revision} readOnly={readOnly} unsaved={state === 'unsaved'} offline={Boolean(task.offline)} smeName={smeName}
         signOff={signOff} signedSheet={sheet} problems={problems} onCheck={check} declared={declared} onDeclare={setDeclared}
-        confirmsWords="You confirm the library rules on each step, the tools and failure behaviour, the decision rights and reviews, the coverage and the output, as saved."
+        confirmsWords="You confirm the library rules on each step, the tools and failure behaviour, the decision rights and reviews, and the output, as saved."
         onSigned={(s, r) => { setSignOff(s); setRevision(r); setProblems(null); }} onSheet={(s, r) => { setSheet(s); setRevision(r); setProblems(null); }} />
     </div>
   );
@@ -639,14 +521,13 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
         onSave={save} onSubmit={submit} />
     </div>
   ) : null;
-  const views: Record<string, ReactNode> = { assignment, fields, inputs, steps, rights, coverage, output, scored, submit: provenance };
+  const views: Record<string, ReactNode> = { assignment, fields, inputs, steps, rights, output, scored, submit: provenance };
   const marks: Record<string, TabItem['mark']> = {
     assignment: a.assignment.title && a.assignment.trigger && a.assignment.caseKinds.length ? 'complete' : 'untouched',
     inputs: a.inputs.inputContract && !environmentProblem(a, ctx) ? 'complete' : 'untouched',
     steps: left.some((p) => p.where === 'Steps and rules') ? 'untouched' : 'complete',
     // Reviews are required when the template names one (the API's check says the same).
     rights: !ctx.setup.reviews.length || a.reviews.some((r) => r.name.trim()) ? 'complete' : 'untouched',
-    coverage: a.situations.length && a.situations.every((s) => s.facts.length) ? 'complete' : 'untouched',
     output: 'complete', scored: 'read_only', submit: submitted ? 'complete' : 'untouched',
     fields: capture && capture.fields.every((f) => !f.required || isAnswered(f, entries[f.id])) ? 'complete' : 'untouched',
   };

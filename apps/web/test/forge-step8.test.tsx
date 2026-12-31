@@ -132,6 +132,29 @@ describe('MVP1 step 8: project page tabs, behind the new flow', () => {
     expect(text(m)).toContain('5 tasks set for this project · 1 approved · 1 waiting for review');
     expect(m).not.toContain('could not be loaded');
   });
+
+  it('uses the Benchmark export state on the V4 Tasks tab', async () => {
+    api.routes[`/projects/${PID}/people`] = { reviewRoute: 'SME_PM', items: PEOPLE };
+    api.routes[`/projects/${PID}/forge-tasks`] = { reviewRoute: 'SME_PM', items: [TASKS[0]] };
+    api.routes[`/projects/${PID}/export`] = { ...EXPORT, tasks: [] };
+    const path = `/projects/${PID}/v4-export`;
+    const state = {
+      canExport: true, reasons: [], template: { key: 'fixture', version: 1 },
+      setup: { revision: 1, confirmed: null }, workspace: 'fixture', linkError: null,
+      tasks: [{ taskId: T(1), status: 'ACCEPTED', approved: true, version: 1 }], exports: [],
+    };
+    api.routes[path] = state;
+    const v4Project = { ...P, studioV4: true as const };
+    for (const tab of ['tasks', 'benchmark'] as const) {
+      const html = renderToStaticMarkup(await ForgeProjectPage({ project: v4Project, tab }));
+      expect(text(html)).toContain('Approved tasks 1 of 1');
+      expect(html).toMatch(/<button\b(?![^>]*\sdisabled="")[^>]*>Export<\/button>/);
+    }
+    api.routes[path] = { ...state, canExport: false, reasons: ['Confirm Project Setup.'] };
+    const blocked = renderToStaticMarkup(await ForgeProjectPage({ project: v4Project, tab: 'tasks' }));
+    expect(text(blocked)).toContain('Confirm Project Setup.');
+    expect(blocked).toMatch(/<button\b[^>]*\sdisabled=""[^>]*>Export<\/button>/);
+  });
 });
 
 describe('Tasks tab', () => {

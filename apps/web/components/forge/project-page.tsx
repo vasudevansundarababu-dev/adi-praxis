@@ -108,11 +108,15 @@ export async function ForgeProjectPage({ project, tab, searchParams = {}, canDel
         : <Message kind="error" title="Resource assignments could not be loaded. Reload this page to try again." />
       : <ForgePeopleTab projectId={id} reviewRoute={reviewRoute} requiredWorkers={requiredWorkers} people={people} tasks={tasks} withoutTask={peopleRes.data?.withoutTask} searchParams={searchParams} />;
   } else if (tab === 'tasks') {
-    const exportState = project.template ? null : (await apiGet<ExportState>(`/projects/${id}/export`)).data;
-    const toolRequests = project.studioV4 ? (await apiGet<ToolRequestsState>(`/projects/${id}/tool-requests`)).data : null;
+    const [legacy, v4, toolRequests] = await Promise.all([
+      project.studioV4 || project.template ? null : apiGet<ExportState>(`/projects/${id}/export`),
+      project.studioV4 ? apiGet<V4ExportState>(`/projects/${id}/v4-export`) : null,
+      project.studioV4 ? apiGet<ToolRequestsState>(`/projects/${id}/tool-requests`) : null,
+    ]);
     body = <>
-      {toolRequests && <ToolRequestsPanel projectId={id} state={toolRequests} />}
-      <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={exportState} assignmentReadiness={peopleRes.data?.readiness} />
+      {toolRequests?.data && <ToolRequestsPanel projectId={id} state={toolRequests.data} />}
+      <ForgeTasksTab projectId={id} tasks={tasks} people={people} exportState={legacy?.data ?? null} assignmentReadiness={peopleRes.data?.readiness} />
+      {v4 && <div className="mt-6">{v4.data ? <V4Export projectId={id} state={v4.data} /> : <Message kind="error" title="The export could not be loaded." />}</div>}
     </>;
   } else if (tab === 'benchmark') {
     if (project.studioV4) {

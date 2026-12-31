@@ -13,7 +13,7 @@ import { publishedScreenPin, readScreen } from './v4-screen-store';
 import { procedureItems } from './v4-task-authoring';
 import { plainWords } from '@praxis/shared';
 import { FAILURE_CHOICES, libraryContext, OUTPUT_PARTS, projectBrief, setupFlags, SmeAuthoring, staleRuleLinks, staleRuleText, WHO_CHOICES } from './v4-sme-authoring';
-import { confirmedBrief, reopenedBrief } from './v4-setup-brief';
+import { briefShape, confirmedBrief, findingMappingProblems, reopenedBrief } from './v4-setup-brief';
 import { pickFactMap, publishedFactMaps, revisionCatalogAndMap, templateCaseKinds } from '../policy/fact-map';
 import { publishedLibrary } from '../policy/library-publication';
 import { sha256 } from '../lib/crypto';
@@ -237,7 +237,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   const reasons: string[] = [];
   if (['DRAFT', 'ARCHIVED', 'CANCELLED'].includes(project.status)) reasons.push('The project is not active.');
   const brief = await confirmedBrief(db, project);
-  if (!setup.confirmed && !brief) reasons.push(`Confirm Project Setup for template version ${pin.version}.`);
+  if (!brief) reasons.push(`Confirm the Project Setup brief for template version ${pin.version}.`);
   if (brief && await reopenedBrief(db, project)) reasons.push('Setup is re-opened for correction. Confirm it again before exporting.');
   const library = await db.policyLibraryExport.findFirst({
     where: { ...publishedLibrary, clientId: project.clientId, projectId: project.id },
@@ -249,6 +249,7 @@ export async function v4ExportReadiness(db: Db | Tx, actor: Actor, project: { id
   if (brief?.content.library && brief.content.library.projectId !== project.id) {
     reasons.push('Re-open Setup, select this project’s own rule library, and confirm Setup before exporting.');
   }
+  if (brief) reasons.push(...findingMappingProblems(briefShape(pin), brief.content));
   if (!tasks.length) reasons.push('The project has no tasks.');
   const waiting = rows.filter(({ held }) => !held).length;
   if (waiting) reasons.push(`${waiting} of ${tasks.length} task${tasks.length === 1 ? ' is' : 's are'} not approved yet.`);

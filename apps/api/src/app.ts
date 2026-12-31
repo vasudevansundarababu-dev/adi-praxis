@@ -364,6 +364,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
       return reply.status(409).send({ error: 'CONFLICT', message: 'A record with these values already exists', requestId });
     }
+    if ((err instanceof Prisma.PrismaClientKnownRequestError || err instanceof Prisma.PrismaClientUnknownRequestError) &&
+      err.message.includes('This Studio template version is retired. Choose an active version.')) {
+      return reply.status(409).send({ error: 'CONFLICT', message: 'This Studio template version is retired. Choose an active version.', requestId });
+    }
     const e = err as { validation?: unknown; statusCode?: number; code?: string; message: string };
     if (hasZodFastifySchemaValidationErrors(err)) {
       const fields = [...new Set(err.validation.flatMap((v) => v.params.issue.code === 'unrecognized_keys'

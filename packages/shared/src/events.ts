@@ -4,6 +4,7 @@ export const DOMAIN_EVENTS = [
   'project.staffed',
   'project.completed',
   'project.studio_pins_released',
+  'template.studio_version_clearance',
   'project.coverage_met',
   'candidate.approved',
   'candidate.assigned',

@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { jcsSha256 } from '../anvil/jcs';
-import { STUDIO_FIT_STATUS, STUDIO_RELEASE_INTAKE, STUDIO_RELEASE_RECEIPT } from '../auth/studio-release-peer';
+import { STUDIO_FIT_STATUS, STUDIO_RELEASE_INTAKE, STUDIO_RELEASE_RECEIPT, STUDIO_VERSION_RETIREMENT } from '../auth/studio-release-peer';
 import { isHandoff, isReceipt } from '../benchmark-v3/v4-release-contract';
 import type { Db } from '../db';
 import { AppError, conflict, forbidden, notFound } from '../lib/errors';
@@ -25,6 +25,37 @@ export const studioFitStatus = z.object({
 }).strict();
 
 export const studioV4ReleaseRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
+  app.post(STUDIO_VERSION_RETIREMENT, {
+    config: { access: 'studioReleasePeer' },
+    schema: { body: z.object({
+      subject: z.string().regex(/^retirement:template:.+@[^@]+$/),
+      retirement_id: z.string().uuid(),
+      seq: z.number().int().safe().positive(),
+      retired: z.boolean(),
+    }).strict() },
+  }, async (req, reply) => {
+    const body = req.body;
+    await runStudioReleaseCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      const { clientId, tenantId } = actor;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`studio-version-clearance:${clientId}`}, 0))`;
+      await tx.$executeRaw`
+        INSERT INTO public.studio_version_retirements (client_id, studio_tenant, subject, retirement_id, seq, retired)
+        VALUES (${clientId}::uuid, ${tenantId}, ${body.subject}, ${body.retirement_id}::uuid, ${body.seq}, ${body.retired})
+        ON CONFLICT (client_id, studio_tenant, subject) DO UPDATE SET
+          retirement_id = excluded.retirement_id, seq = excluded.seq, retired = excluded.retired
+        WHERE studio_version_retirements.seq < excluded.seq`;
+      const [saved] = await tx.$queryRaw<{ matches: boolean }[]>`
+        SELECT seq <> ${body.seq} OR (retirement_id = ${body.retirement_id}::uuid AND retired = ${body.retired}) AS matches
+        FROM public.studio_version_retirements
+        WHERE client_id = ${clientId}::uuid AND studio_tenant = ${tenantId} AND subject = ${body.subject}`;
+      if (!saved?.matches) throw conflict('Studio already sent a different retirement decision at this sequence.');
+      await tx.$executeRaw`SELECT public.queue_studio_version_clearance(${clientId}::uuid)`;
+      await audit({ entityType: 'Template', entityId: body.subject, action: 'template.studio_retirement_received', after: body });
+      return { status: 200, body: { recorded: true } };
+    });
+    return reply;
+  });
+
   app.post(STUDIO_RELEASE_INTAKE, {
     config: { access: 'studioReleasePeer' },
     // The handoff includes the saved Studio upload plus its compiled rule projection.

@@ -75,7 +75,10 @@ beforeEach(async () => {
   const imported = await post('library-imports', {
     library: {
       schema_version: 'adi.utility.policy-library.v1.4', library_id: 'fixture.library', fact_catalog: 'fixture.facts@1',
-      documents: [{ ...source, sha256: sha(source.quote), title: 'Fixture policy', kind: 'bank_policy', jurisdiction: 'US' }],
+      documents: [{
+        document_id: source.document_id, document_version: source.document_version,
+        sha256: sha(source.quote), title: 'Fixture policy', kind: 'bank_policy', jurisdiction: 'US',
+      }],
       rules: [{ rule_id: key, title: key, kind: 'policy', issuer: 'bank', jurisdiction: 'US', subject: 'case',
         scope: { process: 'other' }, versions: [makeVersion(1)] }],
     },

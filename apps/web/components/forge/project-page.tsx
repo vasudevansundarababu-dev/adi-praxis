@@ -33,7 +33,7 @@ import { redirect } from 'next/navigation';
 type People = { reviewRoute: ReviewRoute; requiredWorkers: number | null; items: ProjectPersonDto[]; withoutTask?: WithoutTask; readiness?: AssignmentReadiness };
 
 /** The MVP1 project page: header and tabs Dashboard, Resource assignments, Tasks, Policies, Benchmark review, SME needs (`?tab=`). */
-export async function ForgeProjectPage({ project, tab, searchParams = {} }: { project: ProjectDto; tab: ProjectTab; searchParams?: SearchParams }) {
+export async function ForgeProjectPage({ project, tab, searchParams = {}, canDelete = false }: { project: ProjectDto; tab: ProjectTab; searchParams?: SearchParams; canDelete?: boolean }) {
   const id = project.id;
   const [peopleRes, tasksRes, setsRes, waitingRes, setupRes] = await Promise.all([
     apiGet<People>(`/projects/${id}/people`),
@@ -204,7 +204,7 @@ export async function ForgeProjectPage({ project, tab, searchParams = {} }: { pr
     );
   }
   return (
-    <ForgeProjectShell project={project} tab={tab} counts={counts}>
+    <ForgeProjectShell project={project} tab={tab} counts={counts} canDelete={canDelete}>
       {failed && (
         <p role="alert" className="card mb-4 p-4 text-sm text-error">
           Some of this project could not be loaded. Reload the page to try again.

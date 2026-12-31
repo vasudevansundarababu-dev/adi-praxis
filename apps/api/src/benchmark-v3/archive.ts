@@ -27,6 +27,9 @@ export async function guardArchiveWrite(db: Db, req: FastifyRequest) {
   const clientId = actor?.clientId ?? candidate?.clientId ?? service?.clientId;
   if (!clientId || !params) return;
 
+  // The lifecycle command checks cancellation, ownership and kept references in its own transaction.
+  if (req.method === 'DELETE' && route === '/api/v1/projects/:id' && actor?.roles.includes('ADMIN')) return;
+
   if (route.startsWith('/api/v1/templates/:id') && params.id && actor) {
     const template = await db.template.findFirst({ where: { id: params.id, clientId }, select: { status: true, anvilSpec: true } });
     if (template) {

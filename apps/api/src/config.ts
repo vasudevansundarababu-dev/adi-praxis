@@ -34,6 +34,8 @@ const Env = z.object({
   STUDIO_RELEASE_PEER_CLIENT_ID: z.union([z.literal(''), z.string().uuid()]).default(''),
   C4_ANVIL_EXPORT_PEER_SHA256: z.union([z.literal(''), z.string().regex(/^[a-f0-9]{64}$/)]).default(''),
   C4_ANVIL_EXPORT_PEER_CLIENT_ID: z.union([z.literal(''), z.string().uuid()]).default(''),
+  RLGYM_PIN_RELEASE_SECRET: z.string().default(''),
+  STUDIO_PIN_RELEASE_SECRET: z.string().default(''),
   SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
   COOKIE_SECURE: z
     .enum(['true', 'false'])

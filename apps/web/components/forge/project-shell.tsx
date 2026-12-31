@@ -1,6 +1,7 @@
 import { CANCELLABLE_STATUSES, type ProjectDto } from '@praxis/shared';
 import Link from 'next/link';
 import { CancelProjectButton } from '@/components/projects/cancel-button';
+import { DeleteProjectButton } from '@/components/projects/delete-button';
 import { PauseResumeButton } from '@/components/projects/pause-resume';
 import { ProjectStatusBadge, TestProjectBadge } from '@/components/projects/project-status';
 import { PROJECT_TABS, tabHref, type ProjectTab } from '@/lib/forge-console';
@@ -16,11 +17,13 @@ export function ForgeProjectShell({
   project: p,
   tab,
   counts,
+  canDelete = false,
   children,
 }: {
   project: ProjectDto;
   tab: ProjectTab;
   counts: Partial<Record<ProjectTab, string>>;
+  canDelete?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -41,6 +44,7 @@ export function ForgeProjectShell({
         <div className="ml-auto flex flex-wrap items-start gap-2 [&>div]:mt-0">
           {(p.status === 'IN_PROGRESS' || p.status === 'PAUSED') && <PauseResumeButton projectId={p.id} paused={p.status === 'PAUSED'} />}
           {CANCELLABLE_STATUSES.includes(p.status) && <CancelProjectButton projectId={p.id} />}
+          {canDelete && <DeleteProjectButton id={p.id} name={p.name} />}
         </div>
       </div>
       {p.description && <p className="mt-1.5 max-w-3xl text-fg-muted">{p.description}</p>}

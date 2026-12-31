@@ -19,6 +19,8 @@ const ARCHIVE_STATUS_SHA256 = 'a7b27471c5173c8a850a4d61ed40eb667fc883b2cdcf88d97
 
 const GLOBAL_FAILURE_CODE_MIGRATION = '20261220000300_v3_global_failure_codes';
 const GLOBAL_FAILURE_CODE_SHA256 = '68ade375b4d9d2ade830327121a025b4951c6c4d378d093b33460cceac0157cb';
+const CANCELLED_PROJECT_DELETE_MIGRATION = '20261231000000_cancelled_project_delete';
+const CANCELLED_PROJECT_DELETE_SHA256 = 'd1c2d5931bcfc602bfa5457aeb000454774cd67d31b62ba310e262d45a645ad1';
 
 const COVERAGE_TENANCY_SHA256 = '36fe812a5eeeeefbb31855ea70173d7e2922233a3992b3c721b2b8b2c53598b3';
 
@@ -79,6 +81,14 @@ describe('Phase A migrations keep existing data', () => {
           expect(sql, d).toContain(statement);
           sql = sql.replace(statement, '');
         }
+      }
+      if (d === CANCELLED_PROJECT_DELETE_MIGRATION) {
+        // A-580 installs the Admin command. Its body runs only on invocation.
+        // Keep the installed function pinned and check all other migration SQL.
+        expect(createHash('sha256').update(source).digest('hex'), d).toBe(CANCELLED_PROJECT_DELETE_SHA256);
+        const definition = /^CREATE FUNCTION public\.delete_cancelled_project\([\s\S]*?^END \$\$;$/m;
+        expect(sql, d).toMatch(definition);
+        sql = sql.replace(definition, '');
       }
       expect(sql, d).not.toMatch(/^\s*(UPDATE|DELETE|TRUNCATE)\b|\bDROP\s+TABLE\b|\bDROP\s+COLUMN\b|\bRENAME\b|\bALTER\s+COLUMN\b/im);
       // A dropped check constraint is only ever re-added wider in the same migration.

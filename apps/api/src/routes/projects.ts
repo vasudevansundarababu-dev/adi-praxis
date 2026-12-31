@@ -679,4 +679,52 @@ export const projectRoutes: FastifyPluginAsyncZod<{ db: Db; search?: IdSearch; s
   transition('cancel', 'project.cancelled', CANCELLABLE_STATUSES, 'CANCELLED');
   transition('pause', 'project.paused', ['IN_PROGRESS'], 'PAUSED');
   transition('resume', 'project.resumed', ['PAUSED'], 'IN_PROGRESS');
+
+  app.delete(
+    '/projects/:id',
+    { config: { access: ['ADMIN'] }, schema: { tags: ['projects'], params: IdParams, response: { 200: z.object({ deleted: z.literal(true) }) } } },
+    async (req, reply) => {
+      await runCommand(db, req, reply, async ({ tx, actor, audit, emit }) => {
+        await tx.$queryRaw`SELECT id FROM "Project"
+          WHERE id = ${req.params.id}::uuid AND client_id = ${actor.clientId}::uuid FOR UPDATE`;
+        const project = await tx.project.findFirst({
+          where: { id: req.params.id, clientId: actor.clientId },
+          select: { name: true, template: { select: { studioRelease: true, studioV4Release: true } } },
+        });
+        if (!project) throw notFound('Project not found.');
+        let outcome: string | undefined;
+        try {
+          const [row] = await tx.$queryRaw<{ outcome: string }[]>`
+            SELECT public.delete_cancelled_project(${actor.clientId}::uuid, ${req.params.id}::uuid, ${actor.userId}::uuid) AS outcome`;
+          outcome = row?.outcome;
+        } catch (error) {
+          const dbError = error as { code?: string; meta?: { code?: string } };
+          if (dbError.code === 'P2010' && dbError.meta?.code === '23503') {
+            throw conflict('A kept record still uses this project or one of its records.');
+          }
+          throw error;
+        }
+        if (outcome === 'missing') throw notFound('Project not found.');
+        if (outcome === 'active') throw conflict('Cancel this project before deleting it.');
+        if (outcome === 'exported') throw conflict('RL Gym has not released every recorded export pin, or a delegated review still uses this project.');
+        if (outcome === 'in_use') throw conflict('A kept rule set or earning entry still references this project.');
+        if (outcome !== 'deleted') throw new AppError(500, 'DELETE_FAILED', 'The project could not be deleted.');
+        const { studioV4Release: v4, studioRelease: legacy } = project.template;
+        if (v4 || legacy) {
+          await emit({
+            name: 'project.studio_pins_released', aggregateType: 'Project', aggregateId: req.params.id,
+            payload: {
+              schema: 'adi.project-pins-released.v1', source: 'authoring', project_id: req.params.id,
+              templates: v4 ? [{ key: v4.templateKey, version: v4.version, release_id: v4.releaseId }] : [{
+                key: legacy!.templateKey, version: legacy!.templateVersion, version_id: legacy!.studioTemplateVersionId,
+              }],
+            },
+          });
+        }
+        await audit({ entityType: 'Project', entityId: req.params.id, action: 'project.deleted', before: { name: project.name, status: 'CANCELLED' } });
+        return { status: 200, body: { deleted: true as const } };
+      });
+      return reply;
+    },
+  );
 };

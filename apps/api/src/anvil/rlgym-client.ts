@@ -45,6 +45,10 @@ export class RlGymClient {
     });
   }
 
+  pushRuleCorrection(projectId: string, workspace: string, digest: string, body: Record<string, unknown>) {
+    return this.post(`/rule-corrections/${encodeURIComponent(projectId)}/${digest}`, body, digest, workspace);
+  }
+
   async readExportReceipt(projectId: string, exportSha256: string, workspace: string) {
     const url = `${this.settings.apiUrl.replace(/\/$/, '')}/api/v1/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(projectId)}/exports/${encodeURIComponent(exportSha256)}/receipt`;
     const response = await this.fetchImpl(url, {

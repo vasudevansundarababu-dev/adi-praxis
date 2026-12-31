@@ -12,6 +12,7 @@ import { runCommand } from '../platform/command';
 import { projectWorkspace } from '../projects/export-target';
 import { EXPERT_TASK_TYPES } from '../tasks/task-service';
 import { asJson } from '../benchmark-v3/v4-screen-store';
+import { requireNoPendingCorrection } from '../policy/library-publication';
 
 const Params = z.object({ id: z.string().uuid() });
 const ACCESS = ['ADMIN', 'PM'] as const;
@@ -114,8 +115,10 @@ export const v4ExportRoutes: FastifyPluginAsyncZod<{ db: Db; storage: ObjectStor
     },
   }, async (req, reply) => {
     await runCommand(db, req, reply, async ({ tx, actor, audit }) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'policy-library:' + req.params.id}))`;
       await tx.$executeRaw`SELECT 1 FROM "Project" WHERE id = ${req.params.id}::uuid FOR UPDATE`;
       const p = await sourcingProject(tx, actor, req.params.id);
+      await requireNoPendingCorrection(tx, p.id);
       const ready = await v4ExportReadiness(tx, actor, p);
       if (ready.reasons.length) throw new AppError(409, 'NOT_EXPORTABLE', ready.reasons.join(' '), { reasons: ready.reasons });
       const workspace = (await projectWorkspace(tx, p.id)) ?? defaultWorkspace ?? '';

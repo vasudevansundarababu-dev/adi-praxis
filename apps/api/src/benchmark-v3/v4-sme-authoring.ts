@@ -17,6 +17,7 @@ import { factUnusable, factValueFits, FactValue } from './v4-fact-values';
 import { PolicyRuleBody, type ClauseCondition, type FactCatalog } from '@praxis/shared';
 import type { Db, Tx } from '../db';
 import { projectFactCatalog } from '../policy/fact-catalog';
+import { RULE_CORRECTION_ORIGIN } from '../policy/library-publication';
 import { briefAt, confirmedBrief, latestBrief, parseBrief, sectionLabel, stepChanges, type BriefShape, type SetupBriefContent, type StepPart } from './v4-setup-brief';
 
 type Row = Record<string, unknown>;
@@ -106,6 +107,7 @@ export type SmeAuthoring = z.infer<typeof SmeAuthoring>;
 
 export interface LibraryRule {
   ruleKey: string; version: number; title: string; text: string; process: string | null;
+  correctedVersions?: number[];
   graded: boolean; kind: 'case' | 'record' | 'action' | null; judged: string | null; critical: boolean;
   condition: ClauseCondition; when: ClauseCondition; met: ClauseCondition; facts: string[];
   source: { document: string; quote: string; locator: string | null } | null;
@@ -157,14 +159,21 @@ export async function libraryRules(db: Db | Tx, clientId: string, libraryProject
     const latest = r.versions.at(-1);
     if (!latest || latest.state === 'EXCLUDED' || (latest.state !== 'REVIEWED' && latest.origin === 'unapplied')) return [];
     const chain: typeof r.versions = [];
-    for (const x of r.versions.filter((y) => y.state === 'REVIEWED')) if (chain.at(-1)?.contentHash !== x.contentHash) chain.push(x);
+    for (const x of r.versions.filter((y) => y.state === 'REVIEWED')) {
+      if (x.origin === RULE_CORRECTION_ORIGIN || chain.at(-1)?.contentHash !== x.contentHash) chain.push(x);
+    }
     const v = chain.at(-1);
     if (!v) return [];
+    const correctedVersions: number[] = [];
+    for (let i = chain.length - 1; i > 0 && chain[i]!.origin === RULE_CORRECTION_ORIGIN; i--) {
+      correctedVersions.push(chain[i - 1]!.version);
+    }
     const body = PolicyRuleBody.parse(v.body);
     const check = body.library?.requirementCheck;
     const cite = v.citations[0];
     return [{
       ruleKey: r.ruleKey, version: v.version, title: body.title, text: body.requirement, process: body.library?.scope?.process ?? null,
+      ...(correctedVersions.length ? { correctedVersions } : {}),
       graded: Boolean(check), kind: check?.kind ?? null, judged: check?.judged ?? null, critical: check?.critical === true,
       condition: body.condition ?? null, when: check?.when ?? null, met: check?.met ?? null,
       facts: [...new Set([...factsOf(body.condition), ...factsOf(check?.when), ...factsOf(check?.met)])],
@@ -197,12 +206,12 @@ export function suggestions(shape: BriefShape, brief: SetupBriefContent | null, 
 }
 
 /** The version attached to the task is authoritative until the author changes that link. */
-export function staleRuleLinks(a: SmeAuthoring, rules: Pick<LibraryRule, 'ruleKey' | 'version'>[]) {
-  const approved = new Map(rules.map((r) => [r.ruleKey, r.version]));
+export function staleRuleLinks(a: SmeAuthoring, rules: Pick<LibraryRule, 'ruleKey' | 'version' | 'correctedVersions'>[]) {
+  const approved = new Map(rules.map((r) => [r.ruleKey, r]));
   return Object.entries(a.steps).flatMap(([step, { rules: links }]) => links.flatMap((link) => {
-    const version = approved.get(link.ruleKey);
-    return version !== undefined && version !== link.version
-      ? [{ step, ruleKey: link.ruleKey, savedVersion: link.version, approvedVersion: version }]
+    const rule = approved.get(link.ruleKey);
+    return rule && rule.version !== link.version && !rule.correctedVersions?.includes(link.version)
+      ? [{ step, ruleKey: link.ruleKey, savedVersion: link.version, approvedVersion: rule.version }]
       : [];
   }));
 }

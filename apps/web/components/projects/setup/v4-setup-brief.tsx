@@ -18,7 +18,15 @@ import { mutate, upload as uploadFile } from '@/lib/client-api';
 type Section = { number?: string; heading?: string; text: string };
 type BriefDocument = { id: string; name: string; kind: string; note: string; sections: Section[]; source?: Record<string, unknown> };
 type NamedValue = { name: string; value: string; unit: string; source: string };
-type StepBrief = { sop: { document: string; section: string }[]; notInSop: boolean; meaning: string; findingValues: string[]; values: NamedValue[] };
+const RULE_RESULTS = [
+  { value: 'satisfied', label: 'Satisfied' },
+  { value: 'not_satisfied', label: 'Not satisfied' },
+  { value: 'missing_information', label: 'Missing information' },
+  { value: 'not_applicable', label: 'Not applicable' },
+] as const;
+type FindingRule = { status: (typeof RULE_RESULTS)[number]['value']; scope: 'step' | 'case'; value: string };
+type FindingMapping = { rules: FindingRule[]; otherwise: string };
+type StepBrief = { sop: { document: string; section: string }[]; notInSop: boolean; meaning: string; findingValues: string[]; findingMapping?: FindingMapping; values: NamedValue[] };
 type Queue = { name: string; usedFor: string; acknowledgement: string; source: string };
 type Role = { role: string; who: string; mayDecide: string; source: string };
 type Accepted = { caseKind: string; document: string; accepted: string; source: string };
@@ -38,7 +46,7 @@ export type SetupBriefView = {
   model: 'setup-brief';
   shape: {
     template: { key: string; version: number };
-    steps: { name: string; goal: string; goalKey?: string; labels: string[] }[];
+    steps: { name: string; goal: string; goalKey?: string; labels: string[]; outcome?: boolean }[];
     caseKinds: { name: string; label?: string; documents: string[]; labels: string[] }[];
     documentLabels: string[]; routingLabels: string[]; needsQueues: boolean; needsRoles: boolean; decisions: string[]; reviews: string[];
   };
@@ -306,6 +314,8 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
           </div>)}
           {proposalsFor((i) => i.step === current.name && i.target === 'step.findingValues')}
           <div><Button onClick={() => setStepBrief(current.name, (s) => { s.findingValues.push(''); })}>Add a value</Button></div>
+          <FindingMappingFields step={sb} outcome={Boolean(current.outcome)}
+            onChange={(mapping) => setStepBrief(current.name, (s) => { s.findingMapping = mapping; })} />
         </section>
         <section className="grid gap-2 rounded-lg border border-line p-3">
           <h3 className="font-semibold">Bank’s values for this step</h3>
@@ -409,4 +419,39 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
       <Button look="main" onClick={() => setCiting(false)}>Done</Button>
     </SidePanel>}
   </section>;
+}
+
+function FindingMappingFields({ step, outcome, onChange }: {
+  step: StepBrief; outcome: boolean; onChange: (mapping: FindingMapping) => void;
+}) {
+  const mapping = step.findingMapping ?? { rules: [], otherwise: '' };
+  const choices = [...new Set(step.findingValues.map((value) => value.trim()).filter(Boolean))]
+    .map((value) => ({ value, label: value }));
+  return <div className="grid gap-2">
+    <h4 className="font-semibold">{outcome ? 'Decision from rule results' : 'Finding from rule results'}</h4>
+    <p className="text-sm text-fg-muted">Rules are checked in the order shown. The first matching result sets the finding.</p>
+    {mapping.rules.map((rule, index) => {
+      const update = (changes: Partial<FindingRule>) => onChange({
+        ...mapping, rules: mapping.rules.map((item, i) => i === index ? { ...item, ...changes } : item),
+      });
+      const statusChoices = RULE_RESULTS.map((choice) => ({ ...choice }));
+      return <div key={index} className="grid gap-2 sm:grid-cols-4 sm:items-end">
+        <PickList id={`mapping-scope-${index}`} label="Scope" value={rule.scope}
+          choices={[{ value: 'step', label: 'This step' }, { value: 'case', label: 'Whole case' }]}
+          onChange={(scope) => update({ scope: scope === 'case' ? 'case' : 'step' })} />
+        <PickList id={`mapping-result-${index}`} label="Rule result" value={rule.status} choices={statusChoices}
+          onChange={(status) => {
+            const match = RULE_RESULTS.find((choice) => choice.value === status);
+            if (match) update({ status: match.value });
+          }} />
+        <PickList id={`mapping-finding-${index}`} label="Finding" value={rule.value} choices={choices}
+          onChange={(value) => update({ value })} />
+        <Button onClick={() => onChange({ ...mapping, rules: mapping.rules.filter((_, i) => i !== index) })}>Remove condition</Button>
+      </div>;
+    })}
+    <div><Button disabled={!choices.length || mapping.rules.length === 8} onClick={() =>
+      onChange({ ...mapping, rules: [...mapping.rules, { scope: 'step', status: 'satisfied', value: '' }] })}>Add condition</Button></div>
+    <PickList id="mapping-fallback" label={outcome ? 'Fallback decision' : 'Fallback finding'} required
+      value={mapping.otherwise} choices={choices} onChange={(otherwise) => onChange({ ...mapping, otherwise })} />
+  </div>;
 }

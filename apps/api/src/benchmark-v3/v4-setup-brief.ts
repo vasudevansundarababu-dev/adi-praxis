@@ -51,11 +51,20 @@ const BriefDocument = z.object({
 /** An SOP citation: the document (by its id on this Setup) and the section, by its own number or heading. */
 const SopCitation = z.object({ document: z.string().max(80), section: z.string().trim().min(1).max(300) }).strict();
 const NamedValue = z.object({ name: short.min(1), value: short.min(1), unit: short.default(''), source: short.default('') }).strict();
+const FindingMapping = z.object({
+  rules: z.array(z.object({
+    status: z.enum(['satisfied', 'not_satisfied', 'missing_information', 'not_applicable']),
+    scope: z.enum(['step', 'case']),
+    value: short,
+  }).strict()).max(8),
+  otherwise: short,
+}).strict();
 const StepBrief = z.object({
   sop: z.array(SopCitation).max(50).default([]),
   notInSop: z.boolean().default(false),
   meaning: long.default(''),
   findingValues: z.array(short.min(1)).max(20).default([]),
+  findingMapping: FindingMapping.optional(),
   values: z.array(NamedValue).max(50).default([]),
 }).strict();
 const Queue = z.object({ name: short.min(1), usedFor: short.default(''), acknowledgement: short.default(''), source: short.default('') }).strict();
@@ -84,7 +93,7 @@ export type SetupBriefContent = z.infer<typeof SetupBriefContent>;
 export interface BriefShape {
   template: { key: string; version: number };
   /** goal: the template's goal in words; goalKey: as the template writes it. */
-  steps: { name: string; goal: string; goalKey: string; labels: string[] }[];
+  steps: { name: string; goal: string; goalKey: string; labels: string[]; outcome?: boolean }[];
   caseKinds: { name: string; label: string; documents: string[]; labels: string[] }[];
   documentLabels: string[];
   routingLabels: string[];
@@ -113,9 +122,14 @@ export function briefShape(pin: Pick<StudioV4Release, 'handoff' | 'templateKey' 
   const needs = rows(template.setup_needs);
   const traces = (n: Row, kind: string, name: string) => rows(n.traces_to).some((t) => t.kind === kind && t.name === name)
     || (kind === 'step' && Array.isArray(n.covers_steps) && n.covers_steps.includes(name));
-  const steps = rows(template.steps).map((s) => {
+  const templateSteps = rows(template.steps);
+  const decisions = templateSteps.filter((s) => s.result_kind === 'decision');
+  const outcomes = decisions.length ? decisions : templateSteps.filter((s) => s.finishing === true);
+  const steps = templateSteps.map((s) => {
     const name = text(s.name);
-    return { name, goal: plainWords(text(s.establishes)), goalKey: text(s.establishes), labels: needs.filter((n) => n.kind !== 'document' && traces(n, 'step', name)).map(needLabel) };
+    return { name, goal: plainWords(text(s.establishes)), goalKey: text(s.establishes),
+      labels: needs.filter((n) => n.kind !== 'document' && traces(n, 'step', name)).map(needLabel),
+      outcome: outcomes.includes(s) };
   });
   const caseKinds = rows(template.case_kinds).map((k) => {
     const documents = Array.isArray(k.required_documents) ? k.required_documents.map(text).filter(Boolean) : [];
@@ -165,6 +179,29 @@ export function briefProblems(shape: BriefShape, content: SetupBriefContent): st
 
 export interface Check { ok: boolean; text: string; tab: string }
 
+export function findingMappingProblems(shape: BriefShape, content: SetupBriefContent): string[] {
+  const problems: string[] = [];
+  if (shape.steps.filter((step) => step.outcome).length !== 1) {
+    problems.push('The published template needs exactly one outcome step.');
+  }
+  for (const step of shape.steps) {
+    const brief = content.steps[step.name];
+    const mapping = brief?.findingMapping;
+    if (!brief || !mapping?.otherwise) {
+      problems.push(`${step.name}: select a fallback finding${step.outcome ? ' for the decision' : ''}.`);
+      continue;
+    }
+    const assigned = new Set([mapping.otherwise, ...mapping.rules.map((rule) => rule.value)]);
+    const allowed = new Set(brief.findingValues);
+    if ([...allowed].some((value) => !assigned.has(value)) || [...assigned].some((value) => !allowed.has(value))) {
+      problems.push(`${step.name}: assign every finding value from Setup and select only those values.`);
+    }
+    const conditions = new Set(mapping.rules.map((rule) => `${rule.scope}:${rule.status}`));
+    if (conditions.size !== mapping.rules.length) problems.push(`${step.name}: each rule result and scope can be used only once.`);
+  }
+  return problems;
+}
+
 /** What must hold before Setup is confirmed: every line shown on Review and confirm, passed or not. */
 export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefShape, content: SetupBriefContent): Promise<Check[]> {
   const checks: Check[] = [];
@@ -187,6 +224,7 @@ export async function briefChecks(db: Db | Tx, clientId: string, shape: BriefSha
   const missing = shape.caseKinds.flatMap((k) => k.documents.filter((d) => !content.accepted.some((a) => a.caseKind === k.name && a.document === d && a.accepted.trim())).map((d) => `${k.name}: ${d}`));
   if (shape.caseKinds.some((k) => k.documents.length)) checks.push({ ok: missing.length === 0, text: missing.length ? `Accepted documents set for every case kind (${missing.length} left: ${missing.slice(0, 4).join('; ')})` : 'Accepted documents set for every case kind', tab: 'accepted' });
   for (const p of briefProblems(shape, content)) checks.push({ ok: false, text: p, tab: 'steps' });
+  for (const p of findingMappingProblems(shape, content)) checks.push({ ok: false, text: p, tab: 'steps' });
   return checks;
 }
 

@@ -41,7 +41,7 @@ export function isReceipt(value: unknown, handoff: Handoff): value is Receipt {
   return receiptSchema(value) && receiptFindings(value, handoff).length === 0;
 }
 
-const stepMembers = ['name', 'needs_first', 'applies_to', 'mandatory', 'finishing', 'result_kind', 'parts', 'rule_refs'];
+const stepMembers = ['name', 'needs_first', 'skip_when', 'applies_to', 'mandatory', 'finishing', 'result_kind', 'parts', 'rule_refs'];
 const rulesOf = (template: Row) => ({
   steps: template.steps.map((step: Row) => Object.fromEntries(stepMembers.filter((m) => m in step).map((m) => [m, step[m]]))),
   decisions: template.decisions,
@@ -123,6 +123,7 @@ function templateFindings(template: Row): [string, string][] {
   parts(template.capture, '/capture');
   const steps: Row[] = template.steps;
   const kinds = names(template.case_kinds);
+  const decisions = names(template.decisions);
   const needs = new Map<string, string[]>(steps.map((step) => [step.name, step.needs_first]));
   steps.forEach((step, i) => {
     (step.needs_first as string[]).forEach((name, j) => {
@@ -130,6 +131,9 @@ function templateFindings(template: Row): [string, string][] {
     });
     ((step.applies_to ?? []) as string[]).forEach((name, j) => {
       if (!kinds.has(name)) add('step_case_kind_exists', `/steps/${i}/applies_to/${j}`);
+    });
+    ((step.skip_when ?? []) as string[]).forEach((name, j) => {
+      if (!decisions.has(name)) add('skip_when_decision_exists', `/steps/${i}/skip_when/${j}`);
     });
   });
   const circular = steps.findIndex((step) => {

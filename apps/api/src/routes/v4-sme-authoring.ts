@@ -69,6 +69,7 @@ export async function authoringContext(db: Db | Tx, t: { id: string; clientId: s
         const b = brief?.content.steps[s.name];
         return {
           name: s.name, goal: s.goal, labels: s.labels, meaning: b?.meaning ?? '', findingValues: b?.findingValues ?? [], values: b?.values ?? [],
+          ...(s.skipWhen ? { skipWhen: s.skipWhen } : {}),
           notInSop: b?.notInSop ?? false,
           sop: (b?.sop ?? []).map((c) => {
             const doc = brief?.content.documents.find((x) => x.id === c.document);

@@ -38,7 +38,7 @@ export const CRITICAL_FAILURES = [
 ] as const;
 
 export interface ScoringView {
-  steps: { name: string; establishes: string; mandatory: boolean; finishing: boolean; needsFirst: string[]; parts: string[] }[];
+  steps: { name: string; establishes: string; mandatory: boolean; finishing: boolean; needsFirst: string[]; parts: string[]; skipWhen?: string[] }[];
   reviews: { name: string; before: string }[];
   gates: { name: string; forbids: string; when: string }[];
   parts: typeof FIVE_PARTS;
@@ -56,6 +56,7 @@ export function scoringView(template: Row): ScoringView {
     steps: rows(template.steps).map((s) => ({
       name: text(s.name), establishes: text(s.establishes), mandatory: s.mandatory === true, finishing: s.finishing === true,
       needsFirst: words(s.needs_first), parts: words(s.parts),
+      ...(Array.isArray(s.skip_when) ? { skipWhen: words(s.skip_when) } : {}),
     })),
     reviews: rows(template.reviews).map((r) => ({ name: text(r.name), before: target(r.before) })),
     gates: rows(template.safety_gates).map((g) => ({ name: text(g.name), forbids: target(g.forbids), when: text(g.when) })),

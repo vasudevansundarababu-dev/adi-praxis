@@ -89,7 +89,7 @@ export type SetupBriefContent = z.infer<typeof SetupBriefContent>;
 export interface BriefShape {
   template: { key: string; version: number };
   /** goal: the template's goal in words; goalKey: as the template writes it. */
-  steps: { name: string; goal: string; goalKey: string; labels: string[]; outcome?: boolean }[];
+  steps: { name: string; goal: string; goalKey: string; labels: string[]; outcome?: boolean; skipWhen?: string[] }[];
   caseKinds: { name: string; label: string; documents: string[]; labels: string[] }[];
   documentLabels: string[];
   routingLabels: string[];
@@ -125,7 +125,8 @@ export function briefShape(pin: Pick<StudioV4Release, 'handoff' | 'templateKey' 
     const name = text(s.name);
     return { name, goal: plainWords(text(s.establishes)), goalKey: text(s.establishes),
       labels: needs.filter((n) => n.kind !== 'document' && traces(n, 'step', name)).map(needLabel),
-      outcome: outcomes.includes(s) };
+      outcome: outcomes.includes(s),
+      ...(Array.isArray(s.skip_when) ? { skipWhen: s.skip_when as string[] } : {}) };
   });
   const caseKinds = rows(template.case_kinds).map((k) => {
     const documents = Array.isArray(k.required_documents) ? k.required_documents.map(text).filter(Boolean) : [];

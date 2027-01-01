@@ -135,6 +135,7 @@ export type DomainDto = z.infer<typeof DomainDto>;
 export const CreateDomainRequest = z.object({ name: z.string().trim().min(1).max(100) });
 
 export const TemplateDto = z.object({
+  conditionalSteps: z.array(z.object({ name: z.string(), skipWhen: z.array(z.string()) })).optional(),
   id: z.string().uuid(),
   lineageId: z.string().uuid(),
   version: z.number().int(),

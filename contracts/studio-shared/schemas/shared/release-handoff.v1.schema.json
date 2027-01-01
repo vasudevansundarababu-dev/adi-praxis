@@ -295,6 +295,16 @@
           "uniqueItems": true,
           "description": "The names of the steps that must come first."
         },
+        "skip_when": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Final decision names for which this step is not required."
+        },
         "applies_to": {
           "type": "array",
           "items": {
@@ -639,6 +649,16 @@
           },
           "uniqueItems": true,
           "description": "The fields of the canonical model it reads."
+        },
+        "skip_when": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Final decision names for which this step is not required."
         },
         "applies_to": {
           "type": "array",

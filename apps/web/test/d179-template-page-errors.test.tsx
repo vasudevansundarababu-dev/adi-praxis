@@ -82,4 +82,15 @@ describe('D-179: the template page says what failed instead of "not found"', () 
     expect(m).not.toContain('data-details-error');
     expect(m).not.toContain('role="alert"');
   });
+
+  it('shows the final decisions on the read-only template detail', async () => {
+    s.template = { status: 200, data: {
+      ...template({ id: ID, status: 'PUBLISHED' }),
+      conditionalSteps: [{ name: 'Read supplementary evidence', skipWhen: ['Return incomplete', 'Decline'] }],
+    } };
+    const m = text(await render());
+    expect(m).toContain('Skip when the final decision is');
+    expect(m).toContain('Read supplementary evidence');
+    expect(m).toContain('Return incomplete, Decline');
+  });
 });

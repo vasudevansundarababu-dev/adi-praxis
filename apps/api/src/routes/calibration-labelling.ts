@@ -1,5 +1,5 @@
 import '@fastify/multipart';
-import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { jcsSha256 } from '../anvil/jcs';
@@ -21,6 +21,7 @@ import { runCandidateCommand, runStaffOrServiceCommand } from '../platform/comma
 
 const ANVIL = { roles: [] as const, apiClient: 'ANVIL' as const };
 const Sha = z.string().regex(/^[a-f0-9]{64}$/);
+const PointId = z.string().regex(/^[A-Za-z0-9_.@-]{1,100}$/);
 const BatchParams = z.object({ batchId: z.string().uuid() });
 const ItemParams = BatchParams.extend({ itemId: z.string().uuid() });
 export const PushBatch = z.object({
@@ -31,13 +32,22 @@ export const PushBatch = z.object({
   exclude_labellers: z.array(z.string()).max(50).default([]),
   title: z.string().min(1).max(300),
   set: z.object({ id: z.string().min(1).max(100), version: z.number().int().min(1), sha256: Sha }).strict(),
-  points: z.array(z.object({ id: z.string().regex(/^[a-z0-9_-]{1,20}$/i), text: z.string().min(1).max(1000) }).strict()).min(1).max(40),
+  points: z.array(z.object({ id: PointId, text: z.string().min(1).max(1000) }).strict()).min(1).max(40),
   items: z.array(z.object({
     item_id: z.string().min(1).max(100), narrative: z.string().min(1).max(20000), narrative_sha256: Sha, source_note: z.string().max(1000),
   }).strict()).min(1).max(500),
   spot_check: z.record(z.string(), z.unknown()).optional(),
 }).strict();
-const Labels = z.object({ labels: z.record(z.string(), z.boolean()) }).strict();
+// Zod's record parser drops the valid point ID "__proto__". Validate the entries without rebuilding the record.
+const Labels = z.object({
+  labels: z.custom<Record<string, boolean>>((value) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.entries(value).every(([id, mark]) => PointId.safeParse(id).success && typeof mark === 'boolean'),
+  ),
+}).strict();
+
+// Let Prisma serialize the label record as JSON without copying keys onto a regular object.
+const labelJson = (labels: Record<string, boolean>): Prisma.InputJsonValue => ({ toJSON: () => labels });
 
 type Batch = Prisma.CalibrationBatchGetPayload<{ include: { items: true; labels: true } }>;
 
@@ -107,6 +117,7 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
       if (prior) {
         if (prior.clientId !== actor.clientId || prior.requestSha256 !== jcsSha256(body)) throw conflict('This batch id was already used for a different batch.');
         const who = await tx.smeUser.findUnique({ where: { id: prior.assignedSmeUserId }, select: { displayName: true } });
+        await audit({ entityType: 'CalibrationBatch', entityId: prior.id, action: 'calibration.batch_replayed' });
         return { status: 200, body: { batch_id: prior.id, assigned_to: who?.displayName ?? null } };
       }
       const project = await tx.project.findFirst({ where: { id: body.project_id, clientId: actor.clientId }, select: { id: true } });
@@ -165,24 +176,32 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
     return { ...view(b, me.smeUserId), project: project?.name ?? null };
   });
 
-  app.post('/me/calibration/:batchId/items/:itemId/labels', { config: { access: 'candidate' }, schema: { tags: ['work'], params: ItemParams, body: Labels } }, async (req, reply) => {
-    await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`calibration:${req.params.batchId}:${actor.smeUserId}`}))`;
-      const b = await myBatch(tx, req.params.batchId, actor.smeUserId, actor.clientId);
-      const item = b.items.find((i) => i.id === req.params.itemId);
-      if (!item) throw notFound('Narrative not found');
-      if (b.labels.some((l) => l.itemId === item.id && l.smeUserId === actor.smeUserId)) throw new AppError(409, 'ALREADY_LABELLED', 'You already labelled this narrative. A label is given once.');
-      const points = (b.points as { id: string }[]).map((p) => p.id);
-      const given = req.body.labels;
-      const missing = points.filter((p) => typeof given[p] !== 'boolean');
-      if (missing.length || Object.keys(given).some((k) => !points.includes(k))) throw new AppError(422, 'LABEL_INCOMPLETE', 'Mark every point Met or Not met first.', { missing });
-      const onBehalf = await offline(tx, actor.clientId);
-      await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: item.id, smeUserId: actor.smeUserId, labels: given, via: 'screen', onBehalf } });
-      await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.labelled', after: { item: item.itemKey, via: 'screen', onBehalf } });
-      const after = await myBatch(tx, b.id, actor.smeUserId, actor.clientId);
-      return { status: 201, body: { source: item.sourceNote, ...view(after, actor.smeUserId) } };
+  await app.register(async (labelRoutes) => {
+    // Only the boolean label record accepts "__proto__" as an own key. Other routes keep the default JSON parser.
+    labelRoutes.removeContentTypeParser('application/json');
+    labelRoutes.addContentTypeParser('application/json', { parseAs: 'string' }, labelRoutes.getDefaultJsonParser('ignore', 'error'));
+    labelRoutes.withTypeProvider<ZodTypeProvider>().post('/me/calibration/:batchId/items/:itemId/labels', {
+      config: { access: 'candidate' }, schema: { tags: ['work'], params: ItemParams, body: Labels },
+    }, async (req, reply) => {
+      await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`calibration:${req.params.batchId}:${actor.smeUserId}`}))`;
+        const b = await myBatch(tx, req.params.batchId, actor.smeUserId, actor.clientId);
+        const item = b.items.find((i) => i.id === req.params.itemId);
+        if (!item) throw notFound('Narrative not found');
+        if (b.labels.some((l) => l.itemId === item.id && l.smeUserId === actor.smeUserId)) throw new AppError(409, 'ALREADY_LABELLED', 'You already labelled this narrative. A label is given once.');
+        const points = (b.points as { id: string }[]).map((p) => p.id);
+        const given = req.body.labels;
+        const missing = points.filter((p) => !Object.hasOwn(given, p));
+        if (missing.length || Object.keys(given).some((k) => !points.includes(k))) throw new AppError(422, 'LABEL_INCOMPLETE', 'Mark every point Met or Not met first.', { missing });
+        const onBehalf = await offline(tx, actor.clientId);
+        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: item.id, smeUserId: actor.smeUserId, labels: labelJson(given), via: 'screen', onBehalf } });
+        await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.labelled', after: { item: item.itemKey, via: 'screen', onBehalf } });
+        const after = await myBatch(tx, b.id, actor.smeUserId, actor.clientId);
+        const body = { source: item.sourceNote, ...view(after, actor.smeUserId) };
+        return { status: 201, body, replayBody: { toJSON: () => body } };
+      });
+      return reply;
     });
-    return reply;
   });
 
   const excelBatch = (b: Batch): ExcelBatch => ({
@@ -220,7 +239,7 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
       }
       const onBehalf = await offline(tx, actor.clientId);
       for (const l of result.labels) {
-        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: l.itemId, smeUserId: actor.smeUserId, labels: l.labels, via: 'excel', onBehalf } });
+        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: l.itemId, smeUserId: actor.smeUserId, labels: labelJson(l.labels), via: 'excel', onBehalf } });
       }
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true } });
       const checks = [...result.checks, { check: 'Imported by', ok: true, detail: `${me?.displayName ?? 'You'}, signed in` }];

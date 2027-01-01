@@ -50,7 +50,7 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
   const [lastSource, setLastSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const next = view.next;
-  const missing = view.points.filter((p) => !choice[p.id]);
+  const missing = view.points.filter((p) => !Object.hasOwn(choice, p.id));
 
   async function submit() {
     if (!next) return;
@@ -86,7 +86,7 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
             {next.narrative}
           </blockquote>
           {view.points.map((p) => (
-            <ChoiceRadio key={`${next.itemId}-${p.id}`} id={`point-${p.id}`} label={`${p.id}. ${p.text}`} required choices={MET} value={choice[p.id] ?? ''} onChange={(v) => setChoice({ ...choice, [p.id]: v })} />
+            <ChoiceRadio key={`${next.itemId}-${p.id}`} id={`point-${p.id}`} label={`${p.id}. ${p.text}`} required choices={MET} value={Object.hasOwn(choice, p.id) ? choice[p.id]! : ''} onChange={(v) => setChoice({ ...choice, [p.id]: v })} />
           ))}
           <Button look="main" disabled={busy} onClick={submit}>Submit labels</Button>
         </section>

@@ -8,10 +8,10 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, r
 /** M4: the SME labels narratives for the wording judge, blind, on the standard widgets. */
 const VIEW: CalibrationView = {
   id: '0f1e8a3c-1111-4222-8333-944455556666', title: 'Wording check set v1', kind: 'label', project: 'Scratch project',
-  points: [{ id: 'P1', text: 'The narrative names the alert.' }, { id: 'P2', text: 'The narrative states the decision.' }],
+  points: [{ id: 'Rule-Decision_Citation.v2@12', text: 'The narrative names the alert.' }, { id: '__proto__', text: 'The narrative states the decision.' }],
   total: 3, labelled: 1,
   next: { itemId: 'b2c3', number: 2, narrative: 'On the alert: ALERT-1 was reviewed.' },
-  done: [{ itemId: 'a1b2', number: 1, labels: { P1: true, P2: false }, via: 'screen', source: 'Missing point P2' }],
+  done: [{ itemId: 'a1b2', number: 1, labels: { 'Rule-Decision_Citation.v2@12': true, ['__proto__']: false }, via: 'screen', source: 'Missing a point' }],
 };
 
 describe('M4 calibration screens', () => {
@@ -22,7 +22,10 @@ describe('M4 calibration screens', () => {
     expect(html.match(/data-control="choice_radio"/g)?.length).toBe(2);
     expect(html).not.toMatch(/checked=""/);
     // Where an item came from shows only once it is labelled.
-    expect(html).toContain('Missing point P2');
+    expect(html).toContain('Missing a point');
+    expect(html).toContain('id="point-Rule-Decision_Citation.v2@12"');
+    expect(html).toContain('Rule-Decision_Citation.v2@12 Met');
+    expect(html).toContain('__proto__ Not met');
     expect(html).toContain('Export to Excel');
     expect(html).toContain('Import labels');
     expect(a11yProblems(html)).toEqual([]);

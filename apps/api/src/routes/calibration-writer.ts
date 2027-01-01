@@ -4,7 +4,7 @@ import { jcsSha256 } from '../anvil/jcs';
 import type { Config } from '../config';
 import type { Db } from '../db';
 import { AppError, forbidden, notFound } from '../lib/errors';
-import { GeminiVertexContentDrafter, type ContentDrafter } from '../meta-compiler/drafter';
+import { GeminiVertexContentDrafter, GeminiVertexError, type ContentDrafter } from '../meta-compiler/drafter';
 import { runStaffOrServiceCommandPrepared } from '../platform/command';
 
 /**
@@ -63,6 +63,11 @@ export const calibrationWriterRoutes: FastifyPluginAsyncZod<{ db: Db; config: Se
         const completion = await model.complete({
           purpose: 'blueprint_content', system: WRITER_SYSTEM, user: writerMessage(req.body),
           maxOutputTokens: 1024, thinkingLevel: 'low', timeoutMs: 60_000,
+        }).catch((error: unknown) => {
+          if (error instanceof GeminiVertexError) {
+            throw new AppError(502, 'CALIBRATION_VERTEX_FAILED', 'The Gemini calibration writer failed.', error.providerError);
+          }
+          throw error;
         });
         let text: string;
         try {

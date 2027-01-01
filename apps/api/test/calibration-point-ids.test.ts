@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import multipart from '@fastify/multipart';
 import ExcelJS from 'exceljs';
 import Fastify from 'fastify';
 import { validatorCompiler } from 'fastify-type-provider-zod';
@@ -28,18 +29,20 @@ describe('Calibration point IDs', () => {
     expect(result.success).toBe(false);
   });
 
-  it('preserves exact IDs from batch submission through label submission, replay and read-back', async () => {
+  it('preserves exact IDs through screen and Excel revisions and closes the batch on approval', async () => {
     const labeller = { id: randomUUID(), displayName: 'Fixture SME' };
-    type StoredLabel = { smeUserId: string; itemId: string; labels: { toJSON: () => typeof labels }; via: string };
+    type StoredLabel = { smeUserId: string; itemId: string; labels: { toJSON: () => typeof labels }; via: string; revision: number };
     const marks: (Omit<StoredLabel, 'labels'> & { labels: typeof labels; createdAt: Date })[] = [];
     let stored: { id: string; title: string; points: typeof points } | undefined;
+    let approval: { batchId: string } | null = null;
     const replays = new Map<string, { key: string; expiresAt: Date; responseBody: unknown }>();
     const fake = {
       calibrationBatch: {
         findUnique: async () => stored,
-        findFirst: async () => stored && { ...stored, items: [item], labels: marks },
+        findFirst: async () => stored && { ...stored, items: [item], labels: marks, approval, setRef: batch.set },
         create: async ({ data }: { data: typeof stored }) => { stored = data; },
       },
+      calibrationBatchApproval: { create: async ({ data }: { data: { batchId: string } }) => { approval = data; } },
       calibrationLabel: {
         create: async ({ data }: { data: StoredLabel }) => {
           marks.push({ ...data, labels: data.labels.toJSON(), createdAt: new Date() });
@@ -62,9 +65,10 @@ describe('Calibration point IDs', () => {
 
     const app = Fastify();
     app.setValidatorCompiler(validatorCompiler);
+    await app.register(multipart);
     app.addHook('onRequest', async (req) => {
       req.apiClient = { type: 'SERVICE', kind: 'ANVIL', apiClientId: 'fixture', clientId: 'fixture' };
-      req.candidate = { type: 'CANDIDATE', smeUserId: labeller.id, clientId: 'fixture', sessionId: 'fixture' };
+      req.candidate = { type: 'CANDIDATE', smeUserId: req.headers['x-test-other'] ? 'other' : labeller.id, clientId: 'fixture', sessionId: 'fixture' };
     });
     await app.register(calibrationLabellingRoutes, { db: fake as unknown as Db });
     try {
@@ -95,6 +99,45 @@ describe('Calibration point IDs', () => {
       const back = await app.inject({ method: 'GET', url: `${route}/${batchId}/labels` });
       expect(back.json().labels[0].labels).toEqual(labels);
       expect(marks).toHaveLength(1);
+
+      const replace = { ...submit, payload: { labels: { ...labels, [ruleId]: false } },
+        headers: { 'idempotency-key': randomUUID() } };
+      expect((await app.inject({ ...replace, headers: { ...replace.headers, 'x-test-other': 'true' } })).statusCode).toBe(404);
+      const replacement = await app.inject(replace);
+      expect(replacement.statusCode, replacement.body).toBe(201);
+      expect(replacement.json()).toMatchObject({ labelled: 1, done: [{ labels: replace.payload.labels }] });
+
+      const excelUrl = `/me/calibration/${batchId}/excel`;
+      const exported = await app.inject({ method: 'GET', url: excelUrl });
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(exported.rawPayload as unknown as ArrayBuffer);
+      const cell = workbook.getWorksheet('Labels')!.getRow(2).getCell(3);
+      expect(cell.value).toBe(NOT_MET);
+      cell.value = MET;
+      const bytes = Buffer.from(await workbook.xlsx.writeBuffer());
+      const upload = () => app.inject({
+        method: 'POST', url: excelUrl,
+        headers: { 'idempotency-key': randomUUID(), 'content-type': 'multipart/form-data; boundary=fixture' },
+        payload: Buffer.concat([
+          Buffer.from('--fixture\r\nContent-Disposition: form-data; name="file"; filename="labels.xlsx"\r\nContent-Type: application/octet-stream\r\n\r\n'),
+          bytes, Buffer.from('\r\n--fixture--\r\n'),
+        ]),
+      });
+      const imported = await upload();
+      expect(imported.statusCode, imported.body).toBe(201);
+      expect(imported.json()).toMatchObject({ changed: 1, saved: 1 });
+      expect((await upload()).json()).toMatchObject({ changed: 0, saved: 0 });
+      const readBack = await app.inject({ method: 'GET', url: `${route}/${batchId}/labels?history=true` });
+      expect(readBack.json().labels).toHaveLength(1);
+      expect(readBack.json().labels[0]).toMatchObject({ labels, revision: 3, labelled_at: expect.any(String) });
+      expect(readBack.json().revisions.map((r: { revision: number }) => r.revision)).toEqual([1, 2, 3]);
+
+      const approve = () => app.inject({ method: 'POST', url: `${route}/${batchId}/approval` });
+      expect((await approve()).statusCode).toBe(204);
+      expect((await approve()).statusCode).toBe(204);
+      expect((await app.inject({ ...replace, headers: { 'idempotency-key': randomUUID() } })).statusCode).toBe(409);
+      expect((await upload()).statusCode).toBe(409);
+      expect(marks.map((mark) => mark.revision)).toEqual([1, 2, 3]);
     } finally {
       await app.close();
     }

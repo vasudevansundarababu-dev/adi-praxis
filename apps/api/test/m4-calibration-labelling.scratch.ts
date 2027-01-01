@@ -159,9 +159,9 @@ describe('M4 calibration labelling', () => {
     expect(done.statusCode, done.body).toBe(201);
     expect(done.json().source).toBe(body.items[0]!.source_note);
     expect(done.json()).toMatchObject({ labelled: 1, next: { number: 2 } });
-    expect((await label('Fixture Author', { p1: false, p2: false })).json().error).toBe('ALREADY_LABELLED');
+    expect((await label('Fixture Author', { p1: false, p2: false })).statusCode).toBe(201);
     const back = await app.inject({ method: 'GET', url: `/api/v1/integrations/rl-gym/calibration-batches/${body.batch_id}/labels`, headers: gym });
-    expect(back.json().labels).toEqual([expect.objectContaining({ item_id: 'n001', narrative_sha256: body.items[0]!.narrative_sha256, labels: { p1: true, p2: false }, labeller: { id: people['Fixture Author']!.id, name: 'Fixture Author' }, via: 'screen' })]);
+    expect(back.json().labels).toEqual([expect.objectContaining({ item_id: 'n001', narrative_sha256: body.items[0]!.narrative_sha256, labels: { p1: false, p2: false }, revision: 2, labeller: { id: people['Fixture Author']!.id, name: 'Fixture Author' }, via: 'screen' })]);
   });
 
   it('Excel: export is shuffled, locked and blind; only the SME imports; every check must pass first', async () => {

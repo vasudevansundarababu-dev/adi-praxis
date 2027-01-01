@@ -2,13 +2,13 @@
 
 import { Button, ChoiceRadio, FileUpload, Message, StatusPill, Table, type ChosenFile } from '@praxis/screen-parts';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { call } from '@/lib/client';
 
 /**
  * M4: labelling narratives for the RL Gym's wording judge. The SME reads one narrative at a time and marks each point
  * Met or Not met. Nothing is suggested, and where the narrative came from shows only after it is submitted. The SME may
- * instead export the unlabelled narratives to Excel, label them there, and import the file; the import is checked first
+ * instead export the narratives to Excel, label them there, and import the file; the import is checked first
  * and saves nothing unless every check passes. Standard widgets only.
  */
 
@@ -21,8 +21,9 @@ export interface CalibrationView {
   points: { id: string; text: string }[];
   total: number;
   labelled: number;
+  approved: boolean;
   next: { itemId: string; number: number; narrative: string } | null;
-  done: { itemId: string; number: number; labels: Record<string, boolean>; via: string; source: string }[];
+  done: { itemId: string; number: number; narrative: string; labels: Record<string, boolean>; via: string; source: string }[];
 }
 interface Check { check: string; ok: boolean; detail: string }
 
@@ -49,8 +50,12 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
   const [error, setError] = useState<string | null>(null);
   const [lastSource, setLastSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const next = view.next;
+  const [editing, setEditing] = useState<string | null>(null);
+  const next = view.approved ? null : view.done.find((d) => d.itemId === editing) ?? view.next;
   const missing = view.points.filter((p) => !Object.hasOwn(choice, p.id));
+  useEffect(() => {
+    if (editing) document.getElementById('narrative-h')?.focus();
+  }, [editing]);
 
   async function submit() {
     if (!next) return;
@@ -63,6 +68,7 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
     if (!res.ok || !res.data) return setError(res.error ?? 'The labels were not saved. Try again.');
     setLastSource(res.data.source);
     setView({ ...res.data, project: view.project });
+    setEditing(null);
     setChoice({});
   }
 
@@ -72,6 +78,9 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
         {KIND[view.kind] ?? view.kind}
         {view.project ? ` · ${view.project}` : ''} · {view.labelled} of {view.total} labelled
       </p>
+      <p className="text-sm text-fg-muted">
+        {view.approved ? 'The judge was approved for this set. Its labels are closed.' : 'You can change a label until the judge is approved'}
+      </p>
       {lastSource && (
         <Message kind="information" title="Saved. This narrative came from:">
           {lastSource}
@@ -80,7 +89,7 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
       {error && <Message kind="error" title={error} />}
       {next ? (
         <section aria-labelledby="narrative-h" className="card space-y-4 p-5">
-          <h2 id="narrative-h" className="font-semibold">Narrative {next.number} of {view.total}</h2>
+          <h2 id="narrative-h" tabIndex={-1} className="font-semibold">Narrative {next.number} of {view.total}</h2>
           <p className="text-sm text-fg-muted">Judge only what the narrative says. Mark each point Met if the narrative states it, Not met if it does not.</p>
           <blockquote className="whitespace-pre-wrap rounded-md border border-line p-4 text-sm" data-narrative>
             {next.narrative}
@@ -88,12 +97,15 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
           {view.points.map((p) => (
             <ChoiceRadio key={`${next.itemId}-${p.id}`} id={`point-${p.id}`} label={`${p.id}. ${p.text}`} required choices={MET} value={Object.hasOwn(choice, p.id) ? choice[p.id]! : ''} onChange={(v) => setChoice({ ...choice, [p.id]: v })} />
           ))}
-          <Button look="main" disabled={busy} onClick={submit}>Submit labels</Button>
+          <Button look="main" disabled={busy} onClick={submit}>{editing ? 'Save label changes' : 'Submit labels'}</Button>
+          {editing && <Button disabled={busy} onClick={() => { setEditing(null); setChoice({}); }}>Cancel</Button>}
         </section>
-      ) : (
+      ) : !view.approved && (
         <Message kind="information" title="Every narrative in this set is labelled.">The RL Gym reads your labels from here. Thank you.</Message>
       )}
-      <ExcelPanel batchId={view.id} left={view.total - view.labelled} onImported={(v) => setView({ ...v, project: view.project })} />
+      {!view.approved && <ExcelPanel batchId={view.id} onImported={(v) => {
+        setView({ ...v, project: view.project }); setEditing(null); setChoice({});
+      }} />}
       {view.done.length > 0 && (
         <section aria-labelledby="done-h" className="space-y-2">
           <h2 id="done-h" className="font-semibold">Labelled</h2>
@@ -102,6 +114,14 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
             titleHidden
             columns={[{ id: 'number', label: 'Narrative', number: true, sortable: true }, { id: 'labels', label: 'Your labels' }, { id: 'via', label: 'Given on' }, { id: 'source', label: 'Came from', searchable: true }]}
             rows={view.done.map((d) => ({ id: d.itemId, values: { number: d.number, labels: view.points.map((p) => `${p.id} ${d.labels[p.id] ? 'Met' : 'Not met'}`).join(' · '), via: d.via === 'excel' ? 'Excel' : 'Screen', source: d.source } }))}
+            rowActions={view.approved || busy ? [] : [{ label: 'Change label', onAction: (row) => {
+              const item = view.done.find((d) => d.itemId === row.id);
+              if (!item) return;
+              setEditing(item.itemId);
+              setChoice(Object.fromEntries(Object.entries(item.labels).map(([point, met]) => [point, met ? 'met' : 'not_met'])));
+              setError(null);
+              setLastSource(null);
+            } }]}
             emptyText="Nothing labelled yet."
           />
         </section>
@@ -110,7 +130,7 @@ export function CalibrationLabelling({ initial }: { initial: CalibrationView }) 
   );
 }
 
-function ExcelPanel({ batchId, left, onImported }: { batchId: string; left: number; onImported: (v: CalibrationView) => void }) {
+function ExcelPanel({ batchId, onImported }: { batchId: string; onImported: (v: CalibrationView) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [chosen, setChosen] = useState<ChosenFile | null>(null);
   const [checks, setChecks] = useState<Check[] | null>(null);
@@ -124,11 +144,12 @@ function ExcelPanel({ batchId, left, onImported }: { batchId: string; left: numb
     const form = new FormData();
     form.append('file', file, file.name);
     const res = await fetch(`/api/v1/me/calibration/${batchId}/excel`, { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() }, body: form }).catch(() => null);
-    const body = (await res?.json().catch(() => null)) as { saved?: number; checks?: Check[]; message?: string } | null;
+    const body = (await res?.json().catch(() => null)) as { saved?: number; changed?: number; checks?: Check[]; message?: string } | null;
     setBusy(false);
     setChecks(body?.checks ?? null);
     if (!res?.ok) return setOutcome({ ok: false, text: body?.message ?? 'The file was not imported. Try again.' });
-    setOutcome({ ok: true, text: `${body?.saved ?? 0} narratives labelled from the file.` });
+    const changed = body?.changed ?? 0;
+    setOutcome({ ok: true, text: `${changed} existing labels changed. ${(body?.saved ?? 0) - changed} new labels saved.` });
     setFile(null);
     setChosen(null);
     const fresh = await call<CalibrationView>('GET', `/me/calibration/${batchId}`);
@@ -139,9 +160,9 @@ function ExcelPanel({ batchId, left, onImported }: { batchId: string; left: numb
     <section aria-labelledby="excel-h" className="card space-y-4 p-5">
       <h2 id="excel-h" className="font-semibold">Label in Excel instead</h2>
       <p className="text-sm text-fg-muted">
-        Export the {left} narratives still to label, choose Met or Not met in each point column, then import the file here. The import is checked first: same set, columns and rows unchanged, narratives unchanged, only Met or Not met, every point labelled. Nothing is saved unless every check passes.
+        Export the narratives with your current labels, choose Met or Not met in each point column, then import the file here. You can also import a file you previously exported from this batch.
       </p>
-      <Button disabled={left === 0} onClick={() => { window.location.href = `/api/v1/me/calibration/${batchId}/excel`; }}>Export to Excel</Button>
+      <Button onClick={() => { window.location.href = `/api/v1/me/calibration/${batchId}/excel`; }}>Export to Excel</Button>
       <FileUpload id="calibration-file" label="Labelled Excel file" kinds={[{ name: 'Excel', endings: ['.xlsx'] }]} maxBytes={10 * 1024 * 1024} value={chosen} onChoose={(f) => { setFile(f); setChosen({ name: f.name, bytes: f.size }); setChecks(null); setOutcome(null); }} onRemove={() => { setFile(null); setChosen(null); }} />
       <Button look="plain" disabled={!file || busy} onClick={importFile}>Import labels</Button>
       {outcome && <Message kind={outcome.ok ? 'information' : 'error'} title={outcome.text} />}

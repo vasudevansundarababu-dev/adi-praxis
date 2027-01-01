@@ -4847,9 +4847,17 @@ model CalibrationBatch {
   receivedAt        DateTime           @default(now()) @map("received_at")
   items             CalibrationItem[]
   labels            CalibrationLabel[]
+  approval          CalibrationBatchApproval?
 
   @@index([clientId, assignedSmeUserId])
   @@index([clientId, projectId])
+}
+
+/// The trusted RL Gym link closes the batch after approval. The first notice is kept.
+model CalibrationBatchApproval {
+  batchId    String           @id @map("batch_id") @db.Uuid
+  receivedAt DateTime         @default(now()) @map("received_at")
+  batch      CalibrationBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
 }
 
 /// One narrative of a batch. The source note is shown to the SME only after they label the item.
@@ -4867,13 +4875,14 @@ model CalibrationItem {
   @@unique([batchId, itemKey])
 }
 
-/// The SME's own label for one narrative: every point Met or Not met. Given once, on screen or by Excel import.
+/// One revision of the SME's own label for a narrative, on screen or by Excel import.
 model CalibrationLabel {
   id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   clientId  String           @map("client_id") @db.Uuid
   batchId   String           @map("batch_id") @db.Uuid
   itemId    String           @map("item_id") @db.Uuid
   smeUserId String           @map("sme_user_id") @db.Uuid
+  revision  Int              @default(1)
   /// { pointId: true | false }
   labels    Json
   /// screen | excel
@@ -4884,7 +4893,7 @@ model CalibrationLabel {
   batch     CalibrationBatch @relation(fields: [batchId], references: [id])
   item      CalibrationItem  @relation(fields: [itemId], references: [id])
 
-  @@unique([itemId, smeUserId])
+  @@unique([itemId, smeUserId, revision])
   @@index([batchId])
 }
 

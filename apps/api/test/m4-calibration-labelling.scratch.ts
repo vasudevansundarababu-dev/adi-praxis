@@ -174,10 +174,10 @@ describe('M4 calibration labelling', () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(bytes as unknown as ArrayBuffer);
     const sheet = wb.getWorksheet('Labels')!;
-    expect(sheet.getRow(1).values).toEqual([undefined, 'Row', 'Narrative', 'P1', 'P2', 'Fingerprint']);
+    expect(sheet.getRow(1).values).toEqual([undefined, 'Row', 'Narrative', 'p1', 'p2', 'Fingerprint']);
     expect(sheet.getColumn(5).hidden).toBe(true);
     expect(wb.getWorksheet('Set')!.state).toBe('veryHidden');
-    expect(wb.getWorksheet('Points')!.getRow(2).values).toEqual([undefined, 'P1', POINTS[0]!.text]);
+    expect(wb.getWorksheet('Points')!.getRow(2).values).toEqual([undefined, 'p1', POINTS[0]!.text]);
     const narratives: string[] = [];
     sheet.eachRow((row, n) => { if (n > 1) narratives.push(String(row.getCell(2).value)); });
     expect(new Set(narratives)).toEqual(new Set(body.items.map((i) => i.narrative)));

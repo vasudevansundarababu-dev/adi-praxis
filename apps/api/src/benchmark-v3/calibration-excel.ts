@@ -39,15 +39,16 @@ export async function exportWorkbook(batch: ExcelBatch, unlabelled: ExcelItem[])
   const sheet = wb.addWorksheet(LABELS, { views: [{ state: 'frozen', ySplit: 1 }] });
   const fpColumn = batch.points.length + 3;
   sheet.columns = [
-    { header: 'Row', key: 'row', width: 6 },
-    { header: 'Narrative', key: 'narrative', width: 90 },
-    ...batch.points.map((p) => ({ header: p.id.toUpperCase(), key: p.id, width: 12 })),
-    { header: 'Fingerprint', key: 'fp', width: 10, hidden: true },
+    { header: 'Row', width: 6 },
+    { header: 'Narrative', width: 90 },
+    ...batch.points.map((p) => ({ header: p.id, width: 12 })),
+    { header: 'Fingerprint', width: 10, hidden: true },
   ];
   sheet.getRow(1).font = { bold: true };
   const allowed = { type: 'list' as const, allowBlank: true, formulae: [`"${MET},${NOT_MET}"`], showErrorMessage: true, errorStyle: 'stop' as const, errorTitle: 'Met or Not met', error: `Choose ${MET} or ${NOT_MET}.` };
   shuffled(unlabelled).forEach((item, n) => {
-    const row = sheet.addRow({ row: n + 1, narrative: item.narrative, fp: rowFingerprint(batch.id, item) });
+    const row = sheet.addRow([n + 1, item.narrative]);
+    row.getCell(fpColumn).value = rowFingerprint(batch.id, item);
     row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
     batch.points.forEach((_, k) => {
       const cell = row.getCell(3 + k);
@@ -61,7 +62,7 @@ export async function exportWorkbook(batch: ExcelBatch, unlabelled: ExcelItem[])
   const help = wb.addWorksheet(POINTS);
   help.columns = [{ header: 'Point', key: 'id', width: 8 }, { header: 'What it means', key: 'text', width: 100 }];
   help.getRow(1).font = { bold: true };
-  for (const p of batch.points) help.addRow({ id: p.id.toUpperCase(), text: p.text });
+  for (const p of batch.points) help.addRow({ id: p.id, text: p.text });
   help.addRow({});
   help.addRow({ text: `For each narrative on the ${LABELS} sheet, mark every point ${MET} if the narrative itself states it, otherwise ${NOT_MET}.` });
   help.addRow({ text: 'Judge only what the narrative says. Do not change the narratives, the rows or the hidden columns: the import checks them.' });
@@ -73,6 +74,7 @@ export async function exportWorkbook(batch: ExcelBatch, unlabelled: ExcelItem[])
   meta.addRow(['set', batch.setRef.id]);
   meta.addRow(['version', batch.setRef.version]);
   meta.addRow(['fingerprint', setFingerprint(batch)]);
+  meta.addRow(['point_headers', 'exact']);
   await meta.protect(randomBytes(16).toString('hex'), {});
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
@@ -107,8 +109,11 @@ export async function readWorkbook(batch: ExcelBatch, already: Map<string, Recor
   checks.push({ check: 'Same set and version', ok: true, detail: `Set version ${batch.setRef.version}` });
 
   const header = sheet.getRow(1);
-  const want = ['Row', 'Narrative', ...batch.points.map((p) => p.id.toUpperCase()), 'Fingerprint'];
-  if (want.some((h, i) => text(header.getCell(i + 1).value) !== h)) return fail('Columns unchanged', 'The columns were changed. Export again.');
+  const exact = metaOf('point_headers') === 'exact';
+  const want = ['Row', 'Narrative', ...batch.points.map((p) => exact ? p.id : p.id.toUpperCase()), 'Fingerprint'];
+  if (want.some((h, i) => text(header.getCell(i + 1).value) !== h)) {
+    return fail('Columns unchanged', 'The columns were changed. Export again.');
+  }
   const byFp = new Map(batch.items.map((i) => [rowFingerprint(batch.id, i), i]));
   const fpCol = want.length;
   const seen = new Set<string>();
@@ -130,10 +135,10 @@ export async function readWorkbook(batch: ExcelBatch, already: Map<string, Recor
   const blanks: string[] = [];
   const bad: string[] = [];
   for (const { item, row, n } of rows) {
-    const out: Record<string, boolean> = {};
+    const out: Record<string, boolean> = Object.create(null);
     batch.points.forEach((p, k) => {
       const v = text(row.getCell(3 + k).value).trim();
-      const where = `row ${text(row.getCell(1).value) || n} ${p.id.toUpperCase()}`;
+      const where = `row ${text(row.getCell(1).value) || n} ${p.id}`;
       if (!v) blanks.push(where);
       else if (v !== MET && v !== NOT_MET) bad.push(`${where} ("${v.slice(0, 20)}")`);
       else out[p.id] = v === MET;

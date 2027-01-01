@@ -33,7 +33,9 @@ function shuffled<T>(rows: T[]): T[] {
   return out;
 }
 
-export async function exportWorkbook(batch: ExcelBatch, unlabelled: ExcelItem[]): Promise<Buffer> {
+export async function exportWorkbook(
+  batch: ExcelBatch, items: ExcelItem[], current = new Map<string, Record<string, boolean>>(),
+): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'ADI Authoring';
   const sheet = wb.addWorksheet(LABELS, { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -46,12 +48,14 @@ export async function exportWorkbook(batch: ExcelBatch, unlabelled: ExcelItem[])
   ];
   sheet.getRow(1).font = { bold: true };
   const allowed = { type: 'list' as const, allowBlank: true, formulae: [`"${MET},${NOT_MET}"`], showErrorMessage: true, errorStyle: 'stop' as const, errorTitle: 'Met or Not met', error: `Choose ${MET} or ${NOT_MET}.` };
-  shuffled(unlabelled).forEach((item, n) => {
+  shuffled(items).forEach((item, n) => {
     const row = sheet.addRow([n + 1, item.narrative]);
     row.getCell(fpColumn).value = rowFingerprint(batch.id, item);
     row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
-    batch.points.forEach((_, k) => {
+    batch.points.forEach((point, k) => {
       const cell = row.getCell(3 + k);
+      const mark = current.get(item.id)?.[point.id];
+      if (typeof mark === 'boolean') cell.value = mark ? MET : NOT_MET;
       cell.dataValidation = allowed;
       cell.protection = { locked: false };
     });
@@ -150,7 +154,5 @@ export async function readWorkbook(batch: ExcelBatch, already: Map<string, Recor
   const total = rows.length * batch.points.length;
   if (blanks.length || !rows.length) return fail('Every point labelled', rows.length ? `${total - blanks.length} of ${total}. Missing: ${blanks.slice(0, 5).join('; ')}${blanks.length > 5 ? ` and ${blanks.length - 5} more` : ''}.` : 'The file has no rows.');
   checks.push({ check: 'Every point labelled', ok: true, detail: `${total} of ${total}` });
-  const clash = labels.filter((l) => already.has(l.itemId) && jcsSha256(already.get(l.itemId)) !== jcsSha256(l.labels));
-  if (clash.length) return fail('Agrees with labels already given', `${clash.length} narrative${clash.length === 1 ? ' was' : 's were'} already labelled on screen with different marks. A label is given once.`);
-  return { checks, labels: labels.filter((l) => !already.has(l.itemId)) };
+  return { checks, labels: labels.filter((l) => !already.has(l.itemId) || jcsSha256(already.get(l.itemId)) !== jcsSha256(l.labels)) };
 }

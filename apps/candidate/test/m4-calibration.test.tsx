@@ -9,9 +9,9 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined, r
 const VIEW: CalibrationView = {
   id: '0f1e8a3c-1111-4222-8333-944455556666', title: 'Wording check set v1', kind: 'label', project: 'Scratch project',
   points: [{ id: 'Rule-Decision_Citation.v2@12', text: 'The narrative names the alert.' }, { id: '__proto__', text: 'The narrative states the decision.' }],
-  total: 3, labelled: 1,
+  total: 3, labelled: 1, approved: false,
   next: { itemId: 'b2c3', number: 2, narrative: 'On the alert: ALERT-1 was reviewed.' },
-  done: [{ itemId: 'a1b2', number: 1, labels: { 'Rule-Decision_Citation.v2@12': true, ['__proto__']: false }, via: 'screen', source: 'Missing a point' }],
+  done: [{ itemId: 'a1b2', number: 1, narrative: 'The alert was checked.', labels: { 'Rule-Decision_Citation.v2@12': true, ['__proto__']: false }, via: 'screen', source: 'Missing a point' }],
 };
 
 describe('M4 calibration screens', () => {
@@ -28,7 +28,16 @@ describe('M4 calibration screens', () => {
     expect(html).toContain('__proto__ Not met');
     expect(html).toContain('Export to Excel');
     expect(html).toContain('Import labels');
+    expect(html).toContain('You can change a label until the judge is approved');
     expect(a11yProblems(html)).toEqual([]);
+  });
+
+  it('shows the current label and closes the controls after judge approval', () => {
+    const html = renderToStaticMarkup(<CalibrationLabelling initial={{ ...VIEW, approved: true }} />);
+    expect(html).toContain('The judge was approved for this set.');
+    expect(html).toContain('Rule-Decision_Citation.v2@12 Met');
+    expect(html).not.toContain('Change label');
+    expect(html).not.toContain('Import labels');
   });
 
   it('says when a set is finished', () => {

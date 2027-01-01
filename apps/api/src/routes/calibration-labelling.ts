@@ -49,7 +49,28 @@ const Labels = z.object({
 // Let Prisma serialize the label record as JSON without copying keys onto a regular object.
 const labelJson = (labels: Record<string, boolean>): Prisma.InputJsonValue => ({ toJSON: () => labels });
 
-type Batch = Prisma.CalibrationBatchGetPayload<{ include: { items: true; labels: true } }>;
+const batchContents = { items: true, labels: true, approval: true } as const;
+type Batch = Prisma.CalibrationBatchGetPayload<{ include: typeof batchContents }>;
+
+function latestLabels<T extends { itemId: string; smeUserId: string; revision: number }>(labels: T[]) {
+  const latest = new Map<string, T>();
+  for (const label of labels) {
+    const key = `${label.itemId}:${label.smeUserId}`;
+    if ((latest.get(key)?.revision ?? 0) < label.revision) latest.set(key, label);
+  }
+  return [...latest.values()];
+}
+
+const ownLabels = (b: Batch, smeUserId: string) => new Map(
+  latestLabels(b.labels.filter((l) => l.smeUserId === smeUserId)).map((l) => [l.itemId, l]),
+);
+
+const lockBatch = (tx: Tx, batchId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`calibration:${batchId}`}))`;
+
+function requireOpen(b: Batch) {
+  if (b.approval) throw new AppError(409, 'JUDGE_APPROVED', 'The judge was approved for this set. Its labels are closed.');
+}
 
 /** The SME who authored most of these tasks on the project (earliest assignment breaks a tie). */
 async function authorOf(tx: Db | Tx, clientId: string, projectId: string, taskIds: string[]) {
@@ -78,15 +99,18 @@ async function secondAuthor(tx: Db | Tx, clientId: string, projectId: string, ex
 }
 
 const view = (b: Batch, smeUserId: string) => {
-  const mine = new Map(b.labels.filter((l) => l.smeUserId === smeUserId).map((l) => [l.itemId, l]));
+  const mine = ownLabels(b, smeUserId);
   const items = [...b.items].sort((x, y) => x.position - y.position);
   const next = items.find((i) => !mine.has(i.id)) ?? null;
   return {
     id: b.id, title: b.title, kind: b.kind, points: b.points as { id: string; text: string }[],
-    total: items.length, labelled: mine.size,
+    total: items.length, labelled: mine.size, approved: Boolean(b.approval),
     next: next ? { itemId: next.id, number: next.position, narrative: next.narrative } : null,
     // Only items already labelled show where they came from (blind until submitted).
-    done: items.filter((i) => mine.has(i.id)).map((i) => ({ itemId: i.id, number: i.position, labels: mine.get(i.id)!.labels, via: mine.get(i.id)!.via, source: i.sourceNote })),
+    done: items.filter((i) => mine.has(i.id)).map((i) => ({
+      itemId: i.id, number: i.position, narrative: i.narrative, labels: mine.get(i.id)!.labels,
+      via: mine.get(i.id)!.via, source: i.sourceNote,
+    })),
   };
 };
 
@@ -95,7 +119,7 @@ const offline = async (db: Db | Tx, clientId: string) => (await forgeSettings(db
 export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = async (app, { db }) => {
   /** The batch, only for the SME it is assigned to. Anyone else is told it does not exist. */
   async function myBatch(tx: Db | Tx, batchId: string, smeUserId: string, clientId: string): Promise<Batch> {
-    const b = await tx.calibrationBatch.findFirst({ where: { id: batchId, clientId }, include: { items: true, labels: true } });
+    const b = await tx.calibrationBatch.findFirst({ where: { id: batchId, clientId }, include: batchContents });
     if (!b || b.assignedSmeUserId !== smeUserId) throw notFound('Labelling task not found');
     return b;
   }
@@ -145,28 +169,45 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
   });
 
   app.get('/integrations/rl-gym/calibration-batches/:batchId/labels', {
-    config: { access: ANVIL }, schema: { tags: ['anvil'], params: BatchParams },
+    config: { access: ANVIL }, schema: { tags: ['anvil'], params: BatchParams,
+      querystring: z.object({ history: z.literal('true').optional() }) },
   }, async (req, reply) => {
-    const b = await db.calibrationBatch.findFirst({ where: { id: req.params.batchId, clientId: req.apiClient!.clientId }, include: { items: true, labels: { orderBy: { createdAt: 'asc' } } } });
+    const b = await db.calibrationBatch.findFirst({ where: { id: req.params.batchId, clientId: req.apiClient!.clientId }, include: batchContents });
     if (!b) throw notFound('Batch not found');
     const items = new Map(b.items.map((i) => [i.id, i]));
     const people = new Map((await db.smeUser.findMany({ where: { id: { in: [...new Set(b.labels.map((l) => l.smeUserId))] } }, select: { id: true, displayName: true } })).map((p) => [p.id, p.displayName]));
-    return reply.header('Cache-Control', 'no-store').send({
-      labels: b.labels.map((l) => ({
-        item_id: items.get(l.itemId)!.itemKey, narrative_sha256: items.get(l.itemId)!.narrativeSha256, labels: l.labels,
-        labeller: { id: l.smeUserId, name: people.get(l.smeUserId) ?? 'Unnamed SME' }, via: l.via, on_behalf: l.onBehalf,
-        labelled_at: l.createdAt.toISOString(),
-      })),
+    const serialize = (l: Batch['labels'][number]) => ({
+      item_id: items.get(l.itemId)!.itemKey, narrative_sha256: items.get(l.itemId)!.narrativeSha256, labels: l.labels,
+      labeller: { id: l.smeUserId, name: people.get(l.smeUserId) ?? 'Unnamed SME' }, via: l.via, on_behalf: l.onBehalf,
+      revision: l.revision, labelled_at: l.createdAt.toISOString(),
     });
+    return reply.header('Cache-Control', 'no-store').send({
+      labels: latestLabels(b.labels).map(serialize),
+      ...(req.query.history ? { revisions: [...b.labels].sort((a, b) => a.revision - b.revision).map(serialize) } : {}),
+    });
+  });
+
+  app.post('/integrations/rl-gym/calibration-batches/:batchId/approval', {
+    config: { access: ANVIL }, schema: { tags: ['anvil'], params: BatchParams },
+  }, async (req, reply) => {
+    await db.$transaction(async (tx) => {
+      await lockBatch(tx, req.params.batchId);
+      const batch = await tx.calibrationBatch.findFirst({
+        where: { id: req.params.batchId, clientId: req.apiClient!.clientId }, select: { id: true, approval: true },
+      });
+      if (!batch) throw notFound('Batch not found');
+      if (!batch.approval) await tx.calibrationBatchApproval.create({ data: { batchId: batch.id } });
+    });
+    return reply.code(204).send();
   });
 
   // ---- The SME's own work -----------------------------------------------------------------------------------------
 
   app.get('/me/calibration', { config: { access: 'candidate' }, schema: { tags: ['work'] } }, async (req) => {
     const me = req.candidate!;
-    const rows = await db.calibrationBatch.findMany({ where: { clientId: me.clientId, assignedSmeUserId: me.smeUserId }, include: { items: { select: { id: true } }, labels: { where: { smeUserId: me.smeUserId }, select: { id: true } } }, orderBy: { receivedAt: 'asc' } });
+    const rows = await db.calibrationBatch.findMany({ where: { clientId: me.clientId, assignedSmeUserId: me.smeUserId }, include: { items: { select: { id: true } }, labels: { where: { smeUserId: me.smeUserId }, select: { itemId: true } } }, orderBy: { receivedAt: 'asc' } });
     const projects = new Map((await db.project.findMany({ where: { id: { in: rows.map((r) => r.projectId) } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
-    return { items: rows.map((r) => ({ id: r.id, title: r.title, kind: r.kind, project: projects.get(r.projectId) ?? null, total: r.items.length, labelled: r.labels.length })) };
+    return { items: rows.map((r) => ({ id: r.id, title: r.title, kind: r.kind, project: projects.get(r.projectId) ?? null, total: r.items.length, labelled: new Set(r.labels.map((l) => l.itemId)).size })) };
   });
 
   app.get('/me/calibration/:batchId', { config: { access: 'candidate' }, schema: { tags: ['work'], params: BatchParams } }, async (req) => {
@@ -184,18 +225,22 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
       config: { access: 'candidate' }, schema: { tags: ['work'], params: ItemParams, body: Labels },
     }, async (req, reply) => {
       await runCandidateCommand(db, req, reply, async ({ tx, actor, audit }) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`calibration:${req.params.batchId}:${actor.smeUserId}`}))`;
+        await lockBatch(tx, req.params.batchId);
         const b = await myBatch(tx, req.params.batchId, actor.smeUserId, actor.clientId);
+        requireOpen(b);
         const item = b.items.find((i) => i.id === req.params.itemId);
         if (!item) throw notFound('Narrative not found');
-        if (b.labels.some((l) => l.itemId === item.id && l.smeUserId === actor.smeUserId)) throw new AppError(409, 'ALREADY_LABELLED', 'You already labelled this narrative. A label is given once.');
+        const prior = ownLabels(b, actor.smeUserId).get(item.id);
         const points = (b.points as { id: string }[]).map((p) => p.id);
         const given = req.body.labels;
         const missing = points.filter((p) => !Object.hasOwn(given, p));
         if (missing.length || Object.keys(given).some((k) => !points.includes(k))) throw new AppError(422, 'LABEL_INCOMPLETE', 'Mark every point Met or Not met first.', { missing });
         const onBehalf = await offline(tx, actor.clientId);
-        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: item.id, smeUserId: actor.smeUserId, labels: labelJson(given), via: 'screen', onBehalf } });
-        await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.labelled', after: { item: item.itemKey, via: 'screen', onBehalf } });
+        if (!prior || jcsSha256(prior.labels) !== jcsSha256(given)) {
+          const revision = (prior?.revision ?? 0) + 1;
+          await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: item.id, smeUserId: actor.smeUserId, revision, labels: labelJson(given), via: 'screen', onBehalf } });
+          await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.labelled', after: { item: item.itemKey, revision, via: 'screen', onBehalf } });
+        }
         const after = await myBatch(tx, b.id, actor.smeUserId, actor.clientId);
         const body = { source: item.sourceNote, ...view(after, actor.smeUserId) };
         return { status: 201, body, replayBody: { toJSON: () => body } };
@@ -212,12 +257,12 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
   app.get('/me/calibration/:batchId/excel', { config: { access: 'candidate' }, schema: { tags: ['work'], params: BatchParams } }, async (req, reply) => {
     const me = req.candidate!;
     const b = await myBatch(db, req.params.batchId, me.smeUserId, me.clientId);
-    const done = new Set(b.labels.filter((l) => l.smeUserId === me.smeUserId).map((l) => l.itemId));
     const eb = excelBatch(b);
-    const bytes = await exportWorkbook(eb, eb.items.filter((i) => !done.has(i.id)));
+    const marks = new Map([...ownLabels(b, me.smeUserId)].map(([id, l]) => [id, l.labels as Record<string, boolean>]));
+    const bytes = await exportWorkbook(eb, eb.items, marks);
     const set = b.setRef as { version: number };
     reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-      .header('content-disposition', `attachment; filename="calibration-labels-v${set.version}-${b.items.length - done.size}.xlsx"`)
+      .header('content-disposition', `attachment; filename="calibration-labels-v${set.version}-${b.items.length}.xlsx"`)
       .header('cache-control', 'no-store');
     return reply.send(bytes);
   });
@@ -227,24 +272,30 @@ export const calibrationLabellingRoutes: FastifyPluginAsyncZod<{ db: Db }> = asy
     const file = await req.file({ limits: { fileSize: 10 * 1024 * 1024 + 1, files: 1 } });
     if (!file) throw badRequest('Attach the labelled Excel file');
     const bytes = await file.toBuffer().catch(() => { throw new AppError(413, 'FILE_TOO_LARGE', 'The file is larger than 10 MB.'); });
-    type ImportBody = { saved?: number; checks: { check: string; ok: boolean; detail: string }[]; error?: string; message?: string };
+    type ImportBody = { saved?: number; changed?: number; checks: { check: string; ok: boolean; detail: string }[]; error?: string; message?: string };
     await runCandidateCommand<ImportBody>(db, req, reply, async ({ tx, actor, audit }) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`calibration:${req.params.batchId}:${actor.smeUserId}`}))`;
+      await lockBatch(tx, req.params.batchId);
       const b = await myBatch(tx, req.params.batchId, actor.smeUserId, actor.clientId);
-      const already = new Map(b.labels.filter((l) => l.smeUserId === actor.smeUserId).map((l) => [l.itemId, l.labels as Record<string, boolean>]));
+      requireOpen(b);
+      const mine = ownLabels(b, actor.smeUserId);
+      const already = new Map([...mine].map(([id, l]) => [id, l.labels as Record<string, boolean>]));
       const result = await readWorkbook(excelBatch(b), already, bytes);
       if (result.checks.some((c) => !c.ok)) {
         await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.import_refused', after: { checks: result.checks } });
         return { status: 422, body: { error: 'IMPORT_REFUSED', message: 'Nothing was saved. Fix the file and import it again.', checks: result.checks } };
       }
       const onBehalf = await offline(tx, actor.clientId);
-      for (const l of result.labels) {
-        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: l.itemId, smeUserId: actor.smeUserId, labels: labelJson(l.labels), via: 'excel', onBehalf } });
+      const revisions = result.labels.map((l) => ({ ...l, revision: (mine.get(l.itemId)?.revision ?? 0) + 1 }));
+      const changed = revisions.filter((l) => l.revision > 1).length;
+      for (const l of revisions) {
+        await tx.calibrationLabel.create({ data: { clientId: actor.clientId, batchId: b.id, itemId: l.itemId, smeUserId: actor.smeUserId, revision: l.revision, labels: labelJson(l.labels), via: 'excel', onBehalf } });
       }
       const me = await tx.smeUser.findUnique({ where: { id: actor.smeUserId }, select: { displayName: true } });
       const checks = [...result.checks, { check: 'Imported by', ok: true, detail: `${me?.displayName ?? 'You'}, signed in` }];
-      await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.imported', after: { saved: result.labels.length, onBehalf } });
-      return { status: 201, body: { saved: result.labels.length, checks } };
+      await audit({ entityType: 'CalibrationBatch', entityId: b.id, action: 'calibration.imported', after: {
+        saved: revisions.length, changed, onBehalf, revisions: revisions.map(({ itemId, revision }) => ({ itemId, revision })),
+      } });
+      return { status: 201, body: { saved: revisions.length, changed, checks } };
     });
     return reply;
   });

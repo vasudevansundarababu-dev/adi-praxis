@@ -172,9 +172,9 @@ export async function smeInbox(db: Db, clientId: string, smeUserId: string): Pro
     items.push({ kind: 'edge_outcomes', title: `Write edge-case outcomes: ${plural(b.items.length, 'variant')}`, detail: `${left} left to answer${b.dueBy ? ` · due ${b.dueBy.toISOString().slice(0, 10)}` : ''}`, href: '/edge-outcomes', count: Math.max(left, 1) });
   }
   // M4: narratives the RL Gym asked this SME to label for its wording judge.
-  const calibration = await db.calibrationBatch.findMany({ where: { clientId, assignedSmeUserId: smeUserId }, include: { _count: { select: { items: true } }, labels: { where: { smeUserId }, select: { id: true } } }, orderBy: { receivedAt: 'asc' } });
+  const calibration = await db.calibrationBatch.findMany({ where: { clientId, assignedSmeUserId: smeUserId, approval: null }, include: { _count: { select: { items: true } }, labels: { where: { smeUserId }, select: { itemId: true } } }, orderBy: { receivedAt: 'asc' } });
   for (const b of calibration) {
-    const left = b._count.items - b.labels.length;
+    const left = b._count.items - new Set(b.labels.map((l) => l.itemId)).size;
     if (left > 0) items.push({ kind: 'calibration', title: `Label narratives: ${plural(left, 'narrative')} left`, detail: b.title, href: `/calibration/${b.id}`, count: left });
   }
   return items;

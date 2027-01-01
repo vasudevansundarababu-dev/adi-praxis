@@ -40,7 +40,8 @@ describe('M4 calibration narrative writer (Gemini through Authoring)', () => {
       });
       const url = '/api/v1/integrations/rl-gym/calibration-narratives';
       const body = { export_sha256: digest, workspace: 'fixture', facts: { amount: 9500 }, right_answer: 'file',
-        cover: ['States the filing decision.'], omit: ['Cites each transaction.'] };
+        writer_contract: 2, step: 'File case', records_decisions: false,
+        cover: ['States how the case was filed.'], omit: ['Cites each transaction.'] };
       const headers = { authorization: `Bearer ${bearer}`, 'idempotency-key': randomUUID() };
       expect((await app.inject({ method: 'POST', url, payload: body })).statusCode).toBe(401);
       expect((await app.inject({ method: 'POST', url, headers, payload: { ...body, workspace: 'other' } })).statusCode).toBe(403);
@@ -54,12 +55,13 @@ describe('M4 calibration narrative writer (Gemini through Authoring)', () => {
       expect(complete).toHaveBeenCalledTimes(1);
       const prompt = (complete.mock.calls[0] as unknown as [{ system: string; user: string }])[0];
       expect(prompt.system).toBe(WRITER_SYSTEM);
-      expect(prompt.user).toContain('- States the filing decision.');
-      expect(prompt.user).toContain('OMIT:\n- Cites each transaction.');
-      complete.mockResolvedValueOnce({ text: 'not json', inputTokens: 1, outputTokens: 1 });
+      expect(prompt.user).toContain('COVER (tests the work must pass):\n- States how the case was filed.');
+      expect(prompt.user).toContain('OMIT (tests the work must visibly fail):\n- Cites each transaction.');
+      complete.mockResolvedValue({ text: 'not json', inputTokens: 1, outputTokens: 1 });
       const bad = await app.inject({ method: 'POST', url, headers: { ...headers, 'idempotency-key': randomUUID() }, payload: { ...body, facts: { amount: 1 } } });
       expect(bad.statusCode).toBe(422);
       expect(bad.json().code).toBe('CALIBRATION_NARRATIVE_INVALID');
+      expect(complete).toHaveBeenCalledTimes(3);
     } finally {
       await app.close();
     }

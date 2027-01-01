@@ -160,4 +160,21 @@ describe('Calibration point IDs', () => {
     workbook.getWorksheet('Set')!.spliceRows(5, 1);
     expect((await imported()).labels).toEqual([{ itemId: item.id, labels }]);
   });
+
+  it('ties replacement set workbooks to their own batch even when item keys repeat', async () => {
+    const source = { id: batchId, title: batch.title, setRef: batch.set, points, items: [item] };
+    const narrative = 'Decision: I held the case because verification had expired.';
+    const changed = { ...item, id: randomUUID(), narrative, narrativeSha256: jcsSha256(narrative) };
+    const replacement = PushBatch.parse({ ...batch, batch_id: randomUUID(),
+      set: { id: 'set2', version: 2, sha256: 'b'.repeat(64) },
+      items: [{ item_id: changed.itemKey, narrative, narrative_sha256: changed.narrativeSha256,
+        source_note: changed.sourceNote }] });
+    const target = { ...source, id: replacement.batch_id, setRef: replacement.set, items: [changed] };
+    const oldWorkbook = Buffer.from(await exportWorkbook(source, source.items));
+    const newWorkbook = Buffer.from(await exportWorkbook(target, target.items));
+    await expect(readWorkbook(target, new Map(), oldWorkbook)).resolves.toMatchObject({
+      labels: [], checks: [{ check: 'Same set and version', ok: false }],
+    });
+    await expect(readWorkbook(target, new Map(), newWorkbook)).resolves.toMatchObject({ labels: [] });
+  });
 });

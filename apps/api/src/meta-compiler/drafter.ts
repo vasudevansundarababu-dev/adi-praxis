@@ -37,6 +37,34 @@ export interface ContentDrafter {
 
 export class DrafterError extends Error {}
 
+export class GeminiVertexError extends DrafterError {
+  constructor(message: string, readonly providerError: { status?: number; code?: string; message?: string }) {
+    super(message);
+  }
+}
+
+function cleanVertexError(value: unknown, token: string, prompt: DraftPrompt, limit: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let text = value;
+  const secrets = [token, encodeURIComponent(token), prompt.system, prompt.user,
+    ...prompt.user.split('\n').map((line) => line.replace(/^- /, '')).filter((line) => line.length >= 6)];
+  for (const quoted of prompt.user.matchAll(/"(?:\\.|[^"\\])*"/g)) {
+    try {
+      const decoded = JSON.parse(quoted[0]) as string;
+      if (decoded.length >= 6) secrets.push(quoted[0], decoded);
+    } catch { /* A quoted passage need not be a JSON string. */ }
+  }
+  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) {
+    text = text.replaceAll(secret, '[redacted]');
+  }
+  return text
+    .replace(/(https?:\/\/)[^/\s<>"'@]+@/gi, '$1')
+    .replace(/(https?:\/\/[^\s<>"'?]*|\/[\w./:@%-]+)\?[^\s<>"']*/gi, '$1')
+    .replace(/\b(?:x[-_]?(?:goog[-_]?)?api[-_]?key|api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|id[-_ ]?token|token|secret|password)\b["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}"'\]]+)/gi, '[redacted]')
+    .replace(/\b(?:bearer\s+[\w.~+/=-]+|sk-[\w-]{8,}|AIza[\w-]{20,}|ya29\.[\w.-]+|hf_[a-z0-9]{8,}|tgp_\w{8,})/gi, '[redacted]')
+    .replace(/[\s\x00-\x1f\x7f-\x9f]+/g, ' ').trim().slice(0, limit).trimEnd() || undefined;
+}
+
 /** USD per million tokens (input, output). Unknown models are priced at the most expensive rate, so caps err on the safe side. */
 const PRICES: [RegExp, number, number][] = [
   [/^mock/, 0, 0],
@@ -131,9 +159,13 @@ export class GeminiVertexContentDrafter implements ContentDrafter {
     try {
       token = this.opts.token ? await this.opts.token() : (await (await this.auth.getClient()).getAccessToken()).token;
     } catch {
-      throw new DrafterError('Gemini authentication is unavailable');
+      throw new GeminiVertexError('Gemini authentication is unavailable', {
+        code: 'AuthenticationUnavailable', message: 'Gemini authentication is unavailable.',
+      });
     }
-    if (!token) throw new DrafterError('Gemini authentication is unavailable');
+    if (!token) throw new GeminiVertexError('Gemini authentication is unavailable', {
+      code: 'AuthenticationUnavailable', message: 'Gemini authentication is unavailable.',
+    });
     let body;
     try {
       const res = await (this.opts.fetch ?? (fetch as unknown as Fetch))(this.endpoint(), {
@@ -152,12 +184,30 @@ export class GeminiVertexContentDrafter implements ContentDrafter {
         }),
         ...(p.timeoutMs ? { signal: AbortSignal.timeout(p.timeoutMs) } : {}),
       });
-      if (!res.ok) throw new DrafterError(`Gemini call failed (${res.status})`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null) as { error?: { status?: unknown; message?: unknown } } | null;
+        throw new GeminiVertexError(`Gemini call failed (${res.status})`, {
+          status: res.status,
+          code: cleanVertexError(body?.error?.status, token, p, 100),
+          message: cleanVertexError(body?.error?.message, token, p, 300),
+        });
+      }
       body = await res.json();
     } catch (err) {
       if (err instanceof DrafterError) throw err;
-      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) throw new DrafterError('Gemini call timed out');
-      throw new DrafterError(`Gemini call failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+        throw new GeminiVertexError('Gemini call timed out', { code: err.name, message: 'The request timed out.' });
+      }
+      if (err instanceof SyntaxError) {
+        throw new GeminiVertexError('Gemini returned invalid JSON', {
+          code: 'InvalidResponse', message: 'Gemini returned invalid JSON.',
+        });
+      }
+      const message = cleanVertexError(err instanceof Error ? err.message : undefined, token, p, 300);
+      throw new GeminiVertexError(`Gemini call failed: ${message ?? 'unknown error'}`, {
+        code: cleanVertexError(err instanceof Error ? err.name : undefined, token, p, 100) ?? 'TransportError',
+        message,
+      });
     }
     const response = body as {
       candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean; thoughtSignature?: string }[] } }[];

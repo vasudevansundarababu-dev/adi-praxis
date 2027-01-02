@@ -1,0 +1,6 @@
+# Authoring core regression suite (console). One path per line, relative to apps/web; '#' starts a comment.
+# Only these files were audited in apps/web; see TEST-AUDIT.md.
+# Rule change published from the library screen (#113)
+test/d113-rule-change.test.tsx
+# V4 approve and export screen
+test/i8-approve-export.test.tsx

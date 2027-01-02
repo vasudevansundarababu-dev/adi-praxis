@@ -1,0 +1,28 @@
+# Authoring core regression suite (api). One path per line, relative to apps/api; '#' starts a comment.
+# Run: scripts/core-regression.sh --docker   (or with TEST_DATABASE_URL + REDIS_URL set). See TEST-AUDIT.md.
+# Chosen to touch each V4 area at least once; edit this list, not the test files.
+
+# Template release from Studio
+test/studio-shared-release-contract.test.ts
+# Project and Setup
+test/projects.test.ts
+test/v4-screens.test.ts
+test/v4-setup-brief.test.ts
+test/nb-e-rule-library-v3.test.ts
+test/policy-library-revisions.test.ts
+# Rule notebook corrections and rule changes published from the library (#112, #113)
+test/policy-rule-corrections.test.ts
+# Tasks and assignment
+test/forge-step1.test.ts
+test/forge-d19-d20.test.ts
+# Approval (and V4 submit, approve, export)
+test/forge-step2.test.ts
+test/v4-no-coverage.test.ts
+# Calibration labelling and writers
+test/calibration-point-ids.test.ts
+test/calibration-writer-contract.test.ts
+test/m4-calibration-writer.test.ts
+test/a610-vertex-writer-errors.test.ts
+# Export to the RL Gym
+test/approved-task-export.test.ts
+test/anvil-generic-package.test.ts

@@ -1,0 +1,5 @@
+# Authoring core regression suite (SME app). One path per line, relative to apps/candidate; '#' starts a comment.
+test/v4-task-screen.test.tsx
+test/v4-sme-authoring.test.tsx
+test/i7-task-authoring.test.tsx
+test/m4-calibration.test.tsx

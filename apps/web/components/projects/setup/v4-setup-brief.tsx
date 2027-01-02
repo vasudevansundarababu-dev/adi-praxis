@@ -38,7 +38,7 @@ export type SetupBriefView = {
   model: 'setup-brief';
   shape: {
     template: { key: string; version: number };
-    steps: { name: string; goal: string; goalKey?: string; labels: string[]; outcome?: boolean }[];
+    steps: { name: string; goal: string; goalKey?: string; labels: string[]; outcome?: boolean; skipWhen?: string[] }[];
     caseKinds: { name: string; label?: string; documents: string[]; labels: string[] }[];
     documentLabels: string[]; routingLabels: string[]; needsQueues: boolean; needsRoles: boolean; decisions: string[]; reviews: string[];
   };
@@ -278,6 +278,7 @@ export function V4SetupBrief({ id, view, isAdmin }: { id: string; view: SetupBri
         <section className="rounded-lg border border-line p-3">
           <h3 className="font-semibold">{current.name}</h3>
           <p className="text-sm"><strong>Template&apos;s goal (locked):</strong> {current.goal}{current.goalKey && current.goalKey !== current.goal ? <span className="text-fg-muted"> ({current.goalKey})</span> : null}</p>
+          {current.skipWhen?.length ? <p className="text-sm">Skip when the final decision is {current.skipWhen.join(', ')}.</p> : null}
           {current.labels.length > 0 && <p className="text-sm">The template names: {current.labels.map((l) => <StatusPill key={l} look="neutral">{l}</StatusPill>)}</p>}
         </section>
         <section className="grid gap-2 rounded-lg border border-line p-3">

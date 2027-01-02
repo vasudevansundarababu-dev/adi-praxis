@@ -6,7 +6,9 @@ import Ajv2020 from 'ajv/dist/2020';
 import type { AnySchemaObject, ValidateFunction } from 'ajv';
 import { describe, expect, it } from 'vitest';
 import { jcsSha256 } from '../src/anvil/jcs';
-import { handoffFindings, receiptFindings, type Handoff, type Receipt } from '../src/benchmark-v3/v4-release-contract';
+import { handoffFindings, isHandoff, receiptFindings, type Handoff, type Receipt } from '../src/benchmark-v3/v4-release-contract';
+
+import { briefShape } from '../src/benchmark-v3/v4-setup-brief';
 
 /**
  * I3: the release handoff (Studio to Authoring) and the publish receipt (Authoring to Studio), copied from Studio.
@@ -147,5 +149,113 @@ describe('I3 shared form of release and publish, copied from Studio', () => {
     expect(refusals(validate, receipt)).toEqual([]);
     delete receipt.published.by;
     expect(refusals(validate, receipt)).toEqual([['/published', 'required']]);
+  });
+});
+
+describe('Studio procedure steps with a final-decision condition', () => {
+  function conditionalHandoff() {
+    const handoff = theHandoff();
+    const skipWhen = [handoff.compiled.template.decisions[0].name];
+    handoff.compiled.template.steps[0].skip_when = skipWhen;
+    handoff.compiled.rules.steps[0].skip_when = [...skipWhen];
+    handoff.compiled.rules.order_grading = 'per_step';
+    handoff.digest = digestOf(handoff);
+    return handoff;
+  }
+
+  it('keeps the optional condition from the release in the locked Setup shape', () => {
+    const handoff = conditionalHandoff();
+    expect(isHandoff(handoff)).toBe(true);
+    const shape = briefShape({ handoff, templateKey: handoff.template.key, version: handoff.template.version });
+    expect(shape.steps[0]?.skipWhen).toEqual(handoff.compiled.template.steps[0].skip_when);
+    expect(shape.steps[1]).not.toHaveProperty('skipWhen');
+    expect(handoff.digest).toBe(digestOf(handoff));
+  });
+
+  it('refuses a condition that names an unknown decision', () => {
+    const handoff = conditionalHandoff();
+    handoff.compiled.template.steps[0].skip_when = ['unknown-decision'];
+    handoff.compiled.rules.steps[0].skip_when = ['unknown-decision'];
+    handoff.digest = digestOf(handoff);
+    expect(handoffFindings(handoff)).toEqual([
+      ['template.skip_when_decision_exists', '/compiled/template/steps/0/skip_when/0'],
+    ]);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+
+  it('refuses a compiled rule that drops the condition', () => {
+    const handoff = conditionalHandoff();
+    delete handoff.compiled.rules.steps[0].skip_when;
+    handoff.digest = digestOf(handoff);
+    expect(handoffFindings(handoff)).toEqual([['handoff.rules_are_compiled_from_the_template', '/compiled/rules']]);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+
+  it.each([[[]], [['', 'another']], [['same', 'same']], ['stop']])('refuses a malformed condition: %j', (condition) => {
+    const handoff = conditionalHandoff();
+    handoff.compiled.template.steps[0].skip_when = condition;
+    handoff.compiled.rules.steps[0].skip_when = condition;
+    handoff.digest = digestOf(handoff);
+    expect(refusals(validator('release-handoff'), handoff)).toHaveLength(2);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+});
+
+describe('#123/#124 the order marker comes from the procedure, never from the template', () => {
+  function conditionalHandoff() {
+    const handoff = theHandoff();
+    handoff.compiled.template.steps[0].skip_when = [handoff.compiled.template.decisions[0].name];
+    handoff.compiled.rules.steps[0].skip_when = [handoff.compiled.template.decisions[0].name];
+    handoff.compiled.rules.order_grading = 'per_step';
+    handoff.digest = digestOf(handoff);
+    return handoff;
+  }
+
+  it('a step that names skip_when makes the compiled rules carry order_grading "per_step", kept byte for byte', () => {
+    const handoff = conditionalHandoff();
+    const bytes = JSON.stringify(handoff);
+    expect(refusals(validator('release-handoff'), handoff)).toEqual([]);
+    expect(handoffFindings(handoff)).toEqual([]);
+    expect(isHandoff(handoff)).toBe(true);
+    expect(JSON.stringify(handoff)).toBe(bytes);
+  });
+
+  it('a procedure with no skip_when compiles as before: its rules carry no marker', () => {
+    const handoff = theHandoff();
+    expect(handoff.compiled.template.steps.some((s: Json) => 'skip_when' in s)).toBe(false);
+    expect('order_grading' in handoff.compiled.rules).toBe(false);
+    expect(isHandoff(handoff)).toBe(true);
+  });
+
+  it('refuses a conditional procedure whose rules leave the marker out', () => {
+    const handoff = conditionalHandoff();
+    delete handoff.compiled.rules.order_grading;
+    handoff.digest = digestOf(handoff);
+    expect(handoffFindings(handoff)).toEqual([['handoff.rules_are_compiled_from_the_template', '/compiled/rules']]);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+
+  it('refuses a marker on a procedure with no skip_when', () => {
+    const handoff = theHandoff();
+    handoff.compiled.rules.order_grading = 'per_step';
+    handoff.digest = digestOf(handoff);
+    expect(handoffFindings(handoff)).toEqual([['handoff.rules_are_compiled_from_the_template', '/compiled/rules']]);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+
+  it('refuses the marker as a template member: the template carries no grading setting', () => {
+    const handoff = conditionalHandoff();
+    handoff.compiled.template.order_grading = 'per_step';
+    handoff.digest = digestOf(handoff);
+    expect(refusals(validator('release-handoff'), handoff)).toContainEqual(['/compiled/template', 'additionalProperties']);
+    expect(isHandoff(handoff)).toBe(false);
+  });
+
+  it.each([['PER_STEP'], [true], [null], ['']])('refuses any other value: %j', (value) => {
+    const handoff = conditionalHandoff();
+    handoff.compiled.rules.order_grading = value;
+    handoff.digest = digestOf(handoff);
+    expect([...new Set(refusals(validator('release-handoff'), handoff).map(([path]) => path))]).toEqual(['/compiled/rules/order_grading']);
+    expect(isHandoff(handoff)).toBe(false);
   });
 });

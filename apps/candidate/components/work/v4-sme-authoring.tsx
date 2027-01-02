@@ -31,7 +31,7 @@ export interface LibraryRule {
 export interface CatalogFact { id: string; label: string; type: string; allowed: Value[]; availability: string; unit?: string }
 export interface ToolRequestView { id: string; need: string; environment: string | null; status: string; requestedBy: string | null; decidedBy: string | null; declineReason: string | null; push: { sentAt?: string; itemId?: string; lastError?: string } | null; at: string }
 export interface SetupStep {
-  name: string; goal: string; labels: string[]; meaning: string; findingValues: string[];
+  name: string; goal: string; skipWhen?: string[]; labels: string[]; meaning: string; findingValues: string[];
   values: { name: string; value: string; unit: string; source: string }[]; notInSop: boolean;
   sop: { document: string; section: string; text: string }[];
 }
@@ -344,6 +344,9 @@ export function SmeAuthoringScreen({ task, ctx, startTab }: { task: V4TaskView; 
             {/* Owner, 17 and 19 Dec: the step's goal is the senior SME's meaning from Setup; the template's tag sits beside it. */}
             <dt className="font-semibold">Goal</dt>
             <dd data-step-goal>{setupStep.meaning || setupStep.goal || '—'}{setupStep.meaning && setupStep.goal ? <span data-template-goal className="ml-2 text-xs text-muted">Template: {setupStep.goal}</span> : null}</dd>
+            {setupStep.skipWhen?.length ? <>
+              <dt className="font-semibold">Skip when the final decision is</dt><dd>{setupStep.skipWhen.join(', ')}</dd>
+            </> : null}
             <dt className="font-semibold">Finding values</dt><dd>{setupStep.findingValues.join(' · ') || '—'}</dd>
             <dt className="font-semibold">Bank&apos;s values</dt><dd>{setupStep.values.map((v) => `${v.name} = ${v.value}${v.unit ? ` ${v.unit}` : ''}`).join(' · ') || '—'}</dd>
             <dt className="font-semibold">How the bank does it (SOP)</dt>

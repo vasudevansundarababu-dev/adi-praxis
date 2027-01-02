@@ -232,7 +232,12 @@ export const templateRoutes: FastifyPluginAsyncZod<{ db: Db; tutorial?: Tutorial
       const t = await findTemplate(db, req.params.id, req.actor!.clientId);
       // PMs may read any PUBLISHED or RETIRED version (projects keep theirs), never drafts.
       if (!t || (!isAdmin(req.actor) && t.status === 'DRAFT')) throw notFound('Template not found');
-      return toTemplateDto(t);
+      const handoff = t.studioV4Release?.handoff;
+      const conditionalSteps = isHandoff(handoff)
+        ? (handoff.compiled.template.steps as { name: string; skip_when?: string[] }[])
+          .flatMap(({ name, skip_when }) => skip_when ? [{ name, skipWhen: skip_when }] : [])
+        : [];
+      return { ...toTemplateDto(t), ...(conditionalSteps.length ? { conditionalSteps } : {}) };
     },
   );
 

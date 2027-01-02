@@ -1,12 +1,13 @@
 {
-  "studioCommit": "9e2e94a8ba8b61914b784a33d9cf5084b202531e",
+  "studioCommit": "03576d2797e3413c9056bd14a9a39be3286b6672",
   "studioManifest": "contracts/shared-SHA256SUMS",
-  "studioManifestSha256": "be694c1f34aba06516c93c02bf9a4a8b19f81c6f093bb61d49e52c30065cba39",
-  "manifestSha256": "6b42aaa3c422a118d6ade311c2643600d8ce56b92b19042fba9e40f10c405b93",
+  "studioManifestSha256": "7fe6d2d97d118a9f3e0a3e86733036d0170970244300af978763a7de51d7bde9",
+  "manifestSha256": "3ae8358fdf91ca4df5973acb75b2beebd348d5521d542a7dad1ffb8f8107997d",
   "copied": [
     "release-handoff.v1",
     "publish-receipt.v1",
     "screen-definition.v1",
-    "project-wording.v1"
+    "project-wording.v1",
+    "template.v4"
   ]
 }

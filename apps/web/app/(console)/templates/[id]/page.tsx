@@ -1,5 +1,6 @@
 import type { JobDescriptionDto, TemplateDto, TutorialRunsResponse } from '@praxis/shared';
 import type { Metadata } from 'next';
+import { Table } from '@praxis/screen-parts';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { BlueprintSummary } from '@/components/templates/compiler/blueprint-summary';
@@ -80,7 +81,17 @@ export default async function TemplatePage({ params }: { params: Promise<{ id: s
     );
   }
 
-  const details = bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />;
+  const details = (
+    <>
+      {bp ? <BlueprintSummary bp={bp.blueprint} templateId={t.id} /> : <DetailsUnavailable status={detailsStatus} templateId={t.id} isAdmin={isAdmin} />}
+      {t.conditionalSteps?.length ? (
+        <Table title="Conditional steps" emptyText="No conditional steps."
+          columns={[{ id: 'step', label: 'Step' }, { id: 'skipWhen', label: 'Skip when the final decision is' }]}
+          rows={t.conditionalSteps.map(({ name, skipWhen }) => ({ id: name, values: { step: name, skipWhen: skipWhen.join(', ') } }))}
+        />
+      ) : null}
+    </>
+  );
 
   const heading = (
     <div className="mt-4 flex flex-wrap items-center gap-3">

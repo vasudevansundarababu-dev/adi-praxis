@@ -10,7 +10,7 @@ import { call, upload } from '@/lib/client';
 /** I7: the parts of the V4 task screen that are the same for every template. Standard widgets only. */
 
 export interface ScoringView {
-  steps: { name: string; establishes: string; mandatory: boolean; finishing: boolean; needsFirst: string[]; parts: string[] }[];
+  steps: { name: string; establishes: string; mandatory: boolean; finishing: boolean; needsFirst: string[]; parts: string[]; skipWhen?: string[] }[];
   reviews: { name: string; before: string }[];
   gates: { name: string; forbids: string; when: string }[];
   parts: readonly { id: string; name: string; words: string }[];
@@ -35,7 +35,7 @@ export function ScoringPanel({ scoring }: { scoring: ScoringView }) {
       <Table
         title="The steps and what each must establish" emptyText="The template names no steps."
         columns={[{ id: 'step', label: 'Step' }, { id: 'establishes', label: 'What it must establish' }, { id: 'first', label: 'Needs first' }, { id: 'parts', label: 'Tested on' }, { id: 'mandatory', label: 'Mandatory' }]}
-        rows={scoring.steps.map((s, i) => ({ id: `step-${i}`, values: { step: s.name, establishes: s.establishes, first: s.needsFirst.join(', ') || 'Nothing', parts: s.parts.map(partName).join(', '), mandatory: s.mandatory ? 'Yes' : 'No' } }))}
+        rows={scoring.steps.map((s, i) => ({ id: `step-${i}`, values: { step: s.name, establishes: s.establishes, first: s.needsFirst.join(', ') || 'Nothing', parts: s.parts.map(partName).join(', '), mandatory: [s.mandatory ? 'Yes' : 'No', s.skipWhen?.length ? `Skip when the final decision is ${s.skipWhen.join(', ')}` : ''].filter(Boolean).join(' · ') } }))}
       />
       <Table
         title="The five things a step is tested on" emptyText="None."

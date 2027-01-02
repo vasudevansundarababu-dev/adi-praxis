@@ -78,6 +78,7 @@ beforeEach(async () => {
       documents: [{
         document_id: source.document_id, document_version: source.document_version,
         sha256: sha(source.quote), title: 'Fixture policy', kind: 'bank_policy', jurisdiction: 'US',
+        effective_from: '2026-01-01',
       }],
       rules: [{ rule_id: key, title: key, kind: 'policy', issuer: 'bank', jurisdiction: 'US', subject: 'case',
         scope: { process: 'other' }, versions: [makeVersion(1)] }],
@@ -132,7 +133,7 @@ describe('notebook rule corrections', () => {
     expect((await submit(body, adminCookie, 'Bearer fixture')).statusCode).toBe(403);
     const sent = await submit(body);
     expect(sent.statusCode, sent.body).toBe(201);
-    expect(sent.json()).toMatchObject({ marked: 'correction, results changed', published_by: { name: adminName }, library_revision: 2 });
+    expect(sent.json()).toMatchObject({ marked: 'rule change, results changed', published_by: { name: adminName }, library_revision: 2 });
     expect((await submit(body)).json()).toEqual(sent.json());
     expect((await app.inject({ url: `${url()}/${body.sha256}`, headers: { cookie: adminCookie } })).json()).toEqual(sent.json());
     expect(deliveries).toHaveLength(1);
@@ -159,6 +160,41 @@ describe('notebook rule corrections', () => {
     nextReply = 200;
     const sent = await submit(retry);
     expect(sent.statusCode, sent.body).toBe(201);
-    expect(sent.json()).toMatchObject({ state: 'published', marked: 'correction', library_revision: 2 });
+    expect(sent.json()).toMatchObject({ state: 'published', marked: 'rule change', library_revision: 2 });
+  });
+
+  // Owner decision #113: any change to a published rule is published once; only a new rule key goes to the task.
+  it('publishes a changed threshold and a later date with no confirmation, and pushes each document with its date', async () => {
+    const changed = { ...makeVersion(2), supersedes: 1, effective: { mode: 'from_date', from: '2027-02-01' },
+      requirement_check: { kind: 'case', met: { fact: 'color', op: 'eq', value: 'green' } },
+      change: { kind: 'tightens', summary: 'Green only.' } };
+    // Too many combinations to try (logic 0), and a result that is a value, as a value table gives.
+    const body = bundle({ marked: 'Rule change', rules: [{ rule_id: key, supersedes: 1, version: changed }],
+      evidence: { rlgym_head: 'a'.repeat(40), bank_cases: 2, files: ['b'.repeat(64)], rules: { [key]: { logic: 0, examples: 4, cases: 2 } } },
+      changed_results: { [key]: { tried: 2, applied_before: 2, applied_now: 2,
+        cases: [{ case: 'fixture-1', before: 'satisfied', after: 'not_satisfied' }, { case: 'fixture-2', before: 'low', after: 'high' }] } } });
+    const sent = await submit(body);
+    expect(sent.statusCode, sent.body).toBe(201);
+    expect(sent.json()).toMatchObject({ state: 'published', marked: 'rule change, results changed', rules: [{ rule: key, version: 2 }] });
+    expect(deliveries[0]).toMatchObject({
+      marked: 'rule change, results changed',
+      documents: [{ document_version: 1, effective_from: '2026-01-01' }],
+      published_versions: { [key]: { version: 2, correction: true, effective: { mode: 'from_date', from: '2027-02-01' },
+        requirement_check: { met: { value: 'green' } } } },
+    });
+    expect(await versionCount()).toBe(2);
+    expect(await db.benchmarkV3Export.count({ where: { projectId } })).toBe(1);
+  });
+
+  it('refuses a new rule key and points it to the task, with nothing written or sent', async () => {
+    const body = bundle({ rules: [{ rule_id: 'R-NEW-RULE', supersedes: 1, version: {
+      ...makeVersion(2), supersedes: 1, change: { kind: 'clarifies', summary: 'A new rule.' } } }],
+      evidence: { rlgym_head: 'a'.repeat(40), bank_cases: 2, files: ['b'.repeat(64)], rules: { 'R-NEW-RULE': { logic: 1, examples: 1, cases: 2 } } } });
+    const sent = await submit(body);
+    expect(sent.statusCode).toBe(422);
+    expect(sent.json()).toMatchObject({ state: 'refused', reason: 'R-NEW-RULE is a new rule. A new rule the agent must follow goes through the task.' });
+    expect(deliveries).toHaveLength(0);
+    expect(await versionCount()).toBe(1);
+    expect(await db.policyLibraryExport.count({ where: { projectId } })).toBe(1);
   });
 });

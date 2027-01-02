@@ -13,6 +13,8 @@ const LARGE_JSON: [RegExp, number][] = [
   [/^\/api\/v1\/projects\/[^/]+\/tasks\/[^/]+\/case-keys$/, LARGE_JSON_REQUEST_LIMIT],
   [/^\/api\/v1\/projects\/[^/]+\/policy\/library-imports$/, LIBRARY_IMPORT_REQUEST_LIMIT],
   [/^\/api\/v1\/projects\/[^/]+\/policy\/library\/fact-maps$/, LIBRARY_IMPORT_REQUEST_LIMIT],
+  // Decision #113: a rule change set from the Rule notebook, published on the library screen (the API's own limit).
+  [/^\/api\/v1\/projects\/[^/]+\/policy\/rule-corrections$/, LIBRARY_IMPORT_REQUEST_LIMIT],
 ];
 
 /** D-088: `allow` limits which API routes this proxy forwards (the SME app passes its allowlist; the console none). */

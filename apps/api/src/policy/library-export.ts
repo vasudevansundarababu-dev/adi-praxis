@@ -212,6 +212,8 @@ export async function buildPolicyLibrary(
         jurisdiction,
         sha256: dv.sha256,
         ...(official && d.captureSourceUrl && d.captureDownloadedOn ? { capture: { source_url: d.captureSourceUrl, downloaded_on: day(d.captureDownloadedOn), sha256: dv.sha256 } } : {}),
+        // Owner decision #113: the document's own effective date travels with the library (v1.4 only, below).
+        ...(d.effectiveFrom ? { effective_from: day(d.effectiveFrom) } : {}),
       };
     });
   if (!out.length) problems.push('No approved rule to export yet.');
@@ -234,7 +236,8 @@ export async function buildPolicyLibrary(
     schema_version: v14 ? 'adi.utility.policy-library.v1.4' : v13 ? 'adi.utility.policy-library.v1.3' : sops.length ? 'adi.utility.policy-library.v1.2' : 'adi.utility.policy-library.v1.1',
     library_id: `project-${projectId}.library`,
     fact_catalog: catalog ? `${catalog.catalog_id}@${catalog.version}` : '',
-    documents: docs,
+    // A v1.1 to v1.3 library keeps exactly its bytes (published revisions cannot move): no document dates there.
+    documents: v14 ? docs : docs.map(({ effective_from: _dated, ...doc }) => doc),
     derived_facts: [...defined.values()].sort((a, b) => a.fact.id.localeCompare(b.fact.id)).map((d) => ({ id: d.fact.id, type: d.fact.type, ...(d.fact.allowed_values ? { allowed_values: d.fact.allowed_values } : {}), definition: d.fact.definition, defined_by: { rule_id: d.ruleKey, version: d.version }, ...(d.fact.description ? { description: d.fact.description } : {}) })),
     rules: out,
     ...(sops.length ? { sops } : {}),

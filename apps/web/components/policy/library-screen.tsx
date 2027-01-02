@@ -5,11 +5,14 @@ import { useRouter } from 'next/navigation';
 import { Button, FileUpload, LongTextBox, Message, SidePanel, StatusPill, Table, TextBox, type Row } from '@praxis/screen-parts';
 import { refuseMessageText } from '@praxis/screen-parts';
 import { mutate } from '@/lib/client-api';
+import { readRuleChange, ruleChangeReply, type RuleChangeFile } from './rule-change-logic';
 
 /**
  * 20 Dec 2026: the library screen. Import (Admin): the library file, its requirements file and its fact catalog, as
  * JSON; every rule arrives as a draft. Approve (Admin): selected rules, with the same checks as a review. Exclude with a
  * reason. Publish (Admin): the next revision, which a project's Setup and export carry. Standard widgets only.
+ * Publish a rule change (Admin, decision #113): a new version of rules the library already publishes, from the Rule
+ * notebook's file, published once and pushed to the RL Gym; no task, approval or export step.
  */
 type Predicate = Record<string, unknown> | null;
 type LibraryRuleRow = {
@@ -102,6 +105,8 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
   const [excluding, setExcluding] = useState<LibraryRuleRow | null>(null);
   const [reason, setReason] = useState('');
   const [filter, setFilter] = useState('');
+  const [changing, setChanging] = useState(false);
+  const [change, setChange] = useState<{ name: string; bytes: number; file: RuleChangeFile | null; refused: string | null } | null>(null);
 
   const drafts = useMemo(() => (view?.rules ?? []).filter((r) => r.drafts > 0 && r.state !== 'EXCLUDED'), [view]);
   if (!view) return <Message kind="error" title="The library could not be loaded. Reload this page to try again." />;
@@ -161,6 +166,27 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       return r;
     }, () => said);
     if (ok) setProblems(warned);
+  }
+  async function chooseChange(f: File) {
+    const read = readRuleChange(await f.text());
+    setChange({ name: f.name, bytes: f.size, file: read.ok ? read.file : null, refused: read.ok ? null : read.reason });
+  }
+  // Sent exactly as the notebook wrote it, under this console's own signed-in session (no token), keyed by its SHA-256.
+  async function publishChange() {
+    const file = change?.file;
+    if (!file) return;
+    setPending(true); setError(null); setProblems([]); setNote(null);
+    let status = 0, body: unknown = null;
+    try {
+      const res = await fetch(`/api/v1/projects/${projectId}/policy/rule-corrections`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': file.sha256 }, body: file.text,
+      });
+      status = res.status; body = await res.json().catch(() => null);
+    } catch { /* status 0: said below */ }
+    setPending(false);
+    const said = status ? ruleChangeReply(status, body) : { ok: false, words: 'Could not reach the server. Nothing was sent; try again.', lines: [] };
+    if (!said.ok) { setError(said.words); return; }
+    setNote(said.words); setProblems(said.lines); setChanging(false); setChange(null); router.refresh();
   }
   async function approve(ids: string[]) {
     let approved = 0;
@@ -227,6 +253,7 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
       <Button look="main" disabled={pending || !drafts.length} onClick={() => approve(drafts.map((r) => r.id))}>Approve all {drafts.length} draft rules</Button>
       <Button onClick={() => setMapOnly(true)}>Import a fact map</Button>
       <Button disabled={pending || !view.counts.approved} onClick={publish}>Publish the library</Button>
+      <Button disabled={pending || !view.latestExport} onClick={() => setChanging(true)}>Publish a rule change</Button>
     </div>}
     <div data-fact-map><Message kind={map.waiting || (view.factMapUses ?? []).some((u) => u.notice) ? 'warning' : 'information'} title={map.title}>
       {map.maps.map((lines) => <ul key={lines[1]} data-fact-map-version>{lines.map((l) => <li key={l} className={l.startsWith('SHA-256') ? 'font-mono break-all' : undefined}>{l}</li>)}</ul>)}
@@ -274,6 +301,19 @@ export function LibraryScreen({ projectId, view, isAdmin }: { projectId: string;
         onChoose={(f) => setFiles((x) => ({ ...x, [k]: f }))} onRemove={() => setFiles((x) => ({ ...x, [k]: undefined }))} />)}
       <TextBox id="import-note" label="What happens" readOnly value="Checked whole: a rule that does not check refuses the import, and nothing is written." onChange={() => undefined} />
       <Button look="main" disabled={!files.library || pending} onClick={importFiles}>Import</Button>
+    </SidePanel>}
+    {changing && <SidePanel title="Publish a rule change" onClose={() => { setChanging(false); setChange(null); }}>
+      <p className="text-sm">A new version of rules this library already publishes: any value, condition, threshold, wording or effective date. Choose the rule change file the Rule notebook wrote, check what it changes, and press Publish. It is published once, under your name, and sent to the RL Gym, which compiles and runs each rule, recomputes the answer key and makes a new suite version. No task, approval or export changes. A new rule goes through the task instead.</p>
+      <FileUpload id="rule-change-file" label="Rule change file from the Rule notebook (JSON)" kinds={[{ name: 'JSON', endings: ['.json'] }]} maxBytes={20 * 1024 * 1024}
+        value={change ? { name: change.name, bytes: change.bytes } : null}
+        onChoose={(f) => { void chooseChange(f); }} onRemove={() => setChange(null)} />
+      {change?.refused && <Message kind="error" title={change.refused} />}
+      {change?.file && <Table title={`${change.file.lines.length} rule${change.file.lines.length === 1 ? '' : 's'} in this change`} emptyText="No rule." columns={[
+        { id: 'rule', label: 'Rule', searchable: true }, { id: 'versions', label: 'Version' }, { id: 'kind', label: 'How it changes' },
+        { id: 'from', label: 'In force from' }, { id: 'results', label: 'Bank results that change', number: true },
+      ]} rows={change.file.lines.map((l) => ({ id: l.rule, values: { rule: l.rule, versions: `${l.from} → ${l.to}`, kind: `${l.kind}${l.summary ? `: ${l.summary}` : ''}`, from: l.effectiveFrom ?? 'its document\'s date', results: l.resultsChange } }))} />}
+      {change?.file && <TextBox id="rule-change-sha" label="File SHA-256" readOnly value={change.file.sha256} onChange={() => undefined} />}
+      <Button look="main" disabled={!change?.file || pending} onClick={publishChange}>Publish</Button>
     </SidePanel>}
     {mapOnly && <SidePanel title="Import a fact map" onClose={() => setMapOnly(false)}>
       <p className="text-sm">Where each fact of the catalog is read from, in the format Studio and the RL Gym share, with the template case kinds it serves (<code>case_kinds</code>). It is checked against the fact catalog. A map for the same case kinds replaces the current one; earlier versions are kept. A fact map v3 file is made into one map per case model, for the case kinds of the current map on that model. The library&apos;s next published revision carries it, even when no rule changed.</p>

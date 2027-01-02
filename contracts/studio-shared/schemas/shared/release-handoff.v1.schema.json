@@ -142,6 +142,13 @@
                 }
               },
               "description": "The safety gates: the step or decision a gate forbids, and when, in plain words."
+            },
+            "order_grading": {
+              "type": "string",
+              "enum": [
+                "per_step"
+              ],
+              "description": "Present, as per_step, when a step of the procedure names skip_when: step order is then graded step by step. Absent otherwise."
             }
           }
         }

@@ -47,6 +47,9 @@ const rulesOf = (template: Row) => ({
   decisions: template.decisions,
   reviews: template.reviews,
   safety_gates: template.safety_gates,
+  // #123/#124 (Studio contracts/shared_rules.py rules_of): a procedure with a step that names skip_when has its
+  // step order graded step by step. The template carries no grading setting; other templates compile as before.
+  ...(template.steps.some((step: Row) => 'skip_when' in step) ? { order_grading: 'per_step' } : {}),
 });
 const digestOf = ({ digest: _digest, ...body }: Row) => jcsSha256(body);
 const same = (a: unknown, b: unknown) => jcsSha256(a) === jcsSha256(b);

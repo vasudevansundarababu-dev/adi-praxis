@@ -18,36 +18,48 @@ import { importFactMapFile } from './fact-map-v3';
 import { FORMAT_WITH_CHECKS, planImport } from './library-import';
 import { RULE_CORRECTION_ORIGIN, requireNoPendingCorrection } from './library-publication';
 import { contentHash } from './rules';
+import { LIBRARY_CHANGE_KINDS } from '@praxis/shared';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const record = z.record(z.string(), z.unknown());
 const positive = z.number().int().positive();
 const count = z.number().int().nonnegative();
-const status = z.enum(['satisfied', 'not_satisfied', 'not_applicable', 'missing']);
+// A rule's result on a case: a status, or the value a value table gives (for example a rating). #113.
+const status = z.string().trim().min(1).max(80);
 const key = z.string().min(1).max(80);
+/**
+ * Owner decision #113 (2 Jan 2027, restating 31 Dec): a rule is a bank service. Any change to a published rule (its
+ * values, conditions, thresholds, text or effective date) is published once, here, by the signed-in Admin, and reaches
+ * grading with no task update, approval or re-export. Only a new rule key goes through the task. "Correction" is the
+ * earlier name of the same set (#184); the notebook now marks it "Rule change".
+ */
+export const NEW_RULE = (ruleId: string) => `${ruleId} is a new rule. A new rule the agent must follow goes through the task.`;
 export const correctionBundle = z.object({
   schema: z.literal('adi.rule-correction.draft'),
-  marked: z.literal('Correction'),
+  marked: z.enum(['Rule change', 'Correction']),
   library_id: z.string().min(1),
   owner_words: z.string().nullable().optional(),
   rules: z.array(z.object({
     rule_id: key,
     supersedes: positive,
     version: z.object({ version: positive, supersedes: positive, change: z.object({
-      kind: z.literal('clarifies'), summary: z.string().trim().min(1),
+      kind: z.enum(LIBRARY_CHANGE_KINDS), summary: z.string().trim().min(1),
     }).passthrough() }).passthrough(),
   }).strict()).min(1).max(500),
   evidence: z.object({
     rlgym_head: z.string().regex(/^[a-f0-9]{7,64}$/),
     bank_cases: positive,
     files: z.array(digest).min(1),
-    rules: z.record(key, z.object({ logic: positive, examples: positive, cases: positive }).strict()),
+    // How many value combinations and examples the notebook tried: 0 when there were too many to try (#113).
+    rules: z.record(key, z.object({ logic: count, examples: count, cases: positive }).strict()),
   }).strict(),
+  // What the notebook found would change on the bank's cases, shown to the owner before he publishes. Kept with the
+  // receipt; the RL Gym recomputes the answer key itself. A confirmation is an older (#184) notebook's record.
   changed_results: z.record(key, z.object({
     confirmed: z.object({
       by: z.string().min(1), words: z.string().min(1).refine((words) => !!words.trim()),
       at: z.string().datetime({ offset: true }), changes_sha256: digest,
-    }).strict(),
+    }).strict().optional(),
     tried: positive, applied_before: count, applied_now: count,
     cases: z.array(z.object({ case: z.string().min(1), before: status, after: status }).strict()).min(1),
   }).strict()),
@@ -65,7 +77,8 @@ export function validateEvidence(bundle: Bundle, name: string) {
     throw invalid('Each corrected rule must appear exactly once and have notebook check evidence.');
   }
   for (const [id, changes] of Object.entries(bundle.changed_results)) {
-    if (!ids.has(id) || changes.confirmed.by !== name) {
+    if (!ids.has(id)) throw invalid(`${id}: changed results for a rule that is not in the set.`);
+    if (changes.confirmed && changes.confirmed.by !== name) {
       throw invalid(`${id}: confirmation must name the signed-in Admin.`);
     }
     const uniqueCases = new Set(changes.cases.map((item) => item.case));
@@ -93,8 +106,9 @@ async function stageRules(tx: Tx, actor: Actor, projectId: string, bundle: Bundl
   const rules = previous.rules as (JsonRecord & { rule_id: string; versions: JsonRecord[] })[];
   const planned = bundle.rules.map((entry) => {
     const rule = rules.find((item) => item.rule_id === entry.rule_id);
-    const before = rule?.versions.at(-1);
-    if (!rule || !before || before.version !== entry.supersedes ||
+    if (!rule) throw invalid(NEW_RULE(entry.rule_id));
+    const before = rule.versions.at(-1);
+    if (!before || before.version !== entry.supersedes ||
         entry.version.version !== entry.supersedes + 1 || entry.version.supersedes !== entry.supersedes) {
       throw conflict(`${entry.rule_id}: the correction must replace the current published version.`);
     }
@@ -104,7 +118,7 @@ async function stageRules(tx: Tx, actor: Actor, projectId: string, bundle: Bundl
     if (!original || !proposed || (original.document_id !== proposed.document_id &&
         original.document_id !== (sourceKey && aliases[sourceKey])) ||
         original.document_version !== proposed.document_version) {
-      throw invalid(`${entry.rule_id}: a correction must keep its source document version.`);
+      throw invalid(`${entry.rule_id}: a rule change keeps its source document version; a new document version goes through the task.`);
     }
     if ((previous.derived_facts as { defined_by?: { rule_id?: string } }[] | undefined)?.some(
       (fact) => fact.defined_by?.rule_id === entry.rule_id,
@@ -167,7 +181,7 @@ export async function publishCorrection(db: Db, storage: ObjectStorage, peer: Rl
   if (!name?.trim()) throw forbidden('Your Admin session needs a display name.');
   validateEvidence(bundle, name);
   const id = { projectId_sha256: { projectId, sha256: bundle.sha256 } };
-  const marked = Object.keys(bundle.changed_results).length ? 'correction, results changed' : 'correction';
+  const marked = Object.keys(bundle.changed_results).length ? 'rule change, results changed' : 'rule change';
   const person = { id: actor.userId, name, role: 'ADMIN' };
   const auditFor = (tx: Tx) => (event: AuditInput) => writeAudit(tx, {
     clientId: actor.clientId, actorType: 'USER', actorId: actor.userId, actorName: name, actorRole: 'ADMIN',
@@ -246,7 +260,7 @@ export async function publishCorrection(db: Db, storage: ObjectStorage, peer: Rl
       }
       const publication = await publishLibrary(tx, actor, p, (version) => loadVersionText(storage, version), audit, bundle.sha256);
       const library = publication.body.library as {
-        export: JsonRecord; rules: { rule_id: string; versions: JsonRecord[] }[];
+        export: JsonRecord; rules: { rule_id: string; versions: JsonRecord[] }[]; documents?: JsonRecord[];
       };
       const originals = new Map((previous.rules as typeof library.rules).map((r) => [r.rule_id, r.versions.map((v) => v.version)]));
       const changes = new Map(bundle.rules.map((r) => [r.rule_id, r.version.version]));
@@ -261,6 +275,8 @@ export async function publishCorrection(db: Db, storage: ObjectStorage, peer: Rl
         published_by: person, published_at: at.toISOString(),
         source_revision: held.sourceRevision, project_export_sha256: arrived.sha256,
         library_export: library.export, ...(map ? { fact_map: map } : {}),
+        // Each document as the published revision gives it, with its own effective date (#113).
+        ...(library.documents ? { documents: library.documents } : {}),
         published_versions: Object.fromEntries(library.rules.filter((rule) => changes.has(rule.rule_id))
           .map((rule) => [rule.rule_id, rule.versions.at(-1)])),
       });

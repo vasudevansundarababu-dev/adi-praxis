@@ -68,7 +68,7 @@ interface PlannedVersion {
   sourceApproval: Row | null;
 }
 interface PlannedRule { ruleId: string; versions: PlannedVersion[] }
-interface PlannedDocument { key: string; id: string; version: number; title: string; kind: string; jurisdiction: string | null; sha256: string; capture: Row | null }
+interface PlannedDocument { key: string; id: string; version: number; title: string; kind: string; jurisdiction: string | null; sha256: string; capture: Row | null; effectiveFrom: string | null }
 
 export interface ImportPlan {
   libraryId: string;
@@ -153,12 +153,14 @@ export function planImport(input: ImportInput, projectCatalog: FactCatalog | nul
   const documents: PlannedDocument[] = [];
   for (const [i, d] of (Array.isArray(lib.documents) ? lib.documents : []).entries()) {
     if (!record(d) || !str(d.document_id) || typeof d.document_version !== 'number') { problems.push(`documents[${i}]: needs document_id and document_version.`); continue; }
-    rejectUnknown(d, 'document_id document_version title kind jurisdiction sha256 capture', `documents[${i}]`, problems);
+    rejectUnknown(d, 'document_id document_version title kind jurisdiction sha256 capture effective_from', `documents[${i}]`, problems);
+    if (d.effective_from !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(str(d.effective_from))) problems.push(`documents[${i}].effective_from: not a calendar date (YYYY-MM-DD).`);
     if (record(d.capture)) rejectUnknown(d.capture, 'source_url downloaded_on sha256', `documents[${i}].capture`, problems);
     documents.push({
       key: `${str(d.document_id)}@${d.document_version}`, id: str(d.document_id), version: d.document_version,
       title: str(d.title) || str(d.document_id), kind: str(d.kind), jurisdiction: str(d.jurisdiction) || null,
       sha256: /^[a-f0-9]{64}$/.test(str(d.sha256)) ? str(d.sha256) : '', capture: record(d.capture) ? d.capture : null,
+      effectiveFrom: /^\d{4}-\d{2}-\d{2}$/.test(str(d.effective_from)) ? str(d.effective_from) : null,
     });
   }
   const docKeys = new Set(documents.map((d) => d.key));
@@ -351,6 +353,7 @@ export async function applyImport(tx: Tx, storage: ObjectStorage, plan: ImportPl
       jurisdiction: d.jurisdiction, libraryKind: LIBRARY_KIND(d.kind), createdById: actorId,
       captureSourceUrl: d.capture && str(d.capture.source_url) ? str(d.capture.source_url) : null,
       captureDownloadedOn: d.capture && /^\d{4}-\d{2}-\d{2}$/.test(str(d.capture.downloaded_on)) ? new Date(`${str(d.capture.downloaded_on)}T00:00:00Z`) : null,
+      effectiveFrom: d.effectiveFrom ? new Date(`${d.effectiveFrom}T00:00:00Z`) : null,
     } });
     if (!existing) report.created.documents++;
     report.documentIds[d.key] = doc.id;

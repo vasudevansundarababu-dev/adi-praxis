@@ -8,12 +8,12 @@ any test file: legacy tests are listed here for the owner to decide.
 
 | Class | Files | Tests |
 |---|---|---|
-| core | 20 | 209 |
-| supporting | 93 | 978 |
+| core | 23 | 211 |
+| supporting | 92 | 976 |
 | legacy | 112 | 961 |
-| all | 225 | 2148 |
+| all | 227 | 2148 |
 
-Core files by flow area: approval 2, calibration 5, export 2, project-setup 5, sme-app 3, tasks 2, template-release 1.
+Core files by flow area: approval 2, calibration 5, export 3, project-setup 7, sme-app 3, tasks 2, template-release 1.
 
 - **core**: exercises the current V4 flow directly: Studio v4 release intake, V4 project and Setup, tasks and
   assignment, the SME app's V4 task screen, approval, calibration labelling and writers, export to the RL Gym.
@@ -30,7 +30,8 @@ while V4 export goes through `v4-export.ts` and `rlgym-client`.
 
 ## Core regression suite
 
-- Lists: `apps/api/test/CORE-REGRESSION.txt` (16 files) and `apps/candidate/test/CORE-REGRESSION.txt` (4 files).
+- Lists: `apps/api/test/CORE-REGRESSION.txt` (17 files), `apps/candidate/test/CORE-REGRESSION.txt` (4 files) and, from 2 Jan,
+  `apps/web/test/CORE-REGRESSION.txt` (2 files).
   Edit the lists, not the test files.
 - Config: `apps/api/vitest.core.config.ts` and `apps/candidate/vitest.core.config.ts` take the normal config and
   include only the listed files (same global setup, same one-file-at-a-time rule in the api).
@@ -77,6 +78,21 @@ new as of today, not long-standing; the total still came to 45 on this run.
 - `APPEND_ONLY_TABLES` in `src/jobs/grant-app-role.ts` misses 7 append-only tables, calibration ones and
   `v4_project_setup_briefs` among them, so the app role would keep UPDATE, DELETE and TRUNCATE on them.
 
+
+## Rebased on 2 Jan 2027 (head `8df294d4`)
+
+Rebased onto `8df294d4` (#192). No upstream change touched a retired file. #192 extended
+`apps/api/test/policy-rule-corrections.test.ts` (a rule change published from the library screen, #113), now core.
+The console gets its own short core list, `apps/web/test/CORE-REGRESSION.txt`, with the new
+`d113-rule-change.test.tsx` and the V4 `i8-approve-export.test.tsx`; the runner runs it after the SME app. The rest of
+`apps/web` was not audited.
+
+| Run on the rebased branch | Result | Time |
+|---|---|---|
+| Core, `scripts/core-regression.sh --docker` | api 170 passed, 6 failed (the known 6); candidate 37 passed; web 11 passed | 84 s wall, containers included |
+| Same core files on the base `8df294d4` | the same, the same 6 failures | 81 s wall |
+| Current full api, `vitest run` | 1,098 passed, 13 failed (the known 13), 1 skipped | 327 s wall |
+| Current full candidate / web | 77 passed / 497 passed | 2 s / 7 s |
 
 ## Retired tests (owner, 1 Jan 2027)
 
@@ -202,11 +218,14 @@ All ten return `DELEGATED_PILOT_REFUSED`. apps/api/src/auth/delegated-pilot.ts h
 | `apps/candidate/test/m4-calibration.test.tsx` | core | calibration | yes | 4 |  | M4 calibration labelling screens |
 | `apps/api/test/anvil-generic-package.test.ts` | core | export | yes | 21 |  | Generic export package builder and RFC 8785 hashing |
 | `apps/api/test/approved-task-export.test.ts` | core | export | yes | 3 |  | approved-task-export.v1 contract shape and hash |
+| `apps/web/test/i8-approve-export.test.tsx` | core | export | db | 0 |  | Console: V4 approve and export screen |
 | `apps/api/test/nb-e-rule-library-v3.test.ts` | core | project-setup | yes | 12 |  | Rule library import/approve/publish on new model (V4 export needs published library) |
 | `apps/api/test/policy-library-revisions.test.ts` | core | project-setup | yes | 15 |  | Policy library revisions published and read by Studio |
+| `apps/api/test/policy-rule-corrections.test.ts` | core | project-setup | yes | 2 |  | Rule notebook corrections publish; rule change published from the library (#113) |
 | `apps/api/test/projects.test.ts` | core | project-setup | yes | 30 |  | Project create/draft/edit/submit routes (used by V4); pre-V4 template fixture |
 | `apps/api/test/v4-screens.test.ts` | core | project-setup | yes | 8 |  | V4 screen definitions and setup entry rules (I4) |
 | `apps/api/test/v4-setup-brief.test.ts` | core | project-setup | yes | 2 |  | V4 Setup brief revisions and step findings |
+| `apps/web/test/d113-rule-change.test.tsx` | core | project-setup | db | 0 |  | Console: rule change published once from the library screen (#113) |
 | `apps/candidate/test/i7-task-authoring.test.tsx` | core | sme-app | yes | 13 |  | I7 V4 task screen render (desktop and 360px) |
 | `apps/candidate/test/v4-sme-authoring.test.tsx` | core | sme-app | yes | 17 |  | V4 SME authoring tabs, tools, rules and output |
 | `apps/candidate/test/v4-task-screen.test.tsx` | core | sme-app | yes | 3 |  | V4 task screen groups, help and project wording |
@@ -267,7 +286,6 @@ All ten return `DELEGATED_PILOT_REFUSED`. apps/api/src/auth/delegated-pilot.ts h
 | `apps/api/test/policy-rule-assistant.test.ts` | supporting |  |  | 8 |  | Policy rule assistant model selection/batching |
 | `apps/api/test/policy-rule-check-api.test.ts` | supporting |  |  | 4 |  | Rule-check through the API |
 | `apps/api/test/policy-rule-check.test.ts` | supporting |  |  | 19 |  | Rule-check package |
-| `apps/api/test/policy-rule-corrections.test.ts` | supporting |  |  | 2 |  | Rule notebook corrections publish |
 | `apps/api/test/policy-rule-page-d094.test.ts` | supporting |  |  | 3 |  | Open questions holding a rule back |
 | `apps/api/test/policy-rules.test.ts` | supporting |  |  | 36 |  | Policy documents and rule extraction |
 | `apps/api/test/policy-understanding.test.ts` | supporting |  |  | 5 |  | Policy understanding pass |

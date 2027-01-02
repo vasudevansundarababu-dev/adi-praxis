@@ -1,6 +1,7 @@
 #!/bin/sh
-# Authoring core regression suite: the api files in apps/api/test/CORE-REGRESSION.txt and the candidate (SME app)
-# files in apps/candidate/test/CORE-REGRESSION.txt. See TEST-AUDIT.md at the repository root.
+# Authoring core regression suite: the api files in apps/api/test/CORE-REGRESSION.txt, the candidate (SME app) files
+# in apps/candidate/test/CORE-REGRESSION.txt and the console files in apps/web/test/CORE-REGRESSION.txt.
+# See TEST-AUDIT.md at the repository root.
 #
 # Usage:
 #   scripts/core-regression.sh           use TEST_DATABASE_URL (database name must be praxis_test) and REDIS_URL
@@ -35,5 +36,7 @@ npx --no-install prisma generate >/dev/null
 status=0
 npx --no-install vitest run --config vitest.core.config.ts "$@" || status=$?
 cd "$repo/apps/candidate"
+npx --no-install vitest run --config vitest.core.config.ts "$@" || status=$?
+cd "$repo/apps/web"
 npx --no-install vitest run --config vitest.core.config.ts "$@" || status=$?
 exit $status
